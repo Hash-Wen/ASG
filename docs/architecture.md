@@ -1,0 +1,175 @@
+# PLS 架构设计
+
+> 本文档描述 PLS 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
+> 目录结构、编码规范、构建约定详见 `AGENTS.md`；当前阶段的实现规划见 `docs/roadmap.md`。
+
+---
+
+## 1. 概述
+
+PLS（Please, Let it show）是一个个人渲染场景图项目，设计上借鉴 VulkanSceneGraph（VSG），但将底层渲染交给 Diligent Engine 以简化跨平台支持。
+
+核心设计目标：
+
+- 场景图是**纯数据结构**，与具体图形 API 解耦。
+- 渲染是场景图的**消费者**，通过访问者（visitor）模式遍历场景图并生成绘制命令。
+- 分层清晰，编译隔离，核心逻辑可脱离 GPU 独立测试。
+
+**当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `pls::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。
+
+---
+
+## 2. 分层架构
+
+PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls::pls`，内部按功能域组织头文件（`include/pls/<域>/`）与源文件（`src/<域>/`）。
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  examples（示例 / 应用层）                                  │
+├─────────────────────────────────────────────────────────┤
+│  pls 单库（SHARED，命名空间统一 pls::）                      │
+│                                                         │
+│   app       （规划中：Viewer/View/Camera/Window，对齐 vsg/app）│
+│   backend   （Diligent 渲染后端）← 唯一依赖 Diligent 的域      │
+│   nodes     （场景图数据：Node/Group/Geometry）               │
+│   io        （日志：Logger）                                  │
+│   maths     （数学：Vec/Mat/Quat/Transform）                 │
+│   core      （基础设施：Object/ref_ptr/Visitor/Allocator）    │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 依赖规则
+
+| 域 | 依赖 | 职责 |
+|----|------|------|
+| `core` | 零 | 侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`） |
+| `maths` | 零 | `Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`） |
+| `nodes` | `core` | 场景图节点 `Node`/`Group`/`Geometry`（纯数据，不依赖图形 API） |
+| `io` | 零 | 日志 `Logger` |
+| `backend` | Diligent（PRIVATE）+ `maths`/`nodes`（数据转换） | `RenderEngine` 封装 DG 设备/交换链/命令 |
+| `app`（规划中） | `backend` 接口 + `nodes` | `Viewer`/`View`/`Camera`/`Window` |
+
+**关键约束**：
+
+- `core`/`maths`/`nodes`/`io` 四个域**零外部依赖**，不依赖任何图形 API。
+- `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
+- `app` 域通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
+- **命名空间统一 `pls::`**：域划分只是目录/文件组织方式，不引入 `pls::core`/`pls::maths`/`pls::app` 等子命名空间（与 VSG 一致——VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`）。
+
+---
+
+## 3. 功能域职责
+
+### 3.1 core（基础设施）
+
+| 组件 | 说明 |
+|------|------|
+| `Object` | 侵入式引用计数基类，对齐 `vsg::Object` |
+| `ref_ptr` | 侵入式智能指针，对齐 `vsg::ref_ptr` |
+| `Visitor` / `ConstVisitor` / `Inherit` | 访问者模式基础设施，对齐 `vsg::Visitor` |
+| `Allocator` | 可插拔内存分配器接口 + 默认对齐分配实现 |
+
+### 3.2 maths（数学）
+
+| 组件 | 说明 |
+|------|------|
+| `Vec2/3/4`、`Mat2/3/4` | 向量/矩阵（列主序，兼容 Diligent/Vulkan/OpenGL） |
+| `Quat`、`Transform` | 四元数与变换 |
+| `Box`、`Plane`、`Sphere` | 几何体 |
+
+### 3.3 nodes（场景图）
+
+| 组件 | 说明 |
+|------|------|
+| `Node` | 场景图节点基类，对齐 `vsg::Node` |
+| `Group` | 拥有子节点的组节点，对齐 `vsg::Group` |
+| `Geometry` | 持有顶点数据的叶子节点（当前最小化为「位置+颜色」顶点） |
+
+> `nodes` 域**当前为空**，按 `docs/roadmap.md` M1 重建中。
+
+### 3.4 io（日志）
+
+| 组件 | 说明 |
+|------|------|
+| `Logger` | 统一日志入口 |
+
+> `io` 域**当前为空**，按 `docs/roadmap.md` M0 重建中。
+
+### 3.5 backend（Diligent 渲染后端）
+
+| 组件 | 说明 |
+|------|------|
+| `RenderEngine` | 持有 Diligent 设备上下文、交换链、即时上下文，渲染入口 |
+
+> 最小化阶段 `RecordTraversal`（场景图遍历 → DG 命令）也落在 `backend` 域（因需触碰 DG 命令缓冲）。
+
+### 3.6 app（应用层，规划中）
+
+| 组件 | 说明 |
+|------|------|
+| `Viewer` | 高层管理器：窗口 + 事件 + 帧循环，不碰底层渲染 API |
+| `View` | `Camera` + 子场景的配对单元 |
+| `Camera` | 投影 + 视图矩阵 + 视口 |
+| `Window` / `WindowTraits` | 跨平台窗口抽象 + 创建参数（GLFW 实现） |
+
+---
+
+## 4. 关键设计决策（ADR）
+
+### ADR-001：核心与渲染引擎解耦，Diligent 依赖隔离在 backend 域
+
+- **决策**：场景图逻辑（`core`/`maths`/`nodes`/`io`）不依赖任何图形 API，Diligent 头文件仅出现在 `backend` 域，且以 `PRIVATE` 方式链接。
+- **理由**：编译隔离、可测试性、未来可替换渲染后端。
+- **状态**：已采纳。
+
+### ADR-002：单库 `pls` + 功能域划分（取代原「三库拆分」）
+
+- **决策**：**一个 CMake target `pls::pls`（SHARED）**，内部按 `core/maths/nodes/io/backend` 功能域组织文件；命名空间统一 `pls::`。
+- **理由**：个人项目追求简单，三库拆分（`foundation→graphics→render`）带来的链接边界收益有限，反而增加维护成本；单库 + 域划分足以保证关注点分离与编译隔离。
+- **状态**：已采纳（**取代**旧 ADR-002「三库拆分」）。
+
+### ADR-003：DiligentCore 迁出独立构建（取代原「FetchContent 直连」）
+
+- **决策**：DiligentEngine 独立构建，产物落在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentCore\.install`（含 `include/` 与 `lib/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
+- **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 PLS 都重编。
+- **状态**：已采纳（**取代**旧 ADR-003「FetchContent + GIT_TAG master」）。
+
+### ADR-004：vcpkg manifest 模式管理第三方依赖
+
+- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，即将上移到 pls 库）。
+- **理由**：跨平台一致、依赖声明即文档。
+- **状态**：已采纳。
+
+### ADR-005：编码规范对齐 `docs/cpp_project_standard.md`
+
+- **决策**：命名、格式、现代 C++ 特性使用均遵循该规范，`snake_case` 文件/函数/变量、`PascalCase` 类型、中文注释。
+- **理由**：第一个个人项目，追求严格一致性，为长期可维护性奠基。
+- **状态**：已采纳，历史遗留旧风格正在整改中。
+
+### ADR-006：侵入式引用计数作为规范例外
+
+- **决策**：PLS 采用仿 VSG 的 `Object` + `ref_ptr<T>` 侵入式引用计数；裸 `new` 仅出现在 `ref_ptr` 受控构造点，对象引用计数归零时 `delete this`。在 `cpp_project_standard.md` 中为「严禁裸 new」增加例外条款。
+- **理由**：侵入式计数避免 `std::shared_ptr` 控制块开销，支持对象池复用、多继承安全、自定义分配器等 VSG 核心特性，是「仿 VSG」目标的关键。
+- **状态**：已采纳。
+
+### ADR-007：禁用异常 + 断言/错误码混合错误处理
+
+- **决策**：项目禁用异常；内部不变量用 `assert`，可预见运行时错误（资源/初始化失败）用 `bool` 或 `std::optional<T>` 返回，必须检查所有返回值。
+- **理由**：与 Google 风格及 Diligent 接口（多返回 bool/HRESULT）一致，避免异常带来的性能与 ABI 开销。
+- **状态**：已采纳。
+
+### ADR-008：命名空间统一 `pls::`，不分子命名空间
+
+- **决策**：功能域仅作为**目录/文件组织方式**，命名空间统一 `pls::`，不引入 `pls::app`/`pls::core` 等子命名空间。即 `pls::Viewer`/`pls::View`/`pls::Camera`/`pls::Window`。
+- **理由**：与现有代码一致，也与 VSG 一致（VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`），避免无意义的嵌套命名空间。
+- **状态**：已采纳。
+
+### ADR-009：新增 `app` 域承载 Viewer 体系
+
+- **决策**：新增 `app` 域（`include/pls/app/` + `src/app/`），承载 `Viewer`/`View`/`Camera`/`Window`，对齐 VSG `vsg/app`；`app` 通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
+- **理由**：延续 VSG「窗口与 Viewer 分离」「View = Camera + 子场景」的分层思想，同时守住 ADR-001 的边界（DG 隔离在 backend）。
+- **状态**：已采纳（规划中，实现见 `docs/roadmap.md`）。
+
+---
+
+> 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准、D1~D7 实现级决策见 `docs/roadmap.md`。

@@ -1,0 +1,191 @@
+#pragma once
+
+#include <cstddef>
+#include <type_traits>
+#include <utility>
+
+#include <pls/core/object.h>
+
+namespace pls
+{
+
+// ---------------------------------------------------------------------------
+// ref_ptr
+//
+// Object 派生类型的侵入式智能指针，参考 vsg::ref_ptr<T> 设计。支持显式
+// 所有权转移（move）以及 ref_ptr 类型之间的隐式向上转型。
+//
+// 注意：模板类在实例化时由调用方生成，不参与 DLL 导出，因此无需导出宏。
+// ---------------------------------------------------------------------------
+template<typename T>
+class ref_ptr
+{
+public:
+    using element_type = T;
+
+    constexpr ref_ptr() noexcept = default;
+    constexpr ref_ptr(std::nullptr_t) noexcept {}
+
+    explicit ref_ptr(T* ptr) noexcept : ptr_(ptr)
+    {
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+    }
+
+    ref_ptr(const ref_ptr& rhs) noexcept : ptr_(rhs.ptr_)
+    {
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+    }
+
+    template<typename U>
+    ref_ptr(const ref_ptr<U>& rhs) noexcept : ptr_(rhs.get())
+    {
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+    }
+
+    ref_ptr(ref_ptr&& rhs) noexcept : ptr_(rhs.ptr_) { rhs.ptr_ = nullptr; }
+
+    template<typename U>
+    ref_ptr(ref_ptr<U>&& rhs) noexcept : ptr_(rhs.release())
+    {
+    }
+
+    ~ref_ptr()
+    {
+        if (ptr_)
+        {
+            ptr_->unref();
+        }
+    }
+
+    // --- 赋值 --------------------------------------------------------------
+    ref_ptr& operator=(const ref_ptr& rhs) noexcept
+    {
+        if (ptr_ != rhs.ptr_)
+        {
+            reset(rhs.get());
+            if (ptr_)
+            {
+                ptr_->ref();
+            }
+        }
+        return *this;
+    }
+
+    ref_ptr& operator=(ref_ptr&& rhs) noexcept
+    {
+        if (this != &rhs)
+        {
+            reset(rhs.release());
+        }
+        return *this;
+    }
+
+    template<typename U>
+    ref_ptr& operator=(const ref_ptr<U>& rhs) noexcept
+    {
+        reset(rhs.get());
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+        return *this;
+    }
+
+    template<typename U>
+    ref_ptr& operator=(ref_ptr<U>&& rhs) noexcept
+    {
+        reset(rhs.release());
+        return *this;
+    }
+
+    // --- 修改器 ------------------------------------------------------------
+    void reset(T* ptr = nullptr) noexcept
+    {
+        if (ptr_)
+        {
+            ptr_->unref();
+        }
+        ptr_ = ptr;
+    }
+
+    T* release() noexcept
+    {
+        T* tmp = ptr_;
+        ptr_ = nullptr;
+        return tmp;
+    }
+
+    void swap(ref_ptr& rhs) noexcept { std::swap(ptr_, rhs.ptr_); }
+
+    // --- 观察器 ------------------------------------------------------------
+    T* get() const noexcept { return ptr_; }
+
+    T& operator*() const noexcept { return *ptr_; }
+    T* operator->() const noexcept { return ptr_; }
+
+    explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+    template<typename U>
+    ref_ptr<U> cast() const noexcept
+    {
+        return ref_ptr<U>(dynamic_cast<U*>(ptr_));
+    }
+
+    template<typename U>
+    ref_ptr<U> static_pointer_cast() const noexcept
+    {
+        return ref_ptr<U>(static_cast<U*>(ptr_));
+    }
+
+private:
+    T* ptr_ = nullptr;
+};
+
+template<typename T, typename U>
+bool operator==(const ref_ptr<T>& lhs, const ref_ptr<U>& rhs) noexcept
+{
+    return lhs.get() == rhs.get();
+}
+
+template<typename T, typename U>
+bool operator!=(const ref_ptr<T>& lhs, const ref_ptr<U>& rhs) noexcept
+{
+    return lhs.get() != rhs.get();
+}
+
+template<typename T, typename U>
+bool operator<(const ref_ptr<T>& lhs, const ref_ptr<U>& rhs) noexcept
+{
+    return lhs.get() < rhs.get();
+}
+
+template<typename T>
+bool operator==(const ref_ptr<T>& lhs, std::nullptr_t) noexcept
+{
+    return lhs.get() == nullptr;
+}
+
+template<typename T>
+bool operator!=(const ref_ptr<T>& lhs, std::nullptr_t) noexcept
+{
+    return lhs.get() != nullptr;
+}
+
+// 辅助函数：将 ref_ptr 持有的 Object 安全向下转型（对齐 VSG 类外 cast，返回裸指针；
+// 依赖 ref_ptr 完整定义，故置于 ref_ptr.h 而非 object.h，规避头文件循环依赖）。
+template<typename T, typename R>
+T* cast(const ref_ptr<R>& object) noexcept
+{
+    return object ? object->template cast<T>() : nullptr;
+}
+
+} // namespace pls

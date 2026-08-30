@@ -1,0 +1,35 @@
+#pragma once
+
+#include <string>
+
+#include <pls/backend/render_engine.h>
+
+namespace pls
+{
+
+// ---------------------------------------------------------------------------
+// WindowTraits
+//
+// 窗口创建参数（值类型）。参考 vsg::WindowTraits 设计，但 PLS 简化为纯数据
+// 结构：无需 ref_ptr / clone，仅在 Window::create 时作为参数一次性使用。
+// ---------------------------------------------------------------------------
+struct WindowTraits
+{
+    // 窗口客户区尺寸（像素）。
+    int width = 1280;
+    int height = 720;
+
+    // 窗口「客户区」左上角屏幕坐标（像素）。注意 GLFW 的 x/y 是客户区（内容区）左上角，
+    // 标题栏/边框位于其上方与左侧，故传 0 会把标题栏推出屏幕外。负值表示交由系统
+    // 决定（默认级联放置）。
+    int x = -1;
+    int y = -1;
+
+    // 窗口标题。
+    std::string title = "PLS";
+
+    // 渲染后端，默认 Vulkan。
+    RenderEngine::Backend backend = RenderEngine::Backend::Vulkan;
+};
+
+} // namespace pls

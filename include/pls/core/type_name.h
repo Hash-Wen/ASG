@@ -1,0 +1,82 @@
+#pragma once
+
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <typeinfo>
+
+#if defined(__GNUC__) || defined(__clang__)
+#include <cxxabi.h>
+#endif
+
+namespace pls
+{
+
+// ---------------------------------------------------------------------------
+// type_name<T>()
+//
+// 编译期类型 T 的可读名称，参考 vsg::type_name 设计。用于调试日志、序列化、
+// 错误消息等场景。
+//
+// 平台差异：
+//   - MSVC：typeid(T).name() 直接返回可读名（如 "class pls::Group"），
+//     裁剪编译器前缀即可；
+//   - GCC/Clang：typeid(T).name() 返回 mangled 名，需 __cxa_demangle
+//     （编译器运行时的内置函数，无第三方依赖）还原。
+// 两路最终都去除 "pls::" 命名空间限定（含模板参数中的），返回如 "Group"、
+// "ref_ptr<Group>"。
+//
+// 注意：依赖 RTTI（typeid），与 ref_ptr::cast 的动态转型前提一致。
+// ---------------------------------------------------------------------------
+
+namespace detail
+{
+
+// 去除编译器关键字前缀与所有 pls:: 限定。
+inline std::string strip_qualifiers(const char* name)
+{
+    std::string result = name;
+#if defined(_MSC_VER)
+    // MSVC 的 typeid 名会在每个类/结构/枚举类型前加关键字前缀，嵌套模板
+    // 参数也不例外（如 "class pls::ref_ptr<class pls::Group>"），需全局去除。
+    const std::string prefixes[] = {"class ", "struct ", "enum "};
+    for (const auto& prefix : prefixes)
+    {
+        std::string::size_type pos = 0;
+        while ((pos = result.find(prefix, pos)) != std::string::npos)
+        {
+            result.erase(pos, prefix.size());
+        }
+    }
+#endif
+    std::string::size_type pos = 0;
+    while ((pos = result.find("pls::", pos)) != std::string::npos)
+    {
+        result.erase(pos, 5);
+    }
+    return result;
+}
+
+} // namespace detail
+
+template<typename T>
+[[nodiscard]] std::string type_name()
+{
+#if defined(_MSC_VER)
+    return detail::strip_qualifiers(typeid(T).name());
+#elif defined(__GNUC__) || defined(__clang__)
+    // __cxa_demangle 的结果由 free 释放；失败（非零状态）时退回原始 mangled 名。
+    int status = 0;
+    std::unique_ptr<char, decltype(&std::free)> demangled(
+        abi::__cxa_demangle(typeid(T).name(), nullptr, nullptr, &status), &std::free);
+    if (status == 0 && demangled)
+    {
+        return detail::strip_qualifiers(demangled.get());
+    }
+    return typeid(T).name();
+#else
+    return detail::strip_qualifiers(typeid(T).name());
+#endif
+}
+
+} // namespace pls

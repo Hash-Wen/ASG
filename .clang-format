@@ -1,0 +1,262 @@
+# ==========================================================
+# Modern C++ Project Standard
+# Official clang-format Configuration
+#
+# Version : 1.0
+# Language: C++20
+#
+# 本文件定义项目统一代码格式。
+# 所有源代码均应使用 clang-format 自动格式化。
+# ==========================================================
+
+# ==========================================================
+# 基础设置
+# ==========================================================
+
+# 基于 Google 风格，仅覆盖本规范需要修改的部分
+BasedOnStyle: Google
+
+# C++ 标准
+Standard: c++20
+
+# ==========================================================
+# 缩进
+# ==========================================================
+
+# 使用 4 个空格缩进
+IndentWidth: 4
+
+# Tab 显示宽度
+TabWidth: 4
+
+# 永远使用空格，不允许使用 Tab
+UseTab: Never
+
+# public/private/protected 与 class 对齐
+AccessModifierOffset: -4
+
+# namespace 内不增加一级缩进
+NamespaceIndentation: None
+
+# case 标签缩进一级
+IndentCaseLabels: true
+
+# case 内部代码继续缩进
+IndentCaseBlocks: true
+
+# ==========================================================
+# 行宽
+# ==========================================================
+
+# 每行最大长度
+ColumnLimit: 120
+
+# 超长注释自动重新排版
+ReflowComments: true
+
+# ==========================================================
+# 大括号
+# ==========================================================
+
+# Attach 风格
+#
+# if (...)
+# {
+# }
+#
+# ↓
+#
+# if (...) {
+# }
+BreakBeforeBraces: Attach
+
+BraceWrapping:
+
+  # class 后不换行
+  AfterClass: false
+
+  # struct 后不换行
+  AfterStruct: false
+
+  # enum 后不换行
+  AfterEnum: false
+
+  # namespace 后不换行
+  AfterNamespace: false
+
+  # function 后不换行
+  AfterFunction: false
+
+  # if/for/while 后不换行
+  AfterControlStatement: Never
+
+  # else 不单独换行
+  BeforeElse: false
+
+  # catch 不单独换行
+  BeforeCatch: false
+
+# ==========================================================
+# 短语句
+# ==========================================================
+
+# 禁止单行函数
+AllowShortFunctionsOnASingleLine: None
+
+# 禁止单行代码块
+AllowShortBlocksOnASingleLine: Never
+
+# 禁止单行 if
+AllowShortIfStatementsOnASingleLine: Never
+
+# 禁止单行循环
+AllowShortLoopsOnASingleLine: false
+
+# 禁止单行 case
+AllowShortCaseLabelsOnASingleLine: false
+
+# 禁止单行 enum
+AllowShortEnumsOnASingleLine: false
+
+# ==========================================================
+# 指针与引用
+# ==========================================================
+
+# 不自动推导
+DerivePointerAlignment: false
+
+# int* ptr;
+PointerAlignment: Left
+
+# int& ref;
+ReferenceAlignment: Pointer
+
+# ==========================================================
+# 空格
+# ==========================================================
+
+# if (...)、for (...)、while (...)
+SpaceBeforeParens: ControlStatements
+
+# () 中不加空格
+SpaceInEmptyParentheses: false
+
+# vector<int>
+SpacesInAngles: Never
+
+# (arg)
+SpacesInParentheses: false
+
+# [index]
+SpacesInSquareBrackets: false
+
+# 注释前保留两个空格
+SpacesBeforeTrailingComments: 2
+
+# ==========================================================
+# 对齐
+# ==========================================================
+
+# 参数换行后保持对齐
+AlignAfterOpenBracket: Align
+
+# 运算符对齐
+AlignOperands: Align
+
+# 连续赋值不刻意对齐
+AlignConsecutiveAssignments: false
+
+# 连续声明不刻意对齐
+AlignConsecutiveDeclarations: false
+
+# 尾部注释自动对齐
+AlignTrailingComments: true
+
+# ==========================================================
+# include
+# ==========================================================
+
+# 自动排序 include
+SortIncludes: true
+
+# include 自动重新分组
+IncludeBlocks: Regroup
+
+# using 自动排序
+SortUsingDeclarations: true
+
+# ==========================================================
+# 构造函数初始化列表
+# ==========================================================
+
+# 冒号后换行方式
+BreakConstructorInitializers: BeforeComma
+
+# 尽量保持当前行
+PackConstructorInitializers: CurrentLine
+
+# 初始化列表缩进
+ConstructorInitializerIndentWidth: 4
+
+# ==========================================================
+# 模板
+# ==========================================================
+
+# 多行模板声明自动换行
+AlwaysBreakTemplateDeclarations: MultiLine
+
+# ==========================================================
+# 预处理
+# ==========================================================
+
+# #if/#ifdef 不增加缩进
+IndentPPDirectives: None
+
+# ==========================================================
+# namespace
+# ==========================================================
+
+# 自动补全
+# } // namespace xxx
+FixNamespaceComments: true
+
+# ==========================================================
+# 空行
+# ==========================================================
+
+# 删除块开始位置空行
+KeepEmptyLinesAtTheStartOfBlocks: false
+
+# 连续空行最多一个
+MaxEmptyLinesToKeep: 1
+
+# ==========================================================
+# C++ 初始化
+# ==========================================================
+
+# 使用现代初始化风格
+Cpp11BracedListStyle: true
+
+# ==========================================================
+# 参数打包
+# ==========================================================
+
+# 参数不要为了省空间挤在一起
+BinPackArguments: false
+
+# 形参不要为了省空间挤在一起
+BinPackParameters: false
+
+# ==========================================================
+# 换行惩罚
+# ==========================================================
+
+# 尽量不要把第一个参数放到下一行
+PenaltyBreakBeforeFirstCallParameter: 100
+
+# 尽量不要把返回类型拆到单独一行
+PenaltyReturnTypeOnItsOwnLine: 200
+
+# ==========================================================
+# End
+# ==========================================================

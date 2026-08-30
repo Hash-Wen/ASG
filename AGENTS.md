@@ -1,0 +1,182 @@
+# AGENTS.md
+
+本文件是 AI 助手（CodeBuddy、Claude Code 等）协作开发 PLS 项目的**唯一入口**。请在任何编码任务开始前完整阅读本文件，并严格遵守其中约定。
+
+---
+
+## 1. 开发准则（代码哲学，优先于一切）
+
+以下是本项目的**顶层行为准则**，统领所有编码决策。来源参考 Vercel 工程师 Marcos Hernanz 的 AI 规则总结，已结合 PLS 个人项目语境调整。编写代码时始终以此为准绳：
+
+1. **不保留向后兼容**：本仓库是**全新个人项目，无历史包袱、无外部用户**。过时的接口直接删，不写兼容层、不写 migration、不留 fallback。（⚠️ 若项目将来有真实用户或上生产环境，本条须改为"保持向后兼容"。）
+
+2. **用满足当前需求的最简实现**：不做预防性抽象，不加多此一举的配置层。能少写就少写，能简单就别复杂。避免引入为"将来可能"设计的过度设计。
+
+3. **先跑通最小端到端，再往上加**：系统分层长。先让一个最小的完整链路（如 configure→编译→最小示例）跑起来，再逐步扩展。**绝不为尚未完成的复杂度拆掉当前能跑的东西。**
+
+4. **模块化、关注点分离**：各组件职责单一、边界清晰（对应单库 `pls` 内 `core/maths/nodes/io/backend` 的功能域划分）。
+
+5. **优先成熟的、有人维护的库**：没有明确理由不要自己重写（已用 Diligent Engine 即遵循此条）。
+
+6. **先查已有依赖能做什么，再考虑加新包**：不假设库内没有现成能力。新增依赖前，先确认现有依赖（含 Diligent 自带工具）能否满足。
+
+7. **架构决策往长远做**：不接受"先这样、以后再换"的临时方案；但长远设计要与第 2 条的"最简实现"平衡——**面向现在做简单实现，面向未来做不堵死演进的设计**。
+
+8. **借鉴成熟产品的已验证模式**：遇到同一问题，先看主流成熟产品怎么解决（本项目以 VulkanSceneGraph 为架构参照），用已验证的模式，不从零发明。
+
+> **为什么有这套准则**：这 8 条没有一条在说"少写代码"，但处处都在导向"少写没用的代码"——能不写的不写，能复用的复用，能简单的别复杂。它是防止 AI 过度设计、堆积无用代码的护栏。
+
+---
+
+## 2. 项目定位
+
+PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项目**。
+
+- **语言**：C++20
+- **架构参考**：[VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）——侵入式引用计数、`Object`/`ref_ptr`、节点树、状态集、访问者（visitor）等设计
+- **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
+- **构建系统**：CMake + vcpkg（manifest 模式）
+- **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
+- **当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `pls::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。规划见 `docs/roadmap.md`。
+
+---
+
+## 3. 目录结构
+
+```
+pls_project/
+├── CMakeLists.txt          # 顶层 CMake（C++20）
+├── CMakePresets.json       # 构建预设（VS 2022 x64 + vcpkg toolchain）
+├── vcpkg.json              # vcpkg manifest 依赖清单
+├── .clang-format           # 代码格式化配置（c++20）
+├── AGENTS.md               # 本文件（AI 入口）
+├── docs/
+│   ├── cpp_project_standard.md  # 权威编码规范（必读）
+│   ├── architecture.md          # 架构设计
+│   ├── roadmap.md               # 路线图（当前阶段：最小可用 Viewer）
+│   └── vsg_mapping.md           # VSG → PLS 迁移对照表
+├── include/                # 公共头文件（使用方通过 #include <pls/...> 访问）
+│   └── pls/
+│       ├── export.h        # 统一导出宏 PLS_API
+│       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
+│       ├── maths/          #   数学（vec/mat/quat/transform…）
+│       ├── nodes/          #   场景图（Node/Group/Geometry，规划中）
+│       ├── io/             #   日志（Logger，规划中）
+│       └── backend/        #   Diligent 渲染后端（render_engine）
+├── src/                    # 源文件（与 include/pls 的域一一对应）
+│   ├── core/
+│   ├── maths/
+│   ├── nodes/
+│   ├── io/
+│   └── backend/
+├── examples/               # 示例程序
+└── tests/                  # 单元测试
+```
+
+---
+
+## 4. 核心库分层与依赖
+
+PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pls::`，头文件统一放在 `include/pls/<域>/`，源文件在 `src/<域>/`。
+
+**功能域划分**：
+
+| 域 | 职责 | 外部依赖 |
+|----|------|---------|
+| `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）等 | 零 |
+| `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
+| `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（**当前为空，按 roadmap 重建中**） | 零（纯数据，不依赖图形 API） |
+| `io` | 日志：`Logger`（**当前为空，按 roadmap 重建中**） | 零 |
+| `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链/命令 | Diligent（PRIVATE） |
+
+**关键约束**：
+
+- `core` / `maths` / `nodes` / `io` 四个域**零外部依赖**，不依赖任何图形 API。
+- `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
+- 规划中新增 `app` 域（对齐 VSG `vsg/app`），承载 `Viewer`/`View`/`Camera`/`Window`，通过 `backend` 接口间接使用 Diligent（见 `docs/roadmap.md`）。
+
+---
+
+## 5. 依赖管理约定
+
+- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，即将上移到 pls 库）。
+- **DiligentEngine**：已**迁出独立构建**，产物落在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentCore\.install`（含 `include/` 与 `lib/<配置>/`）。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
+- **新增依赖原则**：优先 vcpkg manifest。
+
+---
+
+## 6. 编码规范（强制执行）
+
+**所有代码必须遵循 `docs/cpp_project_standard.md` 与 `.clang-format`。** 关键要点摘要：
+
+- **命名**：
+  - 文件/目录：`snake_case`（`ref_ptr.h`、`texture_manager.cpp`）
+  - 函数：`snake_case`（`load_texture`、`get_global_allocator`）
+  - 变量/参数：`snake_case`（`vertex_count`）
+  - 成员变量：`snake_case_`（后缀 `_`，如 `width_`）
+  - 类/结构体/枚举：`PascalCase`（`TextureManager`、`enum class DepthFunc`）
+  - 枚举值：`PascalCase`（`DepthFunc::LessEqual`）
+  - ⚠️ **特殊个例**：`ref_ptr`（侵入式智能指针）沿用 VSG/市场惯例采用 `snake_case`（`pls::ref_ptr<T>`），**例外于"类型用 PascalCase"**，为保持与 VSG 生态一致。
+  - 模板参数：`PascalCase`（`typename T`、`typename ValueType`）
+  - 常量/`constexpr`：`snake_case`；宏：`UPPER_CASE`
+  - Getter：不加 `get_` 前缀；bool 函数加 `is_`/`has_`/`can_` 前缀
+- **格式**：Google 风格 + 4 空格缩进 + `int* ptr`（指针左对齐）+ 120 列 + 大括号 Attach。
+- **头文件**：`#pragma once`；include 顺序（对应头文件 → 项目头 → 第三方 → 标准库 → 系统）；禁止头文件 `using namespace`。
+- **现代 C++**：RAII、`constexpr`、`noexcept`、`enum class`、`std::optional`、`std::span`、`[[nodiscard]]`、`override`/`final`、`= default`/`= delete`。
+- **注释**：**倾向中文**，说明"为什么"而非"是什么"。
+
+> ⚠️ 当前代码库中存在**历史遗留的旧命名风格**（`_camelCase` 成员、`camelCase` 函数、`PascalCase` 文件名），正在按规范逐步整改。**新代码一律遵循上述规范，不得再引入旧风格。**
+
+### 6.1 PLS 项目特殊约定（高于通用规范）
+
+以下约定是针对 PLS 渲染场景图项目的补充与例外，**优先于 `cpp_project_standard.md` 的通用条款**：
+
+1. **侵入式引用计数是允许的例外**：PLS 采用仿 VSG 的 `object` + `ref_ptr<T>` 侵入式引用计数。裸 `new` 仅允许出现在 `ref_ptr` 的受控构造点（如 `ref_ptr<Node>(new Node())` 或工厂函数），对象在引用计数归零时 `delete this`。**禁止在业务逻辑中散落裸 `new`/`delete`**，禁止在侵入式体系外混用 `std::shared_ptr` 管理同一对象。
+
+2. **错误处理策略**：项目**禁用异常**（与 Google 风格、Diligent 接口一致）。错误处理优先级：
+   - 内部不变量/前置条件 → `assert`
+   - 可预见的运行时错误（资源加载失败、初始化失败）→ 返回 `bool` 或 `std::optional<T>`
+   - 必须检查所有返回值
+
+3. **`noexcept` 分层使用**：
+   - `core`/`maths`/`nodes` 的纯数据、数学、引用计数代码 → 激进使用 `noexcept`
+   - `backend` 域（涉及 Diligent 调用、资源 I/O）→ 谨慎使用，避免误导
+
+4. **图形资源所有权**：Diligent 资源（`IBuffer`/`ITexture`/`IPipelineState` 等）优先用 Diligent 自带的 `RefCntAutoPtr` 管理，仅封装在 `backend` 域内部；不泄漏到 `core`/`maths`/`nodes`/`io` 等纯数据域。
+
+5. **数学/矩阵约定**：矩阵采用列主序（column-major），与 Diligent/Vulkan/OpenGL 一致；`maths` 域类型不依赖 Diligent 类型，若需互转在 `backend` 域做显式转换。
+
+6. **跨平台与动态库导出（Linux 兼容）**：
+   - 单库 `pls` 使用**一个统一导出宏 `PLS_API`**，定义在 `include/pls/export.h`。
+   - 导出宏必须**同时兼容 Windows 与 Linux**：Windows 动态库用 `__declspec(dllexport/dllimport)`，Linux/macOS 用 `__attribute__((visibility("default")))`，其他编译器退化为空宏。
+   - 构建动态库时由 CMake 定义 `PLS_BUILD_DLL`；使用方定义 `PLS_USE_DLL`；构建静态库时不定义任何导出宏（空宏）。
+   - 模板类 / header-only 类型（如 `ref_ptr`、`Vec2/3/4`）**不加导出宏**。
+   - 平台相关代码用 `#if defined(_WIN32)` / `#else` 隔离，避免直接引用平台专属头文件到公共接口。
+
+---
+
+## 7. 工作约定（针对 AI 助手）
+
+1. **先确认，后动手**：涉及架构、命名、依赖等关键决策时，先向用户确认方案，不要抢跑。
+2. **先读规范再写码**：开始任何编码前，先阅读 `docs/cpp_project_standard.md`。
+3. **保持一致性**：严格遵循统一风格，不引入个人偏好写法。
+4. **中文注释**：新代码注释使用中文。
+5. **提交规范**：仅在用户明确要求时提交；提交信息遵循 conventional commits（如 `[FEAT]:`、`[PERF]:`、`[FIX]:`、`[REFACTOR]:`、`[STYLE]:`、`[TEST]:`、`[DOCS]:`）。提交信息**使用中文 + 英文双语**书写（如 `[FEAT]: 新增日志模块 / Add logging module`），中英文之间用 ` / ` 分隔，英文首字母大写。
+
+---
+
+## 8. 常用命令
+
+```bash
+# 配置（vcpkg manifest 模式，VS 2022 x64）
+cmake --preset default
+
+# 构建
+cmake --build --preset default
+
+# 测试
+ctest --preset default
+
+# 代码格式化（clang-format）
+clang-format -i <file>
+```

@@ -1,0 +1,6 @@
+1/ 查找vsg源码(F:\03_WORKSPACE\Clion\.github_codes\VulkanSceneGraph), 对照实现在pls中
+2/ 看看有无其他必须依赖, 比如依赖vsg中其他的定义类
+3/ 不能丢失原版的函数
+4/ PLS所有函数必须添加中文注释
+5/ 要求体现C++20风格, 可以适当改进
+6/ 检查代码风格, 要求适配agents.md的风格

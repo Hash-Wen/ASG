@@ -1,0 +1,56 @@
+# CMake build directories
+.build/
+/build/
+/cmake-build-*/
+build/
+cmake-build-*/
+out/
+
+# CMake generated files
+CMakeCache.txt
+CMakeFiles/
+CMakeScripts/
+Testing/
+Makefile
+cmake_install.cmake
+install_manifest.txt
+compile_commands.json
+CTestTestfile.cmake
+_deps/
+
+# vcpkg (manifest mode)
+vcpkg_installed/
+
+# Install output (default CMAKE_INSTALL_PREFIX = <project>/.install)
+.install/
+
+# Third-party sources fetched at configure time (DiligentCore)
+thirds/DiligentCore/
+
+# IDE / editor
+.idea/
+.vscode/
+*.user
+*.suo
+*.sln
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+CLion/
+
+# Compiled objects / libraries
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.so.*
+*.dylib
+*.dll
+*.exe
+*.pdb
+
+# Misc
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,9 @@
+{
+  "name": "pls",
+  "version-string": "0.1.0",
+  "description": "PLS - Please, Let it show. A scene graph backed by Diligent Engine.",
+  "dependencies": [
+    "catch2",
+    "glfw3"
+  ]
+}

@@ -1,0 +1,16 @@
+# EditorConfig —— 统一不同编辑器的编码与格式
+# 参考：https://editorconfig.org
+root = true
+
+# 默认规则
+[*]
+charset = utf-8
+end_of_line = crlf
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+# 文档类文件允许行尾空格（表格、markdown 排版需要）
+[*.{md,txt}]
+trim_trailing_whitespace = false
