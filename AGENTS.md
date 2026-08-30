@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `pls::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。规划见 `docs/roadmap.md`。
+- **当前阶段**：**架构纠正 + 里程碑 B（相机交互）**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`；当前规划见 **`docs/roadmap_v2.md`**——纠正 A 的架构取舍（Geometry 分离数组、新建 `state` 域、新建 `pls_data_bridge` 工程）并推进 B 相机交互 → C 纹理系统 → D 模型加载 + 日志。
 
 ---
 
@@ -53,23 +53,27 @@ pls_project/
 ├── docs/
 │   ├── cpp_project_standard.md  # 权威编码规范（必读）
 │   ├── architecture.md          # 架构设计
-│   ├── roadmap.md               # 路线图（当前阶段：最小可用 Viewer）
+│   ├── roadmap.md               # 路线图 v1（里程碑 A：最小可用 Viewer，已存档）
+│   ├── roadmap_v2.md            # 路线图 v2（当前：架构纠正 + 里程碑 B/C/D）
 │   └── vsg_mapping.md           # VSG → PLS 迁移对照表
 ├── include/                # 公共头文件（使用方通过 #include <pls/...> 访问）
 │   └── pls/
 │       ├── export.h        # 统一导出宏 PLS_API
 │       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
 │       ├── maths/          #   数学（vec/mat/quat/transform…）
-│       ├── nodes/          #   场景图（Node/Group/Geometry，规划中）
+│       ├── nodes/          #   场景图（Node/Group/Geometry）
+│       ├── state/          #   渲染状态纯数据（Image/Sampler，规划中）
 │       ├── io/             #   日志（Logger，规划中）
-│       └── backend/        #   Diligent 渲染后端（render_engine）
+│       └── backend/        #   Diligent 渲染后端（render_engine/record_traversal）
 ├── src/                    # 源文件（与 include/pls 的域一一对应）
 │   ├── core/
 │   ├── maths/
 │   ├── nodes/
+│   ├── state/
 │   ├── io/
 │   └── backend/
 ├── examples/               # 示例程序
+├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange，规划中）：外部数据读取（模型/图片 → pls 纯数据）
 └── tests/                  # 单元测试
 ```
 
@@ -85,15 +89,17 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 |----|------|---------|
 | `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）等 | 零 |
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
-| `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（**当前为空，按 roadmap 重建中**） | 零（纯数据，不依赖图形 API） |
-| `io` | 日志：`Logger`（**当前为空，按 roadmap 重建中**） | 零 |
-| `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链/命令 | Diligent（PRIVATE） |
+| `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices，重构中） | 零（纯数据，不依赖图形 API） |
+| `state` | 渲染状态纯数据：`Image`/`Sampler`（规划中，对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
+| `io` | 日志：`Logger`（**当前为空，按 roadmap_v2 D1 规划**） | 零 |
+| `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制（拆分中） | Diligent（PRIVATE） |
 
 **关键约束**：
 
-- `core` / `maths` / `nodes` / `io` 四个域**零外部依赖**，不依赖任何图形 API。
+- `core` / `maths` / `nodes` / `state` / `io` 五个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
-- 规划中新增 `app` 域（对齐 VSG `vsg/app`），承载 `Viewer`/`View`/`Camera`/`Window`，通过 `backend` 接口间接使用 Diligent（见 `docs/roadmap.md`）。
+- `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`，通过 `backend` 接口间接使用 Diligent（见 `docs/roadmap_v2.md`）。
+- **`pls_data_bridge` 工程**（对齐 vsgXchange，规划中）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples 平级，当前同仓库不分离）。
 
 ---
 
@@ -102,6 +108,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 - **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，即将上移到 pls 库）。
 - **DiligentEngine**：已**迁出独立构建**，产物落在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentCore\.install`（含 `include/` 与 `lib/<配置>/`）。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
 - **新增依赖原则**：优先 vcpkg manifest。
+- **pls_data_bridge 工程**（规划中，对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 
@@ -162,6 +169,12 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 3. **保持一致性**：严格遵循统一风格，不引入个人偏好写法。
 4. **中文注释**：新代码注释使用中文。
 5. **提交规范**：仅在用户明确要求时提交；提交信息遵循 conventional commits（如 `[FEAT]:`、`[PERF]:`、`[FIX]:`、`[REFACTOR]:`、`[STYLE]:`、`[TEST]:`、`[DOCS]:`）。提交信息**使用中文 + 英文双语**书写（如 `[FEAT]: 新增日志模块 / Add logging module`），中英文之间用 ` / ` 分隔，英文首字母大写。
+6. **大任务防死循环（上下文管理）**：执行大任务时，若出现「同一文件被反复读取」「刚读过的内容又要重读」等征兆，说明上下文已接近上限——**立即停止读取循环**，改用替代策略，不得继续无意义地重读：
+   - **探索委托子代理**：大范围代码探索交给 `code-explorer` 子代理，只接收其总结回传，不让源码全文进入主对话；
+   - **中间结论落盘**：把探索/分析的关键结论写入笔记文件（如 `.codebuddy/notes/`），后续读笔记而非重读源码，将记忆"外置"；
+   - **关键约定存 memory**：长期有效的项目事实用 `update_memory` 持久化，避免每次重读长文档；
+   - **批量并行读 + 按需精读**：一次调用并行读多个文件；大文件用 `offset`/`limit` 只读目标段落，不整读；
+   - **分阶段推进**：任务先拆成明确阶段，每阶段只做「读该读的、改该改的」，不做无目的反复搜索。
 
 ---
 
