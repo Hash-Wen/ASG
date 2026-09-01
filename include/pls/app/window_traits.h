@@ -28,8 +28,8 @@ struct WindowTraits
     // 窗口标题。
     std::string title = "PLS";
 
-    // 渲染后端，默认 Vulkan。
-    RenderEngine::Backend backend = RenderEngine::Backend::Vulkan;
+    // 渲染后端，默认 D3D12（当前验收环境；multi_backend 示例显式指定四后端）。
+    RenderEngine::Backend backend = RenderEngine::Backend::D3D12;
 };
 
 } // namespace pls

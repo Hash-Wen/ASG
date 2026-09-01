@@ -26,6 +26,16 @@
     {
       "name": "default",
       "configurePreset": "default",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release Tests",
+      "configurePreset": "default",
+      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       }

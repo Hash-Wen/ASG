@@ -23,7 +23,6 @@ pls_project/
 │   ├── io/                 #   日志（Logger）
 │   └── backend/            #   渲染后端（RenderEngine，Diligent）
 ├── src/                    # 源文件（与 include 功能域对应）
-├── thirds/                 # 三方库（DiligentCore 源码落点，构建时自动下载）
 ├── examples/               # 示例程序
 └── tests/                  # 单元测试
 ```
@@ -55,9 +54,15 @@ cmake --build --preset default
 
 ### Diligent Engine 集成
 
-`pls::render` 在配置阶段通过 `FetchContent` 自动拉取 DiligentCore（
-`GIT_TAG master`，最新版），源码落在 `thirds/DiligentCore/`（已 gitignore，
-不入库）。当前只集成 DiligentCore，后续有需要再扩展 Tools/FX。
+DiligentEngine 已迁出**独立构建**，不再由 PLS 在配置阶段拉取。锁定官方 **v2.5.6**
+（`DILIGENT_API_VERSION 255001`）：源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，
+install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`。
+PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 引用该产物
+（头文件 + 静态库），不再下载/编译源码。当前只集成 DiligentCore，后续有需要再扩展 Tools/FX。
+
+> v2.5.6 的 install 布局与旧版 DiligentCore 不同：头文件按组件分层在
+> `include/DiligentCore/` 子目录；各图形后端独立产出 `GraphicsEngine*_64<d|r>.lib`
+> （不再合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`。
 
 ## 运行测试
 

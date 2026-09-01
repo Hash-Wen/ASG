@@ -16,11 +16,12 @@ namespace pls
 // 场景图组合节点，参考 vsg::Group 设计。持有一组子节点（ref_ptr<Node>），
 // 覆写 traverse 递归遍历所有子节点，使 Visitor 能触达整棵子树。
 //
-// 与 VSG 原版差异（M1 裁剪）：
+// 与 VSG 原版差异（M1 裁剪 + io 阶段 9 回补）：
 //   - 子节点容器改用 std::vector（暂缓 Allocator 亲和性分配器，普通 vector 足够）；
 //   - children 改为私有成员 + children() 只读 getter（对齐 PLS 命名规范，
 //     VSG 原版为 public 成员）；
-//   - 暂缓 compare / read/write 序列化（依赖容器比较工具与 io 域）；
+//   - compare / read/write 序列化：io 阶段 9 回补（对齐 VSG readObjects/
+//     writeObjects 语义，PLS 显式循环，见 08_io_mapping.md「引爆全库」）；
 //   - 暂缓模板迭代器构造与 set_child/get_child/remove_child（M1 仅需 add_child）。
 // ---------------------------------------------------------------------------
 class PLS_API Group : public Inherit<Node, Group>
@@ -52,6 +53,15 @@ public:
 
     // 类名（RTTI），用于调试输出与类型识别。
     const char* class_name() const noexcept override;
+
+    // 序列化（io 阶段 9 回补）：子节点数量 + 逐个 child 读写。对齐 VSG
+    // readObjects/writeObjects 语义，PLS 用显式循环（见 08_io_mapping.md）。
+    void read(Input& input) override;
+    void write(Output& output) const override;
+
+    // 三态比较（对齐 VSG compare_pointer_container）：子节点数量 + 逐元素
+    // 内容比较（ref_ptr 解引用递归 compare），支撑树级 round-trip 验收。
+    int compare(const Object& rhs) const override;
 
 protected:
     // 析构设为 protected（与 Node 一致）：生命周期经 ref_ptr 管理。

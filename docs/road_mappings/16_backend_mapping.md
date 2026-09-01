@@ -6,6 +6,19 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 > 与 [15_vk_mapping.md](15_vk_mapping.md) 的关系：前者列 VSG `vk` 原版文件清单（全部 ➖，
 > 已被 DG 替代）；本文件记录 PLS `backend` 域的实现要点与**多后端踩坑**。
 
+## Diligent 版本锁定
+
+- **当前锁定**：官方 **v2.5.6**，`DILIGENT_API_VERSION 255001`
+  （`DiligentCore/Graphics/GraphicsEngine/interface/APIInfo.h`），相比日常 master 更稳定。
+- **策略**：Diligent API 演进快（`ReleaseHistory.md` 里几乎全是 breaking change），个人项目
+  **锁定稳定 tag（v2.5.6），不追 daily master**。
+- **源码位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`
+- **产物位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（迁出独立构建），
+  `src/CMakeLists.txt` 经 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 引用，只集成 DiligentCore。
+- **v2.5.6 布局变更**：头文件在 `include/DiligentCore/` 子目录；各后端独立产出
+  `GraphicsEngine*_64<d|r>.lib`（不再合并进 `DiligentCore.lib`）；工厂函数改为 `GetEngineFactory*`；
+  `nvapi64/volk/xxhash` 不再单独产出。
+
 ## 对应关系
 
 | VSG（`vsg/vk/`） | PLS（`pls/backend/`） | 说明 |
@@ -19,8 +32,37 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 | Buffer / DeviceMemory | `IBuffer` | DG 缓冲 |
 | Fence / Semaphore | DG 内部管理 | 最小化不暴露 |
 
-当前 `backend` 域仅 `render_engine.h/.cpp` 两个文件，所有 DG 封装内联在
-`RenderEngine::Impl`（PIMPL）内，不拆分子文件——遵循「最小可用」原则，M4 再按需拆分。
+当前 `backend` 域含 `render_engine.h/.cpp`（设备+交换链+呈现）与
+`record_traversal.h/.cpp`（场景遍历 → DG 命令）。绘制链路已在 C4 从 `RenderEngine`
+拆到 `RecordTraversal`（对齐 VSG `vsg::RecordTraversal`），`RenderEngine` 瘦身为
+「设备 + 交换链 + 呈现」。
+
+## RecordTraversal（C4 拆分，对齐 VSG vsg::RecordTraversal）
+
+- **职责**：遍历场景收集 Geometry 分离数组（position/uv/color/indices），建/复用 DG
+  缓冲与纹理资源，提交 `DrawIndexed`（有索引）或 `Draw`（无索引），上传 MVP，呈现。
+- **与 VSG 差异**：VSG 用 Geometry 的 DrawIndexed 命令 + `DescriptorImage` 描述符；
+  PLS（决策 D3 砍 Command 体系）由本类直接消费 Geometry 的分离数组与 `image`/`sampler`
+  纯数据建 DG 资源。VSG 记录到 commandBuffer，PLS 直接在 `IDeviceContext` 执行。
+- **纹理挂载**：`Geometry` 新增 `ref_ptr<Image> image` + `ref_ptr<Sampler> sampler` 成员
+  （纹理随几何走，替代被砍的 StateGroup/DescriptorImage 挂载点）；`image` 空 → 1×1 白
+  纹理兜底；`sampler` 空 → 默认线性。
+- **统一纹理管线**：PS 采样纹理 × 顶点颜色，无纹理几何经白纹理兜底仍走同一 PSO。
+- **资源缓存**：缓冲/纹理按 `Data*`/`Image*` 指针 + 修改计数（`Data::get_modified_count`）
+  缓存，数据未变时不重建。注意缓存为弱引用（场景生命周期由调用方保证）。
+
+## C4 新踩坑 / 实现注意
+
+- **PLS 枚举 → DG 枚举数值不对齐，禁止强转**：`pls::Filter`（Nearest=0/Linear=1）vs DG
+  `FILTER_TYPE`（UNKNOWN=0/POINT=1/LINEAR=2）；`pls::AddressMode`（Repeat=0/MirrorRepeat=1/
+  ClampToEdge=2）vs DG `TEXTURE_ADDRESS_MODE`（UNKNOWN=0/WRAP=1/MIRROR=2/CLAMP=3）。必须用
+  switch 显式映射（`to_dg_filter` / `to_dg_address_mode`）。
+- **DG 枚举是 typed enum 类，不支持链式赋值**：`sd.A = sd.B = X` 编译错（C2659），须逐字段赋值。
+- **`TextureDesc::ArraySizeOrDepth` 是 const 函数（非成员）**：非 SHARP_GEN 下实际成员是 union
+  的 `ArraySize`（或 `Depth`），赋值用 `td.ArraySize`。
+- **`RefCntAutoPtr` 无 `.Get()`**：取裸指针用 `.RawPtr()`（或隐式 `operator T*`）。
+- **UV 原点**：`create_box` 产 `(0,0)` 左下 UV（VSG 默认分支）；Vulkan 图像原点左上。C5
+  棋盘格需在消费时对齐（本阶段 PS 不做 y 翻转，纹理数据上传时按需处理）。
 
 ## 多后端踩坑记录
 
@@ -87,3 +129,73 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 5. 每次改 shader / 绑定后，至少验证 D3D11 + OpenGL 两个后端。
 6. 遍历器遇到继承组合节点（如 `View : Inherit<Group, View>`）时，必须同时覆写派生类型的
    `apply`，否则会静默跳过整棵子树（只清屏、不绘制，且无报错）。
+
+## 多后端排障记录（2026-09-01，里程碑 B 相机交互期）
+
+> 背景：multi_backend / viewer 多后端验证（VK/D3D11/D3D12/GL）期间集中爆发的问题。
+> 前 6 项已修复；最后一项「viewer 单独 OpenGL 不显示」经漫长调试仍未解决，记录全部事实与
+> 排除项，供后续专项排查。
+
+### 问题 1：MVP 乘法约定错位（核心根因，VK/D3D 已修复）
+
+- **现象**：单位矩阵 MVP 时三角形正常；换成真实透视 MVP 后三角形消失（VK/D3D）。
+- **根因**：PLS `mat4` 列主序存储（`view_proj = projection * view`），但 shader 用
+  `mul(float4(pos, 1.0), g_mvp)`（行向量左乘），与列主序不匹配，等于把矩阵转置解释。
+  单位矩阵对称不受转置影响，故此前单位矩阵测试显示正常；非对称透视矩阵一上场就崩。
+- **修复**：VS shader 改为 `mul(g_mvp, float4(vs_input.pos, 1.0))`（矩阵 × 列向量），并移除
+  上传前临时加的 `transpose(view_proj)`。`examples/gl_minimal/main.cpp` 同步修改。
+- **对照结论**：Diligent 官方示例用行主序 + `mul(v, M)`；omni-engine 用列主序 + `mul(M, v)`。
+  两种写法都对，关键是**存储方式与 mul 操作数顺序必须匹配**。
+
+### 问题 2：Trackball 缺 Y 翻转（鼠标映射乱，已修复）
+
+- **现象**：初始化不显示三角形、鼠标拖拽映射很乱。
+- **根因**：对照 VSG 原版 `Trackball.cpp`，其 `tbc()` 球面坐标有 `-v.y` 翻转；PLS
+  `src/app/trackball.cpp` 的 `tball()` 漏了 Y 翻转。
+- **修复**：球面坐标 `a(n1.x, -n1.y, ...)`、`b(n2.x, -n2.y, ...)`。
+
+### 问题 3：perspective 投影 Y 分量符号（已修复）
+
+- `include/pls/maths/transform.h` 投影矩阵 Y 分量 `-f` 改为 `+f`：Diligent 各后端统一
+  DirectX 约定，不再手动做 Y 翻转。
+
+### 问题 4：`create_pipeline_resources` 幂等保护不完整（已修复）
+
+- **现象**：中途失败后重试会绕过后续创建，资源缺失但不报错。
+- **根因**：原 `if (pso) return true` 只检查 PSO；若 PSO 已建而 SRB / buffer 缺失，重试会
+  直接 return true。
+- **修复**：改为 `if (pso && srb && mvp_buffer && tex_var && white_texture_view)` 全量检查；
+  清理重复的 `srb.Release()`；失败路径重置 `mvp_var = nullptr; tex_var = nullptr;`。
+
+### 问题 5：DSV 格式与绑定不一致（VK 报错，已修复）
+
+- **现象**：VK 刷 "Active render pass incompatible with PSO"。
+- **根因**：PSO `DSVFormat` 用的是 `swap_chain->GetDesc().DepthBufferFormat`（D32），
+  `SetRenderTargets` 却未绑定实际的深度缓冲视图。
+- **修复**：`SetRenderTargets` 绑定 `swap_chain->GetDepthBufferDSV()`，并加
+  `ClearDepthStencil`。
+
+### 问题 6：MSVC「条件始终为 true」误报（已修复）
+
+- **现象**：`CreateXXX(..., &out)` 后 `if (!out)` 被 MSVC 静态分析误报（认为 out 恒非空）。
+- **修复**：改用局部变量接收：`device->CreateGraphicsPipelineState(pso_ci, &new_pso);
+  pso = std::move(new_pso);`，随后对 `new_pso` 判空不再误报。
+
+### 问题 7（未解决）：viewer 单独 OpenGL 不显示
+
+- **事实清单**：
+  - 背景色 `#596c95` = clear_color `{0.1, 0.15, 0.3}` 的 sRGB 编码 → clear / present 正常；
+  - GL 端 `draw_geometry count = 2` → 几何已被收集处理；
+  - MVP / 顶点 / shader / 配置与正常显示的 gl_minimal (GL) 逐字节一致；
+  - gl_minimal (GL) 正常显示，RecordTraversal (GL) 不显示 → 差异集中在 RecordTraversal 的
+    提交路径。
+- **已排除**：MVP 数学、shader、顶点数据、几何收集、zero_uv 兜底、幂等保护、DSV 格式/绑定、
+  显式视口/scissor（注释掉无效）、GL 转置上传（撤掉）、SetVertexBuffers 与
+  CommitShaderResources 顺序（对齐 gl_minimal 仍无效）。
+- **崩溃教训**：GL combined sampler + immutable sampler 要求 PS **必须真实采样 `g_tex`**。
+  删除采样会崩 "Immutable sampler 'g_tex' ... not assigned"；连 `g_tex.Sample(...) * 0.0`
+  也会被 HLSL 优化剔除而崩溃。gl_minimal 白纹理兜底、`UseCombinedTextureSamplers = true`、
+  immutable sampler `"g_tex"` 均与 RecordTraversal 一致。
+- **下一步方向（推测，未验证）**：GL 后端对顶点缓冲 stride / offset / input layout 的处理
+  与 VK/D3D 有差异，重点对照 Diligent 官方 GL 示例的
+  `IVertexBufferBinding` 提交方式与 RecordTraversal 的差异。

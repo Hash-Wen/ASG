@@ -1,9 +1,11 @@
 #pragma once
 
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <typeinfo>
+#include <utility>
 
 #if defined(__GNUC__) || defined(__clang__)
 #include <cxxabi.h>
@@ -53,6 +55,46 @@ inline std::string strip_qualifiers(const char* name)
     while ((pos = result.find("pls::", pos)) != std::string::npos)
     {
         result.erase(pos, 5);
+    }
+    // MSVC 嵌套模板的 "> >"（模板参数尾部 + 外层模板结尾）规范化为 ">>"：
+    // typeid 名如 "Array<Vec3<float> >" 中间的空格会让 ascii 序列化按
+    // istream >> 分词时把类名截断成 "Array<Vec3<float>"（create 未命中）。
+    // GCC/Clang demangle 后即 ">>"，此规范化对两者幂等、安全。
+    pos = 0;
+    while ((pos = result.find("> >", pos)) != std::string::npos)
+    {
+        result.erase(pos + 1, 1);
+    }
+    // 内置类型名跨编译器统一到 cstdint 别名：MSVC typeid 展开（uint16_t ->
+    // "unsigned short"）、GCC/Clang demangle 形式（"short unsigned int"）
+    // 均含空格且互不一致。空格会让 ascii 序列化按 istream >> 分词时把类名
+    // 截断（"Array<unsigned short>" -> "Array<unsigned"），故统一规范化。
+    // 只替换「含空格」的展开名（分词唯一杀手）：无空格的原生名（int/float/
+    // double/long 等）保持原样，与 type_name 既有断言一致。按最长优先替换，
+    // 避免子串部分替换（如 "unsigned long long" 先于 "unsigned long"）。
+    const std::pair<const char*, const char*> builtin_names[] = {
+        {"long long unsigned int", "uint64_t"},
+        {"unsigned long long", "uint64_t"},
+        {"long long int", "int64_t"},
+        {"short unsigned int", "uint16_t"},
+        {"long unsigned int", "uint32_t"},
+        {"unsigned long", "uint32_t"},
+        {"unsigned short", "uint16_t"},
+        {"unsigned int", "uint32_t"},
+        {"signed char", "int8_t"},
+        {"unsigned char", "uint8_t"},
+        {"long long", "int64_t"},
+        {"long int", "int32_t"},
+        {"short int", "int16_t"},
+    };
+    for (const auto& [from, to] : builtin_names)
+    {
+        pos = 0;
+        while ((pos = result.find(from, pos)) != std::string::npos)
+        {
+            result.replace(pos, std::strlen(from), to);
+            pos += std::strlen(to);
+        }
     }
     return result;
 }

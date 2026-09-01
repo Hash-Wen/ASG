@@ -1,27 +1,36 @@
 # ---------------------------------------------------------------------------
 # PLS 核心库（单库）
 #
-# 功能域划分：core（基础设施）/ maths（数学）/ nodes（场景图）/ io（日志）/
-# backend（渲染后端，Diligent）。命名空间统一为 pls::。
+# 功能域划分：core（基础设施）/ maths（数学）/ nodes（场景图）/ state（渲染状态
+# 纯数据）/ io（读写/序列化/文件系统）/ ui（事件数据）/ app（应用控制）/
+# backend（渲染后端，Diligent）。
+# 命名空间统一为 pls::。
 #
 # 依赖关系：
-#   - 前四个功能域零外部依赖
+#   - core / maths / nodes / state / io / ui 六个功能域零外部依赖
+#   - app 通过 backend 接口间接使用 Diligent，不直接 include DG 头
 #   - backend 依赖 Diligent（PRIVATE，不泄漏给使用方）
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # Diligent Engine 产物（backend 需要）
 #
-# Diligent 已迁出独立构建（见 F:\03_WORKSPACE\Clion\.github_codes\DiligentCore\build_diligent.bat），
+# Diligent 已迁出独立构建（源码 F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6），
 # 此处只引用 install 产物（头文件 + 静态库），不再下载/编译源码。
-# 产物目录结构：
-#   <DILIGENT_INSTALL_DIR>/include         头文件（路径与源码一致，如 Graphics/GraphicsEngine/interface/）
-#   <DILIGENT_INSTALL_DIR>/lib/<配置>/     DiligentCore.lib（合并库）+ 第三方静态库
+#
+# v2.5.6 的 install 布局按组件分目录（与旧版 DiligentCore 单组件布局不同）：
+#   <DIR>/include/DiligentCore/           头文件（其下即 Graphics/Common/Platforms/Primitives）
+#   <DIR>/include/DiligentFX/             暂不集成
+#   <DIR>/include/DiligentTools/          暂不集成
+#   <DIR>/lib/DiligentCore/<配置>/        引擎核心 + 各后端 + 第三方静态库
+#
+# 注意：v2.5.6 起各图形后端不再合并进 DiligentCore.lib，而是独立产出
+#   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 # ---------------------------------------------------------------------------
 set(DILIGENT_INSTALL_DIR
-    "${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentCore/.install"
-    CACHE PATH "Diligent install 产物目录（含 include 与 lib/<config>）")
+    "${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL"
+    CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
 
 # ---------------------------------------------------------------------------
 # pls 库
@@ -29,18 +38,44 @@ set(DILIGENT_INSTALL_DIR
 add_library(pls SHARED
     core/allocator.cpp
     core/auxiliary.cpp
+    core/data.cpp
     core/intrusive_allocator.cpp
+    core/mipmap_layout.cpp
     core/object.cpp
+    io/convert_utf.cpp
+    io/path.cpp
+    io/file_system.cpp
+    io/stream.cpp
+    io/logger.cpp
+    io/format.cpp
+    io/options.cpp
+    io/object_factory.cpp
+    io/input.cpp
+    io/output.cpp
+    io/reader_writer.cpp
+    io/read.cpp
+    io/write.cpp
+    io/ascii_input.cpp
+    io/ascii_output.cpp
+    io/binary_input.cpp
+    io/binary_output.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp
     nodes/group.cpp
     nodes/geometry.cpp
+    nodes/geometry_builder.cpp
+    state/image.cpp
+    state/sampler.cpp
     app/camera.cpp
+    app/close_handler.cpp
+    app/trackball.cpp
     app/view.cpp
     app/window.cpp
     app/viewer.cpp
     backend/render_engine.cpp
+    backend/record_traversal.cpp
+    backend/dg_context.h
 )
 
 add_library(pls::pls ALIAS pls)
@@ -52,9 +87,10 @@ target_include_directories(pls
 )
 
 # Diligent 头文件（PRIVATE，不泄漏给使用方）。
+# v2.5.6 头文件按组件分层，需指到 DiligentCore 子目录，其下才是 Graphics/Common/... 。
 target_include_directories(pls
     PRIVATE
-        ${DILIGENT_INSTALL_DIR}/include
+        ${DILIGENT_INSTALL_DIR}/include/DiligentCore
 )
 
 # ---------------------------------------------------------------------------
@@ -67,17 +103,27 @@ find_package(glfw3 CONFIG REQUIRED)
 target_link_libraries(pls PRIVATE glfw)
 
 # Diligent 静态库链接（PRIVATE）。
-# 说明：
-#   - DiligentCore.lib 是官方合并静态库（含 GraphicsEngine + D3D11/D3D12/OpenGL/Vulkan 后端）；
-#   - 第三方库（glslang/SPIRV-Tools/volk/glew 等）不合并，需逐个链接；
-#   - Debug 目标名带 "d" 后缀、Release 不带，用生成器表达式按配置拼接；
+# 说明（v2.5.6）：
+#   - DiligentCore.lib 仅为核心层；各图形后端独立产出，须逐个显式链接；
+#   - 后端库名含 64 位标识 + 配置后缀：Debug 为 _64d，Release 为 _64r；
+#   - glslang / SPIRV-Cross 系列 Debug 带 d 后缀、Release 不带；
+#   - SPIRV-Tools / glew-static 两配置同名；
+#   - nvapi64 / volk / xxhash 在 v2.5.6 不再单独产出（已并入后端库或改由内部提供），
+#     故此处不再链接（旧版 DiligentCore 布局需要它们）；
 #   - 使用方无需定义 DILIGENT_*_SHARED 宏（未定义即静态链接路径）。
-set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/$<CONFIG>")
+set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 
 target_link_libraries(pls
     PRIVATE
-        # 合并静态库：核心引擎 + 四个后端
+        # 核心引擎（两配置同名）
         "${DILIGENT_LIB_DIR}/DiligentCore.lib"
+
+        # 图形后端：v2.5.6 起不再合并进 DiligentCore.lib。
+        # RenderEngine 支持四后端运行时切换，故四个后端全部链接。
+        "${DILIGENT_LIB_DIR}/GraphicsEngineD3D11_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineD3D12_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineOpenGL_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineVk_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
 
         # glslang 系列（shader 编译）：Debug 带 d 后缀
         "${DILIGENT_LIB_DIR}/glslang$<$<CONFIG:Debug>:d>.lib"
@@ -90,17 +136,10 @@ target_link_libraries(pls
         "${DILIGENT_LIB_DIR}/spirv-cross-core$<$<CONFIG:Debug>:d>.lib"
         "${DILIGENT_LIB_DIR}/spirv-cross-glsl$<$<CONFIG:Debug>:d>.lib"
 
-        # NVAPI（D3D11/D3D12 的 NVIDIA 扩展，Diligent 在 Windows x64 强制启用）：
-        # 导入库不区分 Debug/Release，已由 build_diligent.bat 复制进 install 的 lib 目录。
-        # 注意：链接后 pls.dll 强依赖 nvapi64.dll（NVIDIA 驱动自带）。
-        "${DILIGENT_LIB_DIR}/nvapi64.lib"
-
         # 其余第三方库：Debug/Release 同名
         "${DILIGENT_LIB_DIR}/SPIRV-Tools.lib"
         "${DILIGENT_LIB_DIR}/SPIRV-Tools-opt.lib"
-        "${DILIGENT_LIB_DIR}/volk.lib"
         "${DILIGENT_LIB_DIR}/glew-static.lib"
-        "${DILIGENT_LIB_DIR}/xxhash.lib"
 )
 
 # Diligent 平台宏：之前由 Diligent-PublicBuildSettings 传播，install 后需自补

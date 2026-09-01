@@ -2,6 +2,11 @@
 
 #include <pls/app/window.h>
 
+#include <pls/app/view.h>
+#include <pls/ui/key_event.h>
+#include <pls/ui/pointer_event.h>
+#include <pls/ui/scroll_wheel_event.h>
+#include <pls/ui/window_event.h>
 #include <pls/backend/render_engine.h>
 
 #include <GLFW/glfw3.h>
@@ -14,16 +19,236 @@
 namespace pls
 {
 
+// ---------------------------------------------------------------------------
+// Window::Impl：窗口实现状态（非嵌套声明，见 window.h 说明）
+// ---------------------------------------------------------------------------
+struct Impl
+{
+    explicit Impl(const WindowTraits& traits) : render_engine(traits.backend) {}
+
+    GLFWwindow* glfw_window = nullptr;
+    RenderEngine render_engine;
+    int fb_width = 0;
+    int fb_height = 0;
+
+    // 事件缓冲：GLFW 回调把平台事件转换为 pls 事件后入队，poll_events() 统一取出。
+    Window* owner = nullptr;
+    UIEvents buffered_events;
+    // 当前按住的鼠标按钮集合（MoveEvent/ButtonReleaseEvent 需要携带）。
+    ButtonMask button_mask = BUTTON_MASK_OFF;
+};
+
 namespace
 {
 
-// Esc 按键回调：请求关闭窗口。
-void key_callback(GLFWwindow* window, int key, int /*scancode*/, int action, int /*mods*/)
+// ---------------------------------------------------------------------------
+// GLFW 键码 → pls 键符号映射（对齐 VSG 的键码标准化思路）
+// ---------------------------------------------------------------------------
+
+// 修饰键按下事件仅记录于 keyModifier 位掩码，keyBase 置 KEY_Undefined（VSG 同款语义）。
+KeySymbol map_key(int glfw_key)
 {
-    if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
+    switch (glfw_key)
     {
-        glfwSetWindowShouldClose(window, GLFW_TRUE);
+        case GLFW_KEY_SPACE: return KEY_Space;
+        case GLFW_KEY_ESCAPE: return KEY_Escape;
+        case GLFW_KEY_ENTER: return KEY_Return;
+        case GLFW_KEY_TAB: return KEY_Tab;
+        case GLFW_KEY_BACKSPACE: return KEY_BackSpace;
+        case GLFW_KEY_INSERT: return KEY_Insert;
+        case GLFW_KEY_DELETE: return KEY_Delete;
+        case GLFW_KEY_HOME: return KEY_Home;
+        case GLFW_KEY_END: return KEY_End;
+        case GLFW_KEY_PAGE_UP: return KEY_Page_Up;
+        case GLFW_KEY_PAGE_DOWN: return KEY_Page_Down;
+        case GLFW_KEY_LEFT: return KEY_Left;
+        case GLFW_KEY_RIGHT: return KEY_Right;
+        case GLFW_KEY_UP: return KEY_Up;
+        case GLFW_KEY_DOWN: return KEY_Down;
+        case GLFW_KEY_LEFT_SHIFT:
+        case GLFW_KEY_RIGHT_SHIFT:
+        case GLFW_KEY_LEFT_CONTROL:
+        case GLFW_KEY_RIGHT_CONTROL:
+        case GLFW_KEY_LEFT_ALT:
+        case GLFW_KEY_RIGHT_ALT:
+        case GLFW_KEY_LEFT_SUPER:
+        case GLFW_KEY_RIGHT_SUPER:
+            return KEY_Undefined;
+        default:
+            break;
     }
+
+    // 字母：GLFW 键码 'A'(65)~'Z'(90)，映射到 KEY_a~KEY_z（VSG 以小写为 base，
+    // 大写形态由 Shift 修饰计算 keyModified）。
+    if (glfw_key >= GLFW_KEY_A && glfw_key <= GLFW_KEY_Z)
+    {
+        return static_cast<KeySymbol>('a' + (glfw_key - GLFW_KEY_A));
+    }
+    // 数字与标点：GLFW 键码即 ASCII 码，与 KeySymbol 数值一致，直接透传。
+    if (glfw_key >= 0x21 && glfw_key <= 0x7E)
+    {
+        return static_cast<KeySymbol>(glfw_key);
+    }
+    // 功能键 F1~F12（GLFW 290 起，KeySymbol 0xFFBE 起，均连续）。
+    if (glfw_key >= GLFW_KEY_F1 && glfw_key <= GLFW_KEY_F12)
+    {
+        return static_cast<KeySymbol>(KEY_F1 + (glfw_key - GLFW_KEY_F1));
+    }
+    return KEY_Undefined;
+}
+
+// Shift 修饰键变换：按住 Shift 时小写字母转大写（VSG keyModified 语义）。
+KeySymbol key_modified(KeySymbol base, KeyModifier modifier)
+{
+    if ((modifier & MODKEY_Shift) != 0 && base >= KEY_a && base <= KEY_z)
+    {
+        return static_cast<KeySymbol>(base - ('a' - 'A'));
+    }
+    return base;
+}
+
+// GLFW 修饰键位 → pls KeyModifier 位掩码。
+KeyModifier glfw_mods_to_key_modifier(int glfw_mods)
+{
+    KeyModifier result = MODKEY_OFF;
+    if ((glfw_mods & GLFW_MOD_SHIFT) != 0)
+    {
+        result = static_cast<KeyModifier>(result | MODKEY_Shift);
+    }
+    if ((glfw_mods & GLFW_MOD_CONTROL) != 0)
+    {
+        result = static_cast<KeyModifier>(result | MODKEY_Control);
+    }
+    if ((glfw_mods & GLFW_MOD_ALT) != 0)
+    {
+        result = static_cast<KeyModifier>(result | MODKEY_Alt);
+    }
+    if ((glfw_mods & GLFW_MOD_SUPER) != 0)
+    {
+        result = static_cast<KeyModifier>(result | MODKEY_Meta);
+    }
+    return result;
+}
+
+// GLFW 鼠标按钮（0/1/2）→ ButtonMask 位（BUTTON_MASK_1/2/3）。
+ButtonMask button_mask_for_glfw_button(int button)
+{
+    switch (button)
+    {
+        case 0: return BUTTON_MASK_1;
+        case 1: return BUTTON_MASK_2;
+        case 2: return BUTTON_MASK_3;
+        case 3: return BUTTON_MASK_4;
+        case 4: return BUTTON_MASK_5;
+        default: return BUTTON_MASK_OFF;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GLFW 事件回调：统一把平台事件转换为 pls 平台无关事件，缓冲到 Window::Impl。
+// 经 glfwSetWindowUserPointer 保存 Impl*，回调取回后直接读写（见 window.h 中
+// 对 Impl 采用非嵌套声明的说明）。
+// ---------------------------------------------------------------------------
+
+void key_callback(GLFWwindow* window, int key, int /*scancode*/, int action, int glfw_mods)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    const auto modifier = glfw_mods_to_key_modifier(glfw_mods);
+    const auto base = map_key(key);
+    const auto modified = key_modified(base, modifier);
+    const auto time = clock::now();
+    if (action == GLFW_PRESS || action == GLFW_REPEAT)
+    {
+        impl->buffered_events.push_back(
+            KeyPressEvent::create(impl->owner, time, base, modified, modifier, action == GLFW_REPEAT ? 1u : 0u));
+    }
+    else if (action == GLFW_RELEASE)
+    {
+        impl->buffered_events.push_back(KeyReleaseEvent::create(impl->owner, time, base, modified, modifier));
+    }
+}
+
+void mouse_button_callback(GLFWwindow* window, int button, int action, int /*glfw_mods*/)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    double x = 0.0;
+    double y = 0.0;
+    glfwGetCursorPos(window, &x, &y);
+    const auto time = clock::now();
+    const auto mask_for_button = button_mask_for_glfw_button(button);
+    // 按钮索引 1-based（GLFW 0/1/2 → 1/2/3），与 ButtonMask 位一一对应（VSG 惯例）。
+    const auto button_index = static_cast<uint32_t>(button) + 1u;
+    if (action == GLFW_PRESS)
+    {
+        impl->button_mask = static_cast<ButtonMask>(impl->button_mask | mask_for_button);
+        impl->buffered_events.push_back(
+            ButtonPressEvent::create(impl->owner, time, static_cast<int32_t>(x), static_cast<int32_t>(y), impl->button_mask, button_index));
+    }
+    else if (action == GLFW_RELEASE)
+    {
+        // 释放事件携带按下时的按钮集合，随后从掩码中清除该按钮。
+        impl->buffered_events.push_back(
+            ButtonReleaseEvent::create(impl->owner, time, static_cast<int32_t>(x), static_cast<int32_t>(y), impl->button_mask, button_index));
+        impl->button_mask = static_cast<ButtonMask>(impl->button_mask & ~mask_for_button);
+    }
+}
+
+void cursor_pos_callback(GLFWwindow* window, double x, double y)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    impl->buffered_events.push_back(
+        MoveEvent::create(impl->owner, clock::now(), static_cast<int32_t>(x), static_cast<int32_t>(y), impl->button_mask));
+}
+
+void scroll_callback(GLFWwindow* window, double xoffset, double yoffset)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    impl->buffered_events.push_back(
+        ScrollWheelEvent::create(impl->owner, clock::now(), vec3{static_cast<float>(xoffset), static_cast<float>(yoffset), 0.0f}));
+}
+
+void window_focus_callback(GLFWwindow* window, int focused)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    const auto time = clock::now();
+    if (focused == GLFW_TRUE)
+    {
+        impl->buffered_events.push_back(FocusInEvent::create(impl->owner, time));
+    }
+    else
+    {
+        impl->buffered_events.push_back(FocusOutEvent::create(impl->owner, time));
+    }
+}
+
+void window_close_callback(GLFWwindow* window)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    impl->buffered_events.push_back(CloseWindowEvent::create(impl->owner, clock::now()));
 }
 
 // GLFW 全局初始化/清理的引用计数：支持多窗口共存，最后一个窗口销毁时统一
@@ -50,16 +275,6 @@ void terminate_glfw()
 
 } // namespace
 
-struct Window::Impl
-{
-    explicit Impl(const WindowTraits& traits) : render_engine(traits.backend) {}
-
-    GLFWwindow* glfw_window = nullptr;
-    RenderEngine render_engine;
-    int fb_width = 0;
-    int fb_height = 0;
-};
-
 ref_ptr<Window> Window::create(const WindowTraits& traits)
 {
     return ref_ptr<Window>{new Window(traits)};
@@ -84,7 +299,15 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
         return;
     }
 
+    // 记录宿主窗口指针（事件构造需要），并把 Impl* 挂到 GLFW 窗口上供回调取用。
+    impl_->owner = this;
+    glfwSetWindowUserPointer(impl_->glfw_window, impl_.get());
     glfwSetKeyCallback(impl_->glfw_window, key_callback);
+    glfwSetMouseButtonCallback(impl_->glfw_window, mouse_button_callback);
+    glfwSetCursorPosCallback(impl_->glfw_window, cursor_pos_callback);
+    glfwSetScrollCallback(impl_->glfw_window, scroll_callback);
+    glfwSetWindowFocusCallback(impl_->glfw_window, window_focus_callback);
+    glfwSetWindowCloseCallback(impl_->glfw_window, window_close_callback);
 
     // 按需设置窗口位置（负值表示交由系统级联放置）。注意 glfwSetWindowPos 的 x/y 是
     // 客户区左上角坐标，标题栏/边框位于其上方与左侧，传 0 会把标题栏推出屏幕外。
@@ -111,7 +334,7 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
     }
 
     // 渲染首帧后再显示窗口，消除「白底 → 清屏色」的瞬间闪烁。
-    impl_->render_engine.render_frame(ref_ptr<Node>{}, mat4{});
+    impl_->render_engine.render_frame(ref_ptr<View>{});
     glfwShowWindow(impl_->glfw_window);
 }
 
@@ -135,12 +358,27 @@ bool Window::should_close() const noexcept
     return impl_->glfw_window != nullptr && glfwWindowShouldClose(impl_->glfw_window);
 }
 
-void Window::poll_events()
+bool Window::poll_events(UIEvents& events)
 {
+    if (!valid())
+    {
+        return false;
+    }
     glfwPollEvents();
+    // 把本窗口缓冲的事件合并到外部列表（VSG Window::pollEvents 同款 splice 语义）。
+    events.splice(events.end(), impl_->buffered_events);
+    return true;
 }
 
-void Window::render_frame(const ref_ptr<Node>& scene_root, const mat4& view_proj_matrix)
+void Window::close()
+{
+    if (impl_->glfw_window != nullptr)
+    {
+        glfwSetWindowShouldClose(impl_->glfw_window, GLFW_TRUE);
+    }
+}
+
+void Window::render_frame(const ref_ptr<View>& view)
 {
     if (!valid())
     {
@@ -158,7 +396,7 @@ void Window::render_frame(const ref_ptr<Node>& scene_root, const mat4& view_proj
         impl_->render_engine.resize(fb_width, fb_height);
     }
 
-    impl_->render_engine.render_frame(scene_root, view_proj_matrix);
+    impl_->render_engine.render_frame(view);
 }
 
 int Window::width() const noexcept

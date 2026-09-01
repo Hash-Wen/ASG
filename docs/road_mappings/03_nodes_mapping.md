@@ -39,7 +39,7 @@ VSG `nodes` 模块的迁移档案。
 
 - `Node`（节点基类，`Inherit<Object, Node>`）：继承关系、protected 析构、`class_name()` 照搬 VSG。差异与裁剪：
   - ✅ **已实现**：拷贝构造 `Node(const Node&, const CopyOp&)`（委托 `Inherit` 透传给 `Object` 双参拷贝构造）、`clone(const CopyOp&)` 覆写（`Node::create(*this, copyop)`）、`operator new/delete`（走 `pls::allocate(count, AllocatorAffinity::Nodes)`，对齐 VSG `ALLOCATOR_AFFINITY_NODES`）。
-  - ⬜ **暂缓**：`read/write` 序列化（依赖 io 域）、`compare` 覆写（依赖容器比较工具 `compare_pointer_container`）。
+  - ✅ **已实现（io 阶段 9）**：`read/write` 序列化、`compare` 覆写（基类元数据三态比较）。
   - 说明：`operator new/delete` 使 `new Node/Group/Geometry` 走 `Nodes` 亲和性；基类 `Object` 暂无 `Objects` 亲和性（见 01_core_mapping.md 的 Object 待补项）。
 
 - `Group`（组合节点，`Inherit<Node, Group>`）：子节点容器 + 递归遍历，照搬 VSG。差异与裁剪：
@@ -48,11 +48,18 @@ VSG `nodes` 模块的迁移档案。
   - **容器简化**：`std::vector<ref_ptr<Node>, allocator_affinity_nodes<...>>` → 普通 `std::vector<ref_ptr<Node>>`（暂缓 Allocator 亲和性分配器）。
   - **遍历实现简化**：VSG 用 `t_traverse` 静态模板（需访问 public `children`），PLS 改为成员函数内联循环（直接访问 private `children_`）。
   - **小优化**：`add_child` 用 `std::move` 把按值参数移入容器（VSG 原版为拷贝，语义等价、少一次 ref/unref）。
-  - ⬜ **暂缓**：`compare`、`read/write`、模板迭代器构造、`set_child/get_child/remove_child`（M1 仅需 `add_child`）。
+  - ✅ **已实现（io 阶段 9）**：`compare`（数量三态 + 逐元素递归）、`read/write` 序列化。
+  - ⬜ **暂缓**：模板迭代器构造、`set_child/get_child/remove_child`（当前仅需 `add_child`）。
 
 - `Geometry`（叶子节点，`Inherit<Node, Geometry>`，D4 决策）：
-  - ✅ **已实现**：`struct Vertex { vec3 position; vec3 color; }`（交错顶点，方案 A）+ `using Vertices = std::vector<Vertex>`、`explicit Geometry(Vertices vertices = {})` 构造（move 进成员）、拷贝构造（顶点数组按值复制，非对象图节点、无需逐元素克隆登记）、`clone(const CopyOp&)` 覆写（**必须**，否则 `Node::clone` 会把 `Geometry` 切片成 `Node`）、`assign(Vertices)` 替换顶点（move 语义）、`vertices()` 只读 getter。
+  - ✅ **已实现（C1 分离数组重构）**：删除 `Vertex` 交错结构体与 `Vertices` 别名，改四个公有 `ref_ptr<Data>` 成员（`vertex_array`（vec3）/`tex_coord_array`（vec2）/`color_array`（vec3）/`indices`，对齐 VSG 公有成员直接读写风格）；`assign(ref_ptr<Data>)` 便捷接口（仅设 `vertex_array`）；拷贝构造（四个成员按值复制，非对象图节点、无需逐元素克隆登记）；`clone(const CopyOp&)` 覆写（**必须**，否则 `Node::clone` 会把 `Geometry` 切片成 `Node`）。
   - **继承差异**：VSG 原版 `Geometry : public Inherit<Command, Geometry>`（走 state 域 Command 体系，配合 `VertexDraw`/`BufferInfo` 命令缓冲渲染）；PLS 按 roadmap D4 决策**砍掉 Command 体系**，改为继承 `Node`，作为场景图叶子、自持顶点数组。
-  - **顶点布局（方案 A，交错）**：单个交错顶点数组 `Vertex{position, color}`（24 字节连续内存），贴近 GPU 交错顶点缓冲、缓存局部性最优；M4 的 `RecordTraversal` 直接 `memcpy` 进 DG 缓冲、无需二次组装。长远可将「顶点布局」参数化（交错/分离只是布局参数），M1 阶段保持最简。
-  - **裁剪**：`BufferInfoList arrays / indices / DrawCommands` → 单个交错顶点数组；`assignArrays` → `assign`（单数组）。
-  - ⬜ **暂缓**：`compare`、`read/write` 序列化（依赖容器比较工具与 io 域）。
+  - **分离数组（C1 架构纠正）**：`BufferInfoList arrays / BufferInfo indices`（VSG）→ 直接 `ref_ptr<Data>` 四成员；`assignArrays(DataList)` → `assign`（单数组）。`normal_array` 暂不引入（D3 模型加载再接）。backend 按 slot 0 position / slot 1 color 双顶点缓冲绑定（`src/backend/render_engine.cpp`，C4 纹理管线再挂 UV slot 2）。
+  - ✅ **已实现（io 阶段 9 交错版 → C1 分离版重写）**：`compare`（基类元数据 + 四成员逐个 `ref_ptr` 解引用递归内容比较；数组内容经 `Array<T>::compare` 逐元素比较，见 01_core_mapping.md 的 Array）、`read/write` 序列化（四成员逐个对象引用读写，共享引用去重与 Group 子节点一致）。
+
+## 几何体生成器（C3，对齐 VSG `utils/Builder.h` 的 `createBox`）
+
+- **位置**：VSG 的 `Builder` 在 `vsg/utils` 域；PLS 无 utils 域（roadmap C3 域标注 maths/nodes），生成器落 `nodes` 域——`include/pls/nodes/geometry_builder.h` + `src/nodes/geometry_builder.cpp`。
+- **接口**：自由函数 `PLS_API ref_ptr<Geometry> create_box(const box& bb = 单位立方体)`，复用 `maths::Box`（`box = Box<float>`），返回分离数组 `Geometry`（vertex_array + tex_coord_array + indices）。
+- **数据**：24 顶点（6 面 × 4，顺序 front/right/far/left/bottom/top 逐字对齐 VSG 非 wireframe 分支）+ 36 索引（每面 `(0,1,2)(0,2,3)`，基址偏移 4）+ 每面独立 UV（固定 VSG `y_texcoord` 默认分支：`(0,0)(1,0)(1,1)(0,1)`，(0,0) 左下）。
+- **裁剪**：VSG `Builder::createBox` 依赖 `GeometryInfo`/`StateInfo`/`ShaderSet`/`VertexIndexDraw`/实例化/transform/缓存（`_boxes`）与 `decorateAndCompileIfRequired`——PLS 全砍，仅保留纯几何数据生成；normals 不产出（D3 模型加载再接 `normal_array`）；UV 翻转（`Origin::TOP_LEFT` 感知）裁剪，需翻转时 backend 消费阶段处理。

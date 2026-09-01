@@ -130,7 +130,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 ### ADR-003：DiligentCore 迁出独立构建（取代原「FetchContent 直连」）
 
-- **决策**：DiligentEngine 独立构建，产物落在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentCore\.install`（含 `include/` 与 `lib/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
+- **决策**：DiligentEngine 独立构建（锁定官方 v2.5.6，`DILIGENT_API_VERSION 255001`），源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/<组件>/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
 - **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 PLS 都重编。
 - **状态**：已采纳（**取代**旧 ADR-003「FetchContent + GIT_TAG master」）。
 

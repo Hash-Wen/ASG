@@ -48,7 +48,7 @@
 | `state/image.h` | `vsg/state/Image.h` | 纹理纯数据：`ref_ptr<Data> data` + 宽高/格式/布局（像素数据来自程序化生成或 bridge 加载） |
 | `state/sampler.h` | `vsg/state/Sampler.h` | 采样参数：过滤、寻址、各向异性（纯配置） |
 
-> VSG 1.1 中 Image/Sampler 经 `DescriptorImage` 绑定，渲染时后端据此建 DG `ITexture`。PLS 本阶段由 `backend` 在 `RecordTraversal` 中消费这两个纯数据对象建 DG 资源（详见 5.4），`DescriptorImage` 视需要再引入。
+> VSG 1.1 中 Image/Sampler 经 `DescriptorImage` 绑定，渲染时后端据此建 DG `ITexture`。PLS 本阶段由 `backend` 在 `RecordTraversal` 中消费这两个纯数据对象建 DG 资源（见 §5.1 C4 步骤），`DescriptorImage` 视需要再引入。
 
 **约束**：`state` 域**零外部依赖、不 include DG**（与 core/maths/nodes/io 同级）；`backend` 仍是唯一 include DG 头文件的域。
 
@@ -100,13 +100,13 @@
 | 多线程提交 / `threading` 域 | 边界 ❌ | 继续搁置 |
 | 动画 / DatabasePager | 边界 ❌ | 继续搁置 |
 | 事件回调体系 | 边界 ❌ | **部分纳入 B**：鼠标/键盘事件接入（Trackball 需要）；其余回调继续搁置 |
-| `Geometry` compare / read/write 序列化 | geometry.h 注释 | 搁置（依赖 io 域与容器工具） |
+| `Geometry` compare / read/write 序列化 | geometry.h 注释 | ✅ 已纳入（io 阶段 9：Group/Geometry 序列化 + 三态 compare，见 08_io_mapping.md「引爆全库」） |
 
 ### 3.3 明确不做（v2 维持或新增）
 
 | 条目 | 说明 |
 |------|------|
-| 触摸 / 惯性 throw / 视点动画 | VSG Trackball 裁剪项（与 v1 一致，新增） |
+| 触摸 | VSG Trackball 裁剪项（与 v1 一致，新增）；惯性 throw / 视点动画 → 归为技术债（见 §4.4），非「不做」 |
 | 多窗口下每窗口独立 Trackball | B 先挂单窗，multi_backend 延后 |
 | MTL 材质 / `vn` 法线 | obj 先不光照，法线留光照里程碑 |
 | `stb_image` 加载真实图片 | C 用程序化棋盘格；真实图片 D 后按需引入 |
@@ -121,19 +121,45 @@
 
 ### 4.1 步骤
 
-| # | 步骤 | 域 | 内容 | 依赖 |
-|---|------|----|------|------|
-| B1 | 事件接入 | app | `Window` 加 GLFW 回调（button/motion/scroll/key）→ 内部事件结构；提供事件注册/回调列表 | 无 |
-| B2 | `ViewMatrix` / `LookAt` | app | `app/view_matrix.h`：`ViewMatrix` 抽象（`mat4 transform()`）；`LookAt : Inherit<ViewMatrix, LookAt>`，公有 `vec3 eye/center/up`，构造时正交化 up；`transform()` 复用 `maths::lookAt` | 无 |
-| B3 | `Trackball` | app | 鼠标：左键 rotate（轨迹球坐标叉积求轴 + asin 求角）、中键 pan（沿视线移动 eye+center）、右键/滚轮 zoom（改 eye-center 距离）；键盘：平移 `a/d/e/q/w/s`、旋转 `j/l/i/k/u/o`、视点键（空格回预设）；支持 `viewpoint` 预设 | B1 |
-| B4 | Camera 集成 | app | `Camera` 改持 `ref_ptr<ViewMatrix> view_matrix_`（替代裸 mat4）；`set_look_at` 改为创建 LookAt；Trackball 与 Camera 共享同一 LookAt 实例 | B2 |
-| B5 | Viewer 挂载 | app | `Viewer` 帧循环把事件喂给 Trackball（`advance` 阶段）；`examples/viewer` 与 `examples/multi_backend` 挂上 Trackball | B1/B3/B4 |
+| # | 步骤 | 域 | 内容 | 依赖 | 状态 |
+|---|------|----|------|------|:---:|
+| B1 | 事件接入 | app | `Window` 加 GLFW 回调（button/motion/scroll/key）→ 内部事件结构；提供事件注册/回调列表 | 无 | ✅ 完成 |
+| B2 | `ViewMatrix` / `LookAt` | app | `app/view_matrix.h`：`ViewMatrix` 抽象（`mat4 transform()`）；`LookAt : Inherit<ViewMatrix, LookAt>`，公有 `vec3 eye/center/up`，构造时正交化 up；`transform()` 复用 `maths::lookAt` | 无 | ✅ 完成 |
+| B3 | `Trackball` | app | 鼠标：左键 rotate（轨迹球坐标叉积求轴 + asin 求角）、中键 pan（沿视线移动 eye+center）、右键/滚轮 zoom（改 eye-center 距离）；键盘：平移 `a/d/e/q/w/s`、旋转 `j/l/i/k/u/o`、视点键（空格回预设）；支持 `viewpoint` 预设 | B1 | ✅ 完成 |
+| B4 | Camera 集成 | app | `Camera` 改持 `ref_ptr<ViewMatrix> view_matrix_`（替代裸 mat4）；`set_look_at` 改为创建 LookAt；Trackball 与 Camera 共享同一 LookAt 实例 | B2 | ✅ 完成 |
+| B5 | Viewer 挂载 | app | `Viewer` 帧循环把事件喂给 Trackball（`advance` 阶段）；`examples/viewer` 与 `examples/multi_backend` 挂上 Trackball | B1/B3/B4 | ✅ 完成 |
 
 ### 4.2 验收
 
-- 左键拖拽旋转、中键平移、滚轮缩放两个彩色三角形，无漂移；
-- WASD/QE 平移、JKIL/UO 旋转、空格回视点正常；
-- `Camera::view_matrix_` 经 `LookAt::transform()` 动态更新，渲染正确。
+- ✅ 左键拖拽旋转、中键平移、滚轮缩放两个彩色三角形，无漂移；
+- ✅ WASD/QE 平移、JKILUO 旋转、空格回视点正常；
+- ✅ `Camera::view_matrix_` 经 `LookAt::transform()` 动态更新，渲染正确。
+
+### 4.3 完成总结（B 里程碑已交付）
+
+- **B1 事件接入**：`ui` 域 13 个事件类（header-only，无 `PLS_API`，见 `docs/road_mappings/13_ui_mapping.md`）+ `Window` GLFW 回调构造事件 → `Viewer` 分发；`CloseHandler`（Esc 关闭）落地。
+- **B2 `ViewMatrix`/`LookAt`**：`app/view_matrix.h`（header-only），`ViewMatrix` 抽象 + `LookAt` 公有 `eye/center/up`（构造时正交化 up），复用 `maths::lookAt`。
+- **B3 `Trackball`**：`app/trackball.h/cpp`，鼠标（左键轨迹球旋转 / 中键平移 / 滚轮缩放）+ 键盘漫游（WASD+QE 平移、JKILUO 旋转、空格回视点、数字键预设）+ 视点预设。
+- **B4 Camera 集成**：`Camera` 改持 `ref_ptr<ViewMatrix> view_matrix_`（替代裸 mat4），Trackball 与 Camera 共享同一 `LookAt` 实例。
+- **B5 Viewer 挂载**：`examples/viewer` 与 `examples/multi_backend` 挂上 Trackball（后者 MVP 改为每帧重算）。
+
+**与 VSG 原版 `vsg::Trackball` 的差异**（性质分类与完整对照见 `docs/road_mappings/06_app_mapping.md`）：
+- **裁剪**：触摸、椭球模型、数值精度 float、右键缩放拖拽；
+- **简化**（含更优）：缩放改指数、平移按窗口高度归一化、轨迹球 Holroyd 投影、按键映射 WASD+JKILUO、Viewpoint 用 vec3 三元组、home 手动注册；
+- **技术债**（须显式还，见 §4.4）：惯性 throw / 视点动画、持续按键 auto-repeat、LookAt 实时 cast 不缓存、多窗口、渲染区域判定、handled 不置位。
+
+### 4.4 技术债清单（Trackball 债①~⑥）
+
+> 这些不是「裁剪」，而是为 B 快速跑通选的更脆/更差替代，必须在对应里程碑显式归还。详细对照见 `docs/road_mappings/06_app_mapping.md`。
+
+| 债 | 隐患 | 还债时机 / 里程碑 |
+|----|------|------------------|
+| ① 惯性 throw + 视点动画 | 无缓动，视点硬切体验差 | C/D 动画系统建成后（`FrameStamp`/`FrameEvent`）补 |
+| ② 持续按键用 GLFW auto-repeat | 系统级连发延迟 + 跨平台速率不一致 | C/D 动画系统时用 `Keyboard`+`FrameEvent` 替换（见 `13_ui_mapping.md`） |
+| ③ LookAt 实时 `cast<LookAt>()` 不缓存 | 隐式前提「view_matrix 恒为 LookAt」，引入第二个 `ViewMatrix` 子类时静默失败 | 引入第二个 `ViewMatrix` 子类前，改构造时缓存 `ref_ptr<LookAt>` |
+| ④ 多窗口 | 事件结构无窗口 id/offset | 做 `multi_backend` 多窗前，先给事件结构加窗口标识 |
+| ⑤ 渲染区域判定 | 多 viewport 下事件误响应非本 view 区域 | 引入多 view / viewport 时补 `withinRenderArea` |
+| ⑥ handled 不置位 | 多处理器共存时事件被重复处理 | 事件分发链严格化（handled 短路）时补 |
 
 ---
 
@@ -143,18 +169,56 @@
 
 ### 5.1 步骤
 
-| # | 步骤 | 域 | 内容 | 依赖 |
-|---|------|----|------|------|
-| C1 | Geometry 重构 | nodes | `Geometry` 拆为分离数组：`vertex_array`（vec3）、`tex_coord_array`（vec2）、`color_array`（vec3，兼容现有彩色示例）、`indices`；`Vertex` struct 删除；`assign` 相应调整 | 无 |
-| C2 | `state` 域 | state | `Image`（像素 `Data` + 宽高/格式）、`Sampler`（过滤/寻址参数），纯数据零依赖 | 无 |
-| C3 | 立方体生成器 | maths/nodes | 带 UV 的盒子生成（6 面、每面独立 UV、24 顶点 + 36 索引），复用 `maths::Box` | C1 |
-| C4 | backend 拆分 + 纹理管线 | backend | 按 2.3 拆分 `RecordTraversal`；顶点布局改分离数组绑定（UV attribute）；`Image`/`Sampler` → DG `ITexture` + sampler；HLSL shader 加采样；管线绑定 | C1/C2 |
-| C5 | 程序化棋盘格 | 示例 | 代码生成棋盘格纹理（零新依赖），验证「顶点 → 纹理 → 采样」端到端 | C2/C4 |
+| # | 步骤 | 域 | 内容 | 依赖 | 状态 |
+|---|------|----|------|------|:---:|
+| C1 | Geometry 重构 | nodes | `Geometry` 拆为分离数组：`vertex_array`（vec3）、`tex_coord_array`（vec2）、`color_array`（vec3，兼容现有彩色示例）、`indices`；`Vertex` struct 删除；`assign` 相应调整 | 无 | ✅ 完成 |
+| C2 | `state` 域 | state | `Image`（像素 `Data` + 宽高/格式）、`Sampler`（过滤/寻址参数），纯数据零依赖 | 无 | ✅ 完成 |
+| C3 | 立方体生成器 | maths/nodes | 带 UV 的盒子生成（6 面、每面独立 UV、24 顶点 + 36 索引），复用 `maths::Box` | C1 | ✅ 完成 |
+| C4 | backend 拆分 + 纹理管线 | backend | 按 2.3 拆分 `RecordTraversal`；顶点布局改分离数组绑定（UV attribute）；`Image`/`Sampler` → DG `ITexture` + sampler；HLSL shader 加采样；管线绑定 | C1/C2 | ✅ 完成 |
+| C5 | 程序化棋盘格 | 示例 | 代码生成棋盘格纹理（零新依赖），验证「顶点 → 纹理 → 采样」端到端 | C2/C4 | |
 
 ### 5.2 验收
 
 - 贴图盒子纹理方向正确（UV 无翻转/错位），随相机旋转正常（验证 B）；
 - 现有彩色三角形示例经重构后仍正常渲染（color_array 路径）。
+
+### 5.3 C1 完成总结（已交付）
+
+- **`Geometry` 分离数组重构**（`include/pls/nodes/geometry.h`）：删除 `Vertex` 交错结构体与 `Vertices` 别名，改四个公有 `ref_ptr<Data>` 成员（`vertex_array`/`tex_coord_array`/`color_array`/`indices`，对齐 VSG 公有成员直接读写风格）；`assign` 收窄为仅设 `vertex_array` 的便捷接口；拷贝构造/`clone`/`class_name` 相应调整。
+- **`Array<T>` 补内容 `compare`**（`core/array.h`，C1 支撑）：PLS `Data::compare` 只比元数据，`Array::compare` 追加元素个数 + 逐元素三态比较（对齐 VSG `Array::compare`），`Geometry::compare` 依赖它做数组内容比较。
+- **序列化**（`src/nodes/geometry.cpp`）：`read/write` 改为四个成员逐个对象引用读写（共享引用去重与 Group 子节点一致）；`compare` 四成员逐个 `ref_ptr` 解引用递归比较。
+- **backend 双顶点缓冲**（`src/backend/render_engine.cpp`）：`VertexCollector` 改收集分离 position/color 数组（颜色缺失补白）；顶点布局改两 attribute（ATTRIB0 position slot0 / ATTRIB1 color slot1）；`ensure_vertex_buffer` 泛化为 `ensure_buffer` 双缓冲复用；绘制按位置缓冲数量。
+- **示例/测试**：`examples/viewer`、`examples/multi_backend` 改分离数组构造；测试补分离数组存取/`assign`/compare 差异断言，round-trip 树带 `tex_coord_array`（Vec2Array）+ `indices`（UShortArray）。
+- **`type_name` 内置类型规范化**（`core/type_name.h`）：MSVC typeid 把 `uint16_t` 展开为 `unsigned short`（GCC demangle 为 `short unsigned int`），含空格导致 ascii 分词把类名截断（`Array<unsigned`）→ 在 `strip_qualifiers` 末尾把「含空格的」内置展开名统一映射到 cstdint 别名（无空格原生名不动，与既有 `type_name` 断言一致）。
+- **测试**：48 用例 / 265 断言全绿，lint 零新增诊断。
+
+### 5.4 C2 完成总结（已交付）
+
+- **`state` 域新建**：`include/pls/state/image.h` + `sampler.h`、`src/state/image.cpp` + `sampler.cpp`（对齐 `vsg/state/Image.h`/`Sampler.h`，裁剪详见 `docs/road_mappings/04_state_mapping.md`）。
+- **`Image`**（`Inherit<Object, Image>`，带 `PLS_API`）：公有 `ref_ptr<Data> data` + `uint32_t format`（VkFormat 数值，0 = 未定义）；构造函数从 `data->properties.format` 继承 format（对齐 VSG 构造函数）；`width()/height()` 转发 Data（不重复存成员避免两处不一致）；裁剪 Vulkan 资源字段（`_implementation`/`vk()`/`compile()` 等）与 RGB→RGBA remap。
+- **`Sampler`**：6 个最简成员（`Filter`/`AddressMode` 枚举 + `max_anisotropy`，VSG 原版 15 个 Vulkan 成员裁剪 9 个：mipmapMode/mipLodBias/anisotropyEnable/compareEnable/compareOp/minLod/maxLod/borderColor/unnormalizedCoordinates）；枚举值对齐 VkFilter/VkSamplerAddressMode（backend 1:1 数值互转）；`max_anisotropy > 0` 即启用各向异性（anisotropyEnable 语义并入）。
+- **序列化**：`read/write/compare/clone/class_name` 仿 `geometry.cpp` 范式；枚举经 `read_value<uint32_t>` 通道（与 `Data::read` 的 origin 一致）；`Image::compare` 含 data 三态比较 + format 数值比较。
+- **CMake**：`src/CMakeLists.txt` 在 nodes 与 app 之间追加 `state/image.cpp` + `state/sampler.cpp`；头注释功能域清单更新（零依赖域五→六）。
+- **测试**：`register_io_round_trip_types()` 注册 `pls::Image`/`pls::Sampler`；新增 4 用例（Sampler 默认值与克隆、Sampler round-trip、Image 构造继承 format + round-trip、Image/Sampler compare 差异）。
+
+### 5.5 C3 完成总结（已交付）
+
+- **生成器**：`include/pls/nodes/geometry_builder.h` + `src/nodes/geometry_builder.cpp`——自由函数 `PLS_API create_box(const box& bb = 单位立方体)`（对齐 VSG `utils/Builder.h` 的 `createBox` 非 wireframe 分支），返回带 UV 的分离数组 `Geometry`。详档见 `docs/road_mappings/03_nodes_mapping.md`「几何体生成器（C3）」。
+- **数据规格**：24 顶点（6 面 × 4，front/right/far/left/bottom/top 顺序逐字对齐 VSG）+ 36 索引（每面 `(0,1,2)(0,2,3)`）+ 每面独立 UV（`(0,0)(1,0)(1,1)(0,1)`，(0,0) 左下，固定 VSG `y_texcoord` 默认分支）。
+- **裁剪**：砍掉 `GeometryInfo`/`StateInfo`/`ShaderSet`/`VertexIndexDraw`/实例化/transform/缓存/`decorateAndCompileIfRequired` 全部依赖；不产 normals（D3 接 `normal_array`）；UV 翻转感知裁剪（backend 消费时按需）。
+- **CMake**：`src/CMakeLists.txt` 在 `nodes/geometry.cpp` 后追加 `nodes/geometry_builder.cpp`。
+- **测试**：新增 3 用例 257 断言（默认单位盒结构：24/36/UV 模式/索引范围、自定义盒角点公式、ascii round-trip 经 `compare` 校验）。
+
+### 5.6 C4 完成总结（已交付）
+
+- **`RecordTraversal` 拆分**（backend 域）：`include/pls/backend/record_traversal.h` + `src/backend/record_traversal.cpp`（PIMPL 封装 DG，公共接口不泄漏）。`RenderEngine` 瘦身为「设备 + 交换链 + 呈现」，`render_frame`/`resize` 委托 `RecordTraversal`。详档见 `docs/road_mappings/16_backend_mapping.md`「RecordTraversal（C4 拆分）」。
+- **纹理挂载（决策 A）**：`Geometry` 新增 `ref_ptr<Image> image` + `ref_ptr<Sampler> sampler`（纹理随几何走，替代被砍的 StateGroup/DescriptorImage）；拷贝构造/clone/read/write/compare 全同步更新。这是对 C1 已交付 `Geometry` 的有意扩展。
+- **统一纹理管线**：HLSL VS 传 UV（ATTRIB1 slot2）+ color（ATTRIB2 slot1），PS `Texture2D`×`SamplerState` 采样 × 顶点颜色；无纹理几何用 1×1 白纹理兜底、无采样器用默认线性，单 PSO 覆盖纯色与贴图两路径。顶点布局：position slot0 / color slot1 / uv slot2（C1 已定 slot）。
+- **DrawIndexed（D4 提前）**：有 `indices` 走 `DrawIndexed`（`create_box` 的 36 索引直接用），无则 `Draw`。
+- **资源消费**：`Image`/`Sampler` → DG `ITexture`/`ISampler`（经 switch 显式枚举映射，见 16_backend_mapping 新坑）；缓冲/纹理按 `Data*`/`Image*` + 修改计数缓存复用。
+- **CMake**：`backend/record_traversal.cpp` 追加到源文件清单。
+- **测试**：`register_io_round_trip_types()` 注册 `Vec4Array`（纹理像素容器）；新增 Geometry 纹理挂载 round-trip（clone/compare/ascii+binary/image 像素往返）。
+- **验证**：库 + 示例编译通过，56 用例 / 572 断言全绿。⚠️ 渲染结果需真实窗口人工验证（本环境无头，无法自动跑 viewer）。
 
 ---
 
@@ -164,13 +228,13 @@
 
 ### 6.1 步骤
 
-| # | 步骤 | 域/工程 | 内容 | 依赖 |
-|---|------|---------|------|------|
-| D1 | `Logger` | io | 自实现、零依赖（v1 暂缓项补齐）：级别过滤、格式化输出、错误码接口；供 obj 解析报错使用 | 无 |
-| D2 | `pls_data_bridge` 骨架 | bridge | `ReaderWriter` 插件式接口 + 扩展名分派（简化 Options）；CMake 独立工程（与 examples 平级），链接 pls + assimp | 无 |
-| D3 | obj 解析 | bridge | assimp（`aiMesh` 提取 `v/vt/vn/f` 子集）→ `Geometry` 分离数组（position + uv + indices；`vn` 法线先丢，光照里程碑再接）；顶点去重/索引化 | D1/D2/C1 |
-| D4 | 索引缓冲绘制 | backend | 后端 `DrawIndexed`（Geometry 已带 `indices`） | C4 |
-| D5 | 示例收口 | 示例 | 加载简单 obj + 贴图，Trackball 控制查看 | B/C/D3 |
+| # | 步骤 | 域/工程 | 内容 | 依赖 | 状态 |
+|---|------|---------|------|------|:---:|
+| D1 | `Logger` | io | 自实现、零依赖（v1 暂缓项补齐）：级别过滤、格式化输出、错误码接口；供 obj 解析报错使用 | 无 | ✅ 完成 |
+| D2 | `pls_data_bridge` 骨架 | bridge | `ReaderWriter` 插件式接口 + 扩展名分派（简化 Options）；CMake 独立工程（与 examples 平级），链接 pls + assimp | 无 | |
+| D3 | obj 解析 | bridge | assimp（`aiMesh` 提取 `v/vt/vn/f` 子集）→ `Geometry` 分离数组（position + uv + indices；`vn` 法线先丢，光照里程碑再接）；顶点去重/索引化 | D1/D2/C1 | |
+| D4 | 索引缓冲绘制 | backend | 后端 `DrawIndexed`（Geometry 已带 `indices`） | C4 | |
+| D5 | 示例收口 | 示例 | 加载简单 obj + 贴图，Trackball 控制查看 | B/C/D3 | |
 
 ### 6.2 验收
 

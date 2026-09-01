@@ -28,6 +28,8 @@ class ref_ptr;
 // 侵入式引用计数基类，参考 vsg::Object 设计。所有堆上分配的场景图类型都
 // 继承自 Object，并由 ref_ptr<T> 而非裸指针管理生命周期。
 // ---------------------------------------------------------------------------
+class Input;   // io 域前向声明：read/write 序列化虚函数签名需要（core 公共头零依赖）
+class Output;  // 同 Input
 class PLS_API Object
 {
 public:
@@ -108,6 +110,13 @@ public:
     // 三态比较（对齐 VSG Object::compare）：先按动态类型 type_index 字典序比较，
     // 类型相同再比较附加数据（Auxiliary::compare）。返回 -1 / 0 / 1。
     virtual int compare(const Object& rhs) const;
+
+    // --- 序列化（io 阶段 6 回补）--------------------------------------------
+    // 对象自述读写：Input/Output 创建/写出对象后回调此虚函数填充/提取内容。
+    // 默认空实现（Object 自身无序列化状态）；Data/Options 等在各自 cpp 覆写
+    // （头文件仅前向声明 io 类型，core 公共头保持零依赖）。
+    virtual void read(Input& input) { (void)input; }
+    virtual void write(Output& output) const { (void)output; }
 
     // --- 附加数据（Auxiliary）与元数据 ------------------------------------
     // 获取或创建附加对象（首次调用创建并持有一份引用）。

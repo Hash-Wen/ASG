@@ -2,14 +2,21 @@
 
 #include <memory>
 
+#include <pls/ui/ui_event.h>
 #include <pls/app/window_traits.h>
 #include <pls/core/inherit.h>
 #include <pls/core/ref_ptr.h>
-#include <pls/maths/mat4.h>
 #include <pls/nodes/node.h>
 
 namespace pls
 {
+
+class View;
+
+// 窗口实现的 Pimpl 前向声明：完整定义在 src/app/window.cpp。采用非嵌套形式
+// （而非类内 struct Impl），使同翻译单元内的 GLFW 回调自由函数无需 friend
+// 即可直接读写 Impl（glfwSetWindowUserPointer 保存 Impl* 供回调取用）。
+struct Impl;
 
 // ---------------------------------------------------------------------------
 // Window
@@ -33,11 +40,17 @@ public:
     // 是否收到关闭请求（点击关闭按钮或按 Esc）。
     bool should_close() const noexcept;
 
-    // 处理所有窗口事件（glfwPollEvents 是全局的，故声明为 static；必须在渲染循环中调用）。
-    static void poll_events();
+    // 处理所有窗口事件（glfwPollEvents 是全局的，只需调用一次即可处理所有
+    // 窗口），并把本窗口缓冲的事件合并到 events。必须在渲染循环中调用。
+    bool poll_events(UIEvents& events);
 
-    // 渲染一帧：同步窗口尺寸后，将场景与 MVP 交给渲染后端绘制并呈现。
-    void render_frame(const ref_ptr<Node>& scene_root, const mat4& view_proj_matrix);
+    // 请求关闭窗口（设置 GLFW should-close 标志）。CloseHandler 等事件处理器
+    // 通过它响应 Esc 键 / 关闭按钮。
+    void close();
+
+    // 渲染一帧：同步窗口尺寸后，将 view（内含 Camera + 场景）交给渲染后端绘制并呈现。
+    // MVP 由后端内部从 view 的 Camera 提取，调用方无需手动计算。view 可为空（仅清屏）。
+    void render_frame(const ref_ptr<View>& view);
 
     // 当前帧缓冲尺寸（像素）。
     int width() const noexcept;
@@ -50,7 +63,6 @@ protected:
     ~Window() override;
 
 private:
-    struct Impl;
     std::unique_ptr<Impl> impl_;
 };
 

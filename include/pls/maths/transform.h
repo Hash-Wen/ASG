@@ -144,7 +144,12 @@ template<typename T>
 }
 
 // 由垂直视场角（弧度）、宽高比、近远裁剪面构造反深度透视投影矩阵。
-// 反深度约定：深度范围 1→0，Y NDC 坐标翻转（与 Vulkan 一致）。
+// 反深度约定：深度范围 1→0（与 Vulkan 一致）。
+//
+// Y 方向说明：采用 +f（不翻转 Y）。Diligent 在各后端（GL/VK/D3D）统一按
+// DirectX 约定适配 NDC，用户矩阵不再手动做 Y 翻转。此前曾用 -f（Y 翻转），
+// 经 gl_minimal 用真实透视 MVP 对照验证，-f 会导致三角形在 GL 下上下颠倒
+//（尖端朝下），故改用 +f。
 template<typename T>
 [[nodiscard]] constexpr Mat4<T> perspective(T fovy_radians, T aspect_ratio, T z_near, T z_far) noexcept
 {
@@ -153,7 +158,7 @@ template<typename T>
     T f = static_cast<T>(one / std::tan(fovy_radians * Numbers<T>::half()));
     T r = static_cast<T>(one / (z_far - z_near));
     return Mat4<T>(f / aspect_ratio, zero, zero, zero,
-                   zero, -f, zero, zero,
+                   zero, f, zero, zero,
                    zero, zero, z_near * r, -one,
                    zero, zero, (z_far * z_near) * r, zero);
 }

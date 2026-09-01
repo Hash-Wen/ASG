@@ -87,3 +87,8 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
   - **ref_ptr 语义适配**：`itr->second = this`（VSG 合法，ref_ptr 有 operator=(T*)）改为 `itr->second = ref_ptr<Object>{this}`（PLS ref_ptr 无 operator=(T*)，临时构造 +1 再 move）；`duplicate.valid()` → `duplicate_ != nullptr`
   - `Duplicate::reset()` 语义与 VSG 一致：`itr.second.reset()` 无参调用 = unref + 置空（PLS ref_ptr::reset() 无参即此语义）
   - `ObjectPath`/`RefObjectPath` 别名与 `clone(key, container)` 模板暂缓（依赖数据家族 Value/元数据模板，留待 traverse 体系定稿）；`Inherit` 的 clone 覆写同样留待 nodes 定稿（当前 Node/Group 拷贝构造为 `= delete`）
+- `type_name`（**已实现，但有降级隐患，见下**）：
+  - ✅ 与 VSG 的机制差异：VSG 主模板直接返回 `typeid(T).name()`（GCC/Clang 下为 mangled 名），依赖 `VSG_type_name(T)` 宏给**每个类**做特化才能得到稳定可读串（如 `"vsg::Group"`）；PLS 主模板**自动** demangle + 去掉 `pls::` 限定，任意类型开箱即用（如 `type_name<Group>()` → `"Group"`），**无需逐类宏特化**。
+  - ⬜ **待补（demangle 失败静默降级，`type_name.h:68-77`）**：`__cxa_demangle` 返回非零状态时**回退到原始 mangled 名**。若把 `type_name<T>()` 的结果用作序列化文件的类型 key（如 `ObjectFactory` 注册表），mangled 名会导致**跨平台/跨编译器写出的文件无法读回**，且同平台无异常、极难定位。
+  - **缓解方案（待落地）**：在 `ObjectFactory::add<T>()` 等写入注册表处加断言，校验 key 非 mangled 名（判据：不含 `_N`/`St` 前缀特征、非数字开头）。若将来要求「Linux 写的文件 Windows 能读」，需重新评估改用 `VSG_type_name` 式宏特化（那时只给**参与序列化**的类加，不必全量）。
+  - **取舍结论（已定）**：当前 PLS 以 MSVC 为主（`typeid` 名直接可读），宏特化的「漏写即静默降级」比它解决的问题更危险，故**不引入宏**，改用断言保护。

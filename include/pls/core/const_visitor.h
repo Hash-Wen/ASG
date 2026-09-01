@@ -7,6 +7,7 @@ namespace pls
 
 // 前向声明所有可遍历类型，理由同 visitor.h。
 class Object;
+class Data;
 class Node;
 class Group;
 class Geometry;
@@ -14,6 +15,8 @@ class Camera;
 class View;
 class Window;
 class Viewer;
+class ViewMatrix;
+class LookAt;
 
 // ---------------------------------------------------------------------------
 // ConstVisitor
@@ -28,6 +31,7 @@ public:
     virtual ~ConstVisitor() = default;
 
     virtual void apply(const Object&) {}
+    virtual void apply(const Data&) {}
     virtual void apply(const Node&) {}
     virtual void apply(const Group&) {}
     virtual void apply(const Geometry&) {}
@@ -35,6 +39,8 @@ public:
     virtual void apply(const View&) {}
     virtual void apply(const Window&) {}
     virtual void apply(const Viewer&) {}
+    virtual void apply(const ViewMatrix&) {}
+    virtual void apply(const LookAt&) {}
 };
 
 } // namespace pls

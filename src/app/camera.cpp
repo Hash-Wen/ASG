@@ -6,13 +6,14 @@ namespace pls
 {
 
 Camera::Camera()
+    : view_matrix_(LookAt::create())
 {
 }
 
 Camera::Camera(const Camera& rhs, const CopyOp& copyop)
     : Inherit<Node, Camera>(rhs, copyop),
       projection_matrix_(rhs.projection_matrix_),
-      view_matrix_(rhs.view_matrix_),
+      view_matrix_(copyop(rhs.view_matrix_)),
       viewport_(rhs.viewport_)
 {
 }
@@ -33,7 +34,7 @@ void Camera::set_perspective(float fovy_radians, float aspect_ratio, float z_nea
 
 void Camera::set_look_at(const vec3& eye, const vec3& center, const vec3& up) noexcept
 {
-    view_matrix_ = lookAt(eye, center, up);
+    view_matrix_ = LookAt::create(eye, center, up);
 }
 
 const char* Camera::class_name() const noexcept
