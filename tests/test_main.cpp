@@ -1797,6 +1797,12 @@ TEST_CASE("Status 相等与比较", "[core][status]")
     REQUIRE(pls::Status(pls::StatusCode::FileError) != pls::Status(pls::StatusCode::NotFound));
     // 不同域即使码相同也不相等。
     REQUIRE(pls::Status(pls::StatusCode::NotFound) != pls::Status(geo_category(), 404));
+
+    // 自定义域 code=0 归一化为 Success（category=nullptr），与 Status::OK 严格相等，
+    // 避免「成功态表示不唯一」导致 == 因域不一致而误判。
+    REQUIRE(pls::Status(geo_category(), 0, "ok") == pls::Status::OK);
+    REQUIRE(pls::Status(geo_category(), 0).category() == nullptr);
+    REQUIRE(pls::Status(geo_category(), 0).is_ok());
 }
 
 TEST_CASE("Status 静态工厂方法", "[core][status]")
@@ -1897,4 +1903,26 @@ TEST_CASE("Result<void>", "[core][result]")
     REQUIRE(err.is_error());
     REQUIRE(err.status().code() == static_cast<int>(pls::StatusCode::Unavailable));
     REQUIRE(err.status().to_string() == "[pls] Unavailable: try later");
+}
+
+TEST_CASE("Result 支持不可默认构造类型", "[core][result]")
+{
+    // optional 存储：T 无需默认构造（此前 T value_{} 方案要求可默认构造，已解除）。
+    struct NonDefault
+    {
+        int value;
+        explicit NonDefault(int v) : value(v) {}
+        NonDefault(const NonDefault&) = default;
+        NonDefault& operator=(const NonDefault&) = default;
+    };
+
+    pls::Result<NonDefault> ok(NonDefault{42});
+    REQUIRE(ok.is_ok());
+    REQUIRE(ok.value().value == 42);
+    REQUIRE(ok->value == 42);
+
+    // 失败态无需构造 value。
+    pls::Result<NonDefault> err(pls::StatusCode::FileError, "boom");
+    REQUIRE(err.is_error());
+    REQUIRE(err.status().code() == static_cast<int>(pls::StatusCode::FileError));
 }

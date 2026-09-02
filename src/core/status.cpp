@@ -69,7 +69,9 @@ Status::Status(StatusCode code, std::string message) :
 {}
 
 Status::Status(const StatusCategory& category, int code, std::string message) :
-    category_(&category),
+    // code==0 恒为成功（对齐 std::error_code 的 value==0 约定，与 category 无关），
+    // 强制归一到 Success（category=nullptr），保证「成功态」表示唯一、== 不因域误判。
+    category_(code == 0 ? nullptr : &category),
     code_(code),
     message_(std::move(message))
 {}
