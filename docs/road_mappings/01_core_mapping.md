@@ -15,7 +15,7 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
 | ConstVisitor.h | ConstVisitor.cpp | 常量访问者基类（双重派发）| ✅已实现（const_visitor.h）|
 | contains.h | | 容器包含判断工具 | ✅已实现（contains.h，对照说明见下）|
 | Data.h | Data.cpp | 数据抽象基类（format/stride）| |
-| Exception.h | | 异常类型定义 | |
+| Exception.h | | 异常类型定义（{message,result}）| ✅已实现（改为 Status/ErrorCategory/Result，见对照说明「Status/Result」）|
 | Export.h | | 动态库导出宏 | ✅已实现（export.h，单库单宏 PLS_API）|
 | External.h | External.cpp | 外部对象引用（跨 scene 共享）| |
 | Inherit.h | | CRTP 派生模板（create/RTTI/accept）| ✅已实现（inherit.h，create 已支持带参）|
@@ -34,6 +34,15 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
 | Visitor.h | Visitor.cpp | 访问者基类（双重派发）| ✅已实现（visitor.h）|
 
 ## 对照说明
+
+- `Status` / `ErrorCategory` / `Result`（**替代 VSG `Exception.h`，2026-09「完整 core」目标第一项落地**）：
+  - VSG 的 `Exception` 是 `{std::string message, int result}` 纯结构体（不 throw 也能作错误载体）；PLS 按「禁用异常」约定将其升级为**错误处理值类型体系**（与 Object/ref_ptr 侵入式引用计数**平行**，不继承 Object）：
+    - `ErrorCategory`（`status.h`，抽象基类，**继承点**）~ `std::error_category`：虚 `name()`/`message(int)`/`equivalent(int,int)`；核心域 `pls::error_category()` 静态单例。
+    - `Status`（`status.h`，值类型）~ `std::error_code`：持 `int code + const ErrorCategory* + std::string message`，默认构造 = Success（category=nullptr、code=0）；`code==0` 恒表示成功（与 category 无关）；`to_string()` 输出 `"[域名] 码名: 消息"`。
+    - `Result<T>`（`result.h`，header-only）~ `absl::StatusOr`/`std::expected`：以 `status_.is_ok()` 为**唯一状态源**（无独立 has_value_，避免双源错位），`Result<void>` 特化。
+  - **扩展性（关键决策）**：`Status` 用 `int code + ErrorCategory*` 而非纯 enum——扩展工程（如未来地球引擎）继承 `ErrorCategory` 定义自己的错误域与任意 int 码（如 HTTP 状态码），不必侵入 PLS 头文件；这正是「枚举封闭无法跨工程扩展」的标准解。
+  - `StatusCode`（18 个）：Success/Unknown/Cancelled/InvalidArgument/NotFound/AlreadyExists/PermissionDenied/ResourceExhausted/FailedPrecondition/OutOfRange/Unimplemented/Internal/Unavailable/DeadlineExceeded/DataLoss/NotSupported/FileError/ParseError，语义对齐 `absl::StatusCode` + PLS 领域特化（NotSupported 供 read 分发、FileError/ParseError 供资源加载）。
+  - 文件：`core/status.h` + `core/status.cpp`、`core/result.h`（header-only）。注意 `ErrorCategory` 必须静态存储期（Status 持裸指针，禁止栈上临时 category 被持有）；状态码序列化为英文（码名/数值，稳定标识），中文靠 message。
 
 - `Object`（根类，**未完全对照重写，以下为待补问题清单**；因引用计数/元数据/序列化等依赖库尚未重写，当前 object.h/.cpp 为阶段性实现）：
   - ✅ **析构可见性（已修复）**：`~Object()` 已由 public 移到 **protected**（与 VSG 一致，与 `_attempt_delete`/`set_auxiliary` 同区），从编译期封死「栈上声明 `Object obj` / 裸 `delete`」的误用。此前 public 析构导致栈对象被 `ref_ptr` 接管后归零触发 `delete this` 时崩溃（`_CrtIsValidHeapPointer` 事故根因），现已杜绝。

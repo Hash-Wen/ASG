@@ -90,7 +90,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 | 域 | 职责 | 外部依赖 |
 |----|------|---------|
-| `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）等 | 零 |
+| `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）、错误处理值类型（`Status`/`ErrorCategory`/`Result`）等 | 零 |
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
 | `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
 | `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
@@ -148,7 +148,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 2. **错误处理策略**：项目**禁用异常**（与 Google 风格、Diligent 接口一致）。错误处理优先级：
    - 内部不变量/前置条件 → `assert`
-   - 可预见的运行时错误（资源加载失败、初始化失败）→ 返回 `bool` 或 `std::optional<T>`
+   - 可预见的运行时错误（资源加载失败、初始化失败）→ 返回 `Status` / `Result<T>`（`core/status.h` / `core/result.h`，错误处理**值类型体系**，与 Object/ref_ptr 引用计数体系平行；详见 `docs/road_mappings/01_core_mapping.md`「Status/Result」）
    - 必须检查所有返回值
 
 3. **`noexcept` 分层使用**：

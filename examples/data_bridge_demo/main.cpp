@@ -56,14 +56,14 @@ int main(int argc, char* argv[])
     // Options 挂 assimp 插件：pls::read 按扩展名分发到 AssimpReaderWriter。
     auto options = pls::Options::create(pls_data_bridge::AssimpReaderWriter::create());
 
-    auto object = pls::read(model, options);
-    if (auto* error = dynamic_cast<pls::ReadError*>(object.get()))
+    auto result = pls::read(model, options);
+    if (!result.is_ok())
     {
-        std::printf("read error: %s\n", error->message.c_str());
+        std::printf("read error: %s\n", result.status().to_string().c_str());
         return 1;
     }
 
-    auto* node = dynamic_cast<pls::Node*>(object.get());
+    auto* node = dynamic_cast<pls::Node*>(result.value().get());
     if (!node)
     {
         std::printf("read '%s' -> unexpected result (not a Node)\n", model);

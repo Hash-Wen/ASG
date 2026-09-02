@@ -5,21 +5,22 @@
 namespace pls
 {
 
-ref_ptr<Object> read(const Path& filename, ref_ptr<const Options> options)
+Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options)
 {
-    // options 为空：无插件可分派，直接返回空（不支持）。
-    if (!options) return {};
+    // options 为空：无插件可分派，直接返回 NotSupported。
+    if (!options) return StatusCode::NotSupported;
 
-    // 按注册顺序遍历插件，首个「支持并成功」的即返回；ReadError 与正常对象
-    // 同路透传（识别格式但解析出错）；全部不支持则最终返回空。
+    // 按注册顺序遍历插件：
+    //   - Ok → 返回成功结果；
+    //   - Err(NotSupported) → 插件不处理该格式，继续尝试下一插件；
+    //   - Err(其他码) → 识别格式但解析出错，停止并透传。
     for (const auto& reader_writer : options->reader_writers)
     {
-        if (auto object = reader_writer->read(filename, options))
-        {
-            return object;
-        }
+        auto result = reader_writer->read(filename, options);
+        if (result.is_ok()) return result;
+        if (result.status().code() != static_cast<int>(StatusCode::NotSupported)) return result;
     }
-    return {};
+    return StatusCode::NotSupported;
 }
 
 } // namespace pls

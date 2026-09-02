@@ -185,13 +185,13 @@ AssimpReaderWriter::~AssimpReaderWriter()
     delete _implementation;
 }
 
-pls::ref_ptr<pls::Object> AssimpReaderWriter::read(const pls::Path& filename,
-                                                   pls::ref_ptr<const pls::Options> options) const
+pls::Result<pls::ref_ptr<pls::Object>> AssimpReaderWriter::read(const pls::Path& filename,
+                                                                 pls::ref_ptr<const pls::Options> options) const
 {
-    // 扩展名不匹配 → 不支持（返回空，让后续插件/调用方继续）。
+    // 扩展名不匹配 → 不支持（NotSupported，让分发层继续尝试下一插件）。
     if (!_implementation->is_supported(filename, options.get()))
     {
-        return {};
+        return pls::StatusCode::NotSupported;
     }
 
     // assimp ReadFile 接受 UTF-8 char*；pls::Path 在 Windows 是 wchar_t，需用 string() 转 UTF-8。
@@ -200,15 +200,19 @@ pls::ref_ptr<pls::Object> AssimpReaderWriter::read(const pls::Path& filename,
     const aiScene* scene = importer.ReadFile(utf8_filename.c_str(), Implementation::k_import_flags);
     if (!scene)
     {
-        return pls::ReadError::create("assimp failed to import '" + filename.string() + "': " +
-                                      std::string(importer.GetErrorString()));
+        return pls::Status(pls::StatusCode::ParseError,
+                           "assimp failed to import '" + filename.string() + "': " +
+                               std::string(importer.GetErrorString()));
     }
 
     // aiScene → pls::Node（position + uv + indices + 贴图，vn 丢弃）。
     // 贴图路径相对模型文件目录，故传 file_path(filename)（所在目录）供材质贴图解析。
     // pls::Path 是自定义路径类型（非 std::filesystem::path），无 parent_path()，用 file_path()。
     pls::info("[pls_data_bridge] assimp imported '{}' (meshes={})", filename.string(), scene->mNumMeshes);
-    return _implementation->convert_scene(scene, pls::file_path(filename));
+
+    // ref_ptr<Node> → ref_ptr<Object>（隐式向上转型）→ Result<ref_ptr<Object>>。
+    pls::ref_ptr<pls::Object> node = _implementation->convert_scene(scene, pls::file_path(filename));
+    return node;
 }
 
 } // namespace pls_data_bridge

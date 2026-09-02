@@ -115,14 +115,14 @@ int main(int argc, char* argv[])
 
     // 加载模型：Options 挂 assimp 插件，pls::read 按扩展名分发。
     auto options = pls::Options::create(pls_data_bridge::AssimpReaderWriter::create());
-    auto object = pls::read(model_path, options);
-    if (auto* error = dynamic_cast<pls::ReadError*>(object.get()))
+    auto result = pls::read(model_path, options);
+    if (!result.is_ok())
     {
-        pls::error("[model_viewer] failed to load '{}': {}", model_path, error->message);
+        pls::error("[model_viewer] failed to load '{}': {}", model_path, result.status().to_string());
         return 1;
     }
-    // object.cast<Node>()：ref_ptr 安全向下转型（动态类型非 Node 时返回空）。
-    auto scene = object.cast<pls::Node>();
+    // result.value() 是 ref_ptr<Object>，向下转型为 Node。
+    auto scene = result.value().cast<pls::Node>();
     if (!scene)
     {
         pls::error("[model_viewer] '{}' did not produce a scene node", model_path);

@@ -281,3 +281,27 @@ D1(Logger) → D2(bridge 骨架) → D3(obj 解析) → D4(DrawIndexed) → D5(�
 ## 8. 里程碑 A 存档说明
 
 v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原样作为里程碑 A 的历史存档**，不再修改。里程碑 A 的 CHANGELOG 记录见 `CHANGELOG.md`。
+
+---
+
+## 9. 完整 core 对齐（下一步目标，进行中）
+
+> B/C/D 里程碑完成后，下一步的核心目标是**完整对齐 VSG 的 core 模块**（用户 4 个目标之一，其余：不上 MatrixTransform、深度对比 DG OpenGL 渲染流程、backend 优化重构评估）。
+
+### 9.1 缺口清单与进度
+
+| VSG 文件 | 职责 | 状态 |
+|---------|------|:---:|
+| Exception.h | 异常类型（{message,result}）| ✅ 已落地（改为 Status/ErrorCategory/Result，见 01_core_mapping.md「Status/Result」）|
+| Array3D.h | 三维数据数组 | ⬜ 待做 |
+| External.h | 外部对象引用 | ⬜ 待做 |
+| MemorySlots.h | 内存槽位管理 | ⬜ 待做 |
+| Objects.h | Object 集合容器 | ⬜ 待做 |
+| Value.h | 单值封装（支撑 Object 元数据模板）| ⬜ 待做 |
+| Object 待补 | 元数据模板（set_value/get_value）、序列化、自定义 new/delete、类外工具 | 🔶 部分 |
+
+### 9.2 Status/Result 落地（第一项，已完成）
+
+- **core 域**：`status.h`/`status.cpp`（`StatusCode` 18 码 + `ErrorCategory` 继承点 + `Status` 值类型 + `error_category()` 单例）、`result.h`（`Result<T>`/`Result<void>`，`status_.is_ok()` 唯一状态源）。
+- **io 域联动**：`ReaderWriter::read` 与 `pls::read` 返回 `Result<ref_ptr<Object>>`，废弃 `ReadError`；「不支持」用 `StatusCode::NotSupported` 表达。
+- **示例/测试**：model_viewer/data_bridge_demo 改 Result 风格；新增 Status/Result 用例，全量 64 用例 / 617 断言全绿。

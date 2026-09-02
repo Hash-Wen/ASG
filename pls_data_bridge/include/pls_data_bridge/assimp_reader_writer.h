@@ -30,9 +30,9 @@ public:
         return pls::ref_ptr<AssimpReaderWriter>{new AssimpReaderWriter()};
     }
 
-    // 读取文件：支持该扩展名且导入成功 → 返回 pls::Node（D2 先返回空，D3 转换）；
-    // 不支持 → 空；assimp 导入失败 → pls::ReadError。
-    pls::ref_ptr<pls::Object> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override;
+    // 读取文件：支持该扩展名且导入成功 → Ok(pls::Node)；不支持 → NotSupported；
+    // assimp 导入失败 → ParseError（消息含 assimp 错误描述）。
+    pls::Result<pls::ref_ptr<pls::Object>> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override;
 
 protected:
     ~AssimpReaderWriter() override;

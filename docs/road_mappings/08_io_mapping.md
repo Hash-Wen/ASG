@@ -210,14 +210,14 @@ VSG `io` 模块的迁移档案。
 
 迁移 VSG `io/read.h`/`io/write.h`/`io/ReaderWriter.h`（+ 对应 cpp）为 PLS `io/read.h`/`io/write.h`/`io/reader_writer.h`（`read.cpp`/`write.cpp`/`reader_writer.cpp` out-of-line）。这是格式无关的分派层：`Options::reader_writers` 插件列表按注册顺序遍历，首个「支持并成功」的插件负责实际读写。
 
-- **`ReaderWriter` 插件基类（不继承 Inherit）**：虚函数表仅两个——`read(const Path&, ref_ptr<const Options>)`（返回对象/空/ReadError）与 `write(const Object*, const Path&, ref_ptr<const Options>)`（bool），默认空实现=不支持。**直接继承 `Object` 而非 `Inherit<Object, ReaderWriter>`**：PLS `Visitor` 的 `apply` 是虚函数具体重载、**无模板兜底**，`Inherit::accept` 的 `visitor.apply(Derived&)` 会因无对应重载编译失败；ReaderWriter/ReadError 非场景图节点，不参与 accept/apply 派发，故 create()/protected 析构自备（VSG 用 Inherit 是因为其 Visitor 有模板兜底）。用 `using Object::read;`/`using Object::write;` 引入阶段 6 的序列化虚函数，防同名重载隐藏。
-- **`ReadError` 错误对象**：VSG 语义保留——「识别格式但解析出错」返回携带 message 的 ReadError 对象（不能抛异常）；与「返回空 ref_ptr」（全体插件不支持）区分。
-- **`read`/`write` 便捷函数**：`read(filename, options)` → `ref_ptr<Object>`，`write(object, filename, options)` → `bool`。options 为空直接返回空/false（无插件可分派）。文件字节级 I/O 不在本层，留阶段 8 插件内部用 `file_system`。
+- **`ReaderWriter` 插件基类（不继承 Inherit）**：虚函数表仅两个——`read(const Path&, ref_ptr<const Options>)`（返回 `Result<ref_ptr<Object>>`）与 `write(const Object*, const Path&, ref_ptr<const Options>)`（bool），默认 read 返回 NotSupported、write 返回 false。**直接继承 `Object` 而非 `Inherit<Object, ReaderWriter>`**：PLS `Visitor` 的 `apply` 是虚函数具体重载、**无模板兜底**，`Inherit::accept` 的 `visitor.apply(Derived&)` 会因无对应重载编译失败；ReaderWriter 非场景图节点，不参与 accept/apply 派发，故 create()/protected 析构自备（VSG 用 Inherit 是因为其 Visitor 有模板兜底）。用 `using Object::read;`/`using Object::write;` 引入阶段 6 的序列化虚函数，防同名重载隐藏。
+- **`read` 返回 `Result`（2026-09 完整 core 目标，废弃 VSG 的 ReadError）**：错误处理统一到 Status/Result 值类型体系（见 01_core_mapping.md「Status/Result」）。三态映射为两态 + 错误码：`Ok(ref_ptr)` = 成功；`Err(NotSupported)` = 插件不处理该格式（分发层据此 continue）；`Err(其他码 + 消息)` = 识别格式但解析出错（分发层停止透传）。原 VSG 的 ReadError 对象错误被废弃。
+- **`read`/`write` 便捷函数**：`read(filename, options)` → `Result<ref_ptr<Object>>`，`write(object, filename, options)` → `bool`。options 为空直接返回 NotSupported/false（无插件可分派）。文件字节级 I/O 不在本层，留阶段 8 插件内部用 `file_system`。
 - **Options 回补（兑现阶段 5 TODO）**：`reader_writers` 容器成员（单线程无互斥锁，VSG 的 readerWriterMutex 裁）、`add(ref_ptr<ReaderWriter>)`/`add(ReaderWriter*)` 重载（空指针忽略）、变参便捷构造 `Options(Args&&...)`（对齐 VSG）、拷贝构造浅拷贝共享插件实例、`compare` 补逐元素三态比较（对齐 VSG compare_pointer_container：指针相同→相等；空指针最小；否则按内容）。
 - **变参构造 SFINAE 约束（构建期实测抓出）**：`Options(Args&&...)` 若不加约束，会以完美匹配抢走拷贝构造/默认构造（`Options<Options&>` 实例化后 add 无法转换）。约束为「所有参数可转 `ReaderWriter*` 或 `ref_ptr<ReaderWriter>`」（双条件：PLS ref_ptr 无 `operator T*`，仅指针可转条件会误杀 ref_ptr 参数）。
 - **裁剪项**：istream/ostream/memory 重载（无流式消费者，阶段 8 插件直接 fopen）、多文件 `read(Paths)` 并行加载（无消费者）、`read_cast<T>` 便捷模板（无消费者，阶段 9 按需）、`readOptions(Options&, CommandLine&)`（PLS 无 CommandLine/utils 域）、`getFeatures`/`FeatureMask`（插件自行用 `compatible_extension` 判定扩展名，无查询消费者）、互斥锁（单线程）。
 - **`write` 实现细节**：`ReaderWriter::write` 参数为 `const Object*`，调用侧 `ref_ptr` 需显式 `.get()`（PLS ref_ptr 无隐式 `operator T*`）。
-- **测试**：stub 插件（支持 `.stub`）与 ErrorReaderWriter（`.bad` 返回 ReadError）验证：变参构造注册、`add` ×2（ref_ptr/裸指针/空指针忽略）、分发命中与未命中、ReadError 透传与 message、write 布尔语义、Options 拷贝（共享插件实例）与 compare（插件数/内容差异）。
+- **测试**：stub 插件（支持 `.stub`）与 ErrorReaderWriter（`.bad` 返回 ParseError）验证：变参构造注册、`add` ×2（ref_ptr/裸指针/空指针忽略）、分发命中与未命中（NotSupported）、错误透传（ParseError + message）、write 布尔语义、Options 拷贝（共享插件实例）与 compare（插件数/内容差异）。
 
 ### 格式实现（阶段 8）
 

@@ -12,6 +12,8 @@
 #include <pls/core/array.h>
 #include <pls/core/data.h>
 #include <pls/core/mipmap_layout.h>
+#include <pls/core/result.h>
+#include <pls/core/status.h>
 #include <pls/core/type_name.h>
 #include <pls/core/visitor.h>
 #include <pls/io/format.h>
@@ -898,10 +900,10 @@ class StubReaderWriter : public pls::ReaderWriter
 public:
     static pls::ref_ptr<StubReaderWriter> create() { return pls::ref_ptr<StubReaderWriter>{new StubReaderWriter()}; }
 
-    pls::ref_ptr<pls::Object> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override
+    pls::Result<pls::ref_ptr<pls::Object>> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override
     {
-        if (!pls::compatible_extension(filename, options.get(), ".stub")) return {};
-        return pls::Options::create();
+        if (!pls::compatible_extension(filename, options.get(), ".stub")) return pls::StatusCode::NotSupported;
+        return pls::ref_ptr<pls::Object>(pls::Options::create());
     }
     bool write(const pls::Object*, const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override
     {
@@ -912,16 +914,16 @@ protected:
     ~StubReaderWriter() override = default;
 };
 
-// 返回 ReadError 的插件：模拟「识别格式但解析出错」。
+// 返回错误的插件：模拟「识别格式但解析出错」。
 class ErrorReaderWriter : public pls::ReaderWriter
 {
 public:
     static pls::ref_ptr<ErrorReaderWriter> create() { return pls::ref_ptr<ErrorReaderWriter>{new ErrorReaderWriter()}; }
 
-    pls::ref_ptr<pls::Object> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override
+    pls::Result<pls::ref_ptr<pls::Object>> read(const pls::Path& filename, pls::ref_ptr<const pls::Options> options) const override
     {
-        if (!pls::compatible_extension(filename, options.get(), ".bad")) return {};
-        return pls::ReadError::create("parse failed: " + filename.string());
+        if (!pls::compatible_extension(filename, options.get(), ".bad")) return pls::StatusCode::NotSupported;
+        return pls::Status(pls::StatusCode::ParseError, "parse failed: " + filename.string());
     }
     bool write(const pls::Object*, const pls::Path&, pls::ref_ptr<const pls::Options>) const override { return false; }
 
@@ -933,15 +935,15 @@ protected:
 
 TEST_CASE("read 分发与插件注册", "[io][read][reader_writer]")
 {
-    // 1) options 为空：无插件可分派 → 返回空。
-    REQUIRE(!pls::read("model.stub"));
+    // 1) options 为空：无插件可分派 → 返回 NotSupported。
+    REQUIRE(pls::read("model.stub").status().code() == static_cast<int>(pls::StatusCode::NotSupported));
 
-    // 2) 变参构造注册 stub 插件：.stub 命中返回对象，.obj 未命中返回空。
+    // 2) 变参构造注册 stub 插件：.stub 命中返回对象，.obj 未命中返回 NotSupported。
     auto options = pls::Options::create(StubReaderWriter::create());
     REQUIRE(options->reader_writers.size() == 1);
     auto obj = pls::read("model.stub", options);
-    REQUIRE(obj);
-    REQUIRE(!pls::read("model.obj", options));
+    REQUIRE(obj.is_ok());
+    REQUIRE(pls::read("model.obj", options).is_error());
 
     // 3) add ×2 重载（ref_ptr 与裸指针），注册顺序即分派顺序。
     auto options2 = pls::Options::create();
@@ -951,16 +953,18 @@ TEST_CASE("read 分发与插件注册", "[io][read][reader_writer]")
     REQUIRE(options2->reader_writers.size() == 2);
 }
 
-TEST_CASE("read ReadError 透传", "[io][read][reader_writer]")
+TEST_CASE("read 错误透传", "[io][read][reader_writer]")
 {
     auto options = pls::Options::create(ErrorReaderWriter::create());
-    auto obj = pls::read("bad.bad", options);
-    REQUIRE(obj);
-    REQUIRE(obj->cast<pls::ReadError>() != nullptr);
-    REQUIRE(obj->cast<pls::ReadError>()->message == "parse failed: bad.bad");
+    auto result = pls::read("bad.bad", options);
+    REQUIRE(result.is_error());
+    REQUIRE(result.status().code() == static_cast<int>(pls::StatusCode::ParseError));
+    REQUIRE(result.status().message() == "parse failed: bad.bad");
 
-    // 未命中扩展名 → 插件返回空 → read 返回空（区别于 ReadError 的出错语义）。
-    REQUIRE(!pls::read("bad.obj", options));
+    // 未命中扩展名 → 插件返回 NotSupported → read 返回 NotSupported（区别于解析出错）。
+    auto unsupported = pls::read("bad.obj", options);
+    REQUIRE(unsupported.is_error());
+    REQUIRE(unsupported.status().code() == static_cast<int>(pls::StatusCode::NotSupported));
 }
 
 TEST_CASE("write 分发", "[io][write][reader_writer]")
@@ -1718,4 +1722,136 @@ TEST_CASE("Geometry 纹理挂载 round-trip", "[io][round_trip][nodes][state]")
     // compare 差异：image 不同 → 不相等。
     auto other = pls::create_box();
     REQUIRE(other->compare(*geometry) != 0);
+}
+
+// ---------------------------------------------------------------------------
+// core 域 Status / Result（完整 core 目标：错误处理值类型体系）
+// ---------------------------------------------------------------------------
+
+namespace
+{
+
+// 自定义错误域：验证 ErrorCategory 继承点与跨工程扩展（模拟未来地球引擎）。
+class GeoErrorCategory : public pls::ErrorCategory
+{
+public:
+    const char* name() const noexcept override { return "geo_engine"; }
+    std::string message(int code) const override
+    {
+        switch (code)
+        {
+        case 404: return "NotFound";
+        case 503: return "Unavailable";
+        default: return "Unknown";
+        }
+    }
+};
+
+const pls::ErrorCategory& geo_category()
+{
+    static const GeoErrorCategory category;
+    return category;
+}
+
+} // namespace
+
+TEST_CASE("Status 默认构造与成功判断", "[core][status]")
+{
+    pls::Status status;
+    REQUIRE(status.is_ok());
+    REQUIRE_FALSE(status.is_error());
+    REQUIRE(status.code() == 0);
+    REQUIRE(status.category() == nullptr);
+    REQUIRE(status.message().empty());
+    REQUIRE(status.to_string() == "ok");
+}
+
+TEST_CASE("Status 核心域错误", "[core][status]")
+{
+    pls::Status status(pls::StatusCode::FileError, "cannot open file");
+    REQUIRE_FALSE(status.is_ok());
+    REQUIRE(status.is_error());
+    REQUIRE(status.code() == static_cast<int>(pls::StatusCode::FileError));
+    REQUIRE(status.category() == &pls::error_category());
+    REQUIRE(status.message() == "cannot open file");
+    REQUIRE(status.to_string() == "[pls] FileError: cannot open file");
+
+    // 无附加消息时省略冒号与消息。
+    pls::Status not_found(pls::StatusCode::NotFound);
+    REQUIRE(not_found.to_string() == "[pls] NotFound");
+}
+
+TEST_CASE("Status 自定义错误域", "[core][status]")
+{
+    pls::Status status(geo_category(), 404, "tile missing");
+    REQUIRE_FALSE(status.is_ok());
+    REQUIRE(status.code() == 404);
+    REQUIRE(status.category() == &geo_category());
+    REQUIRE(status.to_string() == "[geo_engine] NotFound: tile missing");
+}
+
+TEST_CASE("Status 相等与比较", "[core][status]")
+{
+    REQUIRE(pls::Status() == pls::Status(pls::StatusCode::Success));
+    REQUIRE(pls::Status(pls::StatusCode::FileError) == pls::Status(pls::StatusCode::FileError));
+    REQUIRE(pls::Status(pls::StatusCode::FileError) != pls::Status(pls::StatusCode::NotFound));
+    // 不同域即使码相同也不相等。
+    REQUIRE(pls::Status(pls::StatusCode::NotFound) != pls::Status(geo_category(), 404));
+}
+
+TEST_CASE("Result 成功与取值", "[core][result]")
+{
+    pls::Result<int> ok(42);
+    REQUIRE(ok.is_ok());
+    REQUIRE_FALSE(ok.is_error());
+    REQUIRE(ok.value() == 42);
+    REQUIRE(*ok == 42);
+    REQUIRE(ok.value_or(-1) == 42);
+
+    // move 构造。
+    std::string text = "hello";
+    pls::Result<std::string> moved(std::move(text));
+    REQUIRE(moved.value() == "hello");
+}
+
+TEST_CASE("Result 失败与状态", "[core][result]")
+{
+    pls::Result<int> err(pls::StatusCode::FileError, "boom");
+    REQUIRE_FALSE(err.is_ok());
+    REQUIRE(err.is_error());
+    REQUIRE(err.status().code() == static_cast<int>(pls::StatusCode::FileError));
+    REQUIRE(err.value_or(7) == 7); // 失败返回默认值
+
+    // 从 Status 隐式转换。
+    pls::Status status(pls::StatusCode::NotFound);
+    pls::Result<int> converted = status;
+    REQUIRE(converted.is_error());
+    REQUIRE(converted.status() == status);
+}
+
+TEST_CASE("Result ref_ptr 语义", "[core][result]")
+{
+    auto obj = pls::Object::create();
+    pls::Result<pls::ref_ptr<pls::Object>> ok(obj);
+    REQUIRE(ok.is_ok());
+    REQUIRE(ok.value() == obj);
+    REQUIRE(ok.value_or(pls::ref_ptr<pls::Object>{}) == obj);
+
+    // 失败态 value 为默认构造（空 ref_ptr），value_or 返回默认值。
+    pls::Result<pls::ref_ptr<pls::Object>> err(pls::StatusCode::Internal);
+    REQUIRE(err.is_error());
+    REQUIRE(err.value_or(obj) == obj);
+}
+
+TEST_CASE("Result<void>", "[core][result]")
+{
+    pls::Result<void> ok;
+    REQUIRE(ok.is_ok());
+    REQUIRE_FALSE(ok.is_error());
+
+    pls::Result<void> err(pls::StatusCode::Unavailable, "try later");
+    REQUIRE_FALSE(err.is_ok());
+    REQUIRE(err.is_error());
+    REQUIRE(err.status().code() == static_cast<int>(pls::StatusCode::Unavailable));
+    REQUIRE(err.status().to_string() == "[pls] Unavailable: try later");
 }

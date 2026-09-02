@@ -42,6 +42,7 @@ add_library(pls SHARED
     core/intrusive_allocator.cpp
     core/mipmap_layout.cpp
     core/object.cpp
+    core/status.cpp
     io/convert_utf.cpp
     io/path.cpp
     io/file_system.cpp
