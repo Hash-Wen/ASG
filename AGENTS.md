@@ -90,7 +90,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 | 域 | 职责 | 外部依赖 |
 |----|------|---------|
-| `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）、错误处理值类型（`Status`/`ErrorCategory`/`Result`）等 | 零 |
+| `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）、错误处理值类型（`Status`/`StatusCategory`/`Result`）等 | 零 |
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
 | `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
 | `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |

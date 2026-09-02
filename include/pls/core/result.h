@@ -36,6 +36,12 @@ class Result
 public:
     using value_type = T;
 
+    // --- 静态工厂（对称性增强，等价于对应构造） ---
+    static Result ok(const T& value) { return Result(value); }
+    static Result ok(T&& value) { return Result(std::move(value)); }
+    static Result error(const Status& status) { return Result(status); }
+    static Result error(StatusCode code, std::string message = {}) { return Result(code, std::move(message)); }
+
     // --- 成功构造（非 explicit：允许 return value 隐式转换） ---
     Result(const T& value) : value_(value), status_() {}
     Result(T&& value) : value_(std::move(value)), status_() {}
@@ -103,6 +109,11 @@ class Result<void>
 {
 public:
     Result() = default; // 成功
+
+    // --- 静态工厂（对称性增强） ---
+    static Result<void> ok() { return Result<void>(); }
+    static Result<void> error(const Status& status) { return Result<void>(status); }
+    static Result<void> error(StatusCode code, std::string message = {}) { return Result<void>(code, std::move(message)); }
 
     Result(const Status& status) : status_(status) {}
     Result(Status&& status) : status_(std::move(status)) {}

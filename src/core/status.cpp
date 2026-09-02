@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
-// Status / ErrorCategory 实现：核心域错误域 + Status 构造与格式化输出。
+// Status / StatusCategory 实现：核心域状态码域 + Status 构造与格式化输出。
 //
-// 核心域 error_category() 用函数内 static 单例（静态存储期），Status 只持其指针。
-// 码名映射（StatusCode → "FileError" 等）集中在 CoreErrorCategory::message 内，
+// 核心域 status_category() 用函数内 static 单例（静态存储期），Status 只持其指针。
+// 码名映射（StatusCode → "FileError" 等）集中在 CoreStatusCategory::message 内，
 // 是「状态码序列化为英文」的权威来源。
 // ---------------------------------------------------------------------------
 
@@ -14,8 +14,8 @@ namespace pls
 namespace
 {
 
-// 核心域错误域：把 StatusCode 映射为可读码名（稳定标识，用于 to_string 与序列化）。
-class CoreErrorCategory final : public ErrorCategory
+// 核心域状态码域：把 StatusCode 映射为可读码名（稳定标识，用于 to_string 与序列化）。
+class CoreStatusCategory final : public StatusCategory
 {
 public:
     const char* name() const noexcept override { return "pls"; }
@@ -49,23 +49,26 @@ public:
 
 } // namespace
 
-const ErrorCategory& error_category() noexcept
+const StatusCategory& status_category() noexcept
 {
-    static const CoreErrorCategory category;
+    static const CoreStatusCategory category;
     return category;
 }
+
+// 成功常量（等价默认构造：category=nullptr、code=0）。
+const Status Status::OK;
 
 // --- Status 构造 -----------------------------------------------------------
 
 Status::Status(StatusCode code) : Status(code, {}) {}
 
 Status::Status(StatusCode code, std::string message) :
-    category_(code == StatusCode::Success ? nullptr : &error_category()),
+    category_(code == StatusCode::Success ? nullptr : &status_category()),
     code_(static_cast<int>(code)),
     message_(std::move(message))
 {}
 
-Status::Status(const ErrorCategory& category, int code, std::string message) :
+Status::Status(const StatusCategory& category, int code, std::string message) :
     category_(&category),
     code_(code),
     message_(std::move(message))

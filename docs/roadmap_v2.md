@@ -292,7 +292,7 @@ v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原�
 
 | VSG 文件 | 职责 | 状态 |
 |---------|------|:---:|
-| Exception.h | 异常类型（{message,result}）| ✅ 已落地（改为 Status/ErrorCategory/Result，见 01_core_mapping.md「Status/Result」）|
+| Exception.h | 异常类型（{message,result}）| ✅ 已落地（改为 Status/StatusCategory/Result，见 01_core_mapping.md「Status/Result」）|
 | Array3D.h | 三维数据数组 | ⬜ 待做 |
 | External.h | 外部对象引用 | ⬜ 待做 |
 | MemorySlots.h | 内存槽位管理 | ⬜ 待做 |
@@ -302,6 +302,6 @@ v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原�
 
 ### 9.2 Status/Result 落地（第一项，已完成）
 
-- **core 域**：`status.h`/`status.cpp`（`StatusCode` 18 码 + `ErrorCategory` 继承点 + `Status` 值类型 + `error_category()` 单例）、`result.h`（`Result<T>`/`Result<void>`，`status_.is_ok()` 唯一状态源）。
+- **core 域**：`status.h`/`status.cpp`（`StatusCode` 18 码 + `StatusCategory` 继承点 + `Status` 值类型 + `status_category()` 单例）、`result.h`（`Result<T>`/`Result<void>`，`status_.is_ok()` 唯一状态源）。
 - **io 域联动**：`ReaderWriter::read` 与 `pls::read` 返回 `Result<ref_ptr<Object>>`，废弃 `ReadError`；「不支持」用 `StatusCode::NotSupported` 表达。
 - **示例/测试**：model_viewer/data_bridge_demo 改 Result 风格；新增 Status/Result 用例，全量 64 用例 / 617 断言全绿。

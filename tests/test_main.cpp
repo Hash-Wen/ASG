@@ -1731,8 +1731,8 @@ TEST_CASE("Geometry 纹理挂载 round-trip", "[io][round_trip][nodes][state]")
 namespace
 {
 
-// 自定义错误域：验证 ErrorCategory 继承点与跨工程扩展（模拟未来地球引擎）。
-class GeoErrorCategory : public pls::ErrorCategory
+// 自定义状态码域：验证 StatusCategory 继承点与跨工程扩展（模拟未来地球引擎）。
+class GeoStatusCategory : public pls::StatusCategory
 {
 public:
     const char* name() const noexcept override { return "geo_engine"; }
@@ -1747,9 +1747,9 @@ public:
     }
 };
 
-const pls::ErrorCategory& geo_category()
+const pls::StatusCategory& geo_category()
 {
-    static const GeoErrorCategory category;
+    static const GeoStatusCategory category;
     return category;
 }
 
@@ -1772,7 +1772,7 @@ TEST_CASE("Status 核心域错误", "[core][status]")
     REQUIRE_FALSE(status.is_ok());
     REQUIRE(status.is_error());
     REQUIRE(status.code() == static_cast<int>(pls::StatusCode::FileError));
-    REQUIRE(status.category() == &pls::error_category());
+    REQUIRE(status.category() == &pls::status_category());
     REQUIRE(status.message() == "cannot open file");
     REQUIRE(status.to_string() == "[pls] FileError: cannot open file");
 
@@ -1797,6 +1797,49 @@ TEST_CASE("Status 相等与比较", "[core][status]")
     REQUIRE(pls::Status(pls::StatusCode::FileError) != pls::Status(pls::StatusCode::NotFound));
     // 不同域即使码相同也不相等。
     REQUIRE(pls::Status(pls::StatusCode::NotFound) != pls::Status(geo_category(), 404));
+}
+
+TEST_CASE("Status 静态工厂方法", "[core][status]")
+{
+    // OK 常量与 ok() 静态方法：等价默认构造（Success）。
+    REQUIRE(pls::Status::OK.is_ok());
+    REQUIRE(pls::Status::OK == pls::Status());
+    REQUIRE(pls::Status::ok().is_ok());
+    REQUIRE(pls::Status::ok() == pls::Status::OK);
+
+    // 静态方法等价 Status(StatusCode, message)。
+    REQUIRE(pls::Status::file_error("boom") == pls::Status(pls::StatusCode::FileError, "boom"));
+    REQUIRE(pls::Status::not_found("x") == pls::Status(pls::StatusCode::NotFound, "x"));
+    REQUIRE(pls::Status::unimplemented() == pls::Status(pls::StatusCode::Unimplemented));
+    REQUIRE(pls::Status::file_error("boom").to_string() == "[pls] FileError: boom");
+}
+
+TEST_CASE("StatusCategory status 工厂", "[core][status]")
+{
+    // 扩展域经 StatusCategory::status(code, msg) 生成 Status（与核心域静态方法对称）。
+    pls::Status status = geo_category().status(404, "tile missing");
+    REQUIRE(status.is_error());
+    REQUIRE(status.code() == 404);
+    REQUIRE(status.category() == &geo_category());
+    REQUIRE(status.to_string() == "[geo_engine] NotFound: tile missing");
+}
+
+TEST_CASE("Result 静态工厂方法", "[core][result]")
+{
+    // ok/error 静态工厂等价对应构造。
+    auto ok = pls::Result<int>::ok(42);
+    REQUIRE(ok.is_ok());
+    REQUIRE(ok.value() == 42);
+
+    auto err = pls::Result<int>::error(pls::Status::file_error("boom"));
+    REQUIRE(err.is_error());
+    REQUIRE(err.status().to_string() == "[pls] FileError: boom");
+
+    // Result<void> 静态工厂。
+    auto void_ok = pls::Result<void>::ok();
+    REQUIRE(void_ok.is_ok());
+    auto void_err = pls::Result<void>::error(pls::StatusCode::Unavailable, "busy");
+    REQUIRE(void_err.is_error());
 }
 
 TEST_CASE("Result 成功与取值", "[core][result]")
