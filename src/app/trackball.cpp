@@ -50,10 +50,21 @@ void Trackball::apply_viewpoint(LookAt& la, const Viewpoint& viewpoint)
 
 void Trackball::rotate_view(LookAt& la, const vec3& axis, float angle) const
 {
+    // 在相机局部空间旋转（对齐 VSG Trackball::rotate，L586-599）：tball 返回的 axis
+    // 是相机 NDC/屏幕空间轴，不能直接当世界空间轴用——相机旋转后 NDC 轴与世界轴
+    // 错配，长时间旋转必然累积混乱（此前「转久了就乱」的根因）。
+    // 流程：lookAt 转进相机空间 → 绕 center 在相机空间旋转 → inverse 转回世界。
     mat4 rotation = rotate(angle * rotate_scale_, axis);
-    // 绕 center 旋转 eye（保持 eye-center 距离不变），up 同步旋转。
-    la.eye = rotation * (la.eye - la.center) + la.center;
-    la.up = rotation * la.up;
+    mat4 lv = lookAt(la.eye, la.center, la.up);
+    vec3 center_eye_space = lv * la.center;
+    mat4 matrix = inverse(lv) * translate(center_eye_space) * rotation * translate(-center_eye_space) * lv;
+    la.eye = matrix * la.eye;
+    la.center = matrix * la.center;
+    // 重新正交化 up：float 精度下旋转误差累积会导致 up 漂移，每次旋转后重建
+    // 正交 up（对齐 VSG rotate() 的 normalize 与 apply_viewpoint 范式）。
+    vec3 forward = normalize(la.center - la.eye);
+    vec3 side = normalize(cross(forward, la.up));
+    la.up = normalize(cross(side, forward));
 }
 
 void Trackball::pan_view(LookAt& la, float dx, float dy, float height) const
@@ -104,7 +115,10 @@ vec4 Trackball::tball(float x1, float y1, float x2, float y2, float width, float
     vec3 a(n1.x, -n1.y, project(n1.x, -n1.y));
     vec3 b(n2.x, -n2.y, project(n2.x, -n2.y));
 
-    vec3 axis = cross(a, b);
+    // 旋转轴 = cross(当前点, 上一个点)（对齐 VSG Trackball::apply(MoveEvent&) 的
+    // cross(control_tbc, prev_tbc)）。此前写成 cross(a, b)（prev × current），参数
+    // 顺序反了导致旋转轴反向 → 左键拖动旋转方向反向（拖右实际左转）。
+    vec3 axis = cross(b, a);
     float axis_len = length(axis);
     if (axis_len < 1e-6f) {
         return vec4(0.0f, 0.0f, 1.0f, 0.0f);  // 无旋转

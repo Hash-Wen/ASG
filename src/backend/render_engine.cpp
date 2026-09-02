@@ -43,6 +43,12 @@ struct RenderEngine::Impl
 
     bool initialized = false;
 
+    // 首帧 Present 跳过开关：见 RenderEngine::render_frame 注释。
+    bool skip_next_present = false;
+
+    // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
+    Uint32 sync_interval = 1;
+
     // 创建 D3D11 后端设备与交换链。
     bool create_d3d11(void* window_handle, int width, int height)
     {
@@ -136,6 +142,12 @@ struct RenderEngine::Impl
         // 若保持默认 DISABLED，DG 会回退到 non-separable（monolithic program）路径，
         // 该路径下 ShaderResourceQueries 被连带禁用，导致 UBO 数据无法绑定到 shader。
         engine_ci.Features.SeparablePrograms = DEVICE_FEATURE_STATE_ENABLED;
+        // 关键：GL 深度范围对齐 D3D/Vulkan 的 [0,1]（默认 GL NDC Z 是 [-1,1]）。
+        // PLS 投影矩阵/深度设置为 [0,1] 反深度约定（near→1.0, far→0.0）+ PSO
+        // DepthFunc=GREATER + ClearDepth=0.0。设 ZeroToOneNDZ=true 后 GL 用
+        // glClipControl(GL_ZERO_TO_ONE)，NDC Z 对齐 [0,1]，shader 也由 DG 按 NDC.MinZ
+        // 适配，与 D3D/VK 完全一致。
+        engine_ci.ZeroToOneNDZ = true;
 
         SwapChainDesc sc_desc;
         sc_desc.Width = static_cast<Uint32>(width);
@@ -151,7 +163,7 @@ RenderEngine::RenderEngine(Backend backend) : impl_(std::make_unique<Impl>(backe
 
 RenderEngine::~RenderEngine() = default;
 
-bool RenderEngine::initialize(void* native_window_handle, int width, int height)
+bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync)
 {
     if (impl_->initialized)
     {
@@ -182,8 +194,10 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height)
 
     // 创建设备/交换链成功后，装配绘制链路（RecordTraversal 持 DG 资源观察指针，生命周期归本类）。
     // 经内部私有头 dg_context.h 强类型交接 DG 设备/上下文/交换链。
-    impl_->traversal = std::make_unique<RecordTraversal>(
-        DgContext{impl_->device.RawPtr(), impl_->context.RawPtr(), impl_->swap_chain.RawPtr()});
+    // vsync → Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现（不锁帧）。
+    impl_->sync_interval = vsync ? 1u : 0u;
+    impl_->traversal = std::make_unique<RecordTraversal>(DgContext{impl_->device.RawPtr(), impl_->context.RawPtr(),
+                                                                  impl_->swap_chain.RawPtr(), impl_->sync_interval});
     impl_->initialized = true;
     return true;
 }
@@ -195,6 +209,30 @@ void RenderEngine::render_frame(const ref_ptr<View>& view)
         return;
     }
     impl_->traversal->record(view);
+
+    // 首帧保护：window.cpp 在 ShowWindow 后调用 render_frame(空 view) 清屏。若此时
+    // 立即 Present，DG OpenGL 后端的交换链状态会被破坏（已证实），导致后续所有 draw
+    // 全部被丢弃、画面空白。修复：首帧跳过 Present，让 ClearRenderTarget 写入 backbuffer
+    // 的背景色保留到 run 循环第一帧（有真实几何）一并提交；后续帧正常 Present。
+    if (impl_->skip_next_present)
+    {
+        impl_->skip_next_present = false;
+    }
+    else
+    {
+        // RenderEngine 持有 swap_chain 强引用（DgContext 内部持有），此处直接 Present。
+        // traversal 记录后交换链 backbuffer 已渲染完成。
+        ISwapChain* sc = impl_->swap_chain.RawPtr();
+        if (sc != nullptr)
+        {
+            sc->Present(impl_->sync_interval);
+        }
+    }
+}
+
+void RenderEngine::set_skip_next_present(bool skip)
+{
+    impl_->skip_next_present = skip;
 }
 
 void RenderEngine::resize(int width, int height)

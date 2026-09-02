@@ -29,8 +29,10 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 ├─────────────────────────────────────────────────────────┤
 │  pls 单库（SHARED，命名空间统一 pls::）                      │
 │                                                         │
-│   app       （规划中：Viewer/View/Camera/Window，对齐 vsg/app）│
+│   app       （Viewer/View/Camera/Window/Trackball，对齐 vsg/app）│
+│   ui        （事件数据：PointerEvent/KeyEvent 等，header-only） │
 │   backend   （Diligent 渲染后端）← 唯一依赖 Diligent 的域      │
+│   state     （渲染状态纯数据：Image/Sampler）                  │
 │   nodes     （场景图数据：Node/Group/Geometry）               │
 │   io        （日志：Logger）                                  │
 │   maths     （数学：Vec/Mat/Quat/Transform）                 │
@@ -47,11 +49,11 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 | `nodes` | `core` | 场景图节点 `Node`/`Group`/`Geometry`（纯数据，不依赖图形 API） |
 | `io` | 零 | 日志 `Logger` |
 | `backend` | Diligent（PRIVATE）+ `maths`/`nodes`（数据转换） | `RenderEngine` 封装 DG 设备/交换链/命令 |
-| `app`（规划中） | `backend` 接口 + `nodes` | `Viewer`/`View`/`Camera`/`Window` |
+| `app` | `backend` 接口 + `nodes` | `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler` |
 
 **关键约束**：
 
-- `core`/`maths`/`nodes`/`io` 四个域**零外部依赖**，不依赖任何图形 API。
+- `core`/`maths`/`nodes`/`state`/`io`/`ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
 - **命名空间统一 `pls::`**：域划分只是目录/文件组织方式，不引入 `pls::core`/`pls::maths`/`pls::app` 等子命名空间（与 VSG 一致——VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`）。
@@ -83,9 +85,9 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 |------|------|
 | `Node` | 场景图节点基类，对齐 `vsg::Node` |
 | `Group` | 拥有子节点的组节点，对齐 `vsg::Group` |
-| `Geometry` | 持有顶点数据的叶子节点（当前最小化为「位置+颜色」顶点） |
+| `Geometry` | 持有顶点数据的叶子节点（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） |
 
-> `nodes` 域**当前为空**，按 `docs/roadmap.md` M1 重建中。
+> `nodes` 域已落地：`Node`/`Group`/`Geometry`（分离数组）+ `create_box` 生成器。
 
 ### 3.4 io（日志）
 
@@ -93,7 +95,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 |------|------|
 | `Logger` | 统一日志入口 |
 
-> `io` 域**当前为空**，按 `docs/roadmap.md` M0 重建中。
+> `io` 域已落地：`Logger` + 序列化（`Input`/`Output`/ascii/binary/`ObjectFactory`/`ReaderWriter`），io 域 1~9 阶段已完成。
 
 ### 3.5 backend（Diligent 渲染后端）
 
@@ -103,14 +105,17 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 > 最小化阶段 `RecordTraversal`（场景图遍历 → DG 命令）也落在 `backend` 域（因需触碰 DG 命令缓冲）。
 
-### 3.6 app（应用层，规划中）
+### 3.6 app（应用层）
 
 | 组件 | 说明 |
 |------|------|
 | `Viewer` | 高层管理器：窗口 + 事件 + 帧循环，不碰底层渲染 API |
 | `View` | `Camera` + 子场景的配对单元 |
-| `Camera` | 投影 + 视图矩阵 + 视口 |
+| `Camera` | 投影 + 视图矩阵 + 视口（持 `ref_ptr<ViewMatrix>`） |
 | `Window` / `WindowTraits` | 跨平台窗口抽象 + 创建参数（GLFW 实现） |
+| `ViewMatrix` / `LookAt` | 视图矩阵抽象 + LookAt 实现 |
+| `Trackball` | 鼠标（旋转/平移/缩放）+ 键盘漫游相机操纵器 |
+| `CloseHandler` | Esc 关闭窗口事件处理器 |
 
 ---
 
@@ -136,7 +141,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 ### ADR-004：vcpkg manifest 模式管理第三方依赖
 
-- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，即将上移到 pls 库）。
+- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 pls 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
 - **理由**：跨平台一致、依赖声明即文档。
 - **状态**：已采纳。
 
@@ -168,8 +173,8 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 - **决策**：新增 `app` 域（`include/pls/app/` + `src/app/`），承载 `Viewer`/`View`/`Camera`/`Window`，对齐 VSG `vsg/app`；`app` 通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
 - **理由**：延续 VSG「窗口与 Viewer 分离」「View = Camera + 子场景」的分层思想，同时守住 ADR-001 的边界（DG 隔离在 backend）。
-- **状态**：已采纳（规划中，实现见 `docs/roadmap.md`）。
+- **状态**：已采纳（已落地，里程碑 B 实现，见 `docs/roadmap_v2.md`）。
 
 ---
 
-> 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准、D1~D7 实现级决策见 `docs/roadmap.md`。
+> 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准见 `docs/roadmap_v2.md`（v1 存档见 `docs/roadmap.md`）。

@@ -82,3 +82,140 @@
 - ❌ 纹理 / 材质系统、事件回调体系、动画、`DatabasePager`
 
 ---
+
+## [里程碑 B] 相机交互 / Camera Interaction（Trackball）
+
+**日期**：2026-09-01
+
+**目标**：`Trackball` 操纵器（参考 `vsg::Trackball`）接管相机，鼠标 + 键盘控制查看场景。
+
+**对应路线图**：`docs/roadmap_v2.md` 里程碑 B（B1~B5）。
+
+### 实现内容
+
+**ui（事件数据，header-only）**
+
+- 13 个事件类：`UIEvent`/`WindowEvent`/`CloseWindowEvent`/`FocusInEvent`/`FocusOutEvent`/`PointerEvent`/`ButtonPressEvent`/`ButtonReleaseEvent`/`MoveEvent`/`KeyEvent`/`KeyPressEvent`/`KeyReleaseEvent`/`ScrollWheelEvent`，对齐 `vsg/ui`（详见 `docs/road_mappings/13_ui_mapping.md`）。
+
+**app（应用层）**
+
+- `Window`：加 GLFW 回调（button/motion/scroll/key）构造事件 → `Viewer` 分发；`CloseHandler`（Esc 关闭）落地。
+- `ViewMatrix` / `LookAt`：`app/view_matrix.h`（header-only），`ViewMatrix` 抽象（`mat4 transform()`）+ `LookAt` 公有 `eye/center/up`（构造时正交化 up），复用 `maths::lookAt`。
+- `Trackball`：`app/trackball.h/cpp`，鼠标（左键轨迹球旋转 / 中键平移 / 滚轮缩放）+ 键盘漫游（WASD+QE 平移、JKILUO 旋转、空格回视点、数字键预设视点）。
+- `Camera`：改持 `ref_ptr<ViewMatrix> view_matrix_`（替代裸 mat4），`set_look_at` 改为创建 `LookAt`，Trackball 与 Camera 共享同一 `LookAt` 实例。
+
+### 示例
+
+- `examples/viewer`、`examples/multi_backend` 挂上 `Trackball`（后者 MVP 改为每帧重算）。
+
+### 验收结果
+
+- ✅ 左键拖拽旋转、中键平移、滚轮缩放无漂移；
+- ✅ WASD/QE 平移、JKILUO 旋转、空格回视点正常；
+- ✅ `Camera::view_matrix_` 经 `LookAt::transform()` 动态更新，渲染正确。
+
+### 踩坑记录（关键修复）
+
+- **旋转漂移**：`rotate_view` 旋转后未重新正交化 `up`，float 精度下连续旋转累积误差致失正交、相机逐渐翻转 → 旋转后重建正交 up（`forward=normalize(center-eye); side=normalize(cross(forward,up)); up=normalize(cross(side,forward))`）。
+- **转久了就乱（根因：坐标系不匹配，非万向节锁）**：`tball` 返回的旋转轴是相机 NDC/屏幕空间轴，之前直接在世界空间绕该轴转 eye-center，相机旋转后 NDC 轴与世界轴错配 → 改为相机局部空间旋转（`inverse(lookAt)` 包裹旋转，对齐 VSG 原版 `rotate()`）。
+- **左键反向**：`cross(a,b)` 参数顺序反 → 改 `cross(b,a)`。
+
+### 技术债（详见 `docs/roadmap_v2.md` §4.4）
+
+惯性 throw + 视点动画、持续按键用 GLFW auto-repeat、`cast<LookAt>()` 不缓存、多窗口、渲染区域判定、`handled` 不置位——需在 C/D 动画系统建成后归还。
+
+### 明确不做（本轮边界）
+
+- ❌ 触摸；多窗口下每窗口独立 Trackball（`multi_backend` 延后）
+
+---
+
+## [里程碑 C] 纹理系统 / Texture System（贴图盒子）
+
+**日期**：2026-09-01
+
+**目标**：`Geometry` 重构为 VSG 式分离数组 + `state` 域纹理纯数据 + backend 纹理管线，渲染贴图盒子。
+
+**对应路线图**：`docs/roadmap_v2.md` 里程碑 C（C1~C5）。
+
+### 实现内容
+
+**nodes**
+
+- **C1 Geometry 重构**：删除 `Vertex` 交错结构体与 `Vertices` 别名，改四个公有 `ref_ptr<Data>` 成员（`vertex_array`/`tex_coord_array`/`color_array`/`indices`）；`assign` 收窄为仅设顶点位置；拷贝/clone/read/write/compare 同步更新。
+- **C3 立方体生成器**：`geometry_builder.h/cpp` 自由函数 `create_box(const box& bb = 单位立方体)`（对齐 VSG `utils/Builder.h`），返回 24 顶点 + 36 索引 + 每面独立 UV 的分离数组 `Geometry`。
+
+**state（新建纯数据域）**
+
+- **C2 `Image`**：`ref_ptr<Data> data` + `uint32_t format`（VkFormat 数值），构造继承 data 的 format，`width()/height()` 转发 Data。
+- **C2 `Sampler`**：6 个最简成员（`Filter`/`AddressMode` 枚举 + `max_anisotropy`），枚举值对齐 Vk 数值（backend 1:1 互转）。
+
+**backend**
+
+- **C4 拆分 + 纹理管线**：`RecordTraversal` 从 `RenderEngine` 拆出（`RenderEngine` 瘦身为设备+交换链+呈现）；顶点布局分离数组绑定（position slot0 / color slot1 / uv slot2）；`Geometry` 新增 `image`/`sampler` 纹理挂载；`Image`/`Sampler` → DG `ITexture`/`ISampler`；HLSL shader 加采样，无纹理几何走 1×1 白纹理兜底（单 PSO 覆盖纯色与贴图两路径）；`DrawIndexed`（D4 提前）有 `indices` 走 `DrawIndexed`。
+
+**core**
+
+- **C5 `Array2D<T>`**：`array2d.h`，2D 数据数组（`dimensions()`=2、行主序、2D 访问），别名 `UBVec4Array2D = Array2D<ubvec4>`（RGBA8 像素）。
+
+### 示例
+
+- `examples/checker_texture`：程序化 256×256 棋盘格（每格 32px）→ `Image` → `create_box` 贴图 → 四后端（D3D11/D3D12/GL/VK）实机验证。
+
+### 验收结果
+
+- ✅ 贴图盒子纹理方向正确（UV 无翻转/错位），随相机旋转正常；
+- ✅ 现有彩色三角形示例经重构后仍正常渲染（color_array 路径）。
+
+### 踩坑记录（关键修复）
+
+- **stride bug**：`ensure_texture` 的 `sub_res.Stride` 原取元素 stride（`Array2D<ubvec4>`=4），DG 期望 row pitch（`width × value_size`），Vulkan 断言 `stride is too small` 暴露 → 改为 `width × value_size`。
+- **枚举数值不对齐**：`pls::Filter`/`AddressMode` 与 DG `FILTER_TYPE`/`TEXTURE_ADDRESS_MODE` 数值不同（前者 0 起、后者 1 起），禁止强转，须 switch 显式映射。
+
+---
+
+## [里程碑 D] 模型加载 + 日志 / Model Loading + Logger
+
+**日期**：2026-09-02
+
+**目标**：补上 v1 暂缓的 `Logger`；`pls_data_bridge` 工程落地；obj 模型正确加载渲染。
+
+**对应路线图**：`docs/roadmap_v2.md` 里程碑 D（D1~D5）。
+
+### 实现内容
+
+**io**
+
+- **D1 `Logger`**：自实现、零依赖（v1 暂缓项补齐）。`Logger` 抽象 + `StdLogger` 默认（debug/info 送 stdout，warn/error/fatal 送 stderr），`std::format` 格式串接口（编译期校验），级别过滤，全局便捷函数 `pls::info/debug/warn/error/fatal/log`；`fatal` 仅输出不抛异常/不终止。`StdLogger::write_line` 加 `fflush` 防日志丢失。
+
+**pls_data_bridge（新建工程，对齐 vsgXchange）**
+
+- **D2 工程骨架**：静态库，命名空间 `pls_data_bridge::`（不并入 `pls::`），CMake 链 `pls::pls` + `assimp::assimp`（vcpkg manifest 新增 `assimp`、`stb`）。`AssimpReaderWriter` 继承 `pls::ReaderWriter`，PIMPL 隐藏 assimp 头，`read()` 用 `pls::compatible_extension` 判定扩展名。
+- **D3 obj 解析**：`aiScene → pls::Node` 转换（`aiMesh → Geometry` 分离数组 position + uv + indices；`aiNode` 树 → `Group` 递归）；`vn` 法线先丢（光照里程碑再接）；import flags 含 `FlipUVs`（修正 obj 与图形 API 的 V 方向差异）；**材质贴图**经 `stb_image` 解码成 `pls::Image` 挂到 `Geometry`。
+
+**backend**
+
+- **D4 索引缓冲绘制**：`DrawIndexed` 已提前于 C4 完成；索引类型按 `indices->value_size()` 动态选 `VT_UINT16`/`VT_UINT32`（修复 uint32 索引被按 uint16 错位解释的顶点乱连问题）。
+
+### 示例
+
+- `examples/data_bridge_demo`：`pls::read` 经 AssimpReaderWriter 读 obj，dump 场景树结构（顶点/UV/索引数）。
+- `examples/model_viewer`：加载真实 `female02` 人体模型（6 mesh、多贴图）+ `Trackball` 查看，`-m` 选后端。
+
+### 验收结果
+
+- ✅ obj 模型正确加载渲染（位置/UV/面正确）；
+- ✅ 加载失败走 `Logger` 输出，不静默失败。
+
+### 踩坑记录（关键修复）
+
+- **索引类型**：`DrawIndexed` 原写死 `VT_UINT16`，但桥层用 `UIntArray`（uint32）→ 顶点乱连，改动态选型。
+- **UV 翻转**：female02 人脸倒着 → obj 与 DirectX 的 V 方向约定相反，import flags 加 `aiProcess_FlipUVs`。
+- **兜底缓冲崩溃**：固定 256 顶点全 0 UV/白颜色兜底缓冲，真实模型（几千顶点）超容量即 assert → 改按需创建。
+- **多纹理绑定失败**：`g_tex` 变量 `MUTABLE` 不能在同一 SRB 上重复绑非空资源 → 改 `DYNAMIC`。
+
+### 遗留（下里程碑处理）
+
+- **OpenGL MVP uniform 全零**：`cbuffer SceneAttribs` 的 `g_mvp` 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑 DG GL 后端 UBO 绑定/反射层与 PSO 资源声明不匹配。完整排查记录见 `docs/gl_mvp_ubo_bug_log.md`。
+
+---

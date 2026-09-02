@@ -27,6 +27,8 @@ struct DgContext
     Diligent::IRenderDevice* device = nullptr;
     Diligent::IDeviceContext* context = nullptr;
     Diligent::ISwapChain* swap_chain = nullptr;
+    // Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现。由 vsync 决定。
+    Diligent::Uint32 sync_interval = 1;
 };
 
 } // namespace pls

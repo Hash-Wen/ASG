@@ -41,11 +41,20 @@ endif()
 # ---------------------------------------------------------------------------
 option(PLS_BUILD_EXAMPLES "Build example applications" ON)
 option(PLS_BUILD_TESTS "Build unit tests" ON)
+option(PLS_BUILD_DATA_BRIDGE "Build pls_data_bridge (external data bridge, depends on assimp)" ON)
 
 # ---------------------------------------------------------------------------
 # 核心库（单库 + 功能域划分：core / maths / nodes / io / backend）
 # ---------------------------------------------------------------------------
 add_subdirectory(src)
+
+# ---------------------------------------------------------------------------
+# 数据桥（外部模型/图片 → pls 纯数据，依赖 assimp）。
+# 在 examples 之前添加，使 examples 里依赖 pls_data_bridge 的示例可引用其 target。
+# ---------------------------------------------------------------------------
+if(PLS_BUILD_DATA_BRIDGE)
+    add_subdirectory(pls_data_bridge)
+endif()
 
 # ---------------------------------------------------------------------------
 # 示例程序

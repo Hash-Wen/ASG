@@ -6,7 +6,7 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨
 平台（D3D11/D3D12/OpenGL/Vulkan/Metal）。
 
-> 项目目前处于早期骨架阶段。
+> 项目已完成里程碑 A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、D（模型加载 + 日志）。进展详见 [CHANGELOG.md](CHANGELOG.md)，路线图见 [docs/roadmap_v2.md](docs/roadmap_v2.md)。
 
 ## 目录结构
 
@@ -19,9 +19,12 @@ pls_project/
 ├── include/pls/            # 公共头文件（功能域划分）
 │   ├── core/               #   基础设施（Object / ref_ptr / allocator）
 │   ├── maths/              #   数学（vec3 / vec4 / mat4）
-│   ├── nodes/              #   场景图（Node / Group）
-│   ├── io/                 #   日志（Logger）
-│   └── backend/            #   渲染后端（RenderEngine，Diligent）
+│   ├── nodes/              #   场景图（Node / Group / Geometry）
+│   ├── state/              #   渲染状态纯数据（Image / Sampler）
+│   ├── io/                 #   日志 + 序列化（Logger / Input / Output）
+│   ├── ui/                 #   事件数据（PointerEvent / KeyEvent 等）
+│   ├── app/                #   应用控制（Viewer / Camera / Trackball）
+│   └── backend/            #   渲染后端（RenderEngine / RecordTraversal，Diligent）
 ├── src/                    # 源文件（与 include 功能域对应）
 ├── examples/               # 示例程序
 └── tests/                  # 单元测试
@@ -35,9 +38,12 @@ PLS 采用**单库 + 功能域划分**（对齐 VSG 的模块划分），命名�
 pls::  （单库 pls，动态库）
 ├── core      —— 基础设施（Object / ref_ptr / allocator），零外部依赖
 ├── maths     —— 数学（vec / mat），header-only
-├── nodes     —— 场景图节点（Node / Group），依赖 core
-├── io        —— 日志（Logger / ConsoleLogger），依赖 core
-└── backend   —— 渲染后端（RenderEngine），唯一 include Diligent 的模块（PRIVATE）
+├── nodes     —— 场景图节点（Node / Group / Geometry），依赖 core
+├── state     —— 渲染状态纯数据（Image / Sampler），零外部依赖
+├── io        —— 日志 + 序列化（Logger / Input / Output），零外部依赖
+├── ui        —— 事件数据（PointerEvent / KeyEvent 等），零外部依赖
+├── app       —— 应用控制（Viewer / View / Camera / Window / Trackball）
+└── backend   —— 渲染后端（RenderEngine / RecordTraversal），唯一 include Diligent 的模块（PRIVATE）
 ```
 
 ## 构建
@@ -76,5 +82,5 @@ ctest --preset default
   管理生命周期，语义对齐 `vsg::ref_ptr`。
 - **可插拔分配器**：`pls::Allocator` 抽象内存分配。
 - **场景图 DAG**：`Group` 通过 `ref_ptr<Node>` 持有子节点，节点可共享。
-- **分层解耦**：`core`/`maths`/`nodes`/`io` 不依赖任何图形 API，Diligent 类型仅
+- **分层解耦**：`core`/`maths`/`nodes`/`state`/`io`/`ui` 不依赖任何图形 API，Diligent 类型仅
   出现在 `backend` 层（PRIVATE 依赖），保持编译隔离与可测试性。

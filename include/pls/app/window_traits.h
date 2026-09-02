@@ -30,6 +30,10 @@ struct WindowTraits
 
     // 渲染后端，默认 D3D12（当前验收环境；multi_backend 示例显式指定四后端）。
     RenderEngine::Backend backend = RenderEngine::Backend::D3D12;
+
+    // 是否开启垂直同步（Present 的 SyncInterval）：true = 等 vsync（默认，锁帧率防撕裂），
+    // false = 立即呈现（不锁帧，可能画面撕裂）。高刷屏想提帧数时设为 false。
+    bool vsync = true;
 };
 
 } // namespace pls

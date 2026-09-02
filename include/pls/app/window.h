@@ -56,6 +56,9 @@ public:
     int width() const noexcept;
     int height() const noexcept;
 
+    // 设置窗口标题（运行时更新，如实时显示 FPS/后端名）。
+    void set_title(const std::string& title);
+
     const char* class_name() const noexcept override;
 
 protected:

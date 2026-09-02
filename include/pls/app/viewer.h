@@ -62,6 +62,9 @@ private:
     ref_ptr<Window> window_;
     ref_ptr<View> view_;
 
+    // 基础标题（含后端名，不含 fps）：标题栏实时显示时在其后拼接 fps。
+    std::string base_title_;
+
     // 本帧收集的事件与已注册的事件处理器（对齐 VSG Viewer 的 _events/_eventHandlers）。
     UIEvents events_;
     EventHandlers event_handlers_;

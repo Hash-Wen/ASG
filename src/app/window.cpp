@@ -325,7 +325,7 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
 #endif
 
     // 初始化渲染后端；失败则销毁窗口并标记为无效，避免进入「白屏且不报错」状态。
-    if (!impl_->render_engine.initialize(native_handle, impl_->fb_width, impl_->fb_height))
+    if (!impl_->render_engine.initialize(native_handle, impl_->fb_width, impl_->fb_height, traits.vsync))
     {
         glfwDestroyWindow(impl_->glfw_window);
         impl_->glfw_window = nullptr;
@@ -333,9 +333,13 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
         return;
     }
 
-    // 渲染首帧后再显示窗口，消除「白底 → 清屏色」的瞬间闪烁。
-    impl_->render_engine.render_frame(ref_ptr<View>{});
+    // 先显示窗口再渲染首帧。OpenGL 后端在「仅 ClearRenderTarget + Present」的首帧
+    // 会破坏交换链状态，导致后续 draw 全部丢失。修复：首帧跳过 Present，让 Clear 写入
+    // backbuffer 的背景色保留到 run 循环第一帧（有几何）一并提交。其他后端 skip 无副作用。
     glfwShowWindow(impl_->glfw_window);
+    impl_->render_engine.set_skip_next_present(true);
+    impl_->render_engine.render_frame(ref_ptr<View>{});
+    impl_->render_engine.set_skip_next_present(false);
 }
 
 Window::~Window()
@@ -407,6 +411,14 @@ int Window::width() const noexcept
 int Window::height() const noexcept
 {
     return impl_->fb_height;
+}
+
+void Window::set_title(const std::string& title)
+{
+    if (impl_->glfw_window)
+    {
+        glfwSetWindowTitle(impl_->glfw_window, title.c_str());
+    }
 }
 
 const char* Window::class_name() const noexcept

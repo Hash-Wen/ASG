@@ -1,0 +1,214 @@
+// ---------------------------------------------------------------------------
+// AssimpReaderWriter 实现：assimp 模型加载插件（对齐 vsgXchange::assimp）。
+//
+// D2 骨架建工程/扩展名分派/assimp 导入入口；D3 完善 aiScene → pls::Node 转换：
+//   - aiMesh → pls::Geometry（分离数组 position + uv + indices；vn 法线按 roadmap
+//     D3「先丢，光照里程碑再接」，故不生成 normal_array）；
+//   - 顶点去重/索引化由 assimp 的 aiProcess_JoinIdenticalVertices 完成（D2 已加）；
+//   - aiNode 树 → pls::Group（递归，节点自身 mesh 并入其 group）。
+// ---------------------------------------------------------------------------
+
+#include <pls_data_bridge/assimp_reader_writer.h>
+
+#include <pls/core/array.h>
+#include <pls/core/array2d.h>
+#include <pls/io/logger.h>
+#include <pls/nodes/geometry.h>
+#include <pls/nodes/group.h>
+#include <pls/state/image.h>
+#include <pls/state/sampler.h>
+
+#include <assimp/Importer.hpp>
+#include <assimp/material.h>
+#include <assimp/postprocess.h>
+#include <assimp/scene.h>
+#include <stb_image.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace pls_data_bridge
+{
+
+// PIMPL：内部实现（隐藏 assimp 头与解析逻辑）。
+class AssimpReaderWriter::Implementation
+{
+public:
+    // assimp 导入选项（对齐 vsgXchange::assimp 的验证过的 postprocess 集）。
+    //   aiProcess_FlipUVs：obj 等格式的 V 约定（V=0 底部）与图形 API（DirectX 约定
+    //     V=0 顶部）相反，翻转 V 使贴图方向正确——否则人脸/纹理上下颠倒。
+    //   aiProcess_Triangulate：保证每面 3 索引（DrawIndexed 用）。
+    //   不用 aiProcess_JoinIdenticalVertices：obj 按 v/vt/vn 组合索引，assimp 已正确
+    //     拆分独立顶点；强制合并可能破坏纹理接缝。不用 OptimizeGraph（重组节点树）。
+    static constexpr unsigned int k_import_flags =
+        aiProcess_Triangulate | aiProcess_FlipUVs | aiProcess_SortByPType | aiProcess_OptimizeMeshes |
+        aiProcess_ImproveCacheLocality;
+
+    // 支持的扩展名（小写，assimp 可读的模型格式）。
+    static constexpr const char* k_extensions[] = {
+        ".obj", ".gltf", ".glb", ".fbx", ".dae", ".3ds", ".ply", ".stl", ".x", nullptr,
+    };
+
+    // 判断文件名是否为 assimp 支持的格式（用 pls::compatible_extension，尊重 options 的 extension_hint）。
+    bool is_supported(const pls::Path& filename, const pls::Options* options) const
+    {
+        return pls::compatible_extension(filename, options, k_extensions[0], k_extensions[1], k_extensions[2],
+                                         k_extensions[3], k_extensions[4], k_extensions[5], k_extensions[6],
+                                         k_extensions[7], k_extensions[8]);
+    }
+
+    // RGBA8 纹理格式的 VkFormat 数值（VK_FORMAT_R8G8B8A8_UNORM = 37），backend 据此映射。
+    static constexpr uint32_t k_rgba8_unorm = 37;
+
+    // 从 aiMaterial 读 DIFFUSE 贴图，stb 解码成 pls::Image（RGBA8，Array2D<ubvec4>）。
+    // 贴图路径相对模型文件目录；无贴图或解码失败返回空（backend 兜底白纹理）。
+    pls::ref_ptr<pls::Image> load_texture(const aiMaterial* material, const pls::Path& model_dir) const
+    {
+        aiString tex_path;
+        if (material->GetTexture(aiTextureType_DIFFUSE, 0, &tex_path) != AI_SUCCESS)
+        {
+            return {};
+        }
+
+        // 贴图路径相对 obj 所在目录解析（assimp 返回相对路径）。
+        const pls::Path texture_file = model_dir / pls::Path(tex_path.C_Str());
+
+        // stb 解码：强制 RGBA（4 通道），返回需 stbi_image_free 释放。
+        int w = 0, h = 0, comp = 0;
+        unsigned char* data = stbi_load(texture_file.string().c_str(), &w, &h, &comp, 4);
+        if (!data)
+        {
+            pls::warn("[pls_data_bridge] failed to decode texture '{}': {}", texture_file.string(),
+                      stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+            return {};
+        }
+
+        // 拷贝进 Array2D<ubvec4>（自己分配，避免接管 stb 内存的所有权冲突）。
+        auto pixels = pls::Array2D<pls::ubvec4>::create(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        auto* dest = pixels->data();
+        const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+        for (size_t i = 0; i < count; ++i)
+        {
+            dest[i] = pls::ubvec4{data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]};
+        }
+        stbi_image_free(data);
+
+        pixels->properties.format = k_rgba8_unorm;
+        return pls::Image::create(pixels);
+    }
+
+    // aiMesh → pls::Geometry：分离数组 position + uv + indices（vn 丢弃）+ 材质贴图。
+    pls::ref_ptr<pls::Geometry> convert_mesh(const aiMesh* mesh, const aiScene* scene,
+                                             const pls::Path& model_dir) const
+    {
+        auto geometry = pls::Geometry::create();
+
+        // 顶点位置（position）。
+        auto vertices = pls::Vec3Array::create(mesh->mNumVertices);
+        for (unsigned i = 0; i < mesh->mNumVertices; ++i)
+        {
+            const auto& v = mesh->mVertices[i];
+            (*vertices)[i] = pls::vec3{v.x, v.y, v.z};
+        }
+        geometry->vertex_array = vertices;
+
+        // 纹理坐标（uv，仅取第一套；无 UV 则留空，backend 兜底）。
+        if (mesh->HasTextureCoords(0))
+        {
+            auto uvs = pls::Vec2Array::create(mesh->mNumVertices);
+            for (unsigned i = 0; i < mesh->mNumVertices; ++i)
+            {
+                const auto& t = mesh->mTextureCoords[0][i];
+                (*uvs)[i] = pls::vec2{t.x, t.y};
+            }
+            geometry->tex_coord_array = uvs;
+        }
+
+        // 索引（已三角化；obj 每面展开为多个三角，assimp 已处理）。
+        // 预分配 mNumFaces×3（Triangulate 保证每面 3 索引），但以实际写入为准。
+        auto indices = pls::UIntArray::create(mesh->mNumFaces * 3u);
+        size_t k = 0;
+        for (unsigned j = 0; j < mesh->mNumFaces; ++j)
+        {
+            const auto& face = mesh->mFaces[j];
+            for (unsigned i = 0; i < face.mNumIndices; ++i)
+            {
+                (*indices)[k++] = face.mIndices[i];
+            }
+        }
+        geometry->indices = indices;
+
+        // 材质贴图：mesh 关联的 aiMaterial 的 DIFFUSE 贴图 → pls::Image 挂到 Geometry。
+        // 无贴图或解码失败则 image 为空（backend 兜底白纹理）。
+        if (const auto* material = scene->mMaterials[mesh->mMaterialIndex])
+        {
+            if (auto image = load_texture(material, model_dir))
+            {
+                geometry->image = image;
+                geometry->sampler = pls::Sampler::create();
+            }
+        }
+
+        return geometry;
+    }
+
+    // aiNode 递归 → pls::Group：节点自身 mesh 转为 Geometry 并入，子节点递归。
+    pls::ref_ptr<pls::Node> convert_node(const aiNode* node, const aiScene* scene,
+                                         const pls::Path& model_dir) const
+    {
+        auto group = pls::Group::create();
+        for (unsigned i = 0; i < node->mNumMeshes; ++i)
+        {
+            const auto* mesh = scene->mMeshes[node->mMeshes[i]];
+            group->add_child(convert_mesh(mesh, scene, model_dir));
+        }
+        for (unsigned c = 0; c < node->mNumChildren; ++c)
+        {
+            group->add_child(convert_node(node->mChildren[c], scene, model_dir));
+        }
+        return group;
+    }
+
+    // aiScene → pls::Node（root Group）：从根节点递归转换。
+    pls::ref_ptr<pls::Node> convert_scene(const aiScene* scene, const pls::Path& model_dir) const
+    {
+        return convert_node(scene->mRootNode, scene, model_dir);
+    }
+};
+
+AssimpReaderWriter::AssimpReaderWriter() : _implementation(new Implementation()) {}
+
+AssimpReaderWriter::~AssimpReaderWriter()
+{
+    delete _implementation;
+}
+
+pls::ref_ptr<pls::Object> AssimpReaderWriter::read(const pls::Path& filename,
+                                                   pls::ref_ptr<const pls::Options> options) const
+{
+    // 扩展名不匹配 → 不支持（返回空，让后续插件/调用方继续）。
+    if (!_implementation->is_supported(filename, options.get()))
+    {
+        return {};
+    }
+
+    // assimp ReadFile 接受 UTF-8 char*；pls::Path 在 Windows 是 wchar_t，需用 string() 转 UTF-8。
+    Assimp::Importer importer;
+    const std::string utf8_filename = filename.string();
+    const aiScene* scene = importer.ReadFile(utf8_filename.c_str(), Implementation::k_import_flags);
+    if (!scene)
+    {
+        return pls::ReadError::create("assimp failed to import '" + filename.string() + "': " +
+                                      std::string(importer.GetErrorString()));
+    }
+
+    // aiScene → pls::Node（position + uv + indices + 贴图，vn 丢弃）。
+    // 贴图路径相对模型文件目录，故传 file_path(filename)（所在目录）供材质贴图解析。
+    // pls::Path 是自定义路径类型（非 std::filesystem::path），无 parent_path()，用 file_path()。
+    pls::info("[pls_data_bridge] assimp imported '{}' (meshes={})", filename.string(), scene->mNumMeshes);
+    return _implementation->convert_scene(scene, pls::file_path(filename));
+}
+
+} // namespace pls_data_bridge

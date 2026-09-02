@@ -8,7 +8,7 @@ namespace pls
 namespace
 {
 
-// 以「前缀 + 消息 + 换行」写文件流。
+// 以「前缀 + 消息 + 换行」写文件流，并立即 flush。
 //
 // 走 fprintf 而非 std::cout/std::cerr：std::cout 是静态对象，其初始化发生在
 // main 之前；Logger 单例同样可能被静态初始化期的代码使用（如将来的类型注册），
@@ -16,9 +16,14 @@ namespace
 //
 // 用 "%.*s" 配合显式长度输出 std::string_view：string_view 不保证以 '\0'
 // 结尾，不能直接交给 "%s"。
+//
+// 写后立即 fflush：stdout/stderr 重定向到文件/管道时为块缓冲（非行缓冲），
+// 若进程崩溃或被强杀（排障定位多后端问题时常见），未 flush 的日志会整体丢失。
+// 排障日志量小（每帧几次），每次 flush 的开销可忽略；换取「日志即时可见、不丢失」。
 void write_line(std::FILE* stream, const std::string& prefix, const std::string_view& message)
 {
     std::fprintf(stream, "%s%.*s\n", prefix.c_str(), static_cast<int>(message.length()), message.data());
+    std::fflush(stream);
 }
 
 } // namespace

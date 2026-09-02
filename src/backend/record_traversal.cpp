@@ -6,6 +6,7 @@
 #include <pls/app/camera.h>
 #include <pls/app/view.h>
 #include <pls/core/visitor.h>
+#include <pls/io/logger.h>
 #include <pls/maths/mat4.h>
 #include <pls/maths/vec2.h>
 #include <pls/maths/vec3.h>
@@ -62,8 +63,6 @@ struct PSInput
 //
 // MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」
 // mul(g_mvp, pos)，匹配 column-major 存储（对齐 omni-engine 能跑通的写法）。
-// 此前用行向量 mul(pos, g_mvp) 与列主序存储不匹配，导致矩阵被「转置解释」，
-// 单位矩阵对称不受影响、真实透视 MVP 非对称则三角形消失/错位。
 void main(in VSInput vs_input, out PSInput ps_output)
 {
     ps_output.pos   = mul(g_mvp, float4(vs_input.pos, 1.0));
@@ -142,6 +141,8 @@ struct RecordTraversal::Impl
     IRenderDevice* device = nullptr;
     IDeviceContext* context = nullptr;
     ISwapChain* swap_chain = nullptr;
+    // Present 的 SyncInterval（1 = 等 vsync，0 = 立即呈现）。
+    Uint32 sync_interval = 1;
 
     RefCntAutoPtr<IPipelineState> pso;
     RefCntAutoPtr<IShaderResourceBinding> srb;
@@ -150,17 +151,54 @@ struct RecordTraversal::Impl
     // 无纹理几何兜底：1×1 白纹理的默认 shader resource view。
     RefCntAutoPtr<ITextureView> white_texture_view;
 
-    // 无 UV/无颜色几何兜底缓冲：USAGE_IMMUTABLE + 固定大容量，创建时一次性上传，
-    // 之后永久复用（避免每帧创建释放 + 避开 D3D12 每帧 Map 断言）。
-    static constexpr uint32_t k_fallback_vertex_capacity = 256;
-    RefCntAutoPtr<IBuffer> zero_uv_buffer;       // 全 0 UV，顶点 layout ATTRIB1
-    RefCntAutoPtr<IBuffer> white_color_buffer;   // 全白颜色，顶点 layout ATTRIB2
+    // 无 UV/无颜色几何兜底缓冲：按顶点数组指针缓存，容量随几何顶点数创建
+    // （USAGE_IMMUTABLE + 创建时一次性上传，之后永久复用）。真实模型 mesh 顶点数
+    // 不定（几千常见），不能用固定容量兜底——顶点数超过则越界/断言崩溃。
+    // 兜底内容：无 UV 用全 0，无颜色用全白（与顶点 layout ATTRIB1/ATTRIB2 对应）。
+    std::map<const void*, RefCntAutoPtr<IBuffer>> zero_uv_buffers;
+    std::map<const void*, RefCntAutoPtr<IBuffer>> white_color_buffers;
 
     // 按数据指针缓存各几何的缓冲（数据未变时复用）。
     std::map<const void*, CachedBuffer> position_buffers;
     std::map<const void*, CachedBuffer> uv_buffers;
     std::map<const void*, CachedBuffer> color_buffers;
     std::map<const void*, CachedBuffer> index_buffers;
+
+    // 建/复用兜底填充缓冲（全 0 UV 或全白颜色，容量 = vertex_count）。
+    // 模板参数 Value：vec2（UV）或 vec3（颜色），Fill 为填充值。
+    template<typename Value>
+    bool ensure_fallback_buffer(const char* name, const void* key, uint32_t vertex_count,
+                                const Value& fill, std::map<const void*, RefCntAutoPtr<IBuffer>>& cache,
+                                BIND_FLAGS bind_flags, RefCntAutoPtr<IBuffer>& out_buffer)
+    {
+        auto it = cache.find(key);
+        if (it != cache.end())
+        {
+            out_buffer = it->second;
+            return true;
+        }
+
+        // 按 vertex_count 生成填充数据并创建 IMMUTABLE 缓冲（一次性上传，永久复用）。
+        std::vector<Value> values(vertex_count, fill);
+        BufferDesc bd;
+        bd.Name = name;
+        bd.Size = static_cast<Uint64>(values.size()) * sizeof(Value);
+        bd.Usage = USAGE_IMMUTABLE;
+        bd.BindFlags = bind_flags;
+        BufferData init_data;
+        init_data.pData = values.data();
+        init_data.DataSize = bd.Size;
+
+        RefCntAutoPtr<IBuffer> new_buffer;
+        device->CreateBuffer(bd, &init_data, &new_buffer);
+        if (!new_buffer)
+        {
+            return false;
+        }
+        out_buffer = new_buffer;
+        cache[key] = std::move(new_buffer);
+        return true;
+    }
 
     // 按数据指针缓存纹理 view（Image 未变时复用）。
     std::map<const void*, RefCntAutoPtr<ITextureView>> texture_views;
@@ -256,7 +294,11 @@ struct RecordTraversal::Impl
         TextureData tex_data;
         TextureSubResData sub_res;
         sub_res.pData = pixel->data_pointer();
-        sub_res.Stride = static_cast<Uint64>(pixel->stride());
+        // DG TextureSubResData.Stride 是 row pitch（一行像素的字节数），不是 element stride。
+        // pixel->stride() 是元素间字节步长（Array2D<ubvec4> = sizeof(ubvec4)=4），
+        // 与 DG 期望的 "width × pixel_size" 不一致——Vulkan 后端会断言 "stride is too small"。
+        // 行主序连续存储的 2D 数据，row pitch = width × pixel_size。
+        sub_res.Stride = static_cast<Uint64>(width) * static_cast<Uint64>(pixel->value_size());
         tex_data.NumSubresources = 1;
         tex_data.pSubResources = &sub_res;
 
@@ -273,6 +315,10 @@ struct RecordTraversal::Impl
         }
         out_texture_view = view;
         texture_views[pixel] = view;
+        // 纹理创建成功确认：打印尺寸与格式，便于验证贴图路径（C5 棋盘格为
+        // 256×256 RGBA8）。缓存命中时（L235-240）不重复打印。
+        pls::info("[record] texture created: {}x{} format={} (geometry image)", width, height,
+                  static_cast<int>(td.Format));
         return true;
     }
 
@@ -306,6 +352,7 @@ struct RecordTraversal::Impl
         device->CreateShader(vs_ci, &vs);
         if (!vs)
         {
+            pls::error("[record] CreateShader(VS) failed");
             return false;
         }
 
@@ -321,6 +368,7 @@ struct RecordTraversal::Impl
         device->CreateShader(ps_ci, &ps);
         if (!ps)
         {
+            pls::error("[record] CreateShader(PS) failed");
             return false;
         }
 
@@ -334,13 +382,16 @@ struct RecordTraversal::Impl
             LayoutElement{2, 2, 3, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
         };
 
-        // 资源变量：MVP 用 DYNAMIC（SRB 创建后运行时 Set，对齐 gl_minimal 对照示例
-        // 能跑通的写法），纹理（per-geometry）用 MUTABLE。此前 MVP 用 STATIC 经 PSO
-        // 静态绑定，疑似在 VK 后端与 DYNAMIC buffer 每帧 Map 更新配合时读取不到最新
-        // 内容，导致「初始化不显示、拖动后才显示」。改 DYNAMIC 变量在 SRB 级 Set。
+        // 资源变量：MVP 与纹理都用 DYNAMIC（SRB 创建后运行时 Set）。
+        //   - MVP：每帧 Map DISCARD 更新后 Set buffer 指针（此前用 STATIC 在 VK 后端
+        //     与每帧 Map 配合读取不到最新内容，改 DYNAMIC 后正常）。
+        //   - g_tex：每几何 Set 不同纹理（真实模型多 mesh 多贴图）。必须 DYNAMIC——
+        //     MUTABLE 变量在同一个 SRB 上「已绑非空资源后再绑另一个」会被 DG 默认禁止
+        //     （Non-null texture view already bound... disallowed），除非每几何独立 SRB。
+        //     DYNAMIC 允许运行时改绑，配合 CommitShaderResources 前 Set 即可。
         const ShaderResourceVariableDesc variables[] = {
             {SHADER_TYPE_VERTEX, "SceneAttribs", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
-            {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+            {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         };
 
         // 默认线性采样器：immutable，烘焙进 PSO。combined sampler 模式下
@@ -366,12 +417,18 @@ struct RecordTraversal::Impl
         pso_ci.GraphicsPipeline.NumRenderTargets = 1;
         pso_ci.GraphicsPipeline.RTVFormats[0] = swap_chain->GetDesc().ColorBufferFormat;
         // DSVFormat 对齐 gl_minimal（GL 下可显示）：用交换链的深度格式而非 UNKNOWN。
-        // DepthEnable 仍为 False（不参与深度测试），但 GL 后端对 DSVFormat=UNKNOWN
-        // 的 PSO 可能无法正确绑定渲染目标，导致三角形不显示。
         pso_ci.GraphicsPipeline.DSVFormat = swap_chain->GetDesc().DepthBufferFormat;
         pso_ci.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         pso_ci.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
-        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+        // 启用深度测试。PLS 用反深度投影（near→1.0, far→0.0，见 transform.h perspective），
+        // 故：
+        //   - DepthFunc 用 GREATER（片段深度 > 缓冲深度才通过，近处深度值更大）；
+        //   - 清除深度用 0.0（最远），见 record() 的 ClearDepthStencil。
+        // 启用深度测试。PLS 用反深度投影（near→1.0, far→0.0，见 transform.h perspective），
+        // 故 DepthFunc=GREATER、清除深度用 0.0（最远，见 record() 的 ClearDepthStencil）。
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = True;
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = True;
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_GREATER;
         pso_ci.GraphicsPipeline.InputLayout =
             InputLayoutDesc{layout_elements, sizeof(layout_elements) / sizeof(layout_elements[0])};
         pso_ci.pVS = vs;
@@ -382,6 +439,7 @@ struct RecordTraversal::Impl
         device->CreateGraphicsPipelineState(pso_ci, &new_pso);
         if (!new_pso)
         {
+            pls::error("[record] CreateGraphicsPipelineState failed");
             return false;
         }
         pso = std::move(new_pso);
@@ -447,42 +505,6 @@ struct RecordTraversal::Impl
             }
         }
 
-        // 兜底固定缓冲：无 UV 几何绑定全0 UV，无颜色几何绑定全白颜色。
-        // USAGE_IMMUTABLE + 创建时上传，永久复用（避开 D3D12 每帧 Map 断言 + 避免
-        // 每帧创建释放）。容量固定为 k_fallback_vertex_capacity 顶点，足够覆盖
-        // viewer / C5 棋盘格等典型几何。
-        {
-            std::vector<vec2> zero_uvs(k_fallback_vertex_capacity, vec2{0.0f, 0.0f});
-            BufferDesc uv_bd;
-            uv_bd.Name = "ZeroUvFallbackBuffer";
-            uv_bd.Size = static_cast<Uint64>(zero_uvs.size()) * sizeof(vec2);
-            uv_bd.Usage = USAGE_IMMUTABLE;
-            uv_bd.BindFlags = BIND_VERTEX_BUFFER;
-            BufferData uv_init;
-            uv_init.pData = zero_uvs.data();
-            uv_init.DataSize = uv_bd.Size;
-            device->CreateBuffer(uv_bd, &uv_init, &zero_uv_buffer);
-            if (!zero_uv_buffer)
-            {
-                return false;
-            }
-
-            std::vector<vec3> white_colors(k_fallback_vertex_capacity, vec3{1.0f, 1.0f, 1.0f});
-            BufferDesc col_bd;
-            col_bd.Name = "WhiteColorFallbackBuffer";
-            col_bd.Size = static_cast<Uint64>(white_colors.size()) * sizeof(vec3);
-            col_bd.Usage = USAGE_IMMUTABLE;
-            col_bd.BindFlags = BIND_VERTEX_BUFFER;
-            BufferData col_init;
-            col_init.pData = white_colors.data();
-            col_init.DataSize = col_bd.Size;
-            device->CreateBuffer(col_bd, &col_init, &white_color_buffer);
-            if (!white_color_buffer)
-            {
-                return false;
-            }
-        }
-
         return true;
     }
 
@@ -520,10 +542,13 @@ struct RecordTraversal::Impl
         }
         else
         {
-            // 无 UV：绑定兜底固定缓冲（全0，顶点 layout ATTRIB1，按 vertex_count
-            // 范围读取）。顶点数超兜底容量属使用方错误，触发 assert。
-            assert(vertex_count <= k_fallback_vertex_capacity);
-            uv_buffer = zero_uv_buffer;
+            // 无 UV：按需创建全 0 兜底缓冲（容量 = vertex_count，按顶点数组指针缓存复用）。
+            // 不能用固定容量兜底：真实模型 mesh 顶点数不定，超容量会越界。
+            if (!ensure_fallback_buffer("ZeroUvFallbackBuffer", geometry.vertex_array.get(), vertex_count,
+                                        vec2{0.0f, 0.0f}, zero_uv_buffers, BIND_VERTEX_BUFFER, uv_buffer))
+            {
+                return false;
+            }
         }
 
         if (geometry.color_array && geometry.color_array->data_available())
@@ -538,9 +563,13 @@ struct RecordTraversal::Impl
         }
         else
         {
-            // 无颜色：绑定兜底固定缓冲（全白，顶点 layout ATTRIB2）。
-            assert(vertex_count <= k_fallback_vertex_capacity);
-            color_buffer = white_color_buffer;
+            // 无颜色：按需创建全白兜底缓冲（容量 = vertex_count，按顶点数组指针缓存复用）。
+            if (!ensure_fallback_buffer("WhiteColorFallbackBuffer", geometry.vertex_array.get(), vertex_count,
+                                        vec3{1.0f, 1.0f, 1.0f}, white_color_buffers, BIND_VERTEX_BUFFER,
+                                        color_buffer))
+            {
+                return false;
+            }
         }
 
         // 顶点缓冲指针（slot0 position / slot1 uv / slot2 color）。绑定调用放在
@@ -574,7 +603,12 @@ struct RecordTraversal::Impl
             }
             context->SetIndexBuffer(idx_cache.buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             DrawIndexedAttribs attribs;
-            attribs.IndexType = VT_UINT16;
+            // 索引类型按实际索引元素宽度设置：UShortArray（uint16）→ VT_UINT16，
+            // UIntArray（uint32）→ VT_UINT32。此前写死 VT_UINT16，但 assimp 加载的
+            // 索引是 uint32（UIntArray），DG 按 uint16 错位解释索引 → 顶点乱连、
+            // 模型错乱（看似共用顶点）。
+            attribs.IndexType =
+                geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
             attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
             context->DrawIndexed(attribs);
         }
@@ -594,6 +628,7 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->device = dg_context.device;
     impl_->context = dg_context.context;
     impl_->swap_chain = dg_context.swap_chain;
+    impl_->sync_interval = dg_context.sync_interval;
 }
 
 RecordTraversal::~RecordTraversal() = default;
@@ -624,15 +659,17 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     }
 
     // 设置渲染目标并清屏。
-    // DSV 绑定：VK/D3D 要求 PSO 声明的 DSV 格式与绑定 DSV 严格匹配，故绑定实际
-    // swap_chain 深度缓冲 DSV（PSO DSVFormat 取 DepthBufferFormat=D32）。
+    // 绑定 dsv 并清深度（反深度约定：清除深度用 0.0 即最远，片段深度 1.0 以 GREATER 覆盖；
+    // DG 按 SetRenderTargets 的 RTV+DSV 建 FBO，PSO DSVFormat=D32 时绑空 DSV 会让 VK
+    // 报 render pass 不兼容、GL 的 FBO 不完整——见 gl_minimal 注释）。
     auto* rtv = impl_->swap_chain->GetCurrentBackBufferRTV();
     auto* dsv = impl_->swap_chain->GetDepthBufferDSV();
     impl_->context->SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     impl_->context->ClearRenderTarget(rtv, k_clear_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    if (dsv)
+    if (dsv != nullptr)
     {
-        impl_->context->ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 1.0f, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        impl_->context->ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0f, 0,
+                                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     }
 
     // 设置全屏视口与裁剪矩形（Diligent 统一 DirectX 左上角约定）。
@@ -664,12 +701,13 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     }
 
     // 上传 MVP（列主序 16 float，DYNAMIC 缓冲每帧 Map DISCARD）。
-    // 列主序 + shader mul(g_mvp, pos)（列向量）匹配，所有后端统一不转置
-    //（gl_minimal 对照示例在 GL 下不转置上传即可正确显示）。
+    // 列主序 + shader mul(g_mvp, pos)（列向量）匹配，所有后端统一不转置。
     {
         MapHelper<float> mvp(impl_->context, impl_->mvp_buffer, MAP_WRITE, MAP_FLAG_DISCARD);
         if (!mvp)
         {
+            // Map 失败（GL/D3D12 等若 buffer 状态异常可能返回 null）即跳过 Draw/Present。
+            pls::error("[record] MVP Map failed, record aborted");
             return;
         }
         std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
@@ -695,7 +733,10 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     }
 
     impl_->context->Flush();
-    impl_->swap_chain->Present();
+
+    // SyncInterval 由 vsync 决定（1 = 等垂直同步锁帧，0 = 立即呈现）。
+    // Present 由 RenderEngine::render_frame 控制，便于窗口首帧跳过提交（GL 交换链
+    // 在首帧仅 clear+Present 后会被破坏，导致后续 draw 全部丢弃）。
 }
 
 } // namespace pls

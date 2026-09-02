@@ -111,7 +111,10 @@ private:
     // 交互灵敏度。
     float rotate_scale_ = 1.0f;
     float pan_scale_ = 1.0f;
-    float zoom_scale_ = 0.001f;
+    // 指数缩放系数：zoom_view 里 new_dist = dist * exp(-delta * zoom_scale_)。
+    // delta 是滚轮每格位移（GLFW yoffset，一格 ≈ 1.0）。0.15 表示每格缩约 14%
+    // （exp(-0.15)≈0.86）；此前 0.001 太小，每格仅缩 0.1%，滚轮几乎无效。
+    float zoom_scale_ = 0.15f;
     float key_move_scale_ = 0.05f;
     float key_rotate_scale_ = 0.05f;
 

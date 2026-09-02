@@ -1,14 +1,24 @@
-// GL 最小验证示例：对照 DG 官方 Tutorial01_HelloTriangle，用「程序化三角形」验证
-// Diligent OpenGL 后端在 v2.5.6 下的最小绘制链路。
+// 多后端最小验证示例：对照 DG 官方 Tutorial01_HelloTriangle，用「程序化三角形」验证
+// Diligent 在 D3D11 / D3D12 / OpenGL / Vulkan 四后端下的最小绘制链路。
 //
-// 目的：独立于 PLS backend，直接用 DG 官方写法建 GLFW 窗口 + OpenGL 设备/交换链，
+// 目的：独立于 PLS backend，直接用 DG 官方写法建 GLFW 窗口 + 指定后端的设备/交换链，
 // 用 VS 里 SV_VertexID 程序化生成的三角形（无顶点缓冲、无 MVP、无纹理）渲染。
-// 若此示例在 GL 下能正常显示彩色三角形，说明 DG GL 链路本身正常，问题在 PLS backend；
-// 若此示例也不显示，说明 GL 后端或环境有更基础的问题。
+// 若某后端下能正常显示彩色三角形，说明该 DG 后端链路本身正常，问题在 PLS backend；
+// 若也不显示，说明该后端或环境有更基础的问题。
 //
-// 对照重点：本示例与 Tutorial01 几乎逐行一致，是最小的、DG 官方验证过的 GL 用例。
+// 用法（对齐 DG 官方 SampleBase 的 -m 命令行参数）：
+//   gl_minimal                # 默认 OpenGL（保持历史行为）
+//   gl_minimal -m d3d11
+//   gl_minimal -m d3d12
+//   gl_minimal -m gl
+//   gl_minimal -m vk
+//
+// 对照重点：设备/交换链创建四个分支与官方 SampleApp::InitializeDiligentEngine 逐分支
+// 一致；着色器/管线/顶点缓冲/绘制部分与 Tutorial01 几乎逐行一致，是最小的、
+// DG 官方验证过的多后端用例。
 
 #include <cstdio>
+#include <cstring>
 
 // GLFW
 #include <GLFW/glfw3.h>
@@ -26,18 +36,19 @@
 #include "Graphics/GraphicsEngine/interface/SwapChain.h"
 #include "Graphics/GraphicsEngine/interface/Texture.h"
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
+#include "Graphics/GraphicsEngineD3D11/interface/EngineFactoryD3D11.h"
+#include "Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
 #include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
+#include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
 #include "Platforms/interface/NativeWindow.h"
-
-#include <cstring>
 
 namespace
 {
 using namespace Diligent;
 
 // 顶点着色器：从顶点缓冲读取 position/uv/color（与 PLS record_traversal 完全相同），
-// 经 UBO 中的 MVP 变换，验证 GL 三缓冲 VAO + UV 绑定。
+// 经 UBO 中的 MVP 变换，验证多后端三缓冲 VAO + UV 绑定。
 const char* k_vs_source = R"(
 cbuffer SceneAttribs
 {
@@ -89,19 +100,181 @@ void main(in PSInput ps_input, out PSOutput ps_output)
 }
 )";
 
+// 渲染后端（对齐 DG 官方 RENDER_DEVICE_TYPE，仅取四后端）。
+enum class Backend
+{
+    D3D11,
+    D3D12,
+    OpenGL,
+    Vulkan,
+};
+
+const char* backend_name(Backend backend)
+{
+    switch (backend)
+    {
+        case Backend::D3D11: return "D3D11";
+        case Backend::D3D12: return "D3D12";
+        case Backend::OpenGL: return "OpenGL";
+        case Backend::Vulkan: return "Vulkan";
+    }
+    return "Unknown";
+}
+
+// 解析命令行后端参数（对齐官方 -m d3d11/d3d12/gl/vk）。默认 OpenGL。
+Backend parse_backend(int argc, const char* const* argv)
+{
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
+        {
+            const char* mode = argv[i + 1];
+            if (std::strcmp(mode, "d3d11") == 0)
+            {
+                return Backend::D3D11;
+            }
+            if (std::strcmp(mode, "d3d12") == 0)
+            {
+                return Backend::D3D12;
+            }
+            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
+            {
+                return Backend::Vulkan;
+            }
+            // "gl" 及其他一律回退 OpenGL
+            return Backend::OpenGL;
+        }
+    }
+    return Backend::OpenGL;
+}
+
+// 创建指定后端的 DG 设备/上下文/交换链。
+// 四个分支与官方 SampleApp::InitializeDiligentEngine 逐分支一致（仅精简适配器选择）。
+bool create_device_and_swap_chain(Backend backend, void* native_window, int width, int height,
+                                  RefCntAutoPtr<IRenderDevice>& device, RefCntAutoPtr<IDeviceContext>& context,
+                                  RefCntAutoPtr<ISwapChain>& swap_chain)
+{
+    SwapChainDesc sc_desc;
+    sc_desc.Width = static_cast<Uint32>(width);
+    sc_desc.Height = static_cast<Uint32>(height);
+    sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
+
+    NativeWindow native_window_wrapper{native_window};
+
+    switch (backend)
+    {
+        case Backend::D3D11:
+        {
+            auto* factory = GetEngineFactoryD3D11();
+            if (factory == nullptr)
+            {
+                std::printf("[gl_minimal] GetEngineFactoryD3D11 failed\n");
+                return false;
+            }
+
+            EngineD3D11CreateInfo engine_ci;
+            engine_ci.GraphicsAPIVersion = {11, 0}; // 对齐官方：指定 feature level 11
+
+            factory->CreateDeviceAndContextsD3D11(engine_ci, &device, &context);
+            if (!device || !context)
+            {
+                std::printf("[gl_minimal] CreateDeviceAndContextsD3D11 failed\n");
+                return false;
+            }
+
+            factory->CreateSwapChainD3D11(device, context, sc_desc, FullScreenModeDesc{}, native_window_wrapper, &swap_chain);
+            return swap_chain != nullptr;
+        }
+
+        case Backend::D3D12:
+        {
+            auto* factory = GetEngineFactoryD3D12();
+            if (factory == nullptr)
+            {
+                std::printf("[gl_minimal] GetEngineFactoryD3D12 failed\n");
+                return false;
+            }
+            // 对齐官方：显式加载 D3D12 运行时
+            if (!factory->LoadD3D12())
+            {
+                std::printf("[gl_minimal] LoadD3D12 failed\n");
+                return false;
+            }
+
+            EngineD3D12CreateInfo engine_ci;
+            engine_ci.GraphicsAPIVersion = {11, 0}; // 对齐官方：指定 feature level 11
+
+            factory->CreateDeviceAndContextsD3D12(engine_ci, &device, &context);
+            if (!device || !context)
+            {
+                std::printf("[gl_minimal] CreateDeviceAndContextsD3D12 failed\n");
+                return false;
+            }
+
+            factory->CreateSwapChainD3D12(device, context, sc_desc, FullScreenModeDesc{}, native_window_wrapper, &swap_chain);
+            return swap_chain != nullptr;
+        }
+
+        case Backend::OpenGL:
+        {
+            auto* factory = GetEngineFactoryOpenGL();
+            if (factory == nullptr)
+            {
+                std::printf("[gl_minimal] GetEngineFactoryOpenGL failed\n");
+                return false;
+            }
+
+            EngineGLCreateInfo engine_ci;
+            engine_ci.Window = native_window_wrapper;
+            // 启用 separable shader objects：native GLSL 的 UBO 反射与绑定依赖此特性。
+            engine_ci.Features.SeparablePrograms = DEVICE_FEATURE_STATE_ENABLED;
+
+            factory->CreateDeviceAndSwapChainGL(engine_ci, &device, &context, sc_desc, &swap_chain);
+            return device && context && swap_chain;
+        }
+
+        case Backend::Vulkan:
+        {
+            auto* factory = GetEngineFactoryVk();
+            if (factory == nullptr)
+            {
+                std::printf("[gl_minimal] GetEngineFactoryVk failed\n");
+                return false;
+            }
+
+            EngineVkCreateInfo engine_ci;
+
+            factory->CreateDeviceAndContextsVk(engine_ci, &device, &context);
+            if (!device || !context)
+            {
+                std::printf("[gl_minimal] CreateDeviceAndContextsVk failed\n");
+                return false;
+            }
+
+            // Vulkan 交换链签名无 FullScreenModeDesc（对齐官方）
+            factory->CreateSwapChainVk(device, context, sc_desc, native_window_wrapper, &swap_chain);
+            return swap_chain != nullptr;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
-int main()
+int main(int argc, char* argv[])
 {
-    // 1) GLFW 窗口（GL 后端需要原生窗口句柄）。
+    const auto backend = parse_backend(argc, argv);
+
+    // 1) GLFW 窗口（各后端均需原生窗口句柄）。
     if (!glfwInit())
     {
         std::printf("[gl_minimal] glfwInit failed\n");
         return 1;
     }
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE); // 先隐藏，渲染首帧后再显示
-    // 关键：OpenGL 后端由 DG 自己管理像素格式，窗口必须用 GLFW_NO_API 创建
-    //（不带 GL 上下文），否则 DC 已被 GLFW 设置过像素格式，DG 的 SetPixelFormat 失败。
+    // 关键：各后端（含 OpenGL）都由 DG 自己管理像素格式/surface，窗口必须用
+    // GLFW_NO_API 创建（不带 GL 上下文），否则 DC 已被 GLFW 设置过像素格式，
+    // DG 的 SetPixelFormat 失败。D3D11/12/Vulkan 同理，DG 自己建 surface。
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
     GLFWwindow* window = glfwCreateWindow(1280, 720, "GL Minimal (Tutorial01)", nullptr, nullptr);
     if (!window)
@@ -111,37 +284,22 @@ int main()
         return 1;
     }
 
-    // 2) 创建 DG OpenGL 设备与交换链（对照 render_engine.cpp 的 create_opengl）。
+    // 2) 创建指定后端的 DG 设备与交换链（对照 render_engine.cpp 各 create_*）。
     // 关键：DG 的 NativeWindow 需要原生 HWND，必须用 glfwGetWin32Window 从
     // GLFWwindow* 取得，不能直接传 GLFWwindow*（否则 ChoosePixelFormat 失败
     // → "Invalid Pixel Format"）。
-    auto* factory = GetEngineFactoryOpenGL();
-    if (factory == nullptr)
-    {
-        std::printf("[gl_minimal] GetEngineFactoryOpenGL failed\n");
-        return 1;
-    }
-
     RefCntAutoPtr<IRenderDevice> device;
     RefCntAutoPtr<IDeviceContext> context;
     RefCntAutoPtr<ISwapChain> swap_chain;
 
-    EngineGLCreateInfo engine_ci;
-    engine_ci.Window = NativeWindow{glfwGetWin32Window(window)};
-    engine_ci.Features.SeparablePrograms = DEVICE_FEATURE_STATE_ENABLED;
-
-    SwapChainDesc sc_desc;
-    sc_desc.Width = 1280;
-    sc_desc.Height = 720;
-    sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
-
-    factory->CreateDeviceAndSwapChainGL(engine_ci, &device, &context, sc_desc, &swap_chain);
-    if (!device || !context || !swap_chain)
+    if (!create_device_and_swap_chain(backend, glfwGetWin32Window(window), 1280, 720, device, context, swap_chain))
     {
-        std::printf("[gl_minimal] CreateDeviceAndSwapChainGL failed\n");
+        std::printf("[gl_minimal] create device/swap chain failed for backend=%s\n", backend_name(backend));
+        glfwDestroyWindow(window);
+        glfwTerminate();
         return 1;
     }
-    std::printf("[gl_minimal] device created OK\n");
+    std::printf("[gl_minimal] device created OK (backend=%s)\n", backend_name(backend));
 
     // 3) 创建 PSO（Tutorial01 无资源变量，纯程序化三角形）。
     GraphicsPipelineStateCreateInfo pso_ci;
@@ -293,7 +451,7 @@ int main()
     std::printf("[gl_minimal] white texture + g_tex bound OK\n");
 
     // 3.5) 创建顶点缓冲（position/color 分离，USAGE_IMMUTABLE 一次上传）。
-    // 顶点坐标与颜色与之前程序化版一致，验证 GL 顶点属性绑定。
+    // 顶点坐标与颜色与之前程序化版一致，验证顶点属性绑定。
     const float positions[] = {
         -0.5f, -0.5f, 0.0f,
          0.0f,  0.5f, 0.0f,
@@ -368,10 +526,14 @@ int main()
     {
         glfwPollEvents();
 
-        // OpenGL 后端要求：Clear/Draw 前必须先绑定渲染目标（对照 PLS record_traversal
+        // 各后端都要求：Clear/Draw 前必须先绑定渲染目标（对照 PLS record_traversal
         // 里 SetRenderTargets 的做法）。Tutorial01 的 SampleBase 在基类统一处理了这步。
+        // 注意：PSO 声明的 DSVFormat 取交换链 DepthBufferFormat（D32_FLOAT），Vulkan
+        // 要求绑定 DSV 与 PSO 深度格式严格精确匹配，故此处必须绑定交换链的 DSV 而非
+        // nullptr——绑定空 DSV 会让 Vulkan 报 "Active render pass is incompatible with PSO"。
         auto* rtv = swap_chain->GetCurrentBackBufferRTV();
-        context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        auto* dsv = swap_chain->GetDepthBufferDSV();
+        context->SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         const float clear_color[] = {0.35f, 0.35f, 0.35f, 1.0f};
         context->ClearRenderTarget(rtv, clear_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
@@ -384,8 +546,6 @@ int main()
         //   - view:       lookAt(eye=(0,0,2), center=(0,0,0), up=(0,1,0))
         //   - MVP = projection * view（mat4 列主序乘法）
         // 顶点 z=0，相机在 (0,0,2) 看原点，三角形应在视野中心、尖端朝上。
-        // 若 GL 在此 MVP 下显示尖端朝上的三角形 → 透视 MVP 链路在 GL 下正确，
-        // 且 -f（Y 翻转）确为倒置根因。
         {
             // 数学常量（与 maths/transform.h 的 perspective/lookAt 逐项一致）。
             const float fovy = 3.14159265f / 3.0f; // 60°
@@ -456,13 +616,13 @@ int main()
         // 渲染若干帧后打印一次（确认绘制已执行），避免刷屏。
         if (frame == 5)
         {
-            std::printf("[gl_minimal] rendered frames OK\n");
+            std::printf("[gl_minimal] rendered frames OK (backend=%s)\n", backend_name(backend));
             std::fflush(stdout);
         }
         ++frame;
     }
 
-    std::printf("[gl_minimal] exit\n");
+    std::printf("[gl_minimal] exit (backend=%s)\n", backend_name(backend));
     glfwDestroyWindow(window);
     glfwTerminate();
     return 0;

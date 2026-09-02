@@ -64,6 +64,33 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 - **UV 原点**：`create_box` 产 `(0,0)` 左下 UV（VSG 默认分支）；Vulkan 图像原点左上。C5
   棋盘格需在消费时对齐（本阶段 PS 不做 y 翻转，纹理数据上传时按需处理）。
 
+## D 里程碑新坑（DrawIndexed / 多纹理 / 兜底缓冲，2026-09-02）
+
+> 都是真实多 mesh 模型（female02，6 mesh 多贴图）才暴露；C5 单纹理单几何从未踩到。
+
+### 坑 A：`DrawIndexed` 索引类型写死 uint16，uint32 索引被错位解释
+
+- **现象**：模型顶点乱连、看似共用顶点、网格错乱。
+- **根因**：`DrawIndexed` 原写死 `attribs.IndexType = VT_UINT16`，但 AssimpReaderWriter 用
+  `UIntArray`（uint32）存索引 → DG 按 16 位错位解释索引流。
+- **修复**：按 `geometry.indices->value_size() == sizeof(uint16_t)` 动态选 `VT_UINT16` /
+  `VT_UINT32`。
+
+### 坑 B：`g_tex` 纹理变量 `MUTABLE` 不能多纹理
+
+- **现象**：真实模型 6 mesh 多贴图，同一 SRB 上 MUTABLE 变量已绑非空资源再绑另一个，DG 报
+  `Non-null texture view already bound ... disallowed`。
+- **根因**：MUTABLE 变量一经绑定即固定，per-geometry 切换纹理须用 DYNAMIC。
+- **修复**：`g_tex` 改 `SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC`（MVP 的 `SceneAttribs` 本就是
+  DYNAMIC），`CommitShaderResources` 前 `Set`，per-geometry 多纹理正常。
+
+### 坑 C：兜底缓冲固定容量假设崩溃
+
+- **现象**：无 UV/无颜色几何顶点数超过固定 256 容量即 assert 崩溃（真实模型 mesh 几千顶点必崩）。
+- **根因**：`record_traversal` 原用 `k_fallback_vertex_capacity=256` 的全 0 UV / 全白颜色固定缓冲。
+- **修复**：按需创建——`ensure_fallback_buffer` 按 `vertex_count` 建 IMMUTABLE 填充缓冲，
+  以 `vertex_array` 指针缓存于 `zero_uv_buffers` / `white_color_buffers` map。
+
 ## 多后端踩坑记录
 
 > 下面四个坑都是「某后端正常、某后端报错」的跨后端差异，最容易在只测单一后端时漏掉。
@@ -199,3 +226,10 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 - **下一步方向（推测，未验证）**：GL 后端对顶点缓冲 stride / offset / input layout 的处理
   与 VK/D3D 有差异，重点对照 Diligent 官方 GL 示例的
   `IVertexBufferBinding` 提交方式与 RecordTraversal 的差异。
+
+> **后续结论已深化（见 `docs/gl_mvp_ubo_bug_log.md`）**：黑盒二分确认问题**不是**顶点缓冲
+> stride/offset/input layout，而是 GL 端 `cbuffer SceneAttribs { float4x4 g_mvp }` 的 MVP
+> uniform 恒读到**全零矩阵**——VS 顶点位置直通 NDC 时三角形能正常显示（证明顶点/attribute/
+> 纹理/PSO/draw 全链路 GL 正常），但用 g_mvp 对角线编码颜色探针显示纯黑。根因怀疑 DG GL
+> 后端 UBO 绑定/反射层与 PLS PSO 资源声明不匹配导致 `glUniformBlockBinding` 静默跳过。
+> 该问题已收尾，下里程碑先打印 shader 反射确认 block 实际名再修。

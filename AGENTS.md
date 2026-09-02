@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：**架构纠正 + 里程碑 B（相机交互）**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`；当前规划见 **`docs/roadmap_v2.md`**——纠正 A 的架构取舍（Geometry 分离数组、新建 `state` 域、新建 `pls_data_bridge` 工程）并推进 B 相机交互 → C 纹理系统 → D 模型加载 + 日志。
+- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`；v2 的 B/C/D 规划见 **`docs/roadmap_v2.md`**——纠正 A 的架构取舍（Geometry 分离数组、新建 `state` 域、新建 `pls_data_bridge` 工程）并推进 B 相机交互 → C 纹理系统 → D 模型加载 + 日志。遗留项：OpenGL 后端 MVP uniform 读零（见 `docs/gl_mvp_ubo_bug_log.md`）、Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。
 
 ---
 
@@ -62,7 +62,7 @@ pls_project/
 │       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
 │       ├── maths/          #   数学（vec/mat/quat/transform…）
 │       ├── nodes/          #   场景图（Node/Group/Geometry）
-│       ├── state/          #   渲染状态纯数据（Image/Sampler，规划中）
+│       ├── state/          #   渲染状态纯数据（Image/Sampler）
 │       ├── io/             #   日志 + 序列化（Logger、Input/Output、ascii/binary 格式、ObjectFactory）
 │       ├── ui/             #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent）
 │       ├── app/            #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
@@ -76,7 +76,7 @@ pls_project/
 │   ├── app/
 │   └── backend/
 ├── examples/               # 示例程序
-├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange，规划中）：外部数据读取（模型/图片 → pls 纯数据）
+├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → pls 纯数据，assimp + stb）
 └── tests/                  # 单元测试
 ```
 
@@ -92,29 +92,29 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 |----|------|---------|
 | `core` | 基础设施：侵入式引用计数（`Object`/`ref_ptr`）、访问者（`Visitor`/`ConstVisitor`/`Inherit`）、内存（`Allocator`）等 | 零 |
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
-| `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices，重构中） | 零（纯数据，不依赖图形 API） |
-| `state` | 渲染状态纯数据：`Image`/`Sampler`（规划中，对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
+| `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
+| `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
 | `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary 格式类（**io 域 1~9 阶段已完成**，见 `docs/road_mappings/08_io_mapping.md`） | 零 |
 | `ui` | 事件数据：`UIEvent`/`WindowEvent`/`PointerEvent`/`KeyEvent`/`ScrollWheelEvent`（对齐 VSG `vsg/ui`） | 零（纯数据，header-only） |
 | `app` | 应用控制：`Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`（对齐 VSG `vsg/app`） | 通过 backend 接口间接使用 Diligent |
-| `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制（拆分中） | Diligent（PRIVATE） |
+| `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制 | Diligent（PRIVATE） |
 
 **关键约束**：
 
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/roadmap_v2.md`）。
-- **`pls_data_bridge` 工程**（对齐 vsgXchange，规划中）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples 平级，当前同仓库不分离）。
+- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples 平级，当前同仓库不分离）。
 
 ---
 
 ## 5. 依赖管理约定
 
-- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，即将上移到 pls 库）。
+- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 pls 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
 - **DiligentEngine**：已**迁出独立构建**（锁定官方 **v2.5.6**，`DILIGENT_API_VERSION 255001`）。源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
   - **v2.5.6 布局注意**（与旧版 DiligentCore 单组件 install 不同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端不再合并进 `DiligentCore.lib`，而是独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数由 `LoadAndGetEngineFactory*` 改为 `GetEngineFactory*`；`nvapi64/volk/xxhash` 不再单独产出库。
 - **新增依赖原则**：优先 vcpkg manifest。
-- **pls_data_bridge 工程**（规划中，对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
+- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 
@@ -197,6 +197,9 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
    - **关键约定存 memory**：长期有效的项目事实用 `update_memory` 持久化，避免每次重读长文档；
    - **批量并行读 + 按需精读**：一次调用并行读多个文件；大文件用 `offset`/`limit` 只读目标段落，不整读；
    - **分阶段推进**：任务先拆成明确阶段，每阶段只做「读该读的、改该改的」，不做无目的反复搜索（与第 1 条拆解流程配合）。
+8. **临时产物统一收纳 `.ai_scratch/`**：AI 产出、与代码无关的临时文件（验证日志、测试输出、排查痕迹等）一律写入项目根 `.ai_scratch/`（已加入 `.gitignore` 忽略），**不得散落项目根**。区分两类 AI 产物：
+   - **`.ai_scratch/`** → 一次性/可丢弃的临时输出（跑完即可清，但保留排查痕迹）；
+   - **`.codebuddy/notes/`** → 需持久化的分析结论/笔记（长期参考）。
 
 ---
 

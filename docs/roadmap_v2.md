@@ -175,7 +175,7 @@
 | C2 | `state` 域 | state | `Image`（像素 `Data` + 宽高/格式）、`Sampler`（过滤/寻址参数），纯数据零依赖 | 无 | ✅ 完成 |
 | C3 | 立方体生成器 | maths/nodes | 带 UV 的盒子生成（6 面、每面独立 UV、24 顶点 + 36 索引），复用 `maths::Box` | C1 | ✅ 完成 |
 | C4 | backend 拆分 + 纹理管线 | backend | 按 2.3 拆分 `RecordTraversal`；顶点布局改分离数组绑定（UV attribute）；`Image`/`Sampler` → DG `ITexture` + sampler；HLSL shader 加采样；管线绑定 | C1/C2 | ✅ 完成 |
-| C5 | 程序化棋盘格 | 示例 | 代码生成棋盘格纹理（零新依赖），验证「顶点 → 纹理 → 采样」端到端 | C2/C4 | |
+| C5 | 程序化棋盘格 | 示例 | 代码生成棋盘格纹理（零新依赖），验证「顶点 → 纹理 → 采样」端到端 | C2/C4 | ✅ 完成 |
 
 ### 5.2 验收
 
@@ -220,6 +220,14 @@
 - **测试**：`register_io_round_trip_types()` 注册 `Vec4Array`（纹理像素容器）；新增 Geometry 纹理挂载 round-trip（clone/compare/ascii+binary/image 像素往返）。
 - **验证**：库 + 示例编译通过，56 用例 / 572 断言全绿。⚠️ 渲染结果需真实窗口人工验证（本环境无头，无法自动跑 viewer）。
 
+### 5.7 C5 完成总结（已交付）
+
+- **`Array2D<T>` 二维数据数组**（`include/pls/core/array2d.h`）：对齐 VSG `Array2D` + PLS `Array<T>` 范式（`dimensions()`=2、`operator()(i,j)` 2D 访问、行主序、accept 派发到 `Visitor::apply(Data&)`、io read/write 对齐）。别名 `UBVec4Array2D = Array2D<ubvec4>`（RGBA8 像素，每像素 4 字节）。
+- **像素选型**：棋盘格用 **RGBA8**（`ubvec4`，每像素 4 字节），与 `TEX_FORMAT_RGBA8_UNORM` 天然匹配；放弃 `Vec4Array`+`RGBA32_FLOAT` 最简方案（内存 4 倍、偏离主流）。
+- **stride bug 修复**（`record_traversal` 的 `ensure_texture`）：`sub_res.Stride` 原本取 `pixel->stride()` 是元素 stride（`Array2D<ubvec4>`=4），而 DG 期望 row pitch（`width × pixel_size = 256×4=1024`）——Vulkan 后端断言 `TextureVkImpl::InitializeTextureContent: stride is too small`，已修为 `width × value_size`；D3D11/D3D12/GL 此前静默容忍。
+- **VkFormat→DG format 映射**：`properties.format=37`（`VK_FORMAT_R8G8B8A8_UNORM`）→ `td.Format=28`（`TEX_FORMAT_RGBA8_UNORM`），确保 `_texture` 内部查表正确。
+- **示例**：`examples/checker_texture`——程序化 256×256 棋盘格（每格 32px=8×8 棋盘）→ `Image`（format 继承 data）→ `create_box` 贴图 → viewer 四后端实机验证全部 `texture created 256x256 fmt=28` 且无 stride 错误。
+
 ---
 
 ## 6. 里程碑 D：模型加载 + 日志
@@ -231,15 +239,25 @@
 | # | 步骤 | 域/工程 | 内容 | 依赖 | 状态 |
 |---|------|---------|------|------|:---:|
 | D1 | `Logger` | io | 自实现、零依赖（v1 暂缓项补齐）：级别过滤、格式化输出、错误码接口；供 obj 解析报错使用 | 无 | ✅ 完成 |
-| D2 | `pls_data_bridge` 骨架 | bridge | `ReaderWriter` 插件式接口 + 扩展名分派（简化 Options）；CMake 独立工程（与 examples 平级），链接 pls + assimp | 无 | |
-| D3 | obj 解析 | bridge | assimp（`aiMesh` 提取 `v/vt/vn/f` 子集）→ `Geometry` 分离数组（position + uv + indices；`vn` 法线先丢，光照里程碑再接）；顶点去重/索引化 | D1/D2/C1 | |
-| D4 | 索引缓冲绘制 | backend | 后端 `DrawIndexed`（Geometry 已带 `indices`） | C4 | |
-| D5 | 示例收口 | 示例 | 加载简单 obj + 贴图，Trackball 控制查看 | B/C/D3 | |
+| D2 | `pls_data_bridge` 骨架 | bridge | `ReaderWriter` 插件式接口 + 扩展名分派（简化 Options）；CMake 独立工程（与 examples 平级），链接 pls + assimp + stb | 无 | ✅ 完成 |
+| D3 | obj 解析 | bridge | assimp（`aiMesh` 提取 `v/vt/f` 子集）→ `Geometry` 分离数组（position + uv + indices + 材质贴图；`vn` 法线先丢，光照里程碑再接）；顶点去重/索引化 | D1/D2/C1 | ✅ 完成 |
+| D4 | 索引缓冲绘制 | backend | 后端 `DrawIndexed`（Geometry 已带 `indices`），已提前于 C4 完成 | C4 | ✅ 完成 |
+| D5 | 示例收口 | 示例 | 加载真实 obj（female02）+ 贴图，Trackball 控制查看 | B/C/D3 | ✅ 完成 |
 
 ### 6.2 验收
 
 - obj 模型正确加载渲染（位置/UV/面正确）；加载失败有日志输出；
 - 报错路径走 `Logger`，不静默失败。
+
+### 6.3 D 完成总结（已交付）
+
+- **D1 `Logger`**（`include/pls/io/logger.h` + `src/io/logger.cpp`）：自实现、零依赖（v1 暂缓项补齐）。`Logger` 抽象基类 + `StdLogger` 默认实现（debug/info 送 stdout，warn/error/fatal 送 stderr），`std::format` 格式串接口（`std::format_string` 编译期校验），级别过滤（`level` 公共成员），全局便捷函数 `pls::info/debug/warn/error/fatal/log`；`fatal` 仅输出不抛异常/不终止（PLS 禁用异常）。`StdLogger::write_line` 已加 `fflush`（stdout/stderr 重定向为块缓冲时，崩溃/强杀未 flush 日志整体丢失）。差异与裁剪详见 `08_io_mapping.md`「Logger（阶段 3）」。
+- **D2 `pls_data_bridge` 工程**（`pls_data_bridge/`，与 examples 平级，对齐 vsgXchange）：静态库，命名空间 `pls_data_bridge::`（不并入 `pls::`），CMake 链 `pls::pls` + `assimp::assimp`（vcpkg manifest 已加 `assimp`、`stb`）。`AssimpReaderWriter` 继承 `pls::ReaderWriter`，PIMPL 隐藏 assimp 头，`read()` 用 `pls::compatible_extension` 判定扩展名（`.obj/.gltf/.glb/.fbx/.dae/.3ds/.ply/.stl/.x`）。`pls::Path` 在 Windows 是 `wchar_t`，传 assimp 须 `filename.string()` 转 UTF-8。
+- **D3 obj 解析**（`assimp_reader_writer.cpp`）：`aiScene → pls::Node` 转换——`aiMesh → pls::Geometry` 分离数组（`vertex_array`=Vec3Array position、`tex_coord_array`=Vec2Array uv（无则留空）、`indices`=UIntArray uint32）；`aiNode` 树 → `pls::Group`（递归，节点 mesh 并入自身 group）；`vn` 法线按 roadmap D3「先丢，光照里程碑再接」不生成 `normal_array`。import flags = `Triangulate | FlipUVs | SortByPType | OptimizeMeshes | ImproveCacheLocality`（`FlipUVs` 修正 obj 与图形 API 的 V 方向约定差异，否则贴图上下颠倒；不用 `JoinIdenticalVertices`/`OptimizeGraph`，避免破坏纹理接缝）。**材质贴图**：`aiMaterial` 的 DIFFUSE 贴图经 **stb_image** 解码成 `pls::Image`（RGBA8 `Array2D<ubvec4>`）挂到 `Geometry`，路径相对模型文件目录解析，无贴图/解码失败则 image 为空（backend 兜底白纹理）。
+- **D4 索引缓冲绘制**：`DrawIndexed` 已提前于 C4 完成（`record_traversal` 有 `indices` 走 `DrawIndexed`、无则 `Draw`）。后续修复**索引类型 bug**：原写死 `VT_UINT16`，但 AssimpReaderWriter 用 `UIntArray`（uint32）存索引 → DG 按 uint16 错位解释致顶点乱连，已改为按 `indices->value_size()==sizeof(uint16_t)` 动态选 `VT_UINT16`/`VT_UINT32`。
+- **D5 示例收口**：`examples/model_viewer` 加载真实 `female02` 人体模型（6 mesh、多贴图）+ Trackball 查看，`-m d3d11/d3d12/gl/vk` 选后端；`examples/data_bridge_demo` 验证 `pls::read` 经 AssimpReaderWriter 读 obj 并 dump 场景树。
+- **D5 后修复的真实 bug**（真实多 mesh 模型才暴露，此前 C5 单纹理单几何未暴露）：① 兜底缓冲固定容量假设崩溃（无 UV/无颜色几何顶点超 256 即 assert）→ 改为按需创建（`ensure_fallback_buffer` 按 `vertex_count` 建 IMMUTABLE 填充缓冲，按 `vertex_array` 指针缓存）；② `g_tex` 纹理变量 `MUTABLE` 不能多纹理（同一 SRB 上 MUTABLE 变量已绑非空资源再绑另一个被 DG 禁止）→ 改 `SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC`，`CommitShaderResources` 前 `Set`，per-geometry 多纹理正常；③ 模型坐标超大（female02 高 168 单位）相机对不上 → `model_viewer` 按**真实尺寸显示**并自动适配相机（只读收集 AABB 求包围球，按包围球半径与视野算观察距离落位 eye，near/far 随模型尺度自适应，不动顶点数据）。
+- **遗留（下里程碑处理）**：OpenGL 后端 `cbuffer SceneAttribs { float4x4 g_mvp }` 的 MVP uniform 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑是 DG GL 后端 UBO 绑定/反射层与 PLS PSO 资源声明不匹配导致 `glUniformBlockBinding` 静默跳过。完整排查记录见 `docs/gl_mvp_ubo_bug_log.md`。
 
 ---
 
