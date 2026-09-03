@@ -1,0 +1,30 @@
+# core 测试盘点（族审计产出）
+
+- **测试工程**：Catch2 v3，`tests/core/` 按被测文件分 `*_test.cpp`（tag/命名规范见 `tests/README.md`）；`ctest -R pls_core` 跑 core 组。
+- **现状**：骨架期每文件一个代表性用例起步，多数面未覆盖（深化的用例待按族审计 + 用户节奏增补）。
+- **盘点更新规则**：族审计时对照被测文件逐面核对覆盖，缺失面标注于下方「差距」并同步 todo（P1 测试补齐通常不阻塞功能）。
+
+## 现有用例（tests/core/）
+
+| 测试文件 | 用例 | tag | 断言 | 覆盖面 |
+|---|---|---|---|---|
+| value_test.cpp | core/value.h Value 元数据往返 | [core][value][metadata] | ~10 | set_value/get_value 往返、键缺/类型错 false、const char*、object(key) 转型 |
+| array3d_test.cpp | core/array3d.h 3D 访问/拷贝/比较 | [core][array3d][data][compare] | ~14 | 构造/3D 访问/填充/拷贝/clone/compare |
+| external_test.cpp | core/external.h 容器基本行为 | [core][external] | ~8 | 三种构造/add/entries/RTTI/traverse |
+| memory_slots_test.cpp | core/memory_slots.h 槽位合并与不变量 | [core][memory_slots] | ~34 | 对齐切分/空隙/合并/非法归还/CheckActions |
+| objects_test.cpp | core/objects.h Object 集合容器 | [core][objects] | ~10 | 预分配/add_child/traverse 计数/RTTI |
+
+共 5 用例 / ~76 断言（pls_core 组全绿）。
+
+## 差距（按族待补）
+
+| 族 | 未覆盖面（候选） | 状态 |
+|---|---|---|
+| 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | ⬜ |
+| 3 数据族 | 族 3 审计后：现有仅 array3d_test（3D 面）与 value_test（元数据面）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、MipmapLayout（**read/write 待补 P1 后**）、序列化 round-trip（ObjectFactory + ascii/binary，需 helpers） | ⬜ |
+| 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | ⬜ |
+| 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | ⬜ |
+| 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | ⬜ |
+| 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result<T>/Result<void> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | ⬜ |
+
+> **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object RTTI/引用计数、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 修复需最先补测试）。
