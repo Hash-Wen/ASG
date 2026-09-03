@@ -184,12 +184,11 @@ void Object::set_value(const std::string& key, const T& value)
     set_object(key, Value<T>::create(value));
 }
 
-// const char* 便捷重载：函数体需实例化 Value<std::string>，故定义于此
-// （模板 set_value 的参数 T 为 const char[N]/const char*，不匹配 string 语义）。
-inline void Object::set_value(const std::string& key, const char* value)
-{
-    set_object(key, Value<std::string>::create(value));
-}
+// const char* 便捷重载（声明 object.h）：函数体需实例化 Value<std::string>，
+// 但 Object 类级 PLS_API 下使用方以 dllimport 链接，头内 out-of-class inline
+// 定义不会在 DLL 内 emit（库内无调用点）→ 客户端 LNK2019。故实现移入
+// src/core/object.cpp（include 本头后定义并随类导出）。此重载必要：模板
+// set_value 的参数 T 若推导为 const char[N]/const char* 不匹配 string 语义。
 
 // 读回单值元数据：键不存在或动态类型非 Value<T> 时返回 false（不改动 value）。
 template<typename T>

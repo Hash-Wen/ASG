@@ -310,7 +310,7 @@ v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原�
 
 - **core 域**：新建 `value.h`（header-only，`Value<T> : Data` 单值封装：`create`/`create_if`/`clone`/RTTI/`accept`/`read`/`write`/Data 纯虚接口全部实现；18 个别名：String/Bool/Byte/UByte/Short/UShort/Int/UInt/Int64/UInt64/Float/Double/Quat/Vec2/Vec3/Vec4/Mat4/Block64/Block128）；`object.h` 补类型化元数据 6 成员——`set_value<T>`/`get_value<T>`（以 `Value<T>` Data 承载，声明 object.h、定义 value.h，对齐 VSG Object.h/Value.h 同构，使用 TU 需含 value.h）、`set_value(key, const char*)` 重载（按 string 存入）、`object<T>`/`ref_object<T>`（dynamic_cast 转型，含 const 版，内联 object.h，不依赖 Value）。
 - **关键差异**（详记 01_core_mapping.md「Value 数据家族」段）：`accept` 派发到 `Visitor::apply(Data&)` 兜底（不迁移 VSG 逐 Value 类型模板 apply，同 Array 决策）；`std::string` 不做特化（`value_size`/`data_size` 保留 `sizeof` 语义，与 StringArray 一致，VSG 按内容字节上报）；`data_release()` 返回 nullptr（内嵌单值不可移交）；不覆写 `compare()`（沿 Object::compare，VSG 同）；别名裁 pathValue/dboxValue 等（PLS 无对应类型 / 避免破坏 core 零依赖），`BoolValue` 为 PLS 扩展。
-- **测试**：⬜ 用例待补——用户确认测试模块重构后统一补，届时覆盖 Value 属性断言、set_value/get_value round-trip（含错误类型返回 false）、`object<T>` 转型、序列化 round-trip。
+- **测试**：测试模块重构已落地（2026-09，见 §9.8）；Value 元数据首用例在 `tests/core/value_test.cpp`（覆盖往返/键缺/类型错返回 false/object 转型）；序列化 round-trip 待补（需 ObjectFactory + 格式注册的 helpers）。
 
 ### 9.4 Array3D 三维数据数组（第三项，已完成）
 
@@ -340,3 +340,12 @@ v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原�
 - **验证**：`objects.cpp` 与头自足 TU 各 `cl /c` 编译通过（read_object<Object>/write_object 模板展开）；`cmake --build --preset default --target pls` Debug 整库链接成功；不写正式测试。
 
 > **§9「完整 core」收尾**：缺口清单九项（§9.1 表）至此全部落地——Exception（改 Status/Result）、Value + Object 元数据模板、Array3D、External、MemorySlots、Objects 均 ✅；Object 待补项（序列化/自定义 new-delete/类外工具）中元数据已补，序列化 read/write 随 io 阶段 6 已在 Object 基类落默认空实现、Data/各节点按需覆写；剩余 ⬜ 子项为 Object 的自定义内存分配与类外工具（has_read_write/ObjectPath/clone(key, container) 模板），依赖 Allocator 定稿 / 无消费者，按需补。四大目标中的「完整 core」达成；其余三项（不上 MatrixTransform、深度对比 DG OpenGL 渲染流程、backend 优化重构评估）待后续里程碑。
+
+### 9.8 测试工程重构（Catch2 v3 按域分目录，2026-09）
+
+- **动机**：原 `test_main.cpp` 单文件大杂烩废弃，改为按被测模块分离——各模块测各模块、各文件测各文件（用户主导方向）；core 域继续深化对比，其余域暂缓。组织与 tag/命名规范详 `tests/README.md`。
+- **组织**：`tests/<域>/` 目录 = 被测域（core/maths/nodes/state/io/ui/app；backend 依赖 DG 设备/窗口环境不设单测，走 examples/manual）；文件 = 被测头面 `<文件>_test.cpp`；起步每文件先一个代表性 TEST_CASE，深化时文件内按需增补。
+- **tag/命名**：用例名 `"域/文件 行为"`（目录前缀可通配整组跑，如 `pls_tests "core/*"`）；tag 三层 `[域][文件面][方向]`（如 `[core][array3d][compare]`），CTest 分组按 `[域]`。
+- **接入**：`tests/CMakeLists.txt` 单 binary `pls_tests`（Catch2WithMain 自带 main）+ GLOB CONFIGURE_DEPENDS 收集 `tests/<域>/*.cpp` + CTest 注册 `pls_all`（全量）/`pls_core`（`"[core]"`；后续按 `[io]`/`[nodes]` 增组）。运行：`ctest -R pls_core` / `pls_tests.exe "[core]"` / `pls_tests.exe "core/*"` / `--list-tests` 枚举。
+- **core 首批（每文件一用例，全绿 76 断言）**：`value_test`（元数据往返/键缺/类型错/object 转型）、`array3d_test`（3D 访问/拷贝/比较）、`external_test`（容器基本行为）、`memory_slots_test`（槽位合并与不变量）、`objects_test`（集合容器）。
+- **附带修复（真实 bug）**：`Object::set_value(key, const char*)` 原定义于 value.h 的 out-of-class inline——Object 类级 PLS_API 下使用方 dllimport、库内无调用点致 DLL 不 emit → 客户端首次调用 LNK2019；实现移入 `src/core/object.cpp`（include value.h 后随类导出），object.h/value.h 注释同步（模板 set_value/get_value 不受影响，客户端本地实例化）。

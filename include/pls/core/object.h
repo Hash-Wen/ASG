@@ -134,8 +134,10 @@ public:
     void remove_object(const std::string& key) const;
 
     // --- 类型化元数据（单值 Value<T> 承载） ---------------------------------
-    // 以 Value<T> Data 对象存储标量/字符串/vec 等元数据。声明在 object.h、
-    // 定义在 value.h（需 Value<T> 完整定义）：使用 set_value/get_value 的
+    // 以 Value<T> Data 对象存储标量/字符串/vec 等元数据。模板 set_value<T>/
+    // get_value<T> 声明在 object.h、定义在 value.h（需 Value<T> 完整定义）；
+    // const char* 便捷重载定义在 object.cpp（Object 类级 PLS_API 下头内
+    // inline 无法在 DLL emit，见 value.h 注释）。使用 set_value/get_value 的
     // TU 需同时包含 <pls/core/value.h>（与 VSG Object.h 声明 / Value.h 定义
     // 同构）。
     template<typename T>

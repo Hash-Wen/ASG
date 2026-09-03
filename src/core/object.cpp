@@ -12,6 +12,7 @@
 #include <pls/core/const_visitor.h>
 #include <pls/core/copy_op.h>
 #include <pls/core/ref_ptr.h>
+#include <pls/core/value.h>
 #include <pls/core/visitor.h>
 
 namespace pls
@@ -193,6 +194,15 @@ void Object::set_auxiliary(Auxiliary* auxiliary)
 void Object::set_object(const std::string& key, const ref_ptr<Object>& object)
 {
     or_create_auxiliary()->set_object(key, object);
+}
+
+void Object::set_value(const std::string& key, const char* value)
+{
+    // const char* 便捷重载：按 Value<std::string> 存储（模板 set_value 的 T
+    // 推导为 const char[N]/const char* 不匹配 string 语义，故需专门重载）。
+    // 定义于此而非 value.h 头内 inline：Object 类级 PLS_API（dllexport/dllimport）
+    // 下头内定义无 DLL emit，使用方链接会 LNK2019（详见 value.h 注释）。
+    set_object(key, StringValue::create(value));
 }
 
 Object* Object::object(const std::string& key)

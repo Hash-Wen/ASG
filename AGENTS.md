@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`；v2 的 B/C/D 规划见 **`docs/roadmap_v2.md`**——纠正 A 的架构取舍（Geometry 分离数组、新建 `state` 域、新建 `pls_data_bridge` 工程）并推进 B 相机交互 → C 纹理系统 → D 模型加载 + 日志。遗留项：OpenGL 后端 MVP uniform 读零（见 `docs/gl_mvp_ubo_bug_log.md`）、Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。
+- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**；**「完整 core」对齐已收尾（2026-09，见 `docs/roadmap_v2.md` §9）**——Exception（改 Status/Result）、Value + Object 元数据、Array3D/External/MemorySlots/Objects 全部落地；**测试工程已按域/文件重构**（Catch2 v3，`tests/README.md` 规范，core 域首批每文件一用例）。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。遗留项：OpenGL 后端 MVP uniform 读零（见 `docs/gl_mvp_ubo_bug_log.md`）、Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。
 
 ---
 
@@ -77,7 +77,7 @@ pls_project/
 │   └── backend/
 ├── examples/               # 示例程序
 ├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → pls 纯数据，assimp + stb）
-└── tests/                  # 单元测试
+└── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
 ```
 
 ---
@@ -212,8 +212,10 @@ cmake --preset default
 # 构建
 cmake --build --preset default
 
-# 测试
-ctest --preset default
+# 测试（组织/tag/命名规范见 tests/README.md）
+ctest --preset default                    # 全部注册组（pls_all + pls_core）
+ctest --preset default -R pls_core        # 只跑 core 域组
+pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
 
 # 代码格式化（clang-format）
 clang-format -i <file>
