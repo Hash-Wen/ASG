@@ -293,15 +293,50 @@ v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原�
 | VSG 文件 | 职责 | 状态 |
 |---------|------|:---:|
 | Exception.h | 异常类型（{message,result}）| ✅ 已落地（改为 Status/StatusCategory/Result，见 01_core_mapping.md「Status/Result」）|
-| Array3D.h | 三维数据数组 | ⬜ 待做 |
-| External.h | 外部对象引用 | ⬜ 待做 |
-| MemorySlots.h | 内存槽位管理 | ⬜ 待做 |
-| Objects.h | Object 集合容器 | ⬜ 待做 |
-| Value.h | 单值封装（支撑 Object 元数据模板）| ⬜ 待做 |
-| Object 待补 | 元数据模板（set_value/get_value）、序列化、自定义 new/delete、类外工具 | 🔶 部分 |
+| Array3D.h | 三维数据数组 | ✅ 已落地（array3d.h，2026-09「完整 core」第三项，见 §9.4）|
+| External.h | 外部对象加载容器（序列化外链）| ✅ 已落地（external.h/external.cpp，2026-09「完整 core」第四项，见 §9.5）|
+| MemorySlots.h | 内存槽位管理 | ✅ 已落地（memory_slots.h/memory_slots.cpp，2026-09「完整 core」第五项，见 §9.6）|
+| Objects.h | Object 集合容器 | ✅ 已落地（objects.h/objects.cpp，2026-09「完整 core」第六项收尾，见 §9.7）|
+| Value.h | 单值封装（支撑 Object 元数据模板）| ✅ 已落地（value.h，header-only，见 §9.3）|
+| Object 待补 | 序列化、自定义 new/delete、类外工具 | 🔶 部分（元数据模板已于 §9.3 补完）|
 
 ### 9.2 Status/Result 落地（第一项，已完成）
 
 - **core 域**：`status.h`/`status.cpp`（`StatusCode` 18 码 + `StatusCategory` 继承点 + `Status` 值类型 + `status_category()` 单例）、`result.h`（`Result<T>`/`Result<void>`，`status_.is_ok()` 唯一状态源）。
 - **io 域联动**：`ReaderWriter::read` 与 `pls::read` 返回 `Result<ref_ptr<Object>>`，废弃 `ReadError`；「不支持」用 `StatusCode::NotSupported` 表达。
 - **示例/测试**：model_viewer/data_bridge_demo 改 Result 风格；新增 Status/Result 用例，全量 64 用例 / 617 断言全绿。
+
+### 9.3 Value 数据家族 + Object 元数据模板（第二项，已完成）
+
+- **core 域**：新建 `value.h`（header-only，`Value<T> : Data` 单值封装：`create`/`create_if`/`clone`/RTTI/`accept`/`read`/`write`/Data 纯虚接口全部实现；18 个别名：String/Bool/Byte/UByte/Short/UShort/Int/UInt/Int64/UInt64/Float/Double/Quat/Vec2/Vec3/Vec4/Mat4/Block64/Block128）；`object.h` 补类型化元数据 6 成员——`set_value<T>`/`get_value<T>`（以 `Value<T>` Data 承载，声明 object.h、定义 value.h，对齐 VSG Object.h/Value.h 同构，使用 TU 需含 value.h）、`set_value(key, const char*)` 重载（按 string 存入）、`object<T>`/`ref_object<T>`（dynamic_cast 转型，含 const 版，内联 object.h，不依赖 Value）。
+- **关键差异**（详记 01_core_mapping.md「Value 数据家族」段）：`accept` 派发到 `Visitor::apply(Data&)` 兜底（不迁移 VSG 逐 Value 类型模板 apply，同 Array 决策）；`std::string` 不做特化（`value_size`/`data_size` 保留 `sizeof` 语义，与 StringArray 一致，VSG 按内容字节上报）；`data_release()` 返回 nullptr（内嵌单值不可移交）；不覆写 `compare()`（沿 Object::compare，VSG 同）；别名裁 pathValue/dboxValue 等（PLS 无对应类型 / 避免破坏 core 零依赖），`BoolValue` 为 PLS 扩展。
+- **测试**：⬜ 用例待补——用户确认测试模块重构后统一补，届时覆盖 Value 属性断言、set_value/get_value round-trip（含错误类型返回 false）、`object<T>` 转型、序列化 round-trip。
+
+### 9.4 Array3D 三维数据数组（第三项，已完成）
+
+- **core 域**：新建 `array3d.h`（header-only，照 `array2d.h` 范式）：`Array3D<T> : Data`（`dimensions()=3`，width/height/depth 均为真值），行主序 `index(i,j,k) = k*w*h + j*w + i`（x 分量最快）。6 构造（默认/拷贝+CopyOp/带尺寸/外部指针/填充值/storage 子区间）+ `create`/`create_if` + `clone`/`class_name`/RTTI/`accept` + `read`/`write`（Data 元数据后读写三维度与存储元素）+ `compare`（元数据 + 三维尺寸 + 逐元素）+ `data_release` + Data 纯虚接口族全部实现；21 个别名（String→UBVec4，集合与 array2d.h 对齐）。PLS 暂无 3D 纹理消费者，按 VSG 完整 core 清单补齐接口先行。
+- **关键差异**（同 array2d.h，详记 08_io_mapping.md「Data 体系」段）：`accept` 类内派发 `Visitor::apply(Data&)` 兜底；`class_name` 函数内 static 缓存；`clone` 无默认参数；`read`/`write` 简化（不搬 VSG 的 storage/offset 分支，读回按自有内存重建）；`block64`/`block128` 为纯字节 struct（无 `==`/`<`），对应别名变体的 `compare()` 逐元素比较无法实例化（与 Array/Array2D 相同，使用方须知，库测试不实例化）。
+- **验证**：临时 TU 纯编译 `cl /c`（MSVC `/utf-8`）全路径模板实例化通过（各别名构造/3D 访问与索引/迭代/clone/拷贝构造/`operator=`/assign 外部内存与 storage 子区间/`data_release`/`compare`/`accept`/`read`/`write`）；不写正式测试（用户确认测试模块重构后统一补）。
+
+### 9.5 External 外部对象加载容器（第四项，已完成，照 VSG 全迁）
+
+- **语义澄清**：VSG 1.1.16 `core/External.h` 的职责此前在缺口清单被误写为「外部对象引用（跨 scene 共享）」；实际是**外部文件对象加载容器**——`External : Inherit<Object, External>`，持 `PathObjects entries`（`map<Path, ref_ptr<Object>>`）+ `ref_ptr<Options> options` + `add()`。用途：场景图序列化时把大体积/可复用对象（纹理/模型/shader）外链到独立文件，主场景流只写「object_id 区间 + filename」元数据表，对象本体经 ReaderWriter 插件写盘（`write`）/读回（`read`）；区间登记到 Input/Output 的 `object_id_map`，使主流对同一对象的引用点（写为同一 ID）读回后解析到同一实例。参考：挂在根节点 `set_object("external", external)` 使用。
+- **core 域**：新建 `include/pls/core/external.h` + `src/core/external.cpp`。read/write **完整迁移** VSG External.cpp 的 ID 区间机制：匿名命名空间 `CollectIDs : ConstVisitor`（遍历对象子树给 `const Object*` 分配自增 ID + 记录 `[start_id, end_id)` 区间）——`write` 从 `output.object_id` 起给外链对象子树分配并推高游标、登记 `output.object_id_map`、写 `NumEntries` + 逐条 `StartID_EndID_Filename` 表、再 `pls::write` 外链写盘；`read` 读表 → 循环 `pls::read`（空文件名/失败条目置空对象）→ 重建区间并回填 `input.object_id_map`（空区间整段置 null）。
+- **联动接线**：① `visitor.h`/`const_visitor.h` 补 `class External` 前向 + `apply(External&)`/`apply(const External&)` 默认空重载（Inherit 的 accept 派发需要，VSG Visitor.cpp 同款派发层次）；② `object_factory.cpp` 集中注册 `add<External>()`（可序列化读回；key 走 type_name 去前缀 "External"）；③ `src/CMakeLists.txt` 源列表加 `core/external.cpp`（显式列表，非 GLOB）。
+- **关键差异**（PLS 适配，详 external.h 头注释）：不提供 `traverse(RecordTraversal&)`（PLS backend RecordTraversal 非 Visitor 体系，External 是序列化期元数据）；`class_name()` 返回完整名 `"pls::External"`（同 Group/Options，与注册 key 桥接靠 object_factory create 的剥前缀兜底）；read 端不迁 `vsg::read(Paths)` 多文件并行版（PLS 无此重载），循环单文件 `pls::read`（Result 语义，失败条目空对象）；options 在头内仅前向声明（`~External` 于 external.cpp 引完整 Options）；头引入 `io/path.h`（PathObjects 公共成员，core→io 域内引用先例同 array.h 含 io/input/output.h）。
+- **验证**：`external.cpp` 与头自足 TU 各 `cl /c` 编译通过（read/write 模板展开 + read_object<Options>/write_value/多属性批量通道全部实例化）；`cmake --build --preset default --target pls` Debug 整库链接成功（PLS_API 导出符号无误）；不写正式测试（端到端场景序列化 round-trip 待有消费示例时补，届时需注册 Options/ReaderWriter 插件与 External 到同一 ObjectFactory）。
+
+### 9.6 MemorySlots 内存槽位管理（第五项，已完成）
+
+- **core 域**：新建 `memory_slots.h` + `memory_slots.cpp`（对齐 VSG `core/MemorySlots.h`）：**非 Object 独立工具类**（值类型，非模板），管理 CPU/GPU 连续内存块内的子分配——`reserve(size, alignment)` 对空闲槽做 first-fit 查找 + 对齐切分（`std::multimap<size→offset>` 按尺寸升序，`lower_bound` 起查），切分产生的对齐前空隙与槽尾回插为空闲槽；`release(offset, size)` 归还并经 `offset_sizes_`（offset→size 有序表）与相邻空闲槽双向合并；配套 `full`/`empty`/`maximum_available_space`/`total_available_size`/`total_reserved_size`/`total_memory_size`/`check`。无消费者（backend 内存由 Diligent 自管），按完整 core 补齐。
+- **关键差异**（详 01_core_mapping「MemorySlots」段）：命名整改（枚举值 PascalCase `NoChecks`/`ReportActions`/`CheckActions`、方法 snake_case、成员 `_` 后缀）；`report(LogOutput&)` 裁剪（PLS LogOutput 已裁），`ReportActions` 值保留但不产生输出——实现**零 io 依赖**，可独立编译运行验证算法；`check()` 失败静默返回 false（无 warn/report 明细）。
+- **验证**：`memory_slots.cpp` + 冒烟断言 TU 独立链接成 exe 运行通过（场景覆盖：对齐切分与前后空隙、双向/单向相邻槽合并、全部归还后恢复整块、空间不足失败、非法偏移归还 false、size 不符按记录归还、CheckActions 下自动 check）；`cmake --build --preset default --target pls` Debug 整库链接成功；不写正式测试（用户确认测试模块重构后统一补）。
+
+### 9.7 Objects Object 集合容器（第六项，已完成，「完整 core」收尾）
+
+- **core 域**：新建 `objects.h` + `objects.cpp`（对齐 VSG `core/Objects.h`）：`Objects : Inherit<Object, Objects>` 持 **无类型约束**的 `std::vector<ref_ptr<Object>> children`（比 Group 的 Node 列表通用，可承载任意 Object 派生对象）；`explicit Objects(size_t num_children = 0)` 预分配；`add_child` 便利追加；`traverse(Visitor/ConstVisitor)` 逐一 accept 子对象；`read`/`write` 按 `child_count`/`child` 逐条序列化 Object 引用（与 Group::read/write 同构）；`class_name` 返回 `"pls::Objects"`。PLS 暂无直接消费者，按完整 core 补齐。
+- **关键差异**（详 01_core_mapping「Objects」段）：read/write 用显式循环替代 VSG 的 `readObjects`/`writeObjects` 容器模板（PLS io 阶段 6 已裁）；不提供 `traverse(RecordTraversal&)`（同 External）；`addChild`→`add_child`；children 公共数据成员（VSG 生态风格）。
+- **联动接线**：`visitor.h`/`const_visitor.h` 补 `class Objects` 前向 + `apply(Objects&)`/`apply(const Objects&)`；`object_factory.cpp` 集中注册 `add<Objects>()`；`src/CMakeLists.txt` 加 `core/objects.cpp`。
+- **验证**：`objects.cpp` 与头自足 TU 各 `cl /c` 编译通过（read_object<Object>/write_object 模板展开）；`cmake --build --preset default --target pls` Debug 整库链接成功；不写正式测试。
+
+> **§9「完整 core」收尾**：缺口清单九项（§9.1 表）至此全部落地——Exception（改 Status/Result）、Value + Object 元数据模板、Array3D、External、MemorySlots、Objects 均 ✅；Object 待补项（序列化/自定义 new-delete/类外工具）中元数据已补，序列化 read/write 随 io 阶段 6 已在 Object 基类落默认空实现、Data/各节点按需覆写；剩余 ⬜ 子项为 Object 的自定义内存分配与类外工具（has_read_write/ObjectPath/clone(key, container) 模板），依赖 Allocator 定稿 / 无消费者，按需补。四大目标中的「完整 core」达成；其余三项（不上 MatrixTransform、深度对比 DG OpenGL 渲染流程、backend 优化重构评估）待后续里程碑。

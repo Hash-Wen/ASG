@@ -8,6 +8,8 @@ namespace pls
 // 前向声明所有可遍历类型，理由同 visitor.h。
 class Object;
 class Data;
+class External;
+class Objects;
 class Node;
 class Group;
 class Geometry;
@@ -32,6 +34,8 @@ public:
 
     virtual void apply(const Object&) {}
     virtual void apply(const Data&) {}
+    virtual void apply(const External&) {}
+    virtual void apply(const Objects&) {}
     virtual void apply(const Node&) {}
     virtual void apply(const Group&) {}
     virtual void apply(const Geometry&) {}

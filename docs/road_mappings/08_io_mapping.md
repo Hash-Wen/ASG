@@ -186,6 +186,7 @@ VSG `io` 模块的迁移档案。
 - **嵌套 `Properties` 单独标 `PLS_API`**：`compare`/`operator=` 为 out-of-line（data.cpp），跨 DLL 需显式导出（构建期抓出，测试链接失败暴露）。
 - **分配三态**：`Array::_allocate`/`_delete` 按 `allocator_type` 分流——NewDelete（new[]/delete[]）、MallocFree（malloc/free）、VsgAllocator（`pls::allocate(Data)`/`pls::deallocate`）、NoDelete（分配但不释放，静态数据）。
 - **`face_depth_and_count` 的 Cube 面数分支**（`depth()/6`）语义留待 Array2D/Image（C2）验证：1D Array 的 `depth()` 恒 1。
+- **`Array2D`/`Array3D` 同范式扩展（C5 / 2026-09「完整 core」第三项）**：`Array2D<T>`（dimensions()=2，棋盘格等 2D 像素容器）与 `Array3D<T>`（dimensions()=3，体素等 3D 数据容器）与 Array 同构，差异约定全部一致（accept 类内派发兜底 / class_name static 缓存 / clone 无默认参数 / read/write 简化不搬 VSG storage 分支 / 别名照 PLS 现有类型）。注意 `block64`/`block128` 为纯字节 struct（无 `==`/`<`），其数组/2D/3D 变体的 `compare()` 逐元素比较无法实例化（与 Array 相同，库测试不实例化 block 变体）。
 - **测试**：25 用例覆盖创建/访问/迭代（stride_iterator）、拷贝/clone/赋值、assign（外部内存 + storage 子区间）、data_release、分配策略、compare、修改计数（dirty/get_modified_count）、MipmapLayout（set/get + 元素计数 + pixel_extents）、face_depth_and_count、class_name 与 ObjectFactory 注册。注意 `Vec3{1,2,3}` 字面量会推导为 `Vec3<int>`，测试须用 `vec3`（`Vec3<float>` 别名）。
 
 ### Input/Output（阶段 6）

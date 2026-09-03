@@ -39,9 +39,12 @@ add_library(pls SHARED
     core/allocator.cpp
     core/auxiliary.cpp
     core/data.cpp
+    core/external.cpp
     core/intrusive_allocator.cpp
+    core/memory_slots.cpp
     core/mipmap_layout.cpp
     core/object.cpp
+    core/objects.cpp
     core/status.cpp
     io/convert_utf.cpp
     io/path.cpp

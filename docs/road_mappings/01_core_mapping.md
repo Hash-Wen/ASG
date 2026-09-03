@@ -7,9 +7,9 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
 | h 文件 | cpp 文件 | 职责 | PLS 状态 |
 |--------|---------|------|:--------:|
 | Allocator.h | Allocator.cpp | 全局内存分配器单例 | ✅已实现 |
-| Array.h | | 一维数据数组（GPU 数据抽象）| |
-| Array2D.h | | 二维数据数组 | |
-| Array3D.h | | 三维数据数组 | |
+| Array.h | | 一维数据数组（GPU 数据抽象）| ✅已实现（差异记录于 08_io_mapping.md「Data 体系」段）|
+| Array2D.h | | 二维数据数组 | ✅已实现（roadmap_v2.md C5；差异同 Array 约定，见 array2d.h 头注释）|
+| Array3D.h | | 三维数据数组 | ✅已实现（array3d.h，2026-09「完整 core」第三项，见 roadmap_v2.md §9.4）|
 | Auxiliary.h | Auxiliary.cpp | Object 的附加元数据容器 | ✅已实现（auxiliary.h/auxiliary.cpp，对照说明见下）|
 | compare.h | | 对象比较工具 | ✅已实现（compare_value/compare_pointer/compare_objects，内容比较随 Object 扩展）|
 | ConstVisitor.h | ConstVisitor.cpp | 常量访问者基类（双重派发）| ✅已实现（const_visitor.h）|
@@ -17,19 +17,19 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
 | Data.h | Data.cpp | 数据抽象基类（format/stride）| |
 | Exception.h | | 异常类型定义（{message,result}）| ✅已实现（改为 Status/StatusCategory/Result，见对照说明「Status/Result」）|
 | Export.h | | 动态库导出宏 | ✅已实现（export.h，单库单宏 PLS_API）|
-| External.h | External.cpp | 外部对象引用（跨 scene 共享）| |
+| External.h | External.cpp | 外部对象加载容器（序列化外链，跨 scene 共享资源）| ✅已实现（external.h/external.cpp，2026-09「完整 core」第四项，见 roadmap_v2.md §9.5）|
 | Inherit.h | | CRTP 派生模板（create/RTTI/accept）| ✅已实现（inherit.h，create 已支持带参）|
 | IntrusiveAllocator.h | IntrusiveAllocator.cpp | 侵入式块分配器（Allocator 默认实现）| ✅已实现 |
 | Mask.h | Mask.cpp | 位掩码类型 | ✅已实现（mask.h，对照说明见下）|
-| MemorySlots.h | MemorySlots.cpp | 内存槽位管理 | |
+| MemorySlots.h | MemorySlots.cpp | 内存槽位管理 | ✅已实现（memory_slots.h/memory_slots.cpp，2026-09「完整 core」第五项，见 roadmap_v2.md §9.6）|
 | MipmapLayout.h | MipmapLayout.cpp | 纹理 mipmap 布局 | |
-| Object.h | Object.cpp | 根类：引用计数/RTTI/accept/元数据 | 🔶部分实现（object.h/object.cpp，缺 compare/元数据模板/序列化等，待补清单见下）|
-| Objects.h | | Object 集合别名 | |
+| Object.h | Object.cpp | 根类：引用计数/RTTI/accept/元数据 | 🔶部分实现（object.h/object.cpp，元数据模板已补；缺序列化/自定义 new/delete/类外工具等，待补清单见下）|
+| Objects.h | Objects.cpp | Object 集合容器（vector 子对象列表）| ✅已实现（objects.h/objects.cpp，2026-09「完整 core」第六项收尾，见 roadmap_v2.md §9.7）|
 | observer_ptr.h | | 弱引用智能指针（防循环引用）| ✅已实现（observer_ptr.h，对照说明见下）|
 | ref_ptr.h | | 侵入式引用计数智能指针 | ✅已实现（ref_ptr.h）|
 | ScratchMemory.h | ScratchMemory.cpp | 临时内存（arena）| ✅已实现（scratch_memory.h，对照说明见下）|
 | type_name.h | | 编译期类型名 | ✅已实现（type_name.h，MSVC 直裁 / GCC/Clang __cxa_demangle）|
-| Value.h | Value.cpp | 单值封装（vec3Value/mat4Value 等）| |
+| Value.h | Value.cpp | 单值封装（vec3Value/mat4Value 等）| ✅已实现（value.h，header-only，2026-09「完整 core」第二项，见对照说明「Value 数据家族」）|
 | visit.h | | 类型派发访问工具 | ✅已实现（visit.h，对照说明见下）|
 | Visitor.h | Visitor.cpp | 访问者基类（双重派发）| ✅已实现（visitor.h）|
 
@@ -50,11 +50,20 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
   - ✅ **工厂（① 已完成）**：`static ref_ptr<Object> create()`、`static ref_ptr<Object> create_if(bool)`（实现于 object.cpp；因 object.h 不能 include ref_ptr.h 以规避循环依赖，故与 VSG 头内联不同，声明于头、实现于 cpp）。
   - ✅ **比较（已补）**：`virtual int compare(const Object&) const` 已实现（object.cpp，对齐 VSG 三态比较：同对象返回 0，否则按动态类型 `std::type_index` 字典序，类型相同再比较附加数据 `Auxiliary::compare`，无附加数据一方视为较小）。
   - 🔶 **遍历**：`virtual void traverse(Visitor&)`、`virtual void traverse(ConstVisitor&) const` 已补（空实现 `{}`，与 VSG 一致）；`accept(RecordTraversal&)` / `traverse(RecordTraversal&)` 依赖 RecordTraversal（app 层，未实现，暂缓）。
-  - ⬜ **元数据模板（依赖 Value 数据家族，暂缓）**：缺 `set_value<T>` / `get_value<T>` / `set_value(const char*)`、`object<T>(key)`（dynamic_cast 版 getObject<T>）、`ref_object<T>(key)`（getRefObject<T>）。
+  - ✅ **元数据模板（③ 已完成，2026-09「完整 core」第二项，随 Value 数据家族一并落地）**：`set_value<T>(key, v)`（等价 `set_object(key, Value<T>::create(v))`，以 `Value<T>` Data 承载）、`get_value<T>(key, v)`（键缺或动态类型非 `Value<T>` 时返回 false 且不动 v）、`set_value(key, const char*)`（按 string 存入 `Value<std::string>`）。三者**声明于 object.h、定义于 value.h**（需 `Value<T>` 完整定义，对齐 VSG Object.h 声明 / Value.h 定义同构；使用 TU 需同时含 value.h，否则模板实例化/链接报错）。`object<T>(key)`（dynamic_cast 版 getObject<T>，等价 `object(key)->cast<T>()`）与 `ref_object<T>(key)`（getRefObject<T>，含 const 版返回 `ref_ptr<const T>`）纯 dynamic_cast 不依赖 Value，内联于 object.h。
   - ⬜ **序列化（依赖 io，暂缓）**：缺 `virtual void read(Input&)`、`virtual void write(Output&) const`。
   - ⬜ **自定义内存分配（依赖 Allocator，暂缓）**：缺 `static void* operator new(std::size_t)` / `static void operator delete(void*)`（VSG 走 `vsg::allocate(ALLOCATOR_AFFINITY_OBJECTS)`）。
   - ⬜ **类外工具**：缺 `has_read_write<T>()` 模板（含 Object 特化 `true`）、`RefObjectPath`/`ObjectPath` 别名、`clone<T>(key, container)` 模板。
   - 🟡 **内存序/类型差异（需确认）**：`unref()` 归零判断 VSG 用 `fetch_sub(1, seq_cst) <= 1`（防御性），PLS 用 `fetch_sub(1, acq_rel) == 1`（更严格）；`ref()` VSG 用 `fetch_add(1, relaxed)`，PLS 用 `++ref_count_`（默认 seq_cst）；`reference_count()` 返回 VSG `unsigned int`，PLS `std::size_t`。语义等价但需对齐定稿。
+- `Value` 数据家族（**value.h，2026-09「完整 core」第二项落地，与 Object 元数据模板绑定交付**）：`template<typename T> class Value : public Data`，单值封装（标量/字符串/vec/mat 元数据载体）。结构与 Array<T> 同构（手动 create/create_if，不继承 Inherit）。差异点：
+  - **accept**：类内定义，`visitor.apply(*this)` 派发到 `Visitor::apply(Data&)` 兜底——**不迁移** VSG 的逐 Value 具体类型模板 apply（`Visitor.h` 中 `apply(vec3Value&)` 等 20+ 重载），同 Array 决策（元素类型不参与双重派发，数据访问者以 Data 基类统一处理），记录于 08_io_mapping.md。
+  - **class_name**：函数内 static 缓存 `type_name<Value<T>>()`（运行时 demangle 返回临时 string，不能直接 `c_str()`），同 Array。
+  - **std::string 不做特化**：`value_size()`/`data_size()` 返回 `sizeof(T)` 而非 VSG 按内容字节上报。PLS 无数据上传消费者且与 StringArray（`Array<std::string>`）语义一致；若将来纹理上传需要，再补特化。
+  - **data_release() 返回 nullptr**：值内嵌存储、无独立分配内存，不可移交（VSG 同）。
+  - **不覆写 compare()**：单值内容无三态比较需求，沿 `Object::compare`（附加数据比较）；VSG 亦未覆写。
+  - **不迁移** `explicit Value(Input&)` 构造与逐类型便捷工厂（读回统一走 `read()`）；clone 无默认参数（clang-tidy 惯例）。
+  - **read/write**：`Data::read/write` 后经 `input.read("value", _value)` / `output.write("value", _value)` 属性匹配通道（string/数值/vec3 原生通道，其余 POD 字节通道，同 Array 写盘路径）。
+  - **别名（18 个）**：String/Bool/Byte/UByte/Short/UShort/Int/UInt/Int64/UInt64/Float/Double/Quat/Vec2/Vec3/Vec4/Mat4/Block64/Block128。裁 VSG 的 pathValue（会拉入 io/Path 破坏 core 零依赖）、dbox 等 PLS 无对应类型变体；`BoolValue` 为 PLS 扩展（bool 经 int8 通道读写）。
 - `Allocator`：接口与 VSG 原版一致（`AllocatorType`/`AllocatorAffinity` 枚举、双构造、`instance()`、`allocate`/`deallocate`/`delete_empty_memory_blocks`/`total_available_size`/`total_reserved_size`/`total_memory_size`/`set_block_size`/`report`、`nested_allocator_`、`allocator_affinity_adapter` 模板）。差异点：
   - 枚举改为 `enum class` + PascalCase 值（VSG 为无作用域枚举）
   - **命名整改**：VSG 原版 camelCase 方法名（`deleteEmptyMemoryBlocks`/`totalAvailableSize` 等）全部改为 snake_case；参数去掉 VSG 的 `in_` 前缀；成员变量统一加 `_` 后缀并移入 `protected`（`default_alignment_`/`nested_allocator_`/`mutex_`/`allocator_type_`）
@@ -68,6 +77,16 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
   - 修复 VSG 原版越界 bug：`allocatorAffinity > AllocatorAffinity::Last` 改为 `>=`
   - 拼写修正：`computeMaxiumAllocationSize` → `compute_maximum_allocation_size`、`freeSlotsAvaible` → `free_slots_available`（均为 VSG 原拼写笔误）；后按 bool 谓词规范再更名为 `has_free_slots`
   - `DEBUG_ALLOCATOR` 调试输出精简；`validate()` 保留
+- `MemorySlots`（2026-09「完整 core」第五项，对齐 VSG core/MemorySlots.h）：CPU/GPU 连续内存块内子分配的空闲槽位管理器（非 Object 独立工具类，无消费者——backend 内存由 Diligent 自管）。核心算法照搬 VSG：`reserve(size, alignment)` 对 `multimap<size→offset>` 做 first-fit 查找、对齐切分并回插前/后空隙；`release(offset, size)` 归还并按地址表（`offset_sizes_`）与相邻空闲槽合并。差异点：
+  - **命名整改**：`MemoryTracking` 枚举值由全大写宏风格改 PascalCase（`NoChecks`/`ReportActions`/`CheckActions`，数值 0/1/2 不变）；方法 `maximumAvailableSpace`→`maximum_available_space`、`totalAvailableSize`→`total_available_size` 等；protected 成员加 `_` 后缀（`available_memory_`/`offset_sizes_`/`reserved_memory_`）。
+  - **report(LogOutput&) 裁剪**：PLS 无 `LogOutput`（08_io_mapping Logger 阶段 3 已裁）；`ReportActions` 枚举值保留以对齐 API 但不产生输出（无 logger 依赖，实现零 io 引用）。
+  - **check() 静默**：自检失败仅返回 false，不输出 warn/report 明细（VSG 会 warn + report）。
+  - 类标 `PLS_API`（构造/析构/reserve/release 等 out-of-line 跨 DLL 导出）。
+- `Objects`（2026-09「完整 core」第六项收尾，对齐 VSG core/Objects.h）：**Object 集合容器**——`Objects : Inherit<Object, Objects>` 持 `std::vector<ref_ptr<Object>> children`（无类型约束，比 Group 的 Node 列表通用，可承载任意 Object 派生对象）。差异点：
+  - **序列化用显式循环**：`readObjects`/`writeObjects` 容器模板 PLS io 阶段 6 已裁（08_io_mapping.md），read/write 改 `child_count`/`child` 逐条读写（与 `Group::read/write` 同构）；child 为任意 `ref_ptr<Object>`（`read_object<Object>`）。
+  - **不提供 `traverse(RecordTraversal&)`**：同 External 决策（PLS backend RecordTraversal 非 Visitor 体系）。
+  - `addChild` 改 snake_case `add_child`；`class_name()` 返回完整名 `"pls::Objects"`；children 为公共数据成员（VSG 生态风格直接读写）。
+  - visitor.h/const_visitor.h 同步补 `apply(Objects&)`/`apply(const Objects&)`；ObjectFactory 集中注册 `add<Objects>()`。
 - `Mask`：结构与 VSG 原版一致（`Mask = uint64_t` + 全 0/全 1 两常量），纯 header、零依赖。差异点：
   - **命名整改**：constexpr 常量按 PLS 规范（constexpr 用 snake_case）由 `MASK_OFF`/`MASK_ALL` 改为 `mask_off`/`mask_all`；类型名 `Mask` 不变
 - `contains`：与 VSG 原版一致（set / vector / 参数包三重重载），命名本就符合 snake_case 无需整改
@@ -81,7 +100,7 @@ VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug �
 - `Auxiliary`：结构（独立引用计数 + 宿主关联 + user_objects_ 元数据容器）照搬 VSG。差异点：
   - **命名整改**：方法去 `get_` 前缀（`getMutex`→`mutex`、`getConnectedObject`→`connected_object`、`getObject`→`object`、`getRefObject`→`ref_object`、`getSizeOf`→`size_of`、`getOrCreateAuxiliary`→`or_create_auxiliary`、`getAuxiliary`→`auxiliary`）；`signalConnectedObjectToBeDeleted`→`signal_connected_object_to_be_deleted`；成员加 `_` 后缀（`ref_count_`/`mutex_`/`connected_object_`/`user_objects_`），`userObjects` 由 public 移入 private 并补 `remove_object`（原版直接操作公有 map）
   - **compare 简化**：保留三态字典序比较，但值比较退化为指针值比较（PLS compare.h 为 bool 相等语义、无三态 compare_pointer；待 Object::compare 就绪后升级）
-  - **Object 联动（本轮一并完成）**：`unref()` 归零改走 `_attempt_delete()` 虚函数（断链协商后删除，补齐 Object 缺项的"删除钩子"）；新增 `auxiliary_` 成员与 `or_create_auxiliary`/`auxiliary`/`set_auxiliary`；元数据转发 `set_object`/`object`/`ref_object`/`remove_object`（`set_value`/`get_value` 依赖 Value<T>，留待数据家族）
+  - **Object 联动（本轮一并完成）**：`unref()` 归零改走 `_attempt_delete()` 虚函数（断链协商后删除，补齐 Object 缺项的"删除钩子"）；新增 `auxiliary_` 成员与 `or_create_auxiliary`/`auxiliary`/`set_auxiliary`；元数据转发 `set_object`/`object`/`ref_object`/`remove_object`（`set_value`/`get_value` 已随 2026-09「完整 core」第二项 Value 数据家族补齐，见「Value 数据家族」段）
 - `observer_ptr`：纯 header 模板，机制（持 ref_ptr<Auxiliary> + 裸指针、valid() 依赖断链、operator ref_ptr<T> 锁 mutex 转强引用）照搬 VSG。差异点：
   - **命名整改**：成员 `_ptr`/`_auxiliary` → `ptr_`/`auxiliary_`；对 Auxiliary 的调用改用 PLS 整改名（`or_create_auxiliary`/`auxiliary`/`connected_object`/`mutex`）
   - **生态特殊个例**：类名 `observer_ptr` 与 `valid()`/`get()`/`ref_ptr()` 方法名沿用 VSG 生态命名（同 `ref_ptr` 处理，不整改为 PascalCase）

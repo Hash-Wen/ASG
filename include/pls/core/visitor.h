@@ -11,6 +11,8 @@ namespace pls
 // 因此 visitor.h 不依赖任何具体节点头，从根上规避头文件循环包含。
 class Object;
 class Data;
+class External;
+class Objects;
 class Node;
 class Group;
 class Geometry;
@@ -66,6 +68,8 @@ public:
 
     virtual void apply(Object&) {}
     virtual void apply(Data&) {}
+    virtual void apply(External&) {}
+    virtual void apply(Objects&) {}
     virtual void apply(Node&) {}
     virtual void apply(Group&) {}
     virtual void apply(Geometry&) {}

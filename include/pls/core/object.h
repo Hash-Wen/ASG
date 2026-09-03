@@ -133,6 +133,30 @@ public:
     ref_ptr<const Object> ref_object(const std::string& key) const;
     void remove_object(const std::string& key) const;
 
+    // --- 类型化元数据（单值 Value<T> 承载） ---------------------------------
+    // 以 Value<T> Data 对象存储标量/字符串/vec 等元数据。声明在 object.h、
+    // 定义在 value.h（需 Value<T> 完整定义）：使用 set_value/get_value 的
+    // TU 需同时包含 <pls/core/value.h>（与 VSG Object.h 声明 / Value.h 定义
+    // 同构）。
+    template<typename T>
+    void set_value(const std::string& key, const T& value);
+    // const char* 便捷重载：按 std::string 存入（Value<std::string>）。
+    void set_value(const std::string& key, const char* value);
+    // 读回单值：键不存在或动态类型非 Value<T> 时返回 false 且不改动 value。
+    template<typename T>
+    bool get_value(const std::string& key, T& value) const;
+
+    // 键对应对象的安全向下转型（dynamic_cast 封装，失败返回 nullptr），
+    // 等价于 object(key)->cast<T>()。dynamic_cast 不依赖 Value，故内联于此。
+    template<typename T>
+    T* object(const std::string& key) { return dynamic_cast<T*>(object(key)); }
+    template<typename T>
+    const T* object(const std::string& key) const { return dynamic_cast<const T*>(object(key)); }
+    template<typename T>
+    ref_ptr<T> ref_object(const std::string& key) { return ref_ptr<T>(dynamic_cast<T*>(object(key))); }
+    template<typename T>
+    ref_ptr<const T> ref_object(const std::string& key) const { return ref_ptr<const T>(dynamic_cast<const T*>(object(key))); }
+
 protected:
     // 析构函数设为 protected（与 VSG 一致）：禁止栈上声明对象与裸 delete，
     // 生命周期只能经 ref_ptr 引用计数归零后的 _attempt_delete 协商删除，
