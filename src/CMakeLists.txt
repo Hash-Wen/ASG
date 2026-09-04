@@ -85,31 +85,6 @@ add_library(pls SHARED
 
 add_library(pls::pls ALIAS pls)
 
-# ---------------------------------------------------------------------------
-# 编译提速实验：Unity Build
-#
-# 单库 40+ 个 .cpp 各自独立解析同一批 header-heavy 公共头（object/ref_ptr/
-# visitor/inherit…），重复解析是主要开销。开启 Unity Build 后每批合并为一个
-# 翻译单元，头只解析一次。可随时关闭（本段整体删除即可）。
-#
-# 注意：
-#   - backend/dg_context.h 仅列在源列表中供 IDE 展示，不能参与合并（SKIP）。
-#   - 合并会放大静态/匿名命名空间同名冲突，如遇冲突对具体文件加
-#     SKIP_UNITY_BUILD_INCLUSION，或调小 UNITY_BUILD_BATCH_SIZE。
-# ---------------------------------------------------------------------------
-set_target_properties(pls PROPERTIES
-    UNITY_BUILD ON
-    UNITY_BUILD_BATCH_SIZE 8
-)
-# backend 域（Diligent 头 + using namespace Diligent）不参与合并：实测合并后
-# BIND_FLAGS 等符号名解析与 DG 枚举冲突，独立编译更安全（代价仅 2 个 TU）。
-set_source_files_properties(
-    backend/dg_context.h
-    backend/render_engine.cpp
-    backend/record_traversal.cpp
-    PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON
-)
-
 # 公共头文件目录（使用方通过 #include <pls/...> 访问）。
 target_include_directories(pls
     PUBLIC
@@ -210,6 +185,13 @@ set_target_properties(pls PROPERTIES DEBUG_POSTFIX "d")
 if(MSVC)
     target_compile_options(pls PRIVATE $<$<CONFIG:Release>:/Zi>)
     target_link_options(pls PRIVATE $<$<CONFIG:Release>:/DEBUG>)
+
+    # 多核编译：单个库 40+ 个 .cpp 的编译并行度由 cl 的 /MP 决定——
+    # `cmake --build -j` 只是 MSBuild **项目级**并行，本库是单项目，故项目内
+    # 仍需 /MP 才能吃满多核。
+    # /FS：Debug/Release 两配置共用同一 PDB（plsd.pdb），并行时必须同步写入，
+    # 否则并发编译会报 "PDB 无法写入" 类错误。
+    target_compile_options(pls PRIVATE /MP /FS)
 endif()
 
 # ---------------------------------------------------------------------------

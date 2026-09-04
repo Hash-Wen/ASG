@@ -11,8 +11,8 @@ namespace pls
 namespace
 {
 // ref_ptr<Data> 三态比较（与 Geometry::compare 内联辅助同语义，state 域自持
-// 一份，不跨域共享私有实现）。命名与 geometry.cpp 的同名辅助刻意区分：Unity
-// Build 下两个 .cpp 会合并进同一翻译单元，匿名命名空间内的同名函数会冲突。
+// 一份，不跨域共享私有实现）。命名带 image_ 前缀，与 geometry.cpp 的同名
+// 私有辅助区分，避免跨文件私有符号同名造成的误读。
 int compare_image_data(const ref_ptr<Data>& lhs, const ref_ptr<Data>& rhs)
 {
     if (lhs == rhs)

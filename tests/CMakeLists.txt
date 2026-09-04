@@ -24,6 +24,11 @@ target_link_libraries(pls_tests PRIVATE
     Catch2::Catch2WithMain
 )
 
+# 多核编译（说明见 src/CMakeLists.txt）：25+ 个测试 TU 并行编译 + /FS 同步写 PDB。
+if(MSVC)
+    target_compile_options(pls_tests PRIVATE /MP /FS)
+endif()
+
 # 集成 CTest：同一 exe 以不同 Catch2 过滤参数注册分组（TestSpec 按 tag）：
 #   pls_all  全量
 #   pls_core 仅 [core]（后续模块按 [io] / [nodes] 等类推增补对应组）
