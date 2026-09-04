@@ -102,25 +102,33 @@ DYNAMIC 变量等差异均无法复现黑屏；最终用 viewer -m gl 加 `[prob
 
 ## 8. 后续工作（2026-09 记录）
 
-### 8.1 model_viewer -m gl：模型可见但贴图被拉成长竖条——仍遗留
+### 8.1 model_viewer -m gl：模型可见但贴图被拉成长竖条——已修
 
-与本次空首帧修复无关（模型本身已能绘制）。特征：女性模型表面被拉成竖向条纹（贴图按
-错误坐标采样，色彩偏黄）。已排查线索：
+#### 现象
+女性模型表面被拉成竖向条纹（贴图按错误坐标采样，色彩偏黄/偏棕）。
 
-- 同一 `record_traversal` + 同一 Image 数据：VK 显示正常 → 不是数据布局问题。
-- 实验 K：在 `draw_geometry` 每几何重新 `SetPipelineState`（意图触发 GL program reapply
-  刷新 VAO attribute pointer）——**无效**，竖条仍存在。排除 VAO 程序级缓存假设。
+#### 排查过程与最终根因
+- 同一 `record_traversal` + 同一 Image 数据：VK 正常 → 排除数据布局问题。
+- interleaved 单 buffer（对齐 DG 官方）→ 仍竖条；显式 stride/offset → 仍竖条；AUTO → 仍竖条。
+- `[probe-layout]` 打印确认 PSO desc 的 stride=32 / offset=0/12/20 **全部正确** → 排除 VAO
+  attribute 绑定与顶点布局问题。
+- 最终定位：**DG 的 HLSL→GLSL 转换在 GL 端对多 attribute 语义（`ATTRIB0/1/2`）的 layout
+  location 映射错误**——导致 GL shader 把 position 数据当 uv 采样，整模型 UV 异常、贴图被
+  压成竖条纹。DG 官方示例（Tutorial03 只用 2 attribute：pos+uv）未覆盖该多 attribute 路径。
 
-**怀疑根因**：**DG GL 后端对 PSO `LayoutElement` 多 BufferSlot（0/1/2）+ 三个独立 vertex
-buffer 的 attribute pointer 绑定处理存在 bug**——GL 后端在多 mesh 共享同一 PSO/SRB 时，
-多 BufferSlot 的 attribute 0/1/2 未能正确分别绑定到 `SetVertexBuffers` 的 slot 0/1/2，
-导致后续 mesh 的 uv/color attribute 读到前一 mesh 的 buffer 或错位采样。
+#### 修复（2026-09）：GL 端改用原生 GLSL 着色器源
+- `DgContext` 增加 `is_gl` 标志（由 `RenderEngine::initialize` 按 backend 置位），传给
+  `RecordTraversal`。
+- `record_traversal.cpp`：GL 后端用**原生 GLSL** VS/PS（显式 `layout(location=0/1/2)`），
+  其他后端保持 HLSL；`create_pipeline_resources` 按 `use_glsl` 选择语言与源码。
+- GLSL 源要点（对齐 DG 官方 GLSL 约定）：不带 `#version`（DG 自动 prepend）；separable
+  shader 下顶点着色器需显式重声明 `out gl_PerVertex { vec4 gl_Position; }`。
+- 同时落地 interleaved 顶点布局（per-mesh 单 IMMUTABLE buffer，pos+uv+color stride=32，
+  官方 Tutorial03 单缓冲写法），替代原三个独立 buffer + 三个 BufferSlot。
 
-**修复方案（待实施）**：interleaved vertex buffer 重构——per mesh 拼 `pos+uv+color` 为单一
-IMMUTABLE buffer（stride=32, attribute offset=0/12/24），PSO LayoutElements 改为
-BufferSlot=0 + 三个 InputIndex。彻底绕开多 BufferSlot 路径。改动面：`create_pipeline_resources`
-LayoutElements + `draw_geometry` 的 pos/uv/color 分支合并为 interleaved buffer 创建 + 单
-slot SetVertexBuffers。工作量中等；需全后端回归（D3D/VK 已验证功能不能受影响）。
+#### 验证
+`model_viewer -m gl` 贴图正确（衣服纹理正常，无竖条）；viewer/checker_texture/model_viewer
+四后端均正常。GL 与 VK 的 sRGB 纹理 decode 仍有极细微亮度差异（DG 后端差异，纹理映射正确）。
 
 ### 8.2 所有 GL 实例纯色背景与其他后端不一致——已修
 

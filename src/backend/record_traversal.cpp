@@ -36,6 +36,15 @@ using namespace Diligent;
 // 清屏颜色（深蓝灰）。
 constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 
+// interleaved 顶点布局常量：pos+uv+color 打包为单 vertex buffer（对齐 DG 官方 Tutorial03
+// 的单缓冲交错布局，绕开 DG GL 后端多 BufferSlot attribute 绑定 bug）。stride 与各
+// attribute offset 在 create_pipeline_resources（PSO InputLayout）与
+// ensure_interleaved_buffer（打包）两处共用，不得漂移。
+constexpr Diligent::Uint32 k_vertex_stride = 32; // 12(pos) + 8(uv) + 12(color)
+constexpr Diligent::Uint32 k_pos_offset = 0;
+constexpr Diligent::Uint32 k_uv_offset = 12;
+constexpr Diligent::Uint32 k_color_offset = 20;
+
 // 顶点着色器：MVP 变换 + 透传 UV/颜色。顶点属性语义用 Diligent 约定的 ATTRIB0/1/2，
 // 与 InputLayout 的 InputIndex 一一对应（position/uv/color）。
 const char* k_vertex_shader_source = R"(
@@ -86,6 +95,53 @@ struct PSInput
 void main(in PSInput ps_input, out float4 out_color : SV_Target)
 {
     out_color = g_tex.Sample(g_tex_sampler, ps_input.uv) * float4(ps_input.color, 1.0);
+}
+)";
+
+// 原生 GLSL 着色器源（仅 OpenGL 后端使用）：显式 layout(location=0/1/2) 绑定顶点属性，
+// 绕开 DG 的 HLSL→GLSL 语义映射（多 attribute 场景下 DG GL 端会把 position 当作 uv 采样，
+// 导致 model_viewer -m gl 贴图被压成竖条纹）。写法对齐 DG 官方 GLSL 示例
+//（Tutorials/Tutorial24_VRS/assets/CubeFDM_*.glsl）：#version + layout(std140) uniform
+// block + 显式 location 的 in/out + combined sampler。
+const char* k_glsl_vertex_shader_source = R"(
+layout(std140) uniform SceneAttribs
+{
+    mat4 g_mvp;
+};
+
+layout(location=0) in vec3 in_pos;
+layout(location=1) in vec2 in_uv;
+layout(location=2) in vec3 in_color;
+
+// DG 使用 separable shader objects，GLSL 顶点着色器写 gl_Position 前必须显式
+// 重声明 gl_PerVertex 内置块（否则链接报 C7592）。
+out gl_PerVertex
+{
+    vec4 gl_Position;
+};
+
+layout(location=0) out vec2 out_uv;
+layout(location=1) out vec3 out_color;
+
+void main()
+{
+    gl_Position = g_mvp * vec4(in_pos, 1.0);
+    out_uv      = in_uv;
+    out_color   = in_color;
+}
+)";
+
+const char* k_glsl_pixel_shader_source = R"(
+uniform sampler2D g_tex;
+
+layout(location=0) in vec2 in_uv;
+layout(location=1) in vec3 in_color;
+
+layout(location=0) out vec4 out_color;
+
+void main()
+{
+    out_color = texture(g_tex, in_uv) * vec4(in_color, 1.0);
 }
 )";
 
@@ -151,52 +207,91 @@ struct RecordTraversal::Impl
     // 无纹理几何兜底：1×1 白纹理的默认 shader resource view。
     RefCntAutoPtr<ITextureView> white_texture_view;
 
-    // 无 UV/无颜色几何兜底缓冲：按顶点数组指针缓存，容量随几何顶点数创建
-    // （USAGE_IMMUTABLE + 创建时一次性上传，之后永久复用）。真实模型 mesh 顶点数
-    // 不定（几千常见），不能用固定容量兜底——顶点数超过则越界/断言崩溃。
-    // 兜底内容：无 UV 用全 0，无颜色用全白（与顶点 layout ATTRIB1/ATTRIB2 对应）。
-    std::map<const void*, RefCntAutoPtr<IBuffer>> zero_uv_buffers;
-    std::map<const void*, RefCntAutoPtr<IBuffer>> white_color_buffers;
+    // interleaved 顶点缓冲缓存：per geometry（按 vertex_array 指针）一个打包 pos+uv+color
+    // 的 IMMUTABLE 缓冲。无 UV/无颜色的几何在打包时填 0/白兜底，不再需要独立 fallback 缓冲。
+    std::map<const void*, CachedBuffer> vertex_buffers;
 
-    // 按数据指针缓存各几何的缓冲（数据未变时复用）。
-    std::map<const void*, CachedBuffer> position_buffers;
-    std::map<const void*, CachedBuffer> uv_buffers;
-    std::map<const void*, CachedBuffer> color_buffers;
+    // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers;
 
-    // 建/复用兜底填充缓冲（全 0 UV 或全白颜色，容量 = vertex_count）。
-    // 模板参数 Value：vec2（UV）或 vec3（颜色），Fill 为填充值。
-    template<typename Value>
-    bool ensure_fallback_buffer(const char* name, const void* key, uint32_t vertex_count,
-                                const Value& fill, std::map<const void*, RefCntAutoPtr<IBuffer>>& cache,
-                                BIND_FLAGS bind_flags, RefCntAutoPtr<IBuffer>& out_buffer)
+    // 组装并缓存 interleaved 顶点缓冲（pos+uv+color 单 buffer，对齐 DG 官方 Tutorial03 的
+    // 单缓冲交错顶点布局）。绕开 DG GL 后端对「多 BufferSlot + 多 vertex buffer」attribute
+    // 绑定错位的 bug（model_viewer -m gl 贴图竖条，见 docs/gl_mvp_ubo_bug_log.md §8.1）。
+    // 顶点格式：pos vec3(offset0,12B) + uv vec2(offset12,8B) + color vec3(offset20,12B)，
+    // stride = k_vertex_stride(32)。
+    bool ensure_interleaved_buffer(Geometry& geometry, RefCntAutoPtr<IBuffer>& out_buffer)
     {
-        auto it = cache.find(key);
-        if (it != cache.end())
-        {
-            out_buffer = it->second;
-            return true;
-        }
-
-        // 按 vertex_count 生成填充数据并创建 IMMUTABLE 缓冲（一次性上传，永久复用）。
-        std::vector<Value> values(vertex_count, fill);
-        BufferDesc bd;
-        bd.Name = name;
-        bd.Size = static_cast<Uint64>(values.size()) * sizeof(Value);
-        bd.Usage = USAGE_IMMUTABLE;
-        bd.BindFlags = bind_flags;
-        BufferData init_data;
-        init_data.pData = values.data();
-        init_data.DataSize = bd.Size;
-
-        RefCntAutoPtr<IBuffer> new_buffer;
-        device->CreateBuffer(bd, &init_data, &new_buffer);
-        if (!new_buffer)
+        Data* pos = geometry.vertex_array.get();
+        if (pos == nullptr || !pos->data_available())
         {
             return false;
         }
-        out_buffer = new_buffer;
-        cache[key] = std::move(new_buffer);
+
+        auto& cached = vertex_buffers[pos];
+
+        // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
+        if (!cached.buffer)
+        {
+            const auto count = static_cast<size_t>(pos->value_count());
+            std::vector<std::uint8_t> packed(count * k_vertex_stride);
+
+            const auto* pos_ptr = static_cast<const std::uint8_t*>(pos->data_pointer());
+            const auto pos_esz = pos->value_size(); // 期望 12（vec3）
+
+            Data* uv = geometry.tex_coord_array.get();
+            const auto* uv_ptr = (uv != nullptr && uv->data_available())
+                ? static_cast<const std::uint8_t*>(uv->data_pointer())
+                : nullptr;
+            const auto uv_esz = uv_ptr ? uv->value_size() : 0u; // 期望 8（vec2）
+
+            Data* col = geometry.color_array.get();
+            const auto* col_ptr = (col != nullptr && col->data_available())
+                ? static_cast<const std::uint8_t*>(col->data_pointer())
+                : nullptr;
+            const auto col_esz = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
+
+            const float white[3] = {1.0f, 1.0f, 1.0f};
+            for (size_t i = 0; i < count; ++i)
+            {
+                std::uint8_t* dst = packed.data() + i * k_vertex_stride;
+                std::memcpy(dst + k_pos_offset, pos_ptr + i * pos_esz, sizeof(float) * 3);
+                if (uv_ptr)
+                {
+                    std::memcpy(dst + k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
+                }
+                else
+                {
+                    std::memset(dst + k_uv_offset, 0, sizeof(float) * 2);
+                }
+                if (col_ptr)
+                {
+                    std::memcpy(dst + k_color_offset, col_ptr + i * col_esz, sizeof(float) * 3);
+                }
+                else
+                {
+                    std::memcpy(dst + k_color_offset, white, sizeof(float) * 3);
+                }
+            }
+
+            BufferDesc bd;
+            bd.Name = "InterleavedVertexBuffer";
+            bd.Size = static_cast<Uint64>(packed.size());
+            bd.Usage = USAGE_IMMUTABLE;
+            bd.BindFlags = BIND_VERTEX_BUFFER;
+            BufferData init_data;
+            init_data.pData = packed.data();
+            init_data.DataSize = bd.Size;
+
+            RefCntAutoPtr<IBuffer> new_buffer;
+            device->CreateBuffer(bd, &init_data, &new_buffer);
+            if (!new_buffer)
+            {
+                return false;
+            }
+            cached.buffer = std::move(new_buffer);
+            cached.capacity = bd.Size;
+        }
+        out_buffer = cached.buffer;
         return true;
     }
 
@@ -206,6 +301,9 @@ struct RecordTraversal::Impl
     // SRB 资源变量句柄：MVP（DYNAMIC，每帧 Set buffer 指针）+ 纹理（per-geometry 动态绑定）。
     IShaderResourceVariable* mvp_var = nullptr;
     IShaderResourceVariable* tex_var = nullptr;
+
+    // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl。
+    bool use_glsl = false;
 
     bool initialized = false;
 
@@ -288,7 +386,11 @@ struct RecordTraversal::Impl
         td.Width = width ? width : 1;
         td.Height = height ? height : 1;
         td.ArraySize = 1;
-        td.Format = TEX_FORMAT_RGBA8_UNORM;
+        // [色彩管理] 纹理格式标 sRGB：交换链已是 sRGB surface（见 render_engine.cpp），
+        // 若纹理仍为 UNORM，采样得到的是 sRGB-encoded 值，输出到 sRGB surface 会被硬件
+        // 再 encode 一次 → 双重 gamma → 贴图泛白（model_viewer 全后端对比 MeshLab 偏亮）。
+        // 标 sRGB 后采样器自动 decode 回线性，再经 sRGB surface encode 还原，颜色正确。
+        td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
         td.BindFlags = BIND_SHADER_RESOURCE;
 
         TextureData tex_data;
@@ -315,10 +417,6 @@ struct RecordTraversal::Impl
         }
         out_texture_view = view;
         texture_views[pixel] = view;
-        // 纹理创建成功确认：打印尺寸与格式，便于验证贴图路径（C5 棋盘格为
-        // 256×256 RGBA8）。缓存命中时（L235-240）不重复打印。
-        pls::info("[record] texture created: {}x{} format={} (geometry image)", width, height,
-                  static_cast<int>(td.Format));
         return true;
     }
 
@@ -340,13 +438,14 @@ struct RecordTraversal::Impl
         mvp_var = nullptr;
         tex_var = nullptr;
 
-        // 顶点着色器（HLSL，由 DG 转译到各后端）。
+        // 顶点着色器：非 GL 后端用 HLSL（DG 转译到各后端）；GL 后端用原生 GLSL
+        //（显式 attribute location），绕开 DG HLSL→GLSL 语义映射 bug。
         ShaderCreateInfo vs_ci;
-        vs_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
-        vs_ci.Desc.Name = "RecordTraversal VS";
+        vs_ci.SourceLanguage = use_glsl ? SHADER_SOURCE_LANGUAGE_GLSL : SHADER_SOURCE_LANGUAGE_HLSL;
+        vs_ci.Desc.Name = use_glsl ? "RecordTraversal VS (GLSL)" : "RecordTraversal VS";
         vs_ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
-        vs_ci.Desc.UseCombinedTextureSamplers = True; // OpenGL 后端强制要求
-        vs_ci.Source = k_vertex_shader_source;
+        vs_ci.Desc.UseCombinedTextureSamplers = True; // combined sampler（GL 后端要求）
+        vs_ci.Source = use_glsl ? k_glsl_vertex_shader_source : k_vertex_shader_source;
         vs_ci.EntryPoint = "main";
         RefCntAutoPtr<IShader> vs;
         device->CreateShader(vs_ci, &vs);
@@ -356,13 +455,13 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 像素着色器（HLSL，由 DG 转译到各后端）。
+        // 像素着色器：同 VS，GL 后端用原生 GLSL 源。
         ShaderCreateInfo ps_ci;
-        ps_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
-        ps_ci.Desc.Name = "RecordTraversal PS";
+        ps_ci.SourceLanguage = use_glsl ? SHADER_SOURCE_LANGUAGE_GLSL : SHADER_SOURCE_LANGUAGE_HLSL;
+        ps_ci.Desc.Name = use_glsl ? "RecordTraversal PS (GLSL)" : "RecordTraversal PS";
         ps_ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
         ps_ci.Desc.UseCombinedTextureSamplers = True;
-        ps_ci.Source = k_pixel_shader_source;
+        ps_ci.Source = use_glsl ? k_glsl_pixel_shader_source : k_pixel_shader_source;
         ps_ci.EntryPoint = "main";
         RefCntAutoPtr<IShader> ps;
         device->CreateShader(ps_ci, &ps);
@@ -372,14 +471,16 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 分离输入布局：ATTRIB0 position（slot0）/ ATTRIB1 uv（slot1）/ ATTRIB2 color（slot2）。
-        // BufferSlot 与 InputIndex 连续一致（0,1,2）。stride/offset 用 AUTO，由 DG 自动
-        // 按缓冲布局计算（对齐 Diligent 官方示例与 omni-engine 能跑通的做法）。显式
-        // stride 在 OpenGL 后端可能因与 DG 内部计算不一致导致顶点属性读取错位。
+        // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
+        // 完全对齐 DG 官方 Tutorial03 写法（官方 LayoutElement 只给前 5 参，offset/stride
+        // 用 LAYOUT_ELEMENT_AUTO_*，由 DG 按紧凑交错布局自动计算；显式 stride/offset 在
+        // DG GL 后端可能计算/绑定错位——model_viewer -m gl 贴图竖条）。打包数据严格紧凑
+        //（pos+uv+color，无 padding），AUTO 自动得 stride=32、offset=0/12/20，与
+        // ensure_interleaved_buffer 一致。
         const LayoutElement layout_elements[] = {
-            LayoutElement{0, 0, 3, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
-            LayoutElement{1, 1, 2, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
-            LayoutElement{2, 2, 3, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
+            LayoutElement{0, 0, 3, VT_FLOAT32, False},
+            LayoutElement{1, 0, 2, VT_FLOAT32, False},
+            LayoutElement{2, 0, 3, VT_FLOAT32, False},
         };
 
         // 资源变量：MVP 与纹理都用 DYNAMIC（SRB 创建后运行时 Set）。
@@ -476,6 +577,7 @@ struct RecordTraversal::Impl
         }
 
         // 白色 1×1 兜底纹理（RGBA 全 1），取其默认 SRV 供 shader 绑定。
+        // 格式标 sRGB：全白 decode 后仍为 1.0，与真实纹理统一线性工作流（无副作用）。
         {
             const uint8_t white_pixel[4] = {255, 255, 255, 255};
             TextureDesc td;
@@ -484,7 +586,7 @@ struct RecordTraversal::Impl
             td.Width = 1;
             td.Height = 1;
             td.ArraySize = 1;
-            td.Format = TEX_FORMAT_RGBA8_UNORM;
+            td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
             td.BindFlags = BIND_SHADER_RESOURCE;
             TextureData tex_data;
             TextureSubResData sub_res;
@@ -508,7 +610,7 @@ struct RecordTraversal::Impl
         return true;
     }
 
-    // 处理单个 Geometry：上传分离缓冲 + 绑定纹理，DrawIndexed（有索引）或 Draw。
+    // 处理单个 Geometry：打包 interleaved 顶点缓冲 + 绑定纹理，DrawIndexed（有索引）或 Draw。
     bool draw_geometry(Geometry& geometry)
     {
         if (!geometry.vertex_array || !geometry.vertex_array->data_available())
@@ -517,65 +619,12 @@ struct RecordTraversal::Impl
         }
         const auto vertex_count = geometry.vertex_array->value_count();
 
-        // 顶点位置缓冲（slot0）。
-        auto& pos_cache = position_buffers[geometry.vertex_array.get()];
-        if (!ensure_cached_buffer("PositionBuffer", geometry.vertex_array.get(), pos_cache,
-                                  BIND_VERTEX_BUFFER, geometry.vertex_array->value_size()))
+        // interleaved 顶点缓冲（pos+uv+color 单 buffer，stride=32），按顶点数组缓存一次。
+        RefCntAutoPtr<IBuffer> vertex_buffer;
+        if (!ensure_interleaved_buffer(geometry, vertex_buffer))
         {
             return false;
         }
-
-        // 按需准备的 slot1(uv)/slot2(color) 缓冲：有数组用缓存（USAGE_IMMUTABLE），
-        // 否则绑定 Impl 兜底固定缓冲（全0 UV / 全白颜色，永久复用）。
-        RefCntAutoPtr<IBuffer> uv_buffer;
-        RefCntAutoPtr<IBuffer> color_buffer;
-
-        if (geometry.tex_coord_array && geometry.tex_coord_array->data_available())
-        {
-            auto& uv_cache = uv_buffers[geometry.tex_coord_array.get()];
-            if (!ensure_cached_buffer("UvBuffer", geometry.tex_coord_array.get(), uv_cache,
-                                      BIND_VERTEX_BUFFER, sizeof(vec2)))
-            {
-                return false;
-            }
-            uv_buffer = uv_cache.buffer;
-        }
-        else
-        {
-            // 无 UV：按需创建全 0 兜底缓冲（容量 = vertex_count，按顶点数组指针缓存复用）。
-            // 不能用固定容量兜底：真实模型 mesh 顶点数不定，超容量会越界。
-            if (!ensure_fallback_buffer("ZeroUvFallbackBuffer", geometry.vertex_array.get(), vertex_count,
-                                        vec2{0.0f, 0.0f}, zero_uv_buffers, BIND_VERTEX_BUFFER, uv_buffer))
-            {
-                return false;
-            }
-        }
-
-        if (geometry.color_array && geometry.color_array->data_available())
-        {
-            auto& col_cache = color_buffers[geometry.color_array.get()];
-            if (!ensure_cached_buffer("ColorBuffer", geometry.color_array.get(), col_cache,
-                                      BIND_VERTEX_BUFFER, sizeof(vec3)))
-            {
-                return false;
-            }
-            color_buffer = col_cache.buffer;
-        }
-        else
-        {
-            // 无颜色：按需创建全白兜底缓冲（容量 = vertex_count，按顶点数组指针缓存复用）。
-            if (!ensure_fallback_buffer("WhiteColorFallbackBuffer", geometry.vertex_array.get(), vertex_count,
-                                        vec3{1.0f, 1.0f, 1.0f}, white_color_buffers, BIND_VERTEX_BUFFER,
-                                        color_buffer))
-            {
-                return false;
-            }
-        }
-
-        // 顶点缓冲指针（slot0 position / slot1 uv / slot2 color）。绑定调用放在
-        // CommitShaderResources 之后、Draw 之前（对齐 gl_minimal 能显示的绘制顺序）。
-        IBuffer* vbs[] = {pos_cache.buffer, uv_buffer.RawPtr(), color_buffer.RawPtr()};
-        const Uint64 offsets[] = {0, 0, 0};
 
         // 绑定纹理 view（无纹理几何经白色 1×1 兜底）。
         RefCntAutoPtr<ITextureView> tex_view;
@@ -588,8 +637,10 @@ struct RecordTraversal::Impl
         // 提交着色器资源：MVP 动态已绑定，纹理 per-geometry 动态，须在 Draw 前提交。
         context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
-        // 提交后再绑定顶点缓冲（对齐 gl_minimal 顺序）。
-        context->SetVertexBuffers(0, 3, vbs, offsets, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+        // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
+        IBuffer* vb = vertex_buffer.RawPtr();
+        const Uint64 vb_offset = 0;
+        context->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                   SET_VERTEX_BUFFERS_FLAG_NONE);
 
         // 索引缓冲（D4 提前）：有索引走 DrawIndexed，否则 Draw。
@@ -629,6 +680,7 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->context = dg_context.context;
     impl_->swap_chain = dg_context.swap_chain;
     impl_->sync_interval = dg_context.sync_interval;
+    impl_->use_glsl = dg_context.is_gl;
 }
 
 RecordTraversal::~RecordTraversal() = default;

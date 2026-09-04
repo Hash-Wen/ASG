@@ -29,6 +29,11 @@ struct DgContext
     Diligent::ISwapChain* swap_chain = nullptr;
     // Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现。由 vsync 决定。
     Diligent::Uint32 sync_interval = 1;
+
+    // 后端是否为 OpenGL：GL 端走原生 GLSL 着色器源（显式 layout(location=...)），绕开
+    // DG 的 HLSL→GLSL attribute 语义映射 bug（多 attribute 场景 GL 端把 position 当作
+    // uv 采样，导致 model_viewer -m gl 贴图被压成竖条纹）。其他后端继续用 HLSL 源。
+    bool is_gl = false;
 };
 
 } // namespace pls

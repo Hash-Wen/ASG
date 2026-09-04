@@ -205,8 +205,11 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // 经内部私有头 dg_context.h 强类型交接 DG 设备/上下文/交换链。
     // vsync → Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现（不锁帧）。
     impl_->sync_interval = vsync ? 1u : 0u;
-    impl_->traversal = std::make_unique<RecordTraversal>(DgContext{impl_->device.RawPtr(), impl_->context.RawPtr(),
-                                                                  impl_->swap_chain.RawPtr(), impl_->sync_interval});
+    DgContext dg_context{impl_->device.RawPtr(), impl_->context.RawPtr(), impl_->swap_chain.RawPtr(),
+                         impl_->sync_interval};
+    // GL 端走原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl 注释。
+    dg_context.is_gl = (impl_->backend == Backend::OpenGL);
+    impl_->traversal = std::make_unique<RecordTraversal>(dg_context);
     impl_->initialized = true;
     return true;
 }
