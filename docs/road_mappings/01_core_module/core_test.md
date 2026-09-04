@@ -24,14 +24,16 @@
 | mask_test.cpp | core/mask.h（族 6 补测，2026-09-04 新） | [core][mask] | 7 | Mask=uint64_t、mask_off/mask_all、互补/吸收律、置位清位 |
 | compare_test.cpp | core/compare.h（族 6 补测，2026-09-04 新） | [core][compare] | 22 | compare_value（float epsilon 容差/整数精确/vector 逐元素）、compare_pointer（同址/双空/异址等值）、compare_objects（Object 裸指针与 ref_ptr 转发） |
 | visit_test.cpp | core/visit.h（族 5 补测，2026-09-04 新） | [core][visit][dispatch] | 12 | 构造新 visitor 五重载（区间/单对象 ref_ptr/裸指针/常量与非常量容器）+ 复用 visitor 五重载（&返回==&传入、跨调用累加）+ 空指针/空容器安全路径 |
+| observer_ptr_test.cpp | core/observer_ptr.h（族 2 补测，2026-09-04 新） | [core][observer_ptr][reference_count] | 21 | 弱引用不计数、valid/bool、与 ref_ptr/裸指针比较、转强引用临时 +1、宿主销毁后断链失效（valid=false / 转强返回空 ref_ptr / reset 与空观察者等价） |
+| copy_op_test.cpp | core/copy_op.h（族 2 补测，2026-09-04 新） | [core][copy_op][reference_count] | 15 | 无映射表浅拷贝（operator() 返回原对象）、Duplicate 表 insert/find/contains/operator[]/clear/reset、图共享克隆（登记克隆集后同源子节点只克隆一份且两处共享同一克隆） |
 
-共 25 用例 / 318 断言（pls_core 组全绿）。
+共 29 用例 / 354 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
 | 族 | 未覆盖面（候选） | 状态 |
 |---|---|---|
-| 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | ⬜ |
+| 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | **部分 ✅（2026-09-04）**：`observer_ptr_test.cpp`（弱引用/断链失效）与 `copy_op_test.cpp`（浅拷贝/表操作/图共享克隆唯一）已覆盖；ref_ptr 计数见 `ref_ptr_test.cpp`、type_index 见 `rtti_test.cpp`；compare 三态与并发路径（Auxiliary 锁竞态）仍 ⬜（并发面需多线程环境） |
 | 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | ⬜ |
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | ⬜ |
 | 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **部分 ✅（2026-09-04）**：`visitor_test.cpp`（降级转调矩阵/ConstVisitor/Data 兜底）与 `visit_test.cpp`（两族 10 重载全覆盖）已覆盖（见现有用例表）；Inherit accept/构造透传仍 ⬜ |
