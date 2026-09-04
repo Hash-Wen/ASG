@@ -1,7 +1,7 @@
 # core 测试盘点（族审计产出）
 
 - **测试工程**：Catch2 v3，`tests/core/` 按被测文件分 `*_test.cpp`（tag/命名规范见 `tests/README.md`）；`ctest -R pls_core` 跑 core 组。
-- **现状**：骨架期每文件一个代表性用例起步，多数面未覆盖（深化的用例待按族审计 + 用户节奏增补）。
+- **现状**：族审计补测已铺开，当前 41 用例 / 453 断言（pls_core 组全绿）；族 5/6 全覆盖，族 2/3/4/7 主要缺口已补，仅剩少量需特殊环境的面（并发、外链文件）。
 - **盘点更新规则**：族审计时对照被测文件逐面核对覆盖，缺失面标注于下方「差距」并同步 todo（P1 测试补齐通常不阻塞功能）。
 
 ## 现有用例（tests/core/）
@@ -47,4 +47,4 @@
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **✅ 全覆盖（2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）、`type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）、`contains_test.cpp`、`mask_test.cpp`、`compare_test.cpp` 均已落地（见现有用例表） |
 | 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result\<T\>/Result\<void\> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | **部分 ✅（2026-09-04 回补）**：`status_test.cpp`、`result_test.cpp`、`objects_round_trip_test.cpp`（Objects/Group 对象图 ascii round-trip）已覆盖（见现有用例表）；External 序列化 round-trip 需外链文件系统环境，仍 ⬜ |
 
-> **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object 引用计数/Auxiliary/observer_ptr、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 已修复并补 rtti_test，2026-09-03）。
+> **审计总结（2026-09-04 更新，取代 09-03 版）**：族 2–7 审计完成；补测后现状 **41 用例 / 453 断言**（pls_core 组全绿）：族 5（visitor/visit/inherit）与族 6（ref_ptr/type_name/contains/mask/compare）**全覆盖**；族 2（observer_ptr 断链 / CopyOp 克隆图共享）、族 3（array/array2d/data + 原 value/array3d/mipmap）、族 4（scratch_memory/allocator + 原 memory_slots）、族 7（status/result + objects 对象图 round-trip）主要缺口已补齐。Type_name 补测顺带修复既存替换顺序 bug。**仅剩留档项**：族 2 Auxiliary 锁并发竞态、族 3 Array3D storage/data_release、族 4 instance 替换 nested、族 7 External round-trip（需外链文件系统）——均 ⬜ 待对应环境出现。
