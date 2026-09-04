@@ -6,7 +6,7 @@
   - **P1**：与 VSG 一致性 / 本项目规范不符（改前先评估影响）
   - **P2**：C++20 现代化 / 锦上添花（权衡后再动，不为用而用）
 - **来源**：各族审计（族 2–7）与全局发现 G-1，明细见 `core_different.md`。
-- **汇总**：P0 ×1（+1 旧档候选）· P1 ×3 · P1-V ×1（专项，Visitor 降级链）· P2 ×10。
+- **汇总**：P0 ×1（+1 旧档候选）· P1 ×3 · P1-V ×1（专项，Visitor 降级链）· P2 ×11。
 
 ## P0（正确性 / 缺失 / 隐患）
 
@@ -19,7 +19,7 @@
 
 1. **`MipmapLayout::read/write` 补全**（族 3·缺项）：VSG 有 read/write，PLS 未实现。实现 = 读写 `mipmaps` 数 + 逐级 Mipmap x/y/z（通道齐备），并配合 ObjectFactory 注册。影响：含 mipmap 布局的 Data 序列化丢布局。**[✅ 2026-09-04 已实施]**：mipmap_layout read/write + ObjectFactory add + 连带补 MipmapLayout/ScratchMemory class_name；round-trip 测试 10 断言通过。
 2. ~~评估 Visitor apply 降级转调语义~~（族 5·语义差异，重要）：VSG apply 逐级向上转调（覆写祖先 apply 可收到叶子）；PLS 空实现截断。**[✅ 2026-09-04 已实施：方案 A 对齐 VSG，转调链落地见 P1-V]**——评估结论见下节（现有 4 个 Visitor 派生逐一核对零破坏，可安全实施）。
-3. **评估补 `ref_ptr::operator=(T*)`**（族 6·接口差异）：VSG 有（ref 新 unref 旧）；PLS 无（`reset(T*)` 为转移语义、内部用临时构造+move 规避）。补可对齐 VSG 惯用法并降误用风险；同时为 reset 转移语义补文档。
+3. **补 `ref_ptr::operator=(T*)` 并移除带参 `reset(T*)`**（族 6·接口差异）：VSG 有 `operator=(T*)`（ref 新 unref 旧）且 `reset()` 仅无参。PLS 原无 operator=、自造带参 `reset(T*)`（不 ref 的转移语义——取名与 std 冲突、本质是 move）。**[✅ 2026-09-04 已实施]**：补 `operator=(T*)`（VSG 语义 + 先 ref 后 unref 次序）；移除带参 `reset(T*)`（全库外部零调用，无破坏面）；保留无参 `reset()`；赋值族统一对齐次序 + 同址 guard（模板 const 版补 guard）；配套 `tests/core/ref_ptr_test.cpp`（引用计数断言，core 组 12 用例 154 断言全绿）。
 4. **清理过时注释**（族 3·规范）：`data.h`/`array.h` 的 `TODO(io 阶段 6)` 残留（read/write 已实现）；`mipmap_layout.h` 的 TODO 随 P1-1 移除；`visitor.h` 头注释勘误（族 5：称 vsg::Visitor 为 Inherit 派生，实测直接 `: public Object`）。**[✅ 2026-09-04 已实施]**：data.h/array.h TODO 改写为「已回补」说明；visitor.h 注释勘误（标注 1.1.16 实测 + 误记说明）；mipmap_layout TODO 随 P1-1 移除。
 
 ## P1-V：Visitor apply 降级转调专项（族 5 → 立项 → ✅ 2026-09-04 实施）
@@ -62,5 +62,6 @@
 8. **`ConstVisitor` Object 化评估**（族 5·偏离：VSG `: public Object`）。
 9. **`Inherit` 扩展 RTTI/create_if**（族 5·策略；注意 P0-G1 修复若走 Inherit 即部分覆盖此条）。
 10. **compare.h 三态工具族 / DereferenceLess**（族 6·语义分歧）+ **`apply(MipmapLayout&)` 精确派发**（族 5）均无消费者，出现需求再补。
+11. **Window 遍历扩展去留**（族 5·PLS 独有 `apply(Window&)`，留痕见 core_different 5.2-⑤）：休眠扩展、零行为影响；**随 Window 后续重构一并评估**——保留精确派发或回归 VSG 的 apply(Object&) 兜底。
 
 > 处置约定：`core_different.md` 中标「保留」的差异默认**不动**；本清单只列**决定要动手/待评估**项。P0/P1 项建议集中一次实施并配套测试；P2 项随需求触发。

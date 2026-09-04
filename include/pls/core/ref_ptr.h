@@ -67,15 +67,46 @@ public:
     }
 
     // --- 赋值 --------------------------------------------------------------
+    // 语义对齐 VSG（本地基线 .github_codes/VulkanSceneGraph ref_ptr.h）：
+    // 「新增持有」一律 ref 新指针后、再 unref 旧指针——先 ref 后 unref 的顺序
+    // 防止「旧指针对象持有新指针对象的唯一引用」时先 unref 旧导致新对象被
+    // 提前析构（VSG 原注释同述）。注意本类**不提供带参 reset(T*)**：那种
+    // "不 ref 直接换手"的语义本质是所有权转移（move），取名 reset 会与
+    // std::shared_ptr 语义冲突而误导调用者；转移统一走 move / release()。
+    ref_ptr& operator=(T* ptr) noexcept
+    {
+        if (ptr == ptr_)
+        {
+            return *this;
+        }
+        T* old = ptr_;
+        ptr_ = ptr;
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+        if (old)
+        {
+            old->unref();
+        }
+        return *this;
+    }
+
     ref_ptr& operator=(const ref_ptr& rhs) noexcept
     {
-        if (ptr_ != rhs.ptr_)
+        if (rhs.ptr_ == ptr_)
         {
-            reset(rhs.get());
-            if (ptr_)
-            {
-                ptr_->ref();
-            }
+            return *this;
+        }
+        T* old = ptr_;
+        ptr_ = rhs.ptr_;
+        if (ptr_)
+        {
+            ptr_->ref();
+        }
+        if (old)
+        {
+            old->unref();
         }
         return *this;
     }
@@ -84,7 +115,12 @@ public:
     {
         if (this != &rhs)
         {
-            reset(rhs.release());
+            if (ptr_)
+            {
+                ptr_->unref();
+            }
+            ptr_ = rhs.ptr_;
+            rhs.ptr_ = nullptr;
         }
         return *this;
     }
@@ -92,10 +128,19 @@ public:
     template<typename U>
     ref_ptr& operator=(const ref_ptr<U>& rhs) noexcept
     {
-        reset(rhs.get());
+        if (rhs.get() == ptr_)
+        {
+            return *this;
+        }
+        T* old = ptr_;
+        ptr_ = rhs.get();
         if (ptr_)
         {
             ptr_->ref();
+        }
+        if (old)
+        {
+            old->unref();
         }
         return *this;
     }
@@ -103,18 +148,24 @@ public:
     template<typename U>
     ref_ptr& operator=(ref_ptr<U>&& rhs) noexcept
     {
-        reset(rhs.release());
-        return *this;
-    }
-
-    // --- 修改器 ------------------------------------------------------------
-    void reset(T* ptr = nullptr) noexcept
-    {
         if (ptr_)
         {
             ptr_->unref();
         }
-        ptr_ = ptr;
+        ptr_ = rhs.release();
+        return *this;
+    }
+
+    // --- 修改器 ------------------------------------------------------------
+    // 仅无参清空（释放当前持有的引用并置空），语义与 std::shared_ptr::reset()
+    // 一致；无带参版本（见上方赋值区注释）。
+    void reset() noexcept
+    {
+        if (ptr_)
+        {
+            ptr_->unref();
+            ptr_ = nullptr;
+        }
     }
 
     T* release() noexcept
