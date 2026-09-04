@@ -1,7 +1,6 @@
 #pragma once
 
 #include <cstddef>
-#include <type_traits>
 #include <utility>
 
 #include <pls/core/object.h>
@@ -9,11 +8,29 @@
 namespace pls
 {
 
+// 引用计数接口约束（C++20 concept，duck-typing）：
+// ref_ptr 的侵入式引用计数要求 T 提供 ref()/unref()。注意 T **不必**继承
+// Object——Auxiliary 即独立实现该接口的非 Object 类型（observer_ptr 持
+// ref_ptr<Auxiliary>，见 auxiliary.h「独立侵入式引用计数」）。
+//
+// 该概念不挂在类/成员声明上（requires-clause 会在「转换/候选探测」阶段对
+// 不完整 T 求值而失败，破坏 ref_ptr<IncompleteT> 成员声明模式，如
+// external.h 的 ref_ptr<Options> / options.h 的 ref_ptr<ReaderWriter>）；
+// 改为在需要 T 完整的操作（构造/赋值/析构/reset 的函数体）static_assert，
+// 于实例化处（T 已完整）给出清晰诊断。
+template<typename T>
+concept ReferenceCounted = requires(T& t)
+{
+    t.ref();
+    t.unref();
+};
+
 // ---------------------------------------------------------------------------
 // ref_ptr
 //
-// Object 派生类型的侵入式智能指针，参考 vsg::ref_ptr<T> 设计。支持显式
-// 所有权转移（move）以及 ref_ptr 类型之间的隐式向上转型。
+// 侵入式引用计数智能指针，参考 vsg::ref_ptr<T> 设计。支持显式所有权转移
+// （move）以及 ref_ptr 类型之间的隐式向上转型。T 须满足 ReferenceCounted
+// （通常为 Object 派生，或独立实现 ref()/unref() 的类型如 Auxiliary）。
 //
 // 注意：模板类在实例化时由调用方生成，不参与 DLL 导出，因此无需导出宏。
 // ---------------------------------------------------------------------------
@@ -28,6 +45,9 @@ public:
 
     explicit ref_ptr(T* ptr) noexcept : ptr_(ptr)
     {
+        static_assert(ReferenceCounted<T>,
+                      "ref_ptr<T> requires T to provide ref()/unref() "
+                      "(intrusive reference counting, e.g. an Object-derived type)");
         if (ptr_)
         {
             ptr_->ref();
@@ -36,6 +56,7 @@ public:
 
     ref_ptr(const ref_ptr& rhs) noexcept : ptr_(rhs.ptr_)
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (ptr_)
         {
             ptr_->ref();
@@ -45,12 +66,14 @@ public:
     template<typename U>
     ref_ptr(const ref_ptr<U>& rhs) noexcept : ptr_(rhs.get())
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (ptr_)
         {
             ptr_->ref();
         }
     }
 
+    // 纯指针搬移（不触碰对象），不要求完整类型。
     ref_ptr(ref_ptr&& rhs) noexcept : ptr_(rhs.ptr_) { rhs.ptr_ = nullptr; }
 
     template<typename U>
@@ -60,6 +83,9 @@ public:
 
     ~ref_ptr()
     {
+        static_assert(ReferenceCounted<T>,
+                      "ref_ptr<T> requires T to provide ref()/unref() "
+                      "(intrusive reference counting, e.g. an Object-derived type)");
         if (ptr_)
         {
             ptr_->unref();
@@ -75,6 +101,7 @@ public:
     // std::shared_ptr 语义冲突而误导调用者；转移统一走 move / release()。
     ref_ptr& operator=(T* ptr) noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (ptr == ptr_)
         {
             return *this;
@@ -94,6 +121,7 @@ public:
 
     ref_ptr& operator=(const ref_ptr& rhs) noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (rhs.ptr_ == ptr_)
         {
             return *this;
@@ -113,6 +141,7 @@ public:
 
     ref_ptr& operator=(ref_ptr&& rhs) noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (this != &rhs)
         {
             if (ptr_)
@@ -128,6 +157,7 @@ public:
     template<typename U>
     ref_ptr& operator=(const ref_ptr<U>& rhs) noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (rhs.get() == ptr_)
         {
             return *this;
@@ -148,6 +178,7 @@ public:
     template<typename U>
     ref_ptr& operator=(ref_ptr<U>&& rhs) noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (ptr_)
         {
             ptr_->unref();
@@ -161,6 +192,7 @@ public:
     // 一致；无带参版本（见上方赋值区注释）。
     void reset() noexcept
     {
+        static_assert(ReferenceCounted<T>, "ref_ptr<T> requires T : ref()/unref()");
         if (ptr_)
         {
             ptr_->unref();
