@@ -21,7 +21,7 @@
 | contains.h | — | contains.h | — | ✅ | 6 | ✅ 已审 |
 | Data.h | Data.cpp | data.h | data.cpp | ✅ | 3 | ✅ 已审 |
 | Exception.h | — | （无） | status.h/.cpp + result.h | ➖ 有意替代（禁用异常 → 值类型错误体系） | 7 | 有意 |
-| Export.h | — | export.h | — | ✅ 单宏 PLS_API（跨平台） | 6 | ✅ 已审 |
+| Export.h | — | export.h | — | ✅ 单宏 PLS_API（跨平台）；**位置为顶层 `pls/export.h`**——导出宏属构建配置而非 core 功能域，故不随 VSG 放 `vsg/core/`（有意差异）；历史残留的空壳 `pls/core/export.h`（0 字节、零引用）已于 2026-09-04 删除 | 6 | ✅ 已审 |
 | External.h | External.cpp | external.h | external.cpp | ✅ | 7 | ✅ 已审 |
 | Inherit.h | — | inherit.h | — | ✅ | 5 | ✅ 已审 |
 | IntrusiveAllocator.h | IntrusiveAllocator.cpp | intrusive_allocator.h | intrusive_allocator.cpp | ✅ | 4 | ✅ 已审 |
