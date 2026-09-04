@@ -31,15 +31,16 @@
 | array2d_test.cpp | core/array2d.h Array2D\<T\> 二维（族 3 补测，2026-09-04 新） | [core][array2d][data][compare] | 18 | 宽高构造与元数据、行主序 index、set/operator()/at（2D 与线性）、范围迭代、拷贝/clone 一致、compare 差异（测试显式清零避免未初始化读取） |
 | scratch_memory_test.cpp | core/scratch_memory.h（族 4 补测，2026-09-04 新） | [core][scratch_memory][memory] | 13 | num==0→nullptr、基本分配可写、release 复位 buffer 起点复用、跨块链式增长、按 sizeof(void*) 对齐 |
 | allocator_test.cpp | core/allocator.h + intrusive_allocator.h（族 4 补测，2026-09-04 新） | [core][allocator][memory] | 17 | IntrusiveAllocator 块分配基本路径/validate/report、超大分配退回对齐 new、进程级单例与自由 allocate/deallocate、affinity 适配器供 std::vector 分池 |
+| data_test.cpp | core/data.h（族 3 收尾补测，2026-09-04 新） | [core][data][compare] | 17 | Properties 三态 compare 与 operator= 整表复制、stride 保留语义（rhs.stride==0 不覆盖目标）、Data 便捷访问器（stride 回退/contiguous/dynamic 随 data_variance） |
 
-共 38 用例 / 427 断言（pls_core 组全绿）。
+共 40 用例 / 444 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
 | 族 | 未覆盖面（候选） | 状态 |
 |---|---|---|
 | 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | **部分 ✅（2026-09-04）**：`observer_ptr_test.cpp`（弱引用/断链失效）与 `copy_op_test.cpp`（浅拷贝/表操作/图共享克隆唯一）已覆盖；ref_ptr 计数见 `ref_ptr_test.cpp`、type_index 见 `rtti_test.cpp`；compare 三态与并发路径（Auxiliary 锁竞态）仍 ⬜（并发面需多线程环境） |
-| 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | **部分 ✅（2026-09-04）**：`array_test.cpp` / `array2d_test.cpp` 已覆盖访问迭代与 compare（见现有用例表）；Data Properties 专项 / Array3D storage·data_release / 通用序列化 round-trip helpers 仍 ⬜ |
+| 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | **部分 ✅（2026-09-04）**：`array_test.cpp` / `array2d_test.cpp`（访问迭代 compare）与 `data_test.cpp`（Properties/stride 保留/便捷访问器）已覆盖（见现有用例表）；Array3D storage 子区间 / data_release 仍 ⬜ |
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | **部分 ✅（2026-09-04）**：`scratch_memory_test.cpp`（arena/链式/release/对齐）与 `allocator_test.cpp`（块分配/超大退回/单例/adapter）已覆盖（见现有用例表）；instance 替换（nested 构造）与 delete_empty 精化记账仍未专项 ⬜ |
 | 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **✅ 全覆盖（2026-09-04）**：`visitor_test.cpp`（降级转调矩阵/ConstVisitor/Data 兜底）、`visit_test.cpp`（两族 10 重载）、`inherit_test.cpp`（create 透传/RTTI/accept）均已落地（见现有用例表） |
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **✅ 全覆盖（2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）、`type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）、`contains_test.cpp`、`mask_test.cpp`、`compare_test.cpp` 均已落地（见现有用例表） |
