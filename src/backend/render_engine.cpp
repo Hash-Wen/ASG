@@ -43,9 +43,6 @@ struct RenderEngine::Impl
 
     bool initialized = false;
 
-    // 首帧 Present 跳过开关：见 RenderEngine::render_frame 注释。
-    bool skip_next_present = false;
-
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
 
@@ -208,31 +205,18 @@ void RenderEngine::render_frame(const ref_ptr<View>& view)
     {
         return;
     }
+
+    // 场景为空（view == nullptr）时 RecordTraversal::record 直接返回，不做任何 GL 动作
+    //（不初始化/清屏/Flush），见 record_traversal.cpp 注释。首个带 view 的帧才完成惰性初始化。
     impl_->traversal->record(view);
 
-    // 首帧保护：window.cpp 在 ShowWindow 后调用 render_frame(空 view) 清屏。若此时
-    // 立即 Present，DG OpenGL 后端的交换链状态会被破坏（已证实），导致后续所有 draw
-    // 全部被丢弃、画面空白。修复：首帧跳过 Present，让 ClearRenderTarget 写入 backbuffer
-    // 的背景色保留到 run 循环第一帧（有真实几何）一并提交；后续帧正常 Present。
-    if (impl_->skip_next_present)
+    // traversal 记录后交换链 backbuffer 已渲染完成，此处直接 Present。
+    // RenderEngine 持有 swap_chain 强引用（DgContext 内部持有）。
+    ISwapChain* sc = impl_->swap_chain.RawPtr();
+    if (sc != nullptr)
     {
-        impl_->skip_next_present = false;
+        sc->Present(impl_->sync_interval);
     }
-    else
-    {
-        // RenderEngine 持有 swap_chain 强引用（DgContext 内部持有），此处直接 Present。
-        // traversal 记录后交换链 backbuffer 已渲染完成。
-        ISwapChain* sc = impl_->swap_chain.RawPtr();
-        if (sc != nullptr)
-        {
-            sc->Present(impl_->sync_interval);
-        }
-    }
-}
-
-void RenderEngine::set_skip_next_present(bool skip)
-{
-    impl_->skip_next_present = skip;
 }
 
 void RenderEngine::resize(int width, int height)

@@ -1,10 +1,12 @@
-# GL 端 MVP UBO 读为零 —— 排查记录（未解决，下里程碑处理）
+# GL 端「无几何 / MVP UBO 读为零」—— 排查记录（已解决）
 
-> 状态：**已接受现状收尾**（2026-09）。OpenGL 后端几何可正常绘制（三角形位置正确），但
-> **MVP uniform（`cbuffer SceneAttribs { float4x4 g_mvp; }`）在 GL shader 内恒读到全零矩阵**。
-> D3D11 / D3D12 / Vulkan 三端用同一份代码 + 同一 MVP 数据均正常。已做大量黑盒二分，
-> 确认问题位于 DG GL 后端 UBO 绑定/反射层与 PLS PSO 资源布局交互的具体环节，超出黑盒能力，
-> 记录全部线索后收尾，下里程碑再处理。
+> 状态：**已解决（2026-09）**。根因不在 MVP uniform 绑定，而在 **Window 构造的空首帧
+> （ShowWindow 后立即 render_frame(空 view)：create_pipeline_resources + SetPipelineState +
+> Clear + Flush、不 Present）在 DG OpenGL 后端破坏状态**，导致后续 Draw 提交但像素不上屏
+> （viewer/checker_texture/model_viewer -m gl 只有背景色）。此前的 set_skip_next_present
+> （跳过首帧 Present，见 §4.1）只修了表象；真正的修复是「空 view 时 RecordTraversal::record
+> 直接返回、Window 构造不再渲染空首帧」（见 §7），改动后四后端全部正常，当初观察到的
+> 「MVP 读 0」疑云（顶点直通可画、带 MVP 全黑）随之消失——是同一空首帧破坏的后遗症。
 
 ---
 
@@ -43,10 +45,9 @@
 
 ## 4. 已确认修复（保留）
 
-1. **首帧 Present 跳过**（`window.cpp` / `render_engine.cpp` / `render_engine.h`）：
-   Window 构造里 ShowWindow 后首帧 `render_frame(空 view)` 前设 `set_skip_next_present(true)`，
-   让首帧只 ClearRenderTarget、不 Present；等 run 循环第一帧（有几何）再一起提交。
-   修复 GL 首帧空提交导致后续帧绘制全部被丢弃的问题。
+1. **首帧 Present 跳过**（已废弃，2026-09 由 §7 取代）：曾用「空首帧清屏 + 跳过 Present」
+   规避 GL 交换链被 Clear-only 帧破坏；但空首帧内的资源初始化 + SetPipelineState + Flush
+   在 GL 后端同样破坏状态（§7），故该 workaround 已连同 `set_skip_next_present` API 一起移除。
 2. **SetRenderTargets 必须绑 dsv**：PSO `DSVFormat` 取交换链深度格式时，绑定空 DSV 会让
    Vulkan 报 render pass 不兼容、GL FBO 不完整（gl_minimal 注释同样警告）。
 
@@ -77,3 +78,33 @@
    DG constant buffer 而非 cbuffer 语义），验证是否能绕开 UBO block 绑定。
 4. 对照 DG issue/示例：确认是否 DG 2.5.6 GL 后端 + 当前 HLSL/glslang 版本有已知 bug。
 5. 修复后恢复 GL 深度基线：ZeroToOneNDZ=true + DepthEnable=True + GREATER + ClearDepth 0.0。
+
+> 注：§5/§6 的怀疑（资源签名静默跳过 UBO 绑定等）随 §7 修复已无需继续验证——gl_minimal
+> 实验 A 曾证明「ZeroToOneNDZ + DepthEnable + GREATER + ClearDepth(0.0)」组合在 GL 下能正常
+> 显示（含真实 MVP），最终根因是空首帧而非 UBO 绑定。
+
+## 7. 根因修复落地（2026-09，取代 §4.1）
+
+排查过程：gl_minimal（raw DG，GL 正常）逐步搬入 PLS 的深度管线/空首帧/viewport/scissor/
+DYNAMIC 变量等差异均无法复现黑屏；最终用 viewer -m gl 加 `[probe]` 日志确认 Draw 提交但
+像素不上屏，再以「Window 构造空首帧整体 #if 0」一次性复现「去掉空帧即恢复显示」，锁定根因。
+
+落地改动：
+
+- `RecordTraversal::record`：`view` 为空时**直接返回**——不初始化资源、不清屏、不 Flush；
+  PSO/SRB/白纹理/MVP 的惰性初始化推迟到首个带 view 的帧。
+- `Window::Window`：ShowWindow 后**不再渲染空首帧**（删除 `render_frame(ref_ptr<View>{})`）。
+- `RenderEngine`：删除 `set_skip_next_present` API 与首帧跳过分支，record 后直接 Present。
+- `gl_minimal`：排查期实验改动已全部回退，保持原样。
+
+验证：viewer/checker_texture/model_viewer 在 D3D11/D3D12/Vulkan/OpenGL 四后端全部正常
+（model_viewer GL 见 §8.1），MVP uniform 正常读取。
+
+## 8. 遗留独立问题（2026-09 记录，另行追踪）
+
+1. **model_viewer -m gl：模型可见但贴图拉成长竖条**——与本次空首帧修复无关（模型本身已能
+   绘制）。疑似 GL 端纹理上传/UV 约定差异。切入点：对比 GL/VK 下 ensure_texture 的
+   Stride（row-pitch）与采样坐标、stb 解码图像的字节行对齐。
+2. **所有 GL 实例纯色背景与其他后端不一致**——跨 PLS 全部示例与 raw-DG 的 gl_minimal 一致
+   存在，判定为 DG GL 交换链颜色空间（sRGB/gamma）固有差异，非 PLS 缺陷。低优先级，
+   后续做颜色管理时统一处理。

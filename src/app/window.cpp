@@ -333,13 +333,12 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
         return;
     }
 
-    // 先显示窗口再渲染首帧。OpenGL 后端在「仅 ClearRenderTarget + Present」的首帧
-    // 会破坏交换链状态，导致后续 draw 全部丢失。修复：首帧跳过 Present，让 Clear 写入
-    // backbuffer 的背景色保留到 run 循环第一帧（有几何）一并提交。其他后端 skip 无副作用。
+    // 显示窗口。首帧渲染推迟到 Viewer::run 主循环第一帧（带 view）——Window 构造不再渲染空帧。
+    // 修复（2026-09）：曾在此用「空首帧清屏 + set_skip_next_present 跳过 Present」规避 DG GL
+    // 交换链被 Clear-only 帧破坏的问题；但该空帧内 create_pipeline_resources + SetPipelineState
+    // + Flush 在 GL 后端同样破坏状态，导致后续 Draw 提交但不显示（viewer/checker_texture -m gl
+    // 只有背景）。现由 RecordTraversal::record 对空 view 直接返回处理，构造阶段不做任何渲染。
     glfwShowWindow(impl_->glfw_window);
-    impl_->render_engine.set_skip_next_present(true);
-    impl_->render_engine.render_frame(ref_ptr<View>{});
-    impl_->render_engine.set_skip_next_present(false);
 }
 
 Window::~Window()

@@ -47,14 +47,9 @@ public:
     bool initialize(void* native_window_handle, int width, int height, bool vsync = true);
 
     // 渲染一帧：遍历 view 的场景收集几何顶点，从 view 的 Camera 提取 MVP 并绘制呈现。
-    // view 可为空（仅清屏）。MVP 按 Diligent 的 NDC 约定构造（Y 向上），不做翻转。
+    // view 为空时无操作（不初始化/清屏/Flush，见 RecordTraversal::record 注释）。
+    // MVP 按 Diligent 的 NDC 约定构造（Y 向上），不做翻转。
     void render_frame(const ref_ptr<View>& view);
-
-    // 首帧跳过 Present：OpenGL 后端在「窗口显示后首帧仅 ClearRenderTarget+Present」
-    // 会破坏交换链状态，导致后续所有 draw 全部丢失、画面空白。Window 在 ShowWindow
-    // 后的首帧 render_frame 前调用 set_skip_next_present(true)，让首帧只 ClearRenderTarget
-    // 不提交，等 run 循环第一帧（有内容）一并 Present。
-    void set_skip_next_present(bool skip);
 
     // 处理交换链尺寸变化（窗口 resize 时调用）。
     void resize(int width, int height);

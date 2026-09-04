@@ -648,7 +648,17 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         return;
     }
 
-    // 首帧惰性初始化 PSO/SRB/白纹理。
+    // 空 view（无场景）直接返回：不初始化资源、不清屏、不 Flush。
+    // 修复（2026-09）：此前 Window 构造用「空首帧清屏 + 跳过 Present」规避 DG GL 交换链被
+    // Clear-only 帧破坏的问题，但空帧内 create_pipeline_resources + SetPipelineState + Flush
+    // 在 GL 后端仍会破坏状态，导致后续 Draw 命令提交但像素不上屏（viewer/checker_texture
+    // -m gl 只有背景）。改为：空 view 一律不做任何 GL 动作，惰性初始化推迟到首个带 view 的帧。
+    if (!view)
+    {
+        return;
+    }
+
+    // 首帧惰性初始化 PSO/SRB/白纹理（首个带 view 的帧执行）。
     if (!impl_->initialized)
     {
         impl_->initialized = impl_->create_pipeline_resources();
