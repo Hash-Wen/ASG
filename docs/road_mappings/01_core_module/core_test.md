@@ -27,15 +27,17 @@
 | observer_ptr_test.cpp | core/observer_ptr.h（族 2 补测，2026-09-04 新） | [core][observer_ptr][reference_count] | 21 | 弱引用不计数、valid/bool、与 ref_ptr/裸指针比较、转强引用临时 +1、宿主销毁后断链失效（valid=false / 转强返回空 ref_ptr / reset 与空观察者等价） |
 | copy_op_test.cpp | core/copy_op.h（族 2 补测，2026-09-04 新） | [core][copy_op][reference_count] | 15 | 无映射表浅拷贝（operator() 返回原对象）、Duplicate 表 insert/find/contains/operator[]/clear/reset、图共享克隆（登记克隆集后同源子节点只克隆一份且两处共享同一克隆） |
 | inherit_test.cpp | core/inherit.h（族 5 补测，2026-09-04 新） | [core][inherit][dispatch] | 12 | 自定义 Inherit 派生：create 变参透传（默认/带参）、RTTI 三件套以 Derived 为准且沿 Base 兼容、accept(Visitor&/ConstVisitor&) 双重派发入口（未注册类型的祖先兜底路径） |
+| array_test.cpp | core/array.h Array\<T\> 一维（族 3 补测，2026-09-04 新） | [core][array][data][compare] | 13 | initializer_list 构造与元数据、operator[]/at、范围迭代、拷贝/clone 一致、compare 逐元素差异 |
+| array2d_test.cpp | core/array2d.h Array2D\<T\> 二维（族 3 补测，2026-09-04 新） | [core][array2d][data][compare] | 18 | 宽高构造与元数据、行主序 index、set/operator()/at（2D 与线性）、范围迭代、拷贝/clone 一致、compare 差异（测试显式清零避免未初始化读取） |
 
-共 31 用例 / 366 断言（pls_core 组全绿）。
+共 33 用例 / 397 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
 | 族 | 未覆盖面（候选） | 状态 |
 |---|---|---|
 | 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | **部分 ✅（2026-09-04）**：`observer_ptr_test.cpp`（弱引用/断链失效）与 `copy_op_test.cpp`（浅拷贝/表操作/图共享克隆唯一）已覆盖；ref_ptr 计数见 `ref_ptr_test.cpp`、type_index 见 `rtti_test.cpp`；compare 三态与并发路径（Auxiliary 锁竞态）仍 ⬜（并发面需多线程环境） |
-| 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | ⬜ |
+| 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | **部分 ✅（2026-09-04）**：`array_test.cpp` / `array2d_test.cpp` 已覆盖访问迭代与 compare（见现有用例表）；Data Properties 专项 / Array3D storage·data_release / 通用序列化 round-trip helpers 仍 ⬜ |
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | ⬜ |
 | 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **✅ 全覆盖（2026-09-04）**：`visitor_test.cpp`（降级转调矩阵/ConstVisitor/Data 兜底）、`visit_test.cpp`（两族 10 重载）、`inherit_test.cpp`（create 透传/RTTI/accept）均已落地（见现有用例表） |
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **✅ 全覆盖（2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）、`type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）、`contains_test.cpp`、`mask_test.cpp`、`compare_test.cpp` 均已落地（见现有用例表） |
