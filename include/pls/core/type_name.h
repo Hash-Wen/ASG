@@ -81,8 +81,10 @@ inline std::string strip_qualifiers(const char* name)
         {"unsigned long", "uint32_t"},
         {"unsigned short", "uint16_t"},
         {"unsigned int", "uint32_t"},
-        {"signed char", "int8_t"},
+        // 注意顺序：unsigned char 是 signed char 的超串（含 "signed char" 子串），
+        // 必须先替换较长的 unsigned char，否则 uint8_t 会被错切成 "unint8_t"。
         {"unsigned char", "uint8_t"},
+        {"signed char", "int8_t"},
         {"long long", "int64_t"},
         {"long int", "int32_t"},
         {"short int", "int16_t"},
