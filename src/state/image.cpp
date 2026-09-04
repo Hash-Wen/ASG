@@ -10,9 +10,10 @@ namespace pls
 
 namespace
 {
-// ref_ptr<Data> 三态比较（与 Geometry::compare 内联同名辅助同语义，state 域
-// 自持一份，不跨域共享私有实现）。
-int compare_data(const ref_ptr<Data>& lhs, const ref_ptr<Data>& rhs)
+// ref_ptr<Data> 三态比较（与 Geometry::compare 内联辅助同语义，state 域自持
+// 一份，不跨域共享私有实现）。命名与 geometry.cpp 的同名辅助刻意区分：Unity
+// Build 下两个 .cpp 会合并进同一翻译单元，匿名命名空间内的同名函数会冲突。
+int compare_image_data(const ref_ptr<Data>& lhs, const ref_ptr<Data>& rhs)
 {
     if (lhs == rhs)
     {
@@ -86,7 +87,7 @@ int Image::compare(const Object& rhs) const
 
     // Object::compare 已保证同类型 → data 三态比较 + format 数值比较。
     const auto& other = static_cast<const Image&>(rhs);
-    if (int r = compare_data(data, other.data); r != 0)
+    if (int r = compare_image_data(data, other.data); r != 0)
     {
         return r;
     }
