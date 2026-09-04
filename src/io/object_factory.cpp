@@ -2,6 +2,7 @@
 
 #include <pls/core/array.h>
 #include <pls/core/external.h>
+#include <pls/core/mipmap_layout.h>
 #include <pls/core/objects.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
@@ -30,6 +31,7 @@ ObjectFactory::ObjectFactory()
     add<Group>();
     add<Geometry>();
     add<External>();
+    add<MipmapLayout>();
     add<Objects>();
     add<Vec3Array>();
 }

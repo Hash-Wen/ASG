@@ -156,7 +156,7 @@ public:
     void accept(Visitor& visitor) override { visitor.apply(*this); }
     void accept(ConstVisitor& visitor) const override { visitor.apply(*this); }
 
-    // TODO(io 阶段 6)：回补 read()/write()（见 08_io_mapping.md）。
+    // 序列化见下方 read()/write()（io 阶段 6 已回补，见 08_io_mapping.md「Data 体系」）。
 
     // 元素个数（mip_levels > 1 时按含 mipmap 总数计算）。
     size_t size() const { return (properties.mip_levels <= 1) ? _size : compute_value_count_including_mipmaps(); }

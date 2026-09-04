@@ -53,7 +53,7 @@
 
 ### 3.2 差异明细
 
-- **[缺项-未完成] `MipmapLayout::read/write` 缺失**：VSG 声明 `read(Input&)/write(Output&) const override` 并有 cpp 实现；PLS `mipmap_layout.h` 仅留 `// TODO(io 阶段 6)` 注释、**未实现**——含 mipmap 布局的 Data（block 压缩纹理多级）序列化时布局信息丢失（Data::read/write 不写它，MipmapLayout 作为 auxiliary "mipmapLayout" 元数据对象也需 ObjectFactory 注册 + 自身 read/write）。**处置：P1 补全**（进 todo；实现 = 读 size + 逐级 Mipmap x/y/z，格式通道齐备）。
+- **[缺项-未完成 → ✅ 已补 2026-09-04] `MipmapLayout::read/write` 缺失**：VSG 声明 `read(Input&)/write(Output&) const override` 并有 cpp 实现；PLS `mipmap_layout.h` 原仅留 TODO 注释。现已补全：按 PLS 显式循环模式读写 `mipmap_count` + 逐级 `Mipmap` 的 x/y/z（属性 "mipmap"，替代 VSG 已裁的 readValues/writeValues 容器模板）；ObjectFactory 集中注册 `add<MipmapLayout>()`；**连带发现并修复**：MipmapLayout 缺 `class_name()`（序列化写对象按 class_name 标识类型，缺则写成 "pls::Object" 读回失败）——已补；ScratchMemory 一并补 class_name（RTTI 一致性，虽不可序列化）。验证：`tests/core/mipmap_layout_test.cpp` ascii 流式 round-trip 10 断言通过 + pls_core 全绿。
 - **[偏离-设计简化] Array 家族 read/write 不搬 storage/offset 分支**：VSG `Array::read` 先尝试读 `storage` 对象 + `offset` 并以子区间还原、`write` 写 `storage` 引用 + `offset`（storage 模式共享语义可 round-trip）；PLS Array/Array2D/Array3D 统一简化为「只写 count/尺寸 + 自有载荷，读回重建独立存储」（08 档记录同款）。storage 子区间模式的序列化共享语义丢失。**处置：保留-设计**（PLS 无序列化消费场景；若未来 round-trip 需支持再补，P2 候选）。
 - **[一致确认] 其余**：
   - Properties::compare：VSG `compare_memory`（整结构 memcmp，含未初始化 padding 风险）；PLS 逐字段手写（更稳，规避 padding 未初始化比较）。**处置：保留（PLS 优化）**。
@@ -66,7 +66,7 @@
 
 ### 3.3 代码规范 / C++20 / 测试
 
-- **规范问题（注释残留）**：`data.h` L184 与 `array.h` L159 的 `// TODO(io 阶段 6)：回补 read()/write()` 注释在 read/write **已实现后未清理**（过时）；`mipmap_layout.h` L55 同款 TODO 对应的是**真实未实现**（见 3.2-①）。前者清 P1 注释，后者随功能补全移除。
+- **规范问题（注释残留 → ✅ 已清 2026-09-04）**：`data.h` 与 `array.h` 的 `TODO(io 阶段 6)` 注释在 read/write 已实现后残留（过时）——已改为「序列化见下方 read()/write() 声明（io 阶段 6 已回补）」；`mipmap_layout.h` 的 TODO 为真实未实现（3.2-①），已随功能补全移除。
 - **C++20**：数据族当前无需更新（模板/constexpr/if constexpr 已用；无可受益重构）。
 - **测试**：`array3d_test` 覆盖 3D 面、`value_test` 覆盖元数据面；Data/Array/Array2D/MipmapLayout 及序列化 round-trip、Array3D 的 storage/data_release 等面未覆盖。差距见 `core_test.md` 族 3 行。
 
@@ -114,7 +114,7 @@
 
 ### 5.2 差异明细
 
-- **[勘误-注释] visitor.h 头注释与 VSG 事实不符**：PLS visitor.h L46 注释称 "vsg::Visitor 本身是 Inherit<Object, Visitor> 派生"；实测 VSG Visitor.h 为 `class Visitor : public Object`（直接继承，同 PLS 行为）。注释需勘误（PLS 实际继承是对的，仅注释错）。**处置：P1 注释修正**。
+- **[勘误-注释 → ✅ 已修 2026-09-04] visitor.h 头注释与 VSG 事实不符**：PLS visitor.h 注释曾称 "vsg::Visitor 本身是 Inherit<Object, Visitor> 派生"；实测 VSG Visitor.h L182 为 `class Visitor : public Object`（直接继承，同 PLS 行为）。已勘误：注释改为「直接 : public Object（1.1.16 实测；旧注释误记）」，PLS 实际继承本正确。
 - **[偏离-继承] ConstVisitor 独立类**：VSG ConstVisitor 是 Object 子类（可 ref_ptr/可遍历/可被 Visitor 处理）；PLS 为裸独立类。PLS 无「引用管理/遍历 const visitor」需求故简化。**处置：记录 + P2 评估**（如需 Object 化，影响小但非必需）。
 - **[语义差异-重要] Visitor apply 默认行为：VSG 逐级降级转调 vs PLS 空实现截断**：VSG Visitor.cpp 几乎所有 apply 都 `apply(Group&) { apply(static_cast<Node&>); }` 向上转调（仅 apply(Object&) 为空）——**只覆写祖先 apply（如 apply(Node&)）的访问者也能收到叶子（Group/Geometry 等）**；PLS apply 全部类内 `{}` 空实现 → **未覆写即静默丢弃，不向上传递**。现有 PLS 访问者（如测试 CountingVisitor、节点 collect_bounds）都按需显式覆写具体类型，故现状可用；但这是与 VSG 的重要行为分歧，影响所有第三方访问者编写方式。**处置：P1 评估**（补降级转调链是 VSG 语义对齐 + 更友好，但会改变所有现有 Visitor 派生行为——未覆写类型将上抛给祖先，需配套测试验证不破坏现有访问者）。
 - **[策略-差异] Inherit 精简 vs VSG 自动 RTTI**：VSG Inherit 自动生成 create_if、sizeofObject/className/type_info/is_compatible、compare、accept(RecordTraversal)×3；PLS Inherit 仅 create（变参）/accept×2/构造透传，派生 RTTI 全手动逐类覆写（类如 Node/Group/Options/External/Objects/MipmapLayout 均手写 class_name 等）。**处置：保留策略**（PLS 设计；继承 Inherit 类型的 RTTI 覆写完整性属各域审计）；如希望 Inherit 自动 RTTI/create_if 再扩展（P2）。

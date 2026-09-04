@@ -17,10 +17,10 @@
 
 ## P1（一致性 / 规范）
 
-1. **`MipmapLayout::read/write` 补全**（族 3·缺项）：VSG 有 read/write，PLS 未实现。实现 = 读写 `mipmaps` 数 + 逐级 Mipmap x/y/z（通道齐备），并配合 ObjectFactory 注册。影响：含 mipmap 布局的 Data 序列化丢布局。
+1. **`MipmapLayout::read/write` 补全**（族 3·缺项）：VSG 有 read/write，PLS 未实现。实现 = 读写 `mipmaps` 数 + 逐级 Mipmap x/y/z（通道齐备），并配合 ObjectFactory 注册。影响：含 mipmap 布局的 Data 序列化丢布局。**[✅ 2026-09-04 已实施]**：mipmap_layout read/write + ObjectFactory add + 连带补 MipmapLayout/ScratchMemory class_name；round-trip 测试 10 断言通过。
 2. **评估 Visitor apply 降级转调语义**（族 5·语义差异，重要）：VSG apply 逐级向上转调（覆写祖先 apply 可收到叶子）；PLS 空实现截断。补链对齐 VSG + 对第三方访问者友好，但**改变全部现有 Visitor 派生行为**——先评估 + 配套测试；或明确保留截断并记文档。
 3. **评估补 `ref_ptr::operator=(T*)`**（族 6·接口差异）：VSG 有（ref 新 unref 旧）；PLS 无（`reset(T*)` 为转移语义、内部用临时构造+move 规避）。补可对齐 VSG 惯用法并降误用风险；同时为 reset 转移语义补文档。
-4. **清理过时注释**（族 3·规范）：`data.h`/`array.h` 的 `TODO(io 阶段 6)` 残留（read/write 已实现）；`mipmap_layout.h` 的 TODO 随 P1-1 移除；`visitor.h` 头注释勘误（族 5：称 vsg::Visitor 为 Inherit 派生，实测直接 `: public Object`）。
+4. **清理过时注释**（族 3·规范）：`data.h`/`array.h` 的 `TODO(io 阶段 6)` 残留（read/write 已实现）；`mipmap_layout.h` 的 TODO 随 P1-1 移除；`visitor.h` 头注释勘误（族 5：称 vsg::Visitor 为 Inherit 派生，实测直接 `: public Object`）。**[✅ 2026-09-04 已实施]**：data.h/array.h TODO 改写为「已回补」说明；visitor.h 注释勘误（标注 1.1.16 实测 + 误记说明）；mipmap_layout TODO 随 P1-1 移除。
 
 ## P2（C++20 / 优化）
 

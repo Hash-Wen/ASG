@@ -56,6 +56,9 @@ public:
         if (next_) next_->release();
     }
 
+    // 类名（完整名，同 Inherit 派生惯例；ScratchMemory 不可序列化，仅 RTTI 一致）。
+    const char* class_name() const noexcept override { return "pls::ScratchMemory"; }
+
 protected:
     ~ScratchMemory() override
     {

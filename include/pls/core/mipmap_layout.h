@@ -7,7 +7,8 @@
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - VSG 用 vsg::uivec4 存每级尺寸；PLS maths 无 uivec4，改为自定 Mipmap
 //     结构（x/y/z 三级尺寸，w 分量无消费者故裁剪）。
-//   - read()/write() 推迟到 io 阶段 6（同 Options 先例）。
+//   - read()/write() 于 2026-09（P1-1 审计补全）：VSG 用 readValues/writeValues
+//     容器模板（PLS io 阶段 6 已裁），按 PLS 显式循环模式读写。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/inherit.h>
@@ -52,7 +53,15 @@ public:
     Mipmaps::const_iterator begin() const { return mipmaps.begin(); }
     Mipmaps::const_iterator end() const { return mipmaps.end(); }
 
-    // TODO(io 阶段 6)：回补 read()/write()（见 08_io_mapping.md）。
+    // 序列化（照 VSG MipmapLayout::read/write，P1-1 审计补全）：VSG 用
+    // readValues/writeValues 容器模板（PLS 已裁），此处按 PLS 显式循环模式
+    // 读写 mipmap_count + 逐级 Mipmap 的 x/y/z（属性 "mipmap"）。
+    void read(Input& input) override;
+    void write(Output& output) const override;
+
+    // 类名（完整名 "pls::MipmapLayout"）：序列化写对象按 class_name() 标识
+    // 类型（AsciiOutput::write 调用），缺此会写成 Object 导致读回失败。
+    const char* class_name() const noexcept override;
 
 protected:
     ~MipmapLayout() override;

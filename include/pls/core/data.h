@@ -181,7 +181,7 @@ public:
         if (properties.stride < min_stride) properties.stride = min_stride;
     }
 
-    // TODO(io 阶段 6)：Input/Output 落地后回补 read()/write()（同 Options 先例）。
+    // 序列化见下方 read()/write() 声明（io 阶段 6 已回补，实现于 data.cpp）。
 
     size_t sizeof_object() const noexcept override { return sizeof(Data); }
     bool is_compatible(const std::type_info& type) const noexcept override { return typeid(Data) == type || Object::is_compatible(type); }
