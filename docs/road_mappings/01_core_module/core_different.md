@@ -107,8 +107,8 @@
 
 | VSG | PLS | 存在 | 继承/结构 |
 |---|---|---|---|
-| Visitor.h + Visitor.cpp | visitor.h（无 cpp） | ✅ | 均 `: public Object` ✓（已核实 VSG Visitor.h L182） |
-| ConstVisitor.h + ConstVisitor.cpp | const_visitor.h（无 cpp） | ✅（有差异）| VSG `ConstVisitor : public Object`；**PLS 为无基类独立类**（5.2-②） |
+| Visitor.h + Visitor.cpp | visitor.h + **visitor.cpp（P1-V 新增）** | ✅ | 均 `: public Object` ✓（已核实 VSG Visitor.h L182） |
+| ConstVisitor.h + ConstVisitor.cpp | const_visitor.h（const 链实现并入 visitor.cpp，P1-V） | ✅（有差异）| VSG `ConstVisitor : public Object`；**PLS 为无基类独立类**（5.2-②） |
 | Inherit.h | inherit.h | ✅ | 均 CRTP；**PLS 精简**（仅 create/accept/构造透传；VSG 另含 create_if/RTTI/compare/RecordTraversal accept——策略差异 5.2-④） |
 | visit.h | visit.h | ✅ | 10 重载（构造新 5 + 复用 5）**逐行同构，无语义差异** ✓ |
 
@@ -116,7 +116,7 @@
 
 - **[勘误-注释 → ✅ 已修 2026-09-04] visitor.h 头注释与 VSG 事实不符**：PLS visitor.h 注释曾称 "vsg::Visitor 本身是 Inherit<Object, Visitor> 派生"；实测 VSG Visitor.h L182 为 `class Visitor : public Object`（直接继承，同 PLS 行为）。已勘误：注释改为「直接 : public Object（1.1.16 实测；旧注释误记）」，PLS 实际继承本正确。
 - **[偏离-继承] ConstVisitor 独立类**：VSG ConstVisitor 是 Object 子类（可 ref_ptr/可遍历/可被 Visitor 处理）；PLS 为裸独立类。PLS 无「引用管理/遍历 const visitor」需求故简化。**处置：记录 + P2 评估**（如需 Object 化，影响小但非必需）。
-- **[语义差异-重要] Visitor apply 默认行为：VSG 逐级降级转调 vs PLS 空实现截断**：VSG Visitor.cpp 几乎所有 apply 都 `apply(Group&) { apply(static_cast<Node&>); }` 向上转调（仅 apply(Object&) 为空）——**只覆写祖先 apply（如 apply(Node&)）的访问者也能收到叶子（Group/Geometry 等）**；PLS apply 全部类内 `{}` 空实现 → **未覆写即静默丢弃，不向上传递**。现有 PLS 访问者（如测试 CountingVisitor、节点 collect_bounds）都按需显式覆写具体类型，故现状可用；但这是与 VSG 的重要行为分歧，影响所有第三方访问者编写方式。**处置：P1 评估**（补降级转调链是 VSG 语义对齐 + 更友好，但会改变所有现有 Visitor 派生行为——未覆写类型将上抛给祖先，需配套测试验证不破坏现有访问者）。
+- **[语义差异-重要 → ✅ 已立项 2026-09-04] Visitor apply 默认行为：VSG 逐级降级转调 vs PLS 空实现截断**：VSG Visitor.cpp 几乎所有 apply 都 `apply(Group&) { apply(static_cast<Node&>); }` 向上转调（仅 apply(Object&) 为空）——**只覆写祖先 apply（如 apply(Node&)）的访问者也能收到叶子（Group/Geometry 等）**；PLS apply 全部类内 `{}` 空实现 → **未覆写即静默丢弃，不向上传递**。现有 PLS 访问者（如测试 CountingVisitor、节点 collect_bounds）都按需显式覆写具体类型，故现状可用；但这是与 VSG 的重要行为分歧，影响所有第三方访问者编写方式。**处置：✅ 已实施 2026-09-04（方案 A 对齐 VSG，降级转调链落地；见 core_todo_list P1-V）**。影响评估结论：**现有 4 个 Visitor 派生零行为破坏**——Trackball/CloseHandler/GeometryCollector/CountingVisitor 逐一核对，均只覆写叶子/所需具体类型；未覆写中间层的分派补链后沿链上抛止于 `apply(Object&)` 空实现，仍静默（原「改变全部现有 Visitor 派生行为」表述经核对修正为：**仅改变「覆写中间祖先类型、期望收到派生叶子」的访问者行为**，库内现无此类）。实现约束：降级转调需完整类型定义 → `visitor.h`/`const_visitor.h` 改纯声明 + 新建 `src/core/visitor.cpp` out-of-line（26 条非 const + 13 条 const 链），头文件保留前向声明防循环包含。
 - **[策略-差异] Inherit 精简 vs VSG 自动 RTTI**：VSG Inherit 自动生成 create_if、sizeofObject/className/type_info/is_compatible、compare、accept(RecordTraversal)×3；PLS Inherit 仅 create（变参）/accept×2/构造透传，派生 RTTI 全手动逐类覆写（类如 Node/Group/Options/External/Objects/MipmapLayout 均手写 class_name 等）。**处置：保留策略**（PLS 设计；继承 Inherit 类型的 RTTI 覆写完整性属各域审计）；如希望 Inherit 自动 RTTI/create_if 再扩展（P2）。
 - **[偏离-形态] apply 全集范围**：VSG Visitor.h 有大量 apply（数据族 Array/Value/Array2D/3D 由宏生成、Vulkan state/command、nodes 扩展类型、ui 事件集 > PLS）；PLS 仅含 PLS 现有可遍历类型。其中**数据族无 apply 是有意**（08 档：数组/单值不参与双重派发，统一兜底 apply(Data&)）；nodes/state 未含类型随 PLS 域演进自然补（visitor.h 注释已约定「每新增可遍历类型同步补 apply」）。MipmapLayout 无 apply（VSG 有）——PLS 中 MipmapLayout 不被 accept 使用，如需精确派发再补（P2）。
 - **[一致确认] 其余**：Object::accept 派发 apply(Object&)、Inherit accept 静态提升到 Derived&、visit 两族 10 重载（值返回 + 引用复用）均与 VSG 等价。

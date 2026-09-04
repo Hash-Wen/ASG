@@ -45,7 +45,7 @@
 |---|---|---|
 | copy_op.h | VSG 的 CopyOp/Duplicate 内联在 Object.h；PLS 拆独立头（避免 object.h 依赖 map/完整 CopyOp，见 01_core_mapping「CopyOp/Duplicate」） | 设计拆分 |
 | status.h / status.cpp / result.h | 替代 VSG Exception.h（异常禁用 → Status/Result 值类型错误体系） | 设计替代 |
-| visitor.h / const_visitor.h 无 .cpp | VSG apply 重载 out-of-line（.cpp），PLS 全部类内空实现合并为 header-only；族 5 已确认——语义差异为「VSG 逐级降级转调 vs PLS 空实现截断」（见 core_different 族 5，todo P1） | 族 5 已审 |
+| visitor.h / const_visitor.h + visitor.cpp | VSG apply 重载 out-of-line（.cpp）；PLS 原 header-only 类内空实现（截断语义）→ **✅ P1-V（2026-09-04）**：apply 改纯声明、新建 `src/core/visitor.cpp` 实现 26（Visitor）+ 13（ConstVisitor）条逐级降级转调对齐 VSG（见 core_different 族 5 / core_todo_list P1-V） | 族 5 已审 → ✅ |
 
 ## 3. 族审计状态
 

@@ -46,6 +46,7 @@ add_library(pls SHARED
     core/object.cpp
     core/objects.cpp
     core/status.cpp
+    core/visitor.cpp
     io/convert_utf.cpp
     io/path.cpp
     io/file_system.cpp

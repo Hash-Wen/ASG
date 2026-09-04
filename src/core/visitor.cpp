@@ -1,0 +1,128 @@
+// Visitor / ConstVisitor 的 apply 降级转调实现（P1-V，2026-09-04）。
+//
+// 对齐 VSG Visitor.cpp 的语义：除 apply(Object&)（链终点，空实现）外，每个
+// apply(X&) 向上转调其继承层级的直接基类。转调以非限定名调用虚函数 apply：
+// 若访问者（*this 的动类型）覆写了目标重载，则虚派发命中覆写；否则落回基类
+// Visitor::apply 继续逐级上抛，直到 apply(Object&) 静默终止。
+//
+// 本 TU 是「派发枢纽」：降级转调需要各类型的完整定义（static_cast 目标），故
+// 此处 include nodes/app/ui 各域头；visitor.h / const_visitor.h 保持前向声明，
+// 头文件仍不依赖具体节点头（规避 node.h→inherit.h→visitor.h 循环包含）。
+
+#include <pls/core/visitor.h>
+#include <pls/core/const_visitor.h>
+#include <pls/core/data.h>
+#include <pls/core/objects.h>
+
+// external.h 的 options 成员为 ref_ptr<Options>（前向声明），实例化需完整类型，
+// 故先引入 io/options.h（external.cpp 同款处理）。
+#include <pls/io/options.h>
+#include <pls/core/external.h>
+
+#include <pls/nodes/geometry.h>
+#include <pls/nodes/group.h>
+#include <pls/nodes/node.h>
+
+#include <pls/app/camera.h>
+#include <pls/app/view.h>
+#include <pls/app/view_matrix.h>
+#include <pls/app/viewer.h>
+#include <pls/app/window.h>
+
+#include <pls/ui/key_event.h>
+#include <pls/ui/pointer_event.h>
+#include <pls/ui/scroll_wheel_event.h>
+#include <pls/ui/ui_event.h>
+#include <pls/ui/window_event.h>
+
+namespace pls
+{
+
+// ---------------------------------------------------------------------------
+// Visitor：非 const 降级转调链
+// 链终点 apply(Object&) 为空；Data 家族（Value/Array 等）不经各自 apply 派发，
+// 由继承 accept 手动转调 apply(Data&)，故 apply(Data&) 下再转 apply(Object&)。
+// ---------------------------------------------------------------------------
+void Visitor::apply(Object&) {}
+
+void Visitor::apply(Data& data) { apply(static_cast<Object&>(data)); }
+
+void Visitor::apply(External& external) { apply(static_cast<Object&>(external)); }
+
+void Visitor::apply(Objects& objects) { apply(static_cast<Object&>(objects)); }
+
+void Visitor::apply(Node& node) { apply(static_cast<Object&>(node)); }
+
+void Visitor::apply(Group& group) { apply(static_cast<Node&>(group)); }
+
+void Visitor::apply(Geometry& geometry) { apply(static_cast<Node&>(geometry)); }
+
+void Visitor::apply(Camera& camera) { apply(static_cast<Node&>(camera)); }
+
+void Visitor::apply(View& view) { apply(static_cast<Group&>(view)); }
+
+void Visitor::apply(Window& window) { apply(static_cast<Object&>(window)); }
+
+void Visitor::apply(Viewer& viewer) { apply(static_cast<Object&>(viewer)); }
+
+void Visitor::apply(ViewMatrix& view_matrix) { apply(static_cast<Object&>(view_matrix)); }
+
+void Visitor::apply(LookAt& look_at) { apply(static_cast<ViewMatrix&>(look_at)); }
+
+// ui 事件族：UIEvent 事件树与节点/数据树独立，各自上抛至 apply(Object&)。
+void Visitor::apply(UIEvent& event) { apply(static_cast<Object&>(event)); }
+
+void Visitor::apply(WindowEvent& event) { apply(static_cast<UIEvent&>(event)); }
+
+void Visitor::apply(CloseWindowEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+void Visitor::apply(FocusInEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+void Visitor::apply(FocusOutEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+void Visitor::apply(PointerEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+void Visitor::apply(ButtonPressEvent& event) { apply(static_cast<PointerEvent&>(event)); }
+
+void Visitor::apply(ButtonReleaseEvent& event) { apply(static_cast<PointerEvent&>(event)); }
+
+void Visitor::apply(MoveEvent& event) { apply(static_cast<PointerEvent&>(event)); }
+
+void Visitor::apply(KeyEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+void Visitor::apply(KeyPressEvent& event) { apply(static_cast<KeyEvent&>(event)); }
+
+void Visitor::apply(KeyReleaseEvent& event) { apply(static_cast<KeyEvent&>(event)); }
+
+void Visitor::apply(ScrollWheelEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+// ---------------------------------------------------------------------------
+// ConstVisitor：const 降级转调链（仅 core 节点/数据/视图类型，无 ui 事件集）
+// ---------------------------------------------------------------------------
+void ConstVisitor::apply(const Object&) {}
+
+void ConstVisitor::apply(const Data& data) { apply(static_cast<const Object&>(data)); }
+
+void ConstVisitor::apply(const External& external) { apply(static_cast<const Object&>(external)); }
+
+void ConstVisitor::apply(const Objects& objects) { apply(static_cast<const Object&>(objects)); }
+
+void ConstVisitor::apply(const Node& node) { apply(static_cast<const Object&>(node)); }
+
+void ConstVisitor::apply(const Group& group) { apply(static_cast<const Node&>(group)); }
+
+void ConstVisitor::apply(const Geometry& geometry) { apply(static_cast<const Node&>(geometry)); }
+
+void ConstVisitor::apply(const Camera& camera) { apply(static_cast<const Node&>(camera)); }
+
+void ConstVisitor::apply(const View& view) { apply(static_cast<const Group&>(view)); }
+
+void ConstVisitor::apply(const Window& window) { apply(static_cast<const Object&>(window)); }
+
+void ConstVisitor::apply(const Viewer& viewer) { apply(static_cast<const Object&>(viewer)); }
+
+void ConstVisitor::apply(const ViewMatrix& view_matrix) { apply(static_cast<const Object&>(view_matrix)); }
+
+void ConstVisitor::apply(const LookAt& look_at) { apply(static_cast<const ViewMatrix&>(look_at)); }
+
+} // namespace pls

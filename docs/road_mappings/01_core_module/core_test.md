@@ -15,8 +15,9 @@
 | objects_test.cpp | core/objects.h Object 集合容器 | [core][objects] | ~10 | 预分配/add_child/traverse 计数/RTTI |
 | rtti_test.cpp | core/inherit.h RTTI 三件套（G-1 修复配套，2026-09-03 新） | [core][rtti][inherit] | 20 | type_info/is_compatible/sizeof_object：单层 Inherit + Group→Node 多层链 + Data 家族不受影响 |
 | mipmap_layout_test.cpp | core/mipmap_layout.h read/write（P1-1 补全配套，2026-09-04 新） | [core][mipmap_layout][serialize][round_trip] | 10 | ascii 流式 round-trip：mipmap_count + 逐级 x/y/z、class_name 写盘与 ObjectFactory 读回 |
+| visitor_test.cpp | core/visitor.h + const_visitor.h 降级转调链（P1-V 配套，2026-09-04 新） | [core][visitor][dispatch] | 28 | Node 域链（覆写 Node& 收 Group/Geometry/Camera/View、精确优先不重复）、LookAt→ViewMatrix、Data 兜底（Value accept → apply(Data&) → Object&）、ui 事件域 12 类型→apply(WindowEvent&)、ConstVisitor 对称 |
 
-共 7 用例 / ~106 断言（pls_core 组全绿）。
+共 10 用例 / 134 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
@@ -25,7 +26,7 @@
 | 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | ⬜ |
 | 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | ⬜ |
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | ⬜ |
-| 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | ⬜ |
+| 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **✅ P1-V（2026-09-04）**：`visitor_test.cpp` 已覆盖降级转调矩阵 + ConstVisitor 对称 + Data 兜底 + 回归（见现有用例表）；visit 两族 10 重载 / Inherit accept 构造透传仍 ⬜ |
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | ⬜ |
 | 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result<T>/Result<void> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | ⬜ |
 
