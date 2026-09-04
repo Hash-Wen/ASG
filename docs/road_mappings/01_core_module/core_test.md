@@ -20,8 +20,12 @@
 | type_name_test.cpp | core/type_name.h 类型名归一（族 6 补测，2026-09-04 新） | [core][type_name] | 13 | 内置名（无空格原生名保留 + cstdint 别名回写）、pls 去前缀、嵌套模板 `> >` 归一；**顺带修复 signed/unsigned char 替换顺序 bug（曾输出 unint8_t）** |
 | status_test.cpp | core/status.h（族 7 回补，2026-09-04 新） | [core][status] | 77 | 默认成功态/OK 常量、17 错误静态工厂+码值、相等语义（同码同域忽略消息）、核心域 category 单例、自定义 StatusCategory 域（name/message/status 工厂/跨域不等） |
 | result_test.cpp | core/result.h（族 7 回补，2026-09-04 新） | [core][result] | 24 | Result\<T\> 状态机（optional 有值=成功）/ok/error 工厂/value·*·->·value_or、不可默认构造与 move-only T、Result\<void\> 成功/失败 |
+| contains_test.cpp | core/contains.h（族 6 补测，2026-09-04 新） | [core][contains] | 9 | set/vector/参数包三重载的命中与未命中 |
+| mask_test.cpp | core/mask.h（族 6 补测，2026-09-04 新） | [core][mask] | 7 | Mask=uint64_t、mask_off/mask_all、互补/吸收律、置位清位 |
+| compare_test.cpp | core/compare.h（族 6 补测，2026-09-04 新） | [core][compare] | 22 | compare_value（float epsilon 容差/整数精确/vector 逐元素）、compare_pointer（同址/双空/异址等值）、compare_objects（Object 裸指针与 ref_ptr 转发） |
+| visit_test.cpp | core/visit.h（族 5 补测，2026-09-04 新） | [core][visit][dispatch] | 12 | 构造新 visitor 五重载（区间/单对象 ref_ptr/裸指针/常量与非常量容器）+ 复用 visitor 五重载（&返回==&传入、跨调用累加）+ 空指针/空容器安全路径 |
 
-共 19 用例 / 268 断言（pls_core 组全绿）。
+共 25 用例 / 318 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
@@ -30,8 +34,8 @@
 | 2 Object 族 | 族 2 审计后确认**仍无测试**。建议增补：ref/unref 计数语义与并发、compare 三态/type_index 全序、clone + Duplicate 图共享（同源对象克隆唯一）、Auxiliary 元数据锁并发、observer_ptr 宿主销毁后转空 ref_ptr | ⬜ |
 | 3 数据族 | 族 3 审计后：现有 array3d_test（3D）、value_test（元数据）、mipmap_layout_test（round-trip，P1-1 后已补）。建议增补：Data Properties/compare、Array/Array2D 访问迭代与 compare、Array3D storage 子区间/data_release、数据族通用序列化 round-trip 基建（helpers） | ⬜ |
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | ⬜ |
-| 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **✅ P1-V（2026-09-04）**：`visitor_test.cpp` 已覆盖降级转调矩阵 + ConstVisitor 对称 + Data 兜底 + 回归（见现有用例表）；visit 两族 10 重载 / Inherit accept 构造透传仍 ⬜ |
-| 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **部分 ✅（P1-3 + 2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）与 `type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）已覆盖（见现有用例表）；contains/Mask/compare_objects 仍 ⬜ |
+| 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **部分 ✅（2026-09-04）**：`visitor_test.cpp`（降级转调矩阵/ConstVisitor/Data 兜底）与 `visit_test.cpp`（两族 10 重载全覆盖）已覆盖（见现有用例表）；Inherit accept/构造透传仍 ⬜ |
+| 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **✅ 全覆盖（2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）、`type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）、`contains_test.cpp`、`mask_test.cpp`、`compare_test.cpp` 均已落地（见现有用例表） |
 | 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result\<T\>/Result\<void\> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | **部分 ✅（2026-09-04 回补）**：`status_test.cpp`（成功态/工厂/相等/自定义域）与 `result_test.cpp`（状态机/工厂/特殊 T）已覆盖（见现有用例表）；External/Objects 序列化 round-trip 仍 ⬜ |
 
 > **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object 引用计数/Auxiliary/observer_ptr、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 已修复并补 rtti_test，2026-09-03）。
