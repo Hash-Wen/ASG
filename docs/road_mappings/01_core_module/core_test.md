@@ -32,8 +32,9 @@
 | scratch_memory_test.cpp | core/scratch_memory.h（族 4 补测，2026-09-04 新） | [core][scratch_memory][memory] | 13 | num==0→nullptr、基本分配可写、release 复位 buffer 起点复用、跨块链式增长、按 sizeof(void*) 对齐 |
 | allocator_test.cpp | core/allocator.h + intrusive_allocator.h（族 4 补测，2026-09-04 新） | [core][allocator][memory] | 17 | IntrusiveAllocator 块分配基本路径/validate/report、超大分配退回对齐 new、进程级单例与自由 allocate/deallocate、affinity 适配器供 std::vector 分池 |
 | data_test.cpp | core/data.h（族 3 收尾补测，2026-09-04 新） | [core][data][compare] | 17 | Properties 三态 compare 与 operator= 整表复制、stride 保留语义（rhs.stride==0 不覆盖目标）、Data 便捷访问器（stride 回退/contiguous/dynamic 随 data_variance） |
+| objects_round_trip_test.cpp | core/objects.h + nodes/group.h 序列化（族 7 收尾，2026-09-04 新） | [core][objects][serialize][round_trip] | 9 | Objects 容器经 ObjectFactory ascii 流式 round-trip：子对象类型/计数、Group 递归子图（含 Geometry 叶子）完整恢复 |
 
-共 40 用例 / 444 断言（pls_core 组全绿）。
+共 41 用例 / 453 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
@@ -44,6 +45,6 @@
 | 4 内存族 | 族 4 审计后：仅 memory_slots_test 有。建议增补：Allocator instance/替换（nested）、affinity adapter、IntrusiveAllocator 块分配/归还/delete_empty/report（Debug 下 validate）、超大分配退回、ScratchMemory arena 链式与 release 复用 | **部分 ✅（2026-09-04）**：`scratch_memory_test.cpp`（arena/链式/release/对齐）与 `allocator_test.cpp`（块分配/超大退回/单例/adapter）已覆盖（见现有用例表）；instance 替换（nested 构造）与 delete_empty 精化记账仍未专项 ⬜ |
 | 5 派发族 | 族 5 审计后：仅 objects_test 的 CountingVisitor 间接用。建议增补：Visitor apply 双重派发覆盖矩阵（各类型→正确 apply）、Inherit accept/构造透传、visit 两族 10 重载、ConstVisitor 对称 | **✅ 全覆盖（2026-09-04）**：`visitor_test.cpp`（降级转调矩阵/ConstVisitor/Data 兜底）、`visit_test.cpp`（两族 10 重载）、`inherit_test.cpp`（create 透传/RTTI/accept）均已落地（见现有用例表） |
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | **✅ 全覆盖（2026-09-04）**：`ref_ptr_test.cpp`（赋值/reset/转移/计数）、`type_name_test.cpp`（内置/pls/嵌套模板，含修 bug）、`contains_test.cpp`、`mask_test.cpp`、`compare_test.cpp` 均已落地（见现有用例表） |
-| 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result\<T\>/Result\<void\> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | **部分 ✅（2026-09-04 回补）**：`status_test.cpp`（成功态/工厂/相等/自定义域）与 `result_test.cpp`（状态机/工厂/特殊 T）已覆盖（见现有用例表）；External/Objects 序列化 round-trip 仍 ⬜ |
+| 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result\<T\>/Result\<void\> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | **部分 ✅（2026-09-04 回补）**：`status_test.cpp`、`result_test.cpp`、`objects_round_trip_test.cpp`（Objects/Group 对象图 ascii round-trip）已覆盖（见现有用例表）；External 序列化 round-trip 需外链文件系统环境，仍 ⬜ |
 
 > **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object 引用计数/Auxiliary/observer_ptr、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 已修复并补 rtti_test，2026-09-03）。
