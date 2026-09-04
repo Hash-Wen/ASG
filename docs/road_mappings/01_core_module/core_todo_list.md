@@ -6,14 +6,9 @@
   - **P1**：与 VSG 一致性 / 本项目规范不符（改前先评估影响）
   - **P2**：C++20 现代化 / 锦上添花（权衡后再动，不为用而用）
 - **来源**：各族审计（族 2–7）与全局发现 G-1，明细见 `core_different.md`。
-- **汇总**：**当前活跃待办** P0 ×1（旧档候选）· P2 ×11；**已关闭归档** ×5（见文末，含 P0-G1 / P1-1/2/3/4 / P1-V）。
+- **汇总**：**当前活跃待办** P0 ×0 · P2 ×11；**已关闭归档** ×6（见文末）。
 
 ## 当前待办（未完成）
-
-### P0（正确性 / 缺失 / 隐患）
-
-1. 旧档已知候选（族审计确认仍成立）：
-   - `type_name` GCC/Clang demangle 失败静默回退 mangled 名 → 建议 ObjectFactory 注册处断言防 mangled key（01_core_mapping「type_name」）。影响：跨平台序列化类名稳定性。
 
 ### P2（C++20 / 优化）
 
@@ -39,3 +34,4 @@
 4. **P1-3 ref_ptr operator=(T*) 与带参 reset(T*) 移除**（2026-09-04，commit `c42fe82`）：补 VSG 语义 operator=(T*)，删转移式 reset(T*)，赋值族统一"先 ref 后 unref"+同址 guard；`tests/core/ref_ptr_test.cpp`（20 断言）。后续增强（2026-09-04，commit `841fd3c`）：C++20 `ReferenceCounted` concept 约束（duck-typing，函数体断言保 incomplete 成员用法）。
 5. **P1-4 清理过时注释**（2026-09-04，commit `9f245d5`）：data.h/array.h TODO 改写、visitor.h 头注释勘误（VSG Visitor 直接 `: public Object`）。
 6. **core 测试族缺口补测**（2026-09-04，多 commit）：族 5/6 全覆盖、族 2/3/4/7 主要缺口补齐（41 用例 / 453 断言全绿），明细见 `core_test.md`；type_name 补测顺带修复既存 `unint8_t` 替换 bug（commit `0ac4942`）。
+7. **P0 旧档候选 type_name mangled 回退 → ObjectFactory 防御**（2026-09-04，commit `f1c6368`）：GCC/Clang demangle 失败时 type_name 回退 mangled 名会污染注册 key——`ObjectFactory::add` 统一入口拒绝 `_Z`/`?` 前缀的 mangled 类名（打 error 不注册）；配套 io 域首个测试 `tests/io/object_factory_test.cpp`（2 用例 7 断言，注册 `pls_io` ctest 组）。至此 P0 区无活跃项。
