@@ -65,7 +65,10 @@ struct RenderEngine::Impl
         SwapChainDesc sc_desc;
         sc_desc.Width = static_cast<Uint32>(width);
         sc_desc.Height = static_cast<Uint32>(height);
-        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
+        // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
+        // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
+        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         NativeWindow native_window{window_handle};
         factory->CreateSwapChainD3D11(device, context, sc_desc, FullScreenModeDesc{}, native_window, &swap_chain);
@@ -91,7 +94,10 @@ struct RenderEngine::Impl
         SwapChainDesc sc_desc;
         sc_desc.Width = static_cast<Uint32>(width);
         sc_desc.Height = static_cast<Uint32>(height);
-        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
+        // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
+        // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
+        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         NativeWindow native_window{window_handle};
         factory->CreateSwapChainD3D12(device, context, sc_desc, FullScreenModeDesc{}, native_window, &swap_chain);
@@ -117,7 +123,10 @@ struct RenderEngine::Impl
         SwapChainDesc sc_desc;
         sc_desc.Width = static_cast<Uint32>(width);
         sc_desc.Height = static_cast<Uint32>(height);
-        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
+        // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
+        // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
+        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         NativeWindow native_window{window_handle};
         factory->CreateSwapChainVk(device, context, sc_desc, native_window, &swap_chain);
@@ -149,7 +158,10 @@ struct RenderEngine::Impl
         SwapChainDesc sc_desc;
         sc_desc.Width = static_cast<Uint32>(width);
         sc_desc.Height = static_cast<Uint32>(height);
-        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
+        // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
+        // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
+        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         factory->CreateDeviceAndSwapChainGL(engine_ci, &device, &context, sc_desc, &swap_chain);
         return device && context && swap_chain;

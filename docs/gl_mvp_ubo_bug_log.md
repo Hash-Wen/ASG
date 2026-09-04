@@ -100,11 +100,40 @@ DYNAMIC 变量等差异均无法复现黑屏；最终用 viewer -m gl 加 `[prob
 验证：viewer/checker_texture/model_viewer 在 D3D11/D3D12/Vulkan/OpenGL 四后端全部正常
 （model_viewer GL 见 §8.1），MVP uniform 正常读取。
 
-## 8. 遗留独立问题（2026-09 记录，另行追踪）
+## 8. 后续工作（2026-09 记录）
 
-1. **model_viewer -m gl：模型可见但贴图拉成长竖条**——与本次空首帧修复无关（模型本身已能
-   绘制）。疑似 GL 端纹理上传/UV 约定差异。切入点：对比 GL/VK 下 ensure_texture 的
-   Stride（row-pitch）与采样坐标、stb 解码图像的字节行对齐。
-2. **所有 GL 实例纯色背景与其他后端不一致**——跨 PLS 全部示例与 raw-DG 的 gl_minimal 一致
-   存在，判定为 DG GL 交换链颜色空间（sRGB/gamma）固有差异，非 PLS 缺陷。低优先级，
-   后续做颜色管理时统一处理。
+### 8.1 model_viewer -m gl：模型可见但贴图被拉成长竖条——仍遗留
+
+与本次空首帧修复无关（模型本身已能绘制）。特征：女性模型表面被拉成竖向条纹（贴图按
+错误坐标采样，色彩偏黄）。已排查线索：
+
+- 同一 `record_traversal` + 同一 Image 数据：VK 显示正常 → 不是数据布局问题。
+- 实验 K：在 `draw_geometry` 每几何重新 `SetPipelineState`（意图触发 GL program reapply
+  刷新 VAO attribute pointer）——**无效**，竖条仍存在。排除 VAO 程序级缓存假设。
+
+**怀疑根因**：**DG GL 后端对 PSO `LayoutElement` 多 BufferSlot（0/1/2）+ 三个独立 vertex
+buffer 的 attribute pointer 绑定处理存在 bug**——GL 后端在多 mesh 共享同一 PSO/SRB 时，
+多 BufferSlot 的 attribute 0/1/2 未能正确分别绑定到 `SetVertexBuffers` 的 slot 0/1/2，
+导致后续 mesh 的 uv/color attribute 读到前一 mesh 的 buffer 或错位采样。
+
+**修复方案（待实施）**：interleaved vertex buffer 重构——per mesh 拼 `pos+uv+color` 为单一
+IMMUTABLE buffer（stride=32, attribute offset=0/12/24），PSO LayoutElements 改为
+BufferSlot=0 + 三个 InputIndex。彻底绕开多 BufferSlot 路径。改动面：`create_pipeline_resources`
+LayoutElements + `draw_geometry` 的 pos/uv/color 分支合并为 interleaved buffer 创建 + 单
+slot SetVertexBuffers。工作量中等；需全后端回归（D3D/VK 已验证功能不能受影响）。
+
+### 8.2 所有 GL 实例纯色背景与其他后端不一致——已修
+
+#### 根因
+GL 默认 UNORM 表面与其他后端 UNORM 显示路径不一致（GL 表面按 sRGB decode 显示 → 同一
+写入值显示更暗）。直接改 GL 单端的颜色格式或解码行为无法简单对齐。
+
+#### 修复（2026-09）
+所有后端交换链 `sc_desc.ColorBufferFormat` 统一改为 `TEX_FORMAT_RGBA8_UNORM_SRGB`：
+`render_engine.cpp` 的 `create_d3d11/d3d12/create_vulkan/create_opengl` 四个分支同步修改，
+`record_traversal.cpp` 的 PSO `RTVFormats[0]` 跟随 swapchain desc 自动为 sRGB。
+`gl_minimal` 同步改为 sRGB 表面，与 PLS 引擎保持一致。
+
+#### 验证
+viewer/checker texture/model_viewer 跨 GL/VK/D3D 后端背景色与三角形/棋盘格颜色均一致；
+model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被本修复解决。
