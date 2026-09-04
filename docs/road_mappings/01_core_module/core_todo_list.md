@@ -11,7 +11,7 @@
 ## P0（正确性 / 缺失 / 隐患）
 
 1. **RTTI 虚接口覆盖（G-1，全局发现）**：全部 `Inherit<Base,Derived>` 派生类型（Node/Group/Geometry/Options/External/Objects/MipmapLayout/ScratchMemory/Image/Sampler/app 各类型等）未覆写 `type_info()`/`is_compatible()`/`sizeof_object()` → `obj->type_info()` 错误返回 `typeid(Object)`。修复：`inherit.h` CRTP 内提供 `typeid(Derived)` 默认 override（Data/Value/Array 家族不经 Inherit、已手动覆写，不受影响）；修后抽查各类型 RTTI + 补测试。
-   - 影响度：高（公开 RTTI API 大面积失真；dynamic_cast/type_name 路径不受影响故此前未暴露）。
+   - 影响度：高（公开 RTTI API 大面积失真；dynamic_cast/type_name 路径不受影响故此前未暴露）。**[✅ 2026-09-03 已实施]**：inherit.h CRTP 补三件套 override；配套 `tests/core/rtti_test.cpp`（20 断言）+ pls_core 全绿。
 2. 旧档已知候选（族审计确认仍成立）：
    - `type_name` GCC/Clang demangle 失败静默回退 mangled 名 → 建议 ObjectFactory 注册处断言防 mangled key（01_core_mapping「type_name」）。影响：跨平台序列化类名稳定性。
 

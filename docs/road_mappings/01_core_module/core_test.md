@@ -13,8 +13,9 @@
 | external_test.cpp | core/external.h 容器基本行为 | [core][external] | ~8 | 三种构造/add/entries/RTTI/traverse |
 | memory_slots_test.cpp | core/memory_slots.h 槽位合并与不变量 | [core][memory_slots] | ~34 | 对齐切分/空隙/合并/非法归还/CheckActions |
 | objects_test.cpp | core/objects.h Object 集合容器 | [core][objects] | ~10 | 预分配/add_child/traverse 计数/RTTI |
+| rtti_test.cpp | core/inherit.h RTTI 三件套（G-1 修复配套，2026-09-03 新） | [core][rtti][inherit] | 20 | type_info/is_compatible/sizeof_object：单层 Inherit + Group→Node 多层链 + Data 家族不受影响 |
 
-共 5 用例 / ~76 断言（pls_core 组全绿）。
+共 6 用例 / ~96 断言（pls_core 组全绿）。
 
 ## 差距（按族待补）
 
@@ -27,4 +28,4 @@
 | 6 工具与引用族 | 族 6 审计后：无专项测试。建议增补：ref_ptr ref/unref/计数/转换/比较/cast、compare_value/pointer/objects、contains 三重载、type_name（内置/pls 类型/模板/const 修饰）、Mask 常量 | ⬜ |
 | 7 容器错误族 | 族 7 审计后：**Status/Result 旧用例已随 test_main 删除丢失**，External/Objects 序列化 round-trip 无测试。建议增补：Status 18 码/静态工厂/to_string/比较与自定义域、Result<T>/Result<void> 状态机、External 三种构造 + 序列化 round-trip（helpers 注册 Options+格式）、Objects 容器 + 序列化 round-trip | ⬜ |
 
-> **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object RTTI/引用计数、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 修复需最先补测试）。
+> **审计总结（2026-09-03）**：族 2–7 全部审计完成。现状仅 5 个用例（value/array3d/external/memory_slots/objects 各一，76 断言，pls_core 全绿）；族 2/4/5/6 **无任何专项测试**；族 3 部分；族 7 中 Status/Result 旧用例随 test_main.cpp 删除而丢失。缺口集中在：Object 引用计数/Auxiliary/observer_ptr、Data/Array 序列化 round-trip、内存分配器、Visitor 派发矩阵、Status/Result 状态机——按族建议项增量补齐（P0-G1 RTTI 已修复并补 rtti_test，2026-09-03）。

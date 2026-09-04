@@ -182,7 +182,7 @@
 - **现象**：全库仅 Object/Data/Value/Array/Array2D/Array3D 覆写 `type_info()/is_compatible()`（含 sizeof_object 亦多数未覆写）；Node/Group/Geometry/Options/External/Objects/MipmapLayout/ScratchMemory/Image/Sampler/Camera/View/Window/Viewer 等**全部经 `Inherit<Base,Derived>` 派生的类型均未覆写** → `obj->type_info()` 实际返回 `typeid(Object)`、`is_compatible(typeid(Derived))` 判 false。
 - **根因**：PLS Inherit 精简（不自动生成 RTTI，族 5 已记策略差异）；VSG Inherit 自动生成 `typeid(Derived)`。各派生实现只补了 class_name。
 - **影响**：type_info/is_compatible 是对齐 VSG 的公开 RTTI API（01 档 Object RTTI ②），当前仅对 Data 家族有效；dynamic_cast 与 type_name/class_name 路径不受影响，故此前未暴露。
-- **修复候选**：在 `inherit.h` 的 `Inherit<Base,Derived>` 内以 CRTP 提供 `type_info()`（`typeid(Derived)`）/`is_compatible()`/`sizeof_object()` 的 override（成员函数体内实例化时 Derived 已完整）；Data 家族不经 Inherit 已手动覆写，不受影响。见 `core_todo_list.md` P0。
+- **修复候选（✅ 已实施 2026-09-03）**：已在 `inherit.h` 的 `Inherit<Base,Derived>` 内以 CRTP 提供 `type_info()`（`typeid(Derived)`）/`is_compatible()`/`sizeof_object()` 的 override（成员函数体内实例化时 Derived 已完整）；Data 家族不经 Inherit 已手动覆写，不受影响。验证：新增 `tests/core/rtti_test.cpp`（单层 Inherit + Group→Node 多层链 + Data 家族不受影响，20 断言）+ pls_core 全绿。遗留：直接 `: public Object` 的 Visitor 未覆写（与 VSG Visitor 同态，不追）。
 
 ## 已记录差异引用（不重述）
 
