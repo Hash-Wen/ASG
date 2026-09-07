@@ -175,6 +175,16 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 - **理由**：延续 VSG「窗口与 Viewer 分离」「View = Camera + 子场景」的分层思想，同时守住 ADR-001 的边界（DG 隔离在 backend）。
 - **状态**：已采纳（已落地，里程碑 B 实现，见 `docs/roadmap_v2.md`）。
 
+### ADR-010：Diligent 组件采用决策（Core / Tools / FX）
+
+- **背景（易混淆点）**：DiligentCore **仓库内部**就含 `GraphicsEngine*`/`GraphicsTools`/`ShaderTools`/`Archiver` 等模块；而官方 *DiligentTools* 与 *DiligentFX* 是**另外的独立仓库**。PLS 当前 install 只接 Core，但已在用 Core 内的 `GraphicsTools`（`MapHelper.hpp`、`GraphicsUtilities.h`）。
+- **决策**：
+  - 引擎/渲染一切需求优先在 DiligentCore 内满足，不因「想要官方功能」就无差别引入外部仓库；
+  - **DiligentTools** 按需摘模块，明确的两条触发路径：① `Imgui`——做控制面板/单窗融合 UI 时引入（用官方实现，不自写）；② `TextureLoader`——改用 DDS/KTX2 压缩纹理、让 DG 生成 mip 链、加载 glTF 内嵌贴图时引入。`AssetLoader`/`NativeApp`/`RenderState*`/`HLSL2GLSLConverter` 不需要（已自持 assimp 桥与窗口）；
+  - **DiligentFX** 全部暂缓：`PostProcess`（Bloom/TAA/AA）、`Hydrogent`（光照）、`Radient`（IBL 预滤波）等到「画面质量/光照」里程碑按需摘取；FX 依赖 Tools 的 TextureLoader（如环境图加载），引入顺序天然在 Tools 之后。
+- **理由**：遵守「优先成熟库 + 不重复造轮子」但克制依赖面（AGENTS.md §1 第 5/6 条）；多窗口、多线程录制等当前缺失能力都在 Core/应用层，不需要 FX/Tools。
+- **状态**：已采纳（2026-09-07 补充留档）。
+
 ---
 
 > 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准见 `docs/roadmap_v2.md`（v1 存档见 `docs/roadmap.md`）。
