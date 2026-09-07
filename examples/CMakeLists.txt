@@ -79,6 +79,12 @@ target_link_libraries(gl_minimal
         "${DILIGENT_LIB_DIR}/SPIRV-Tools.lib"
         "${DILIGENT_LIB_DIR}/SPIRV-Tools-opt.lib"
         "${DILIGENT_LIB_DIR}/glew-static.lib"
+
+        # master 分支需额外链接：volk/xxhash（Vulkan 后端引用）、nvapi64（D3D 后端引用
+        # NvAPI，构建时由 FetchContent 拉取，已手动复制进 install lib/DiligentCore）。
+        "${DILIGENT_LIB_DIR}/volk.lib"
+        "${DILIGENT_LIB_DIR}/xxhash.lib"
+        "${DILIGENT_LIB_DIR}/nvapi64.lib"
 )
 if(WIN32)
     target_compile_definitions(gl_minimal PRIVATE PLATFORM_WIN32=1)

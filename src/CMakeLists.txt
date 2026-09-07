@@ -28,6 +28,8 @@
 #   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 # ---------------------------------------------------------------------------
+# Diligent Engine master 分支（2026-09 切源）install 产物。源码在
+# Source_latest（submodule 结构），独立构建于 BUILD/，安装于顶层 INSTALL/。
 set(DILIGENT_INSTALL_DIR
     "${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL"
     CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
@@ -145,6 +147,15 @@ target_link_libraries(pls
         "${DILIGENT_LIB_DIR}/SPIRV-Tools.lib"
         "${DILIGENT_LIB_DIR}/SPIRV-Tools-opt.lib"
         "${DILIGENT_LIB_DIR}/glew-static.lib"
+
+        # master 分支需额外链接（v2.5.6 曾并入后端库故之前未链）：
+        #   - volk/xxhash：master 重新单独产出（Vulkan 后端引用）
+        #   - nvapi64：master D3D11/D3D12 后端引用 NvAPI_*（NVIDIA 供应商库，由构建
+        #     FetchContent 拉取，已手动复制进 install lib/DiligentCore/{Debug,Release}）
+        # SuperResolution(FX) 不链。
+        "${DILIGENT_LIB_DIR}/volk.lib"
+        "${DILIGENT_LIB_DIR}/xxhash.lib"
+        "${DILIGENT_LIB_DIR}/nvapi64.lib"
 )
 
 # Diligent 平台宏：之前由 Diligent-PublicBuildSettings 传播，install 后需自补
