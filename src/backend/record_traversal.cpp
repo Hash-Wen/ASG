@@ -718,10 +718,25 @@ struct RecordTraversal::Impl
         return static_cast<float>(white_slice);
     }
 
-    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 单 SRB，
-    // DrawIndexed（有索引）或 Draw。draw 间不切换纹理/绑定——统一由顶点 slice 选层。
-    bool draw_geometry(Geometry& geometry)
+    // 单 draw 提交的统一执行上下文（E.1a，里程碑 E.1 多线程录制的第一步）：
+    // deferred 与 immediate 共用同一提交函数 draw_geometry(ctx, geometry)——
+    // E.1c 时每个 worker 持自己的 IDeviceContext（deferred）录制子集，GL 用 immediate，
+    // 代码只有一份（对齐 DG Tutorial09 RenderSubset 的 context 参数化）。
+    struct DrawPass
     {
+        Impl* impl = nullptr;
+        IDeviceContext* ctx = nullptr;
+    };
+
+    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 单 SRB，
+    // DrawIndexed（有索引）或 Draw。ctx 由调用方给定（immediate 或 deferred）。
+    // draw 间不切换纹理/绑定——统一由顶点 slice 选层。
+    bool draw_geometry(IDeviceContext* ctx, Geometry& geometry)
+    {
+        if (ctx == nullptr)
+        {
+            return false;
+        }
         if (!geometry.vertex_array || !geometry.vertex_array->data_available())
         {
             return true; // 无顶点则跳过
@@ -739,13 +754,13 @@ struct RecordTraversal::Impl
         }
 
         // 单 SRB（rebuild_texture_array 内绑定 array SRV + MVP），所有 draw 共用。
-        context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
         IBuffer* vb = vertex_buffer.RawPtr();
         const Uint64 vb_offset = 0;
-        context->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                                  SET_VERTEX_BUFFERS_FLAG_NONE);
+        ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                              SET_VERTEX_BUFFERS_FLAG_NONE);
 
         // 索引缓冲（D4 提前）：有索引走 DrawIndexed，否则 Draw。
         if (geometry.indices && geometry.indices->data_available())
@@ -756,7 +771,7 @@ struct RecordTraversal::Impl
             {
                 return false;
             }
-            context->SetIndexBuffer(idx_cache.buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            ctx->SetIndexBuffer(idx_cache.buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             DrawIndexedAttribs attribs;
             // 索引类型按实际索引元素宽度设置：UShortArray（uint16）→ VT_UINT16，
             // UIntArray（uint32）→ VT_UINT32。此前写死 VT_UINT16，但 assimp 加载的
@@ -765,13 +780,13 @@ struct RecordTraversal::Impl
             attribs.IndexType =
                 geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
             attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
-            context->DrawIndexed(attribs);
+            ctx->DrawIndexed(attribs);
         }
         else
         {
             DrawAttribs attribs;
             attribs.NumVertices = static_cast<Uint32>(vertex_count);
-            context->Draw(attribs);
+            ctx->Draw(attribs);
         }
         return true;
     }
@@ -912,11 +927,15 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     // 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新，无需重 Set。
     impl_->context->SetPipelineState(impl_->pso);
 
+    // 提交 pass：immediate context（E.1a 已统一 draw_geometry(ctx, geometry)，
+    // E.1c 将在此替换为各 worker 的 deferred ctx 并行录制子集）。
+    Impl::DrawPass draw_pass{impl_.get(), impl_->context};
     GeometryCollector collector;
     collector.handler = [](Geometry& geometry, void* user) {
-        static_cast<Impl*>(user)->draw_geometry(geometry);
+        auto* pass = static_cast<Impl::DrawPass*>(user);
+        pass->impl->draw_geometry(pass->ctx, geometry);
     };
-    collector.user = impl_.get();
+    collector.user = &draw_pass;
     if (view)
     {
         view->accept(collector);
