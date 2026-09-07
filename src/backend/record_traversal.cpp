@@ -19,7 +19,9 @@
 #include "Graphics/GraphicsEngine/interface/Shader.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -36,14 +38,16 @@ using namespace Diligent;
 // 清屏颜色（深蓝灰）。
 constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 
-// interleaved 顶点布局常量：pos+uv+color 打包为单 vertex buffer（对齐 DG 官方 Tutorial03
-// 的单缓冲交错布局，绕开 DG GL 后端多 BufferSlot attribute 绑定 bug）。stride 与各
-// attribute offset 在 create_pipeline_resources（PSO InputLayout）与
-// ensure_interleaved_buffer（打包）两处共用，不得漂移。
-constexpr Diligent::Uint32 k_vertex_stride = 32; // 12(pos) + 8(uv) + 12(color)
+// interleaved 顶点布局常量：pos+uv+slice+color 打包为单 vertex buffer（对齐 DG 官方
+// Tutorial03 的单缓冲交错布局 + Tutorial05/09 的 texture array slice 属性，绕开 DG GL
+// 后端多 BufferSlot attribute 绑定 bug 与 per-draw 换纹理缺陷）。stride 与各 attribute
+// offset 在 create_pipeline_resources（PSO InputLayout）与 ensure_interleaved_buffer
+// （打包）两处共用，不得漂移。
+constexpr Diligent::Uint32 k_vertex_stride = 36; // 12(pos) + 8(uv) + 12(color) + 4(slice)
 constexpr Diligent::Uint32 k_pos_offset = 0;
 constexpr Diligent::Uint32 k_uv_offset = 12;
 constexpr Diligent::Uint32 k_color_offset = 20;
+constexpr Diligent::Uint32 k_slice_offset = 32;
 
 // 顶点着色器：MVP 变换 + 透传 UV/颜色。顶点属性语义用 Diligent 约定的 ATTRIB0/1/2，
 // 与 InputLayout 的 InputIndex 一一对应（position/uv/color）。
@@ -58,6 +62,7 @@ struct VSInput
     float3 pos   : ATTRIB0;
     float2 uv    : ATTRIB1;
     float3 color : ATTRIB2;
+    float  slice : ATTRIB3; // texture array slice index（对齐 Tutorial05/09 per-instance TexArrInd）
 };
 
 struct PSInput
@@ -65,6 +70,7 @@ struct PSInput
     float4 pos   : SV_Position;
     float2 uv    : TEXCOORD0;
     float3 color : COLOR0;
+    float  slice : TEXCOORD1;
 };
 
 // 参数名避免用 input/output：Diligent HLSL→GLSL 转换会保留原名，
@@ -77,24 +83,27 @@ void main(in VSInput vs_input, out PSInput ps_output)
     ps_output.pos   = mul(g_mvp, float4(vs_input.pos, 1.0));
     ps_output.uv    = vs_input.uv;
     ps_output.color = vs_input.color;
+    ps_output.slice = vs_input.slice;
 }
 )";
 
-// 像素着色器：采样纹理并乘顶点颜色（无纹理几何经白色 1×1 兜底，等价于纯色输出）。
+// 像素着色器：从 texture array 按 slice 采样纹理并乘顶点颜色（无纹理几何经全白
+// slice 兜底，等价于纯色输出）。Texture2DArray 的采样坐标是 float3(uv, slice)。
 const char* k_pixel_shader_source = R"(
-Texture2D    g_tex;
-SamplerState g_tex_sampler;
+Texture2DArray g_tex;
+SamplerState   g_tex_sampler;
 
 struct PSInput
 {
     float4 pos   : SV_Position;
     float2 uv    : TEXCOORD0;
     float3 color : COLOR0;
+    float  slice : TEXCOORD1;
 };
 
 void main(in PSInput ps_input, out float4 out_color : SV_Target)
 {
-    out_color = g_tex.Sample(g_tex_sampler, ps_input.uv) * float4(ps_input.color, 1.0);
+    out_color = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice)) * float4(ps_input.color, 1.0);
 }
 )";
 
@@ -109,9 +118,12 @@ layout(std140) uniform SceneAttribs
     mat4 g_mvp;
 };
 
+// attribute location 顺序必须与 InputLayout/顶点内存一致：pos(0) uv(1) color(2) slice(3)，
+// 与 HLSL 的 ATTRIB2=color/ATTRIB3=slice 相同（slice 若与 color 互换 → GL 偏红/条纹）。
 layout(location=0) in vec3 in_pos;
 layout(location=1) in vec2 in_uv;
 layout(location=2) in vec3 in_color;
+layout(location=3) in float in_slice;
 
 // DG 使用 separable shader objects，GLSL 顶点着色器写 gl_Position 前必须显式
 // 重声明 gl_PerVertex 内置块（否则链接报 C7592）。
@@ -122,26 +134,29 @@ out gl_PerVertex
 
 layout(location=0) out vec2 out_uv;
 layout(location=1) out vec3 out_color;
+layout(location=2) out float out_slice;
 
 void main()
 {
     gl_Position = g_mvp * vec4(in_pos, 1.0);
     out_uv      = in_uv;
     out_color   = in_color;
+    out_slice   = in_slice;
 }
 )";
 
 const char* k_glsl_pixel_shader_source = R"(
-uniform sampler2D g_tex;
+uniform sampler2DArray g_tex;
 
 layout(location=0) in vec2 in_uv;
 layout(location=1) in vec3 in_color;
+layout(location=2) in float in_slice;
 
 layout(location=0) out vec4 out_color;
 
 void main()
 {
-    out_color = texture(g_tex, in_uv) * vec4(in_color, 1.0);
+    out_color = texture(g_tex, vec3(in_uv, in_slice)) * vec4(in_color, 1.0);
 }
 )";
 
@@ -188,6 +203,55 @@ public:
     }
 };
 
+// RGBA8 双线性缩放：把源图（src_w×src_h）重采样到 dst_w×dst_h，用于把不同尺寸贴图
+// 统一成 texture array 的 slice 尺寸。行主序、每像素 4 字节。同尺寸时直接 memcpy。
+// 像素中心对齐（(x+0.5)*sw/dw - 0.5），边界 clamp。
+void bilinear_resize_rgba8(const uint8_t* src, uint32_t src_w, uint32_t src_h,
+                           uint8_t* dst, uint32_t dst_w, uint32_t dst_h)
+{
+    if (dst_w == 0 || dst_h == 0)
+    {
+        return;
+    }
+    if (src_w == dst_w && src_h == dst_h)
+    {
+        std::memcpy(dst, src, static_cast<size_t>(dst_w) * dst_h * 4);
+        return;
+    }
+    const auto clamp = [](int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); };
+    for (uint32_t y = 0; y < dst_h; ++y)
+    {
+        float sy = (static_cast<float>(y) + 0.5f) * static_cast<float>(src_h) /
+                       static_cast<float>(dst_h) -
+                   0.5f;
+        const int y0 = clamp(static_cast<int>(std::floor(sy)), 0, static_cast<int>(src_h) - 1);
+        const int y1 = clamp(y0 + 1, 0, static_cast<int>(src_h) - 1);
+        const float fy = sy - static_cast<float>(y0);
+        for (uint32_t x = 0; x < dst_w; ++x)
+        {
+            float sx = (static_cast<float>(x) + 0.5f) * static_cast<float>(src_w) /
+                           static_cast<float>(dst_w) -
+                       0.5f;
+            const int x0 = clamp(static_cast<int>(std::floor(sx)), 0, static_cast<int>(src_w) - 1);
+            const int x1 = clamp(x0 + 1, 0, static_cast<int>(src_w) - 1);
+            const float fx = sx - static_cast<float>(x0);
+
+            const uint8_t* p00 = src + (static_cast<size_t>(y0) * src_w + static_cast<uint32_t>(x0)) * 4;
+            const uint8_t* p01 = src + (static_cast<size_t>(y0) * src_w + static_cast<uint32_t>(x1)) * 4;
+            const uint8_t* p10 = src + (static_cast<size_t>(y1) * src_w + static_cast<uint32_t>(x0)) * 4;
+            const uint8_t* p11 = src + (static_cast<size_t>(y1) * src_w + static_cast<uint32_t>(x1)) * 4;
+
+            uint8_t* o = dst + (static_cast<size_t>(y) * dst_w + x) * 4;
+            for (int c = 0; c < 4; ++c)
+            {
+                const float v = (1.0f - fx) * ((1.0f - fy) * p00[c] + fy * p10[c]) +
+                                fx * ((1.0f - fy) * p01[c] + fy * p11[c]);
+                o[c] = static_cast<uint8_t>(v + 0.5f);
+            }
+        }
+    }
+}
+
 } // namespace
 
 struct RecordTraversal::Impl
@@ -203,34 +267,39 @@ struct RecordTraversal::Impl
     RefCntAutoPtr<IPipelineState> pso;
     RefCntAutoPtr<IBuffer> mvp_buffer;
 
-    // per-texture SRB：DG 要求每 draw 切换不同纹理时用独立 SRB——单 SRB 反复 Set 纹理
-    //（DYNAMIC 走 BindDynamicBuffers 只更新 uniform buffer；MUTABLE+ALLOW_OVERWRITE 覆盖后
-    // Commit 仍不标 stale）在 GL 后端都不会重绑纹理 → 多 mesh 全采样同一张贴图（model_viewer
-    // -m gl 竖纹/错贴图根因）。MVP 为 DYNAMIC per-SRB，每帧 record() 对所有 SRB 的 mvp_var
-    // Set 同一 mvp_buffer；纹理变量 MUTABLE，SRB 创建时一次性绑定，之后不可改。
-    struct TextureSrb
-    {
-        RefCntAutoPtr<IShaderResourceBinding> srb;
-        IShaderResourceVariable* mvp_var = nullptr; // DYNAMIC，每帧 Set mvp_buffer
-    };
-    std::map<ITextureView*, TextureSrb> texture_srbs;
+    // Texture array 统一纹理路线（对齐 DG Tutorial05/09）：场景内所有贴图（无 mip、
+    // RGBA8_sRGB）打包进一个 TEX_2D_ARRAY，最后一层为全白（无纹理几何兜底）。
+    // 采样 slice 由每顶点 attribute（ATTRIB3）带入 PS。绑定收敛为单 SRB——g_tex 一次性
+    // 绑 array SRV、SceneAttribs(DYNAMIC) 绑 mvp_buffer，每 draw 只 Commit 同一 SRB，
+    // 从根上避开 DG GL 后端「per-draw 换纹理不重绑」缺陷（docs/gl_mvp_ubo_bug_log.md
+    // §8.3：此前每纹理独立 SRB 方案在 GL 端仍竖纹/错贴图，VK/D3D 正常；本方案落地记录
+    // 见 §8.4）。
+    RefCntAutoPtr<ITexture> texture_array;
+    RefCntAutoPtr<ITextureView> texture_array_srv;
+    RefCntAutoPtr<IShaderResourceBinding> srb;
+    // image 像素数据指针（geometry.image->data）→ texture array 层号。集合外的
+    // Geometry（无贴图）统一走 white_slice。
+    std::map<const void*, Uint32> slice_of_image;
+    Uint32 white_slice = 0;
+    bool texture_array_ready = false;
+    bool images_dirty = true; // 首帧或新 image 出现时为 true，record() 重建 array
 
-    // 无纹理几何兜底：1×1 白纹理的默认 shader resource view。
-    RefCntAutoPtr<ITextureView> white_texture_view;
-
-    // interleaved 顶点缓冲缓存：per geometry（按 vertex_array 指针）一个打包 pos+uv+color
-    // 的 IMMUTABLE 缓冲。无 UV/无颜色的几何在打包时填 0/白兜底，不再需要独立 fallback 缓冲。
-    std::map<const void*, CachedBuffer> vertex_buffers;
+    // interleaved 顶点缓冲缓存：key = (vertex_array 指针, image 数据指针)。打包内容含
+    // 每顶点的 slice 层号，两个共享 pos 数据但贴图不同的 Geometry 互不串用。无 UV/
+    // 无颜色的几何在打包时填 0/白兜底。
+    std::map<std::pair<const void*, const void*>, CachedBuffer> vertex_buffers;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers;
 
-    // 组装并缓存 interleaved 顶点缓冲（pos+uv+color 单 buffer，对齐 DG 官方 Tutorial03 的
-    // 单缓冲交错顶点布局）。绕开 DG GL 后端对「多 BufferSlot + 多 vertex buffer」attribute
-    // 绑定错位的 bug（model_viewer -m gl 贴图竖条，见 docs/gl_mvp_ubo_bug_log.md §8.1）。
-    // 顶点格式：pos vec3(offset0,12B) + uv vec2(offset12,8B) + color vec3(offset20,12B)，
-    // stride = k_vertex_stride(32)。
-    bool ensure_interleaved_buffer(Geometry& geometry, RefCntAutoPtr<IBuffer>& out_buffer)
+    // 组装并缓存 interleaved 顶点缓冲（pos+uv+slice+color 单 buffer，对齐 DG 官方
+    // Tutorial03 单缓冲交错顶点布局 + Tutorial05/09 的 slice attribute）。绕开 DG GL
+    // 后端对「多 BufferSlot + 多 vertex buffer」attribute 绑定错位的 bug（model_viewer
+    // -m gl 贴图竖条，见 docs/gl_mvp_ubo_bug_log.md §8.1）。
+    // 顶点格式：pos vec3(0,12B) + uv vec2(12,8B) + color vec3(20,12B) + slice float(32,4B)，
+    // stride = k_vertex_stride(36)。slice = 该几何贴图在 texture array 的层号，须放内存
+    // 末尾以匹配 DG AUTO offset 顺序（slice 若前移会让 ATTRIB2(color) 读到 slice → 偏红）。
+    bool ensure_interleaved_buffer(Geometry& geometry, float slice, RefCntAutoPtr<IBuffer>& out_buffer)
     {
         Data* pos = geometry.vertex_array.get();
         if (pos == nullptr || !pos->data_available())
@@ -238,7 +307,12 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        auto& cached = vertex_buffers[pos];
+        const void* image_key = nullptr;
+        if (geometry.image && geometry.image->data && geometry.image->data->data_available())
+        {
+            image_key = geometry.image->data.get();
+        }
+        auto& cached = vertex_buffers[{pos, image_key}];
 
         // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
         if (!cached.buffer)
@@ -283,6 +357,9 @@ struct RecordTraversal::Impl
                 {
                     std::memcpy(dst + k_color_offset, white, sizeof(float) * 3);
                 }
+                // slice 放内存末尾：与 DG AUTO offset（pos/uv/color/slice 依 element 序连续）
+                // 一致（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
+                std::memcpy(dst + k_slice_offset, &slice, sizeof(float));
             }
 
             BufferDesc bd;
@@ -306,9 +383,6 @@ struct RecordTraversal::Impl
         out_buffer = cached.buffer;
         return true;
     }
-
-    // 按数据指针缓存纹理 view（Image 未变时复用）。
-    std::map<const void*, RefCntAutoPtr<ITextureView>> texture_views;
 
     // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl。
     bool use_glsl = false;
@@ -361,95 +435,156 @@ struct RecordTraversal::Impl
         return true;
     }
 
-    // 建/复用 DG 纹理 view（Image → ITexture → ITextureView）。
-    // 采样器经 PSO immutable sampler 烘焙（见 create_pipeline_resources），本阶段统一
-    // 默认线性采样。Sampler 多样式渲染（不同采样参数）回补触发：需按采样参数生成多个
-    // PSO 或改用非 combined 绑定（见 16_backend_mapping C4 说明）。
-    bool ensure_texture(Geometry& geometry, RefCntAutoPtr<ITextureView>& out_texture_view)
+    // 遍历场景收集所有 Geometry 的贴图像素数据指针（去重、保持原样供调用方排序）。
+    std::vector<const void*> collect_image_keys(View& view)
     {
-        // 纹理：image 为空时用白色 1×1 兜底 view。
-        Data* pixel = geometry.image ? geometry.image->data.get() : nullptr;
-        if (!pixel || !pixel->data_available())
+        std::vector<const void*> keys;
+        GeometryCollector collector;
+        collector.handler = [](Geometry& geometry, void* user) {
+            auto* vec = static_cast<std::vector<const void*>*>(user);
+            if (!geometry.image || !geometry.image->data || !geometry.image->data->data_available())
+            {
+                return;
+            }
+            const void* key = geometry.image->data.get();
+            if (std::find(vec->begin(), vec->end(), key) == vec->end())
+            {
+                vec->push_back(key);
+            }
+        };
+        collector.user = &keys;
+        view.accept(collector);
+        return keys;
+    }
+
+    // 重建 scene 纹理数组（texture array，对齐 DG Tutorial05/09）：
+    //   1) 收集全部贴图（RGBA8），目标尺寸 = 最大宽高（场景中 256 等小图 bilinear 放大，
+    //      显存代价评估见改造记录）；
+    //   2) 所有贴图 + 一个全白层打进同一个 TEX_2D_ARRAY（无 mip，MipLevels=1，沿用
+    //      [mipmap] 修复：GL sampler 的 mipmap 强制组合会采样未初始化 level）；
+    //   3) 单 SRB：g_tex(MUTABLE) 绑 array SRV、SceneAttribs(DYNAMIC) 绑 mvp_buffer。
+    // 采样 slice 走每顶点 attribute，draw 间零纹理切换 → 避开 DG GL 端 per-draw 换纹理
+    // 缺陷（§8.3；落地记录 §8.4）。image key → slice 映射缓存在 slice_of_image。
+    bool rebuild_texture_array(View& view)
+    {
+        std::vector<const void*> keys = collect_image_keys(view);
+        std::sort(keys.begin(), keys.end());
+
+        // 目标尺寸：所有贴图最大宽高；无贴图时退回 1×1（仅全白层）。
+        uint32_t target_w = 1;
+        uint32_t target_h = 1;
+        for (const void* key : keys)
         {
-            out_texture_view = white_texture_view;
-            return true;
+            const auto* pixel = static_cast<const Data*>(key);
+            target_w = std::max(target_w, pixel->width());
+            target_h = std::max(target_h, pixel->height());
         }
 
-        auto it = texture_views.find(pixel);
-        if (it != texture_views.end())
+        const Uint32 num_images = static_cast<Uint32>(keys.size());
+        const Uint32 num_layers = num_images + 1; // +1 全白兜底层
+        const Uint32 white_index = num_images;
+        const size_t layer_bytes = static_cast<size_t>(target_w) * target_h * 4;
+
+        // 为每个 slice 准备初始数据（先全白填充，再对真实贴图缩放覆盖）。
+        std::vector<std::vector<std::uint8_t>> slices(num_layers, std::vector<std::uint8_t>(layer_bytes, 255));
+        for (Uint32 i = 0; i < num_images; ++i)
         {
-            out_texture_view = it->second;
-            return true;
+            const auto* pixel = static_cast<const Data*>(keys[i]);
+            const uint32_t src_w = pixel->width();
+            const uint32_t src_h = pixel->height();
+            bilinear_resize_rgba8(static_cast<const uint8_t*>(pixel->data_pointer()),
+                                  src_w, src_h, slices[i].data(), target_w, target_h);
         }
 
-        // 由 data 的 properties.format（VkFormat 数值）映射 DG TEXTURE_FORMAT。
-        // C5 棋盘格/示例统一用 RGBA8_UNORM（format=37），其余格式暂按 RGBA8 处理
-        // （本阶段只做最简支持，格式丰富化留后续）。
-        const uint32_t width = pixel->width();
-        const uint32_t height = pixel->height();
-
+        // 创建 2D array 纹理。采样器（immutable linear）已随 PSO 烘焙。
         TextureDesc td;
-        td.Name = "GeometryTexture";
-        td.Type = RESOURCE_DIM_TEX_2D;
-        td.Width = width ? width : 1;
-        td.Height = height ? height : 1;
-        td.ArraySize = 1;
-        // [mipmap] 显式只建 base level。此前不设 MipLevels → DG 自动分配完整 mip 链
-        // （512→1 共 10 级），但初始化数据只有 level 0，其余 level 是未初始化内存。
-        // DG GL sampler 把 MinFilter 强制组合成 mipmap 变体（GL_LINEAR_MIPMAP_LINEAR），
-        // 模型远离相机触发 minification 时 GL 采样垃圾 mip level → 贴图花屏/竖纹
-        // （VK 采样路径宽松未暴露）。MipLevels=1 后采样必然退化到 base level。
-        td.MipLevels = 1;
-        // [色彩管理] 纹理格式标 sRGB：交换链已是 sRGB surface（见 render_engine.cpp），
-        // 若纹理仍为 UNORM，采样得到的是 sRGB-encoded 值，输出到 sRGB surface 会被硬件
-        // 再 encode 一次 → 双重 gamma → 贴图泛白（model_viewer 全后端对比 MeshLab 偏亮）。
-        // 标 sRGB 后采样器自动 decode 回线性，再经 sRGB surface encode 还原，颜色正确。
+        td.Name = "SceneTextureArray";
+        td.Type = RESOURCE_DIM_TEX_2D_ARRAY;
+        td.Width = target_w;
+        td.Height = target_h;
+        td.ArraySize = num_layers;
+        td.MipLevels = 1; // 沿用无 mip 约定（见 ensure_texture 旧注释：[mipmap]）
+        // 格式标 sRGB：交换链是 sRGB surface，标 sRGB 后采样自动 decode → 输出还原正确
+        //（见旧 ensure_texture 色彩管理注释）。
         td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
         td.BindFlags = BIND_SHADER_RESOURCE;
+        td.Usage = USAGE_DEFAULT;
 
+        std::vector<TextureSubResData> sub_res(num_layers);
+        for (Uint32 i = 0; i < num_layers; ++i)
+        {
+            sub_res[i].pData = slices[i].data();
+            // row pitch = width × pixel_size（RGBA8 = 4B）。
+            sub_res[i].Stride = static_cast<Uint64>(target_w) * 4;
+        }
         TextureData tex_data;
-        TextureSubResData sub_res;
-        sub_res.pData = pixel->data_pointer();
-        // DG TextureSubResData.Stride 是 row pitch（一行像素的字节数），不是 element stride。
-        // pixel->stride() 是元素间字节步长（Array2D<ubvec4> = sizeof(ubvec4)=4），
-        // 与 DG 期望的 "width × pixel_size" 不一致——Vulkan 后端会断言 "stride is too small"。
-        // 行主序连续存储的 2D 数据，row pitch = width × pixel_size。
-        sub_res.Stride = static_cast<Uint64>(width) * static_cast<Uint64>(pixel->value_size());
-        tex_data.NumSubresources = 1;
-        tex_data.pSubResources = &sub_res;
+        tex_data.NumSubresources = num_layers;
+        tex_data.pSubResources = sub_res.data();
 
-        RefCntAutoPtr<ITexture> tex;
-        device->CreateTexture(td, &tex_data, &tex);
-        if (!tex)
+        RefCntAutoPtr<ITexture> new_array;
+        device->CreateTexture(td, &tex_data, &new_array);
+        if (!new_array)
         {
             return false;
         }
-        RefCntAutoPtr<ITextureView> view(tex->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
-        if (!view)
+        RefCntAutoPtr<ITextureView> new_srv(new_array->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+        if (!new_srv)
         {
             return false;
         }
-        out_texture_view = view;
-        texture_views[pixel] = view;
+
+        // 重建后旧 SRB/映射随之失效，一并重建（draw 每帧只 Commit 单 SRB）。
+        texture_array.Release();
+        texture_array_srv.Release();
+        srb.Release();
+        slice_of_image.clear();
+        vertex_buffers.clear(); // 顶点缓存里含 slice 层号，层序变化时须重打
+
+        texture_array = std::move(new_array);
+        texture_array_srv = std::move(new_srv);
+
+        // 绑定单 SRB：纹理一次性绑 array SRV；MVP DYNAMIC 指针固定，内容每帧 Map。
+        RefCntAutoPtr<IShaderResourceBinding> new_srb;
+        pso->CreateShaderResourceBinding(&new_srb, true);
+        if (!new_srb)
+        {
+            return false;
+        }
+        IShaderResourceVariable* mvp_var = new_srb->GetVariableByName(SHADER_TYPE_VERTEX, "SceneAttribs");
+        IShaderResourceVariable* tex_v = new_srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex");
+        if (mvp_var == nullptr || tex_v == nullptr)
+        {
+            return false;
+        }
+        mvp_var->Set(mvp_buffer);
+        tex_v->Set(texture_array_srv);
+        srb = std::move(new_srb);
+
+        for (Uint32 i = 0; i < num_images; ++i)
+        {
+            slice_of_image[keys[i]] = i;
+        }
+        white_slice = white_index;
         return true;
     }
 
-    // 惰性初始化：创建统一纹理管线的 PSO、SRB、MVP 缓冲、白色 1×1 兜底纹理与
-    // 默认线性采样器。首次 record() 时调用（依赖交换链已建好，取其颜色格式）。
+    // 惰性初始化：创建统一纹理管线的 PSO 与 MVP 缓冲 + 默认线性采样器。首次 record()
+    // 时调用（依赖交换链已建好，取其颜色格式）。Texture array 与单 SRB 由
+    // rebuild_texture_array 在 PSO/MVP 就绪后构建（二者相互依赖，分两阶段）。
     bool create_pipeline_resources()
     {
         // 幂等保护：仅当所有关键资源都创建成功才直接返回。若中途失败（pso 已建但
-        // mvp_buffer/white_texture_view 缺失），必须释放全部资源重试，否则幂等保护会因
-        // pso 非空直接 return，导致 draw_geometry 用空指针崩溃或无法绘制（GL 下三角形不显示）。
-        // per-texture SRB 由 ensure_srb 延迟创建，不在此幂等范围。
-        if (pso && mvp_buffer && white_texture_view)
+        // mvp_buffer 缺失），必须释放全部资源重试，否则幂等保护会因 pso 非空直接
+        // return，导致 draw_geometry 用空指针崩溃或无法绘制（GL 下三角形不显示）。
+        if (pso && mvp_buffer)
         {
             return true;
         }
         pso.Release();
         mvp_buffer.Release();
-        white_texture_view.Release();
-        texture_srbs.clear();
+        srb.Release();
+        texture_array.Release();
+        texture_array_srv.Release();
 
         // 顶点着色器：非 GL 后端用 HLSL（DG 转译到各后端）；GL 后端用原生 GLSL
         //（显式 attribute location），绕开 DG HLSL→GLSL 语义映射 bug。
@@ -488,23 +623,22 @@ struct RecordTraversal::Impl
         // 完全对齐 DG 官方 Tutorial03 写法（官方 LayoutElement 只给前 5 参，offset/stride
         // 用 LAYOUT_ELEMENT_AUTO_*，由 DG 按紧凑交错布局自动计算；显式 stride/offset 在
         // DG GL 后端可能计算/绑定错位——model_viewer -m gl 贴图竖条）。打包数据严格紧凑
-        //（pos+uv+color，无 padding），AUTO 自动得 stride=32、offset=0/12/20，与
-        // ensure_interleaved_buffer 一致。
+        //（pos+uv+color+slice，无 padding），AUTO 自动得 stride=36、offset=0/12/20/32，
+        // 与 ensure_interleaved_buffer 一致。ATTRIB3 = texture array slice（float）。
         const LayoutElement layout_elements[] = {
             LayoutElement{0, 0, 3, VT_FLOAT32, False},
             LayoutElement{1, 0, 2, VT_FLOAT32, False},
             LayoutElement{2, 0, 3, VT_FLOAT32, False},
+            LayoutElement{3, 0, 1, VT_FLOAT32, False},
         };
 
         // 资源变量：
-        //   - MVP（SceneAttribs，DYNAMIC）：每帧 Map DISCARD 更新 buffer 内容后，record()
-        //     遍历所有 per-texture SRB 重新 Set buffer 指针（此前用 STATIC 在 VK 后端与
-        //     每帧 Map 配合读取不到最新内容，改 DYNAMIC 后正常）。
-        //   - g_tex（MUTABLE）：per-texture SRB 创建时一次性绑定（见 texture_srbs / ensure_srb）。
-        //     修复（2026-09）：DYNAMIC 纹理变量在 GL 后端每 draw 改绑不生效（Commit 只走
-        //     BindDynamicBuffers 更新 uniform buffer，纹理仅在 SRB stale 时经 BindResources
-        //     绑定），导致多 mesh 全采样第一张贴图（model_viewer -m gl 竖纹/错贴图）。
-        //     改用每纹理独立 SRB：每个 SRB 首次 commit 触发 BindResources 绑定各自纹理。
+        //   - MVP（SceneAttribs，DYNAMIC）：每帧 Map DISCARD 更新 buffer 内容后即可，
+        //     指针绑定一次（单 SRB，见 rebuild_texture_array）。此前用 STATIC 在 VK 后端
+        //     与每帧 Map 配合读取不到最新内容，改 DYNAMIC 后正常。
+        //   - g_tex（MUTABLE）：单 SRB 内一次性绑 texture array SRV，draw 间零纹理切换
+        //     （从根上绕开 DG GL 后端 per-draw 换纹理缺陷，docs/gl_mvp_ubo_bug_log.md §8.3；
+        //     此前每纹理独立 SRB 方案在 GL 端仍竖纹/错贴图）。
         const ShaderResourceVariableDesc variables[] = {
             {SHADER_TYPE_VERTEX, "SceneAttribs", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
@@ -573,75 +707,30 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 白色 1×1 兜底纹理（RGBA 全 1），取其默认 SRV 供 shader 绑定。
-        // 格式标 sRGB：全白 decode 后仍为 1.0，与真实纹理统一线性工作流（无副作用）。
-        // 注：per-texture SRB 不再在这里创建——由 ensure_srb 按纹理延迟创建并缓存。
-        {
-            const uint8_t white_pixel[4] = {255, 255, 255, 255};
-            TextureDesc td;
-            td.Name = "WhiteTexture";
-            td.Type = RESOURCE_DIM_TEX_2D;
-            td.Width = 1;
-            td.Height = 1;
-            td.ArraySize = 1;
-            td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
-            td.BindFlags = BIND_SHADER_RESOURCE;
-            TextureData tex_data;
-            TextureSubResData sub_res;
-            sub_res.pData = white_pixel;
-            sub_res.Stride = 4;
-            tex_data.NumSubresources = 1;
-            tex_data.pSubResources = &sub_res;
-            RefCntAutoPtr<ITexture> white_tex;
-            device->CreateTexture(td, &tex_data, &white_tex);
-            if (!white_tex)
-            {
-                return false;
-            }
-            white_texture_view = white_tex->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
-            if (!white_texture_view)
-            {
-                return false;
-            }
-        }
-
         return true;
     }
 
-    // 取 tex_view 对应的 SRB（per-texture 缓存，每纹理一个独立 SRB）。创建时绑定：
-    //   - SceneAttribs（MVP，DYNAMIC）：Set mvp_buffer（内容每帧 record() Map 更新，
-    //     record() 遍历所有 SRB 重新 Set 同一 buffer 指针）；
-    //   - g_tex（MUTABLE）：Set tex_view，一次性绑定，之后不可改。
-    // 修复（2026-09）GL 多纹理不切换：每个 SRB 首次 Commit 才触发 DG GL 端 BindResources
-    // 绑定纹理；每 draw 用对应 SRB，保证各自纹理正确提交。
-    bool ensure_srb(ITextureView* tex_view, RefCntAutoPtr<IShaderResourceBinding>& out_srb)
+    // 解析 Geometry 的 texture array slice：有贴图查 slice_of_image（找不到的新 image
+    // 标记 images_dirty，下一帧重建 array，本帧先用白层兜底）；无贴图直接走白层。
+    float resolve_slice(Geometry& geometry)
     {
-        auto it = texture_srbs.find(tex_view);
-        if (it != texture_srbs.end())
+        if (!geometry.image || !geometry.image->data || !geometry.image->data->data_available())
         {
-            out_srb = it->second.srb;
-            return true;
+            return static_cast<float>(white_slice);
         }
-        TextureSrb ts;
-        pso->CreateShaderResourceBinding(&ts.srb, true);
-        if (!ts.srb)
+        const void* key = geometry.image->data.get();
+        auto it = slice_of_image.find(key);
+        if (it != slice_of_image.end())
         {
-            return false;
+            return static_cast<float>(it->second);
         }
-        ts.mvp_var = ts.srb->GetVariableByName(SHADER_TYPE_VERTEX, "SceneAttribs");
-        IShaderResourceVariable* tex_v = ts.srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex");
-        if (ts.mvp_var == nullptr || tex_v == nullptr)
-        {
-            return false;
-        }
-        ts.mvp_var->Set(mvp_buffer);
-        tex_v->Set(tex_view);
-        texture_srbs[tex_view] = std::move(ts);
-        out_srb = texture_srbs[tex_view].srb;
-        return true;
+        // 运行期新出现的贴图：标记重建，本帧先采白层（不闪错贴图）。
+        images_dirty = true;
+        return static_cast<float>(white_slice);
     }
 
-    // 处理单个 Geometry：打包 interleaved 顶点缓冲 + 绑定纹理，DrawIndexed（有索引）或 Draw。
+    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 单 SRB，
+    // DrawIndexed（有索引）或 Draw。draw 间不切换纹理/绑定——统一由顶点 slice 选层。
     bool draw_geometry(Geometry& geometry)
     {
         if (!geometry.vertex_array || !geometry.vertex_array->data_available())
@@ -650,28 +739,17 @@ struct RecordTraversal::Impl
         }
         const auto vertex_count = geometry.vertex_array->value_count();
 
-        // interleaved 顶点缓冲（pos+uv+color 单 buffer，stride=32），按顶点数组缓存一次。
+        const float slice = resolve_slice(geometry);
+
+        // interleaved 顶点缓冲（pos+uv+slice+color 单 buffer，stride=36），按顶点数组
+        // + image 缓存一次。
         RefCntAutoPtr<IBuffer> vertex_buffer;
-        if (!ensure_interleaved_buffer(geometry, vertex_buffer))
+        if (!ensure_interleaved_buffer(geometry, slice, vertex_buffer))
         {
             return false;
         }
 
-        // 绑定纹理 view（无纹理几何经白色 1×1 兜底）。
-        RefCntAutoPtr<ITextureView> tex_view;
-        if (!ensure_texture(geometry, tex_view))
-        {
-            return false;
-        }
-        // per-texture SRB：取 tex_view 对应的独立 SRB（缓存在 ensure_srb 内），Commit 该
-        // SRB 触发 DG GL 端 BindResources 绑定其固定纹理。注：DG v2.5.6 GL 后端按 draw
-        // 切换纹理存在缺陷（多 mesh 全采样同一张贴图），见 docs/gl_mvp_ubo_bug_log.md §8.3；
-        // per-texture SRB 是 DG 标准多纹理架构，VK/D3D 后端正常受益。
-        RefCntAutoPtr<IShaderResourceBinding> srb;
-        if (!ensure_srb(tex_view, srb))
-        {
-            return false;
-        }
+        // 单 SRB（rebuild_texture_array 内绑定 array SRV + MVP），所有 draw 共用。
         context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
@@ -750,7 +828,7 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         return;
     }
 
-    // 首帧惰性初始化 PSO/SRB/白纹理（首个带 view 的帧执行）。
+    // 首帧惰性初始化 PSO/MVP（首个带 view 的帧执行）。
     if (!impl_->initialized)
     {
         impl_->initialized = impl_->create_pipeline_resources();
@@ -758,6 +836,18 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         {
             return;
         }
+    }
+
+    // Texture array 首帧构建；运行期出现新贴图（resolve_slice 置 images_dirty）时重建。
+    // 两阶段依赖：PSO/MVP 就绪 → rebuild_texture_array 收集贴图建 array 并绑单 SRB。
+    if (!impl_->texture_array_ready || impl_->images_dirty)
+    {
+        if (!impl_->rebuild_texture_array(*view))
+        {
+            return;
+        }
+        impl_->texture_array_ready = true;
+        impl_->images_dirty = false;
     }
 
     // 设置渲染目标并清屏。
@@ -815,17 +905,8 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
     }
 
-    // MVP 为 DYNAMIC 变量：每帧对所有 per-texture SRB 的 mvp_var Set 同一 buffer 指针，
-    // 确保各 SRB 提交时读取本帧最新内容。
-    for (auto& [tex_view, ts] : impl_->texture_srbs)
-    {
-        if (ts.mvp_var != nullptr)
-        {
-            ts.mvp_var->Set(impl_->mvp_buffer);
-        }
-    }
-
-    // 绑定管线。着色器资源在 draw_geometry 内按几何提交（纹理为 per-geometry 动态绑定）。
+    // 绑定管线。着色器资源（单 SRB：array SRV + MVP buffer）在 draw_geometry 内每 draw
+    // 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新，无需重 Set。
     impl_->context->SetPipelineState(impl_->pso);
 
     GeometryCollector collector;

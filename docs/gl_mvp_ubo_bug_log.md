@@ -172,3 +172,39 @@ quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理�
 - **保留**：per-texture SRB 架构（`texture_srbs`/`ensure_srb`，DG 标准多纹理写法，VK/D3D
   受益）；`td.MipLevels = 1`（避免 DG GL sampler 强制 mipmap 变体采样垃圾 mip）。
 - 调试探针已全部清理；`main.cpp` model_viewer 默认模型为用户本地调试路径，勿提交。
+
+> **§8.3 已过时注记（2026-09-07）**：当时结论「唯一 PLS 侧绕开手段 = 纹理图集」已被更优方案推翻——
+> **texture array 统一纹理路线成功落地**（见 §8.4），GL 端多纹理已恢复可用，无需图集/UV 重映射。
+
+### 8.4 texture array 统一纹理路线——GL/VK 多纹理缺陷彻底绕开（2026-09-07 落地）
+
+在 §8.3 确认「DG GL 后端 per-draw 切换纹理（同 PSO 多 SRB）不重绑 texture unit、master 实测仍复现、
+无修复预期」后，放弃图集方案，改用 DG 官方（Tutorial05/09 同款）**`Texture2DArray` + 每对象 slice**：
+让 GL/VK 走同一条**无纹理切换**路径，从结构上不再触碰 GL 缺陷路径。
+
+#### 方案（`src/backend/record_traversal.cpp` 单文件改动）
+1. **资源**：场景内所有贴图（RGBA8、MipLevels=1、sRGB 沿用）+ 1 个全白层（无纹理几何兜底，
+   替代原白色 1×1 纹理）打包进单个 `TEX_2D_ARRAY`；尺寸取场景最大宽高（female02=512），小图
+   bilinear 放大（新增 `bilinear_resize_rgba8`）。`slice_of_image` 维护 image 数据指针→层号。
+2. **slice 传递**：per-vertex attribute（ATTRIB3，float）随 interleaved 顶点打包；stride 32→36
+   （pos+uv+color+slice，offset=0/12/20/32），与 DG AUTO offset 顺序严格一致。
+3. **绑定**：per-texture SRB 收敛为**单 SRB**（array SRV 绑 `g_tex`、MVP 绑 `SceneAttribs`），
+   每 draw 只 Commit 同一 SRB → draw 间零纹理/零绑定切换。
+4. **shader**：HLSL `Texture2DArray` + GLSL `sampler2DArray`，采样 `float3(uv, slice)`；GLSL 端
+   属性 location 顺序与 InputLayout 一致（pos0/uv1/color2/slice3）。
+
+#### 实施中修正的两个错位（同类教训）
+- **slice 插入 color 之前**（CPU 打包 offset slice=20/color=24）与 DG AUTO offset（依 element 序
+  连续，color=20/slice=32）不符 → 两端颜色读错（偏红/条纹）。修：slice 放内存末尾（offset 32）。
+- **GLSL 属性 location 顺序颠倒**（slice@2/color@3，而 InputLayout 是 color@2/slice@3）→ GL 独有
+  偏红+条纹。修：location 与 InputLayout/HLSL ATTRIB 顺序统一。
+
+#### 验证
+`model_viewer -m vk` 与 `-m gl` 画面一致且贴图正确（VK 与旧路径几乎相同；GL 竖纹/错贴图消失）。
+
+#### 附带收益 / 残余
+- 纹理绑定收敛为「1 个 SRV + 静态顶点 slice」，是后续 command 拆分多线程（Tutorial06/09 模式）
+  录制的最优形态——每 worker 只读共享单 SRB，无纹理绑定竞争。
+- 残余：256 等小贴图统一放大到 512 有轻微柔化（显存静态占用上升可忽略）；运行期出现新 image
+  会触发 array 重建（`images_dirty` 机制，本帧先用白层兜底、下帧重建后恢复）。
+- 注：§8.3 保留的 per-texture SRB 架构已被本方案取代删除（VK/D3D 虽受益但为统一架构一并收敛）。
