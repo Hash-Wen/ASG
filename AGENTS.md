@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**；**「完整 core」对齐已收尾（2026-09，见 `docs/roadmap_v2.md` §9）**——Exception（改 Status/Result）、Value + Object 元数据、Array3D/External/MemorySlots/Objects 全部落地；**测试工程已按域/文件重构**（Catch2 v3，`tests/README.md` 规范，core 域首批每文件一用例）。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。遗留项：Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。GL 端多纹理切换缺陷（DG GL 后端限制）已用 **texture array 统一纹理路线绕开**（2026-09-07，见 `docs/gl_mvp_ubo_bug_log.md` §8.4）——场景贴图打包单 `Texture2DArray` + 每顶点 slice，单 SRB 零 draw 间切换，GL/VK 统一。
+- **当前阶段**：里程碑 B/C/D 与「完整 core」对齐、测试工程重构（Catch2 v3 按域）均已完成（历史归档见 `docs/roadmap_v2.md`）；**下一步 = 里程碑 E 渲染演进**（多线程 command 录制 / HLSL 资源外置 / 材质系统 / 光照），规划见 **`docs/roadmap_v3.md`**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。GL 端多纹理切换缺陷（DG GL 后端限制）已用 **texture array 统一纹理路线绕开**（2026-09-07，`docs/gl_mvp_ubo_bug_log.md` §8.4：场景贴图打包单 `Texture2DArray` + 每顶点 slice，单 SRB 零 draw 间切换，GL/VK 统一）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/roadmap_v2.md` §4.4 承接至 v3）。
 
 ---
 
@@ -54,7 +54,8 @@ pls_project/
 │   ├── cpp_project_standard.md  # 权威编码规范（必读）
 │   ├── architecture.md          # 架构设计
 │   ├── roadmap.md               # 路线图 v1（里程碑 A：最小可用 Viewer，已存档）
-│   ├── roadmap_v2.md            # 路线图 v2（当前：架构纠正 + 里程碑 B/C/D）
+│   ├── roadmap_v2.md            # 路线图 v2（架构纠正 + 里程碑 B/C/D，已完成归档）
+│   ├── roadmap_v3.md            # 路线图 v3（当前：里程碑 E 渲染演进 + 工程深化）
 │   └── vsg_mapping.md           # VSG → PLS 迁移对照表
 ├── include/                # 公共头文件（使用方通过 #include <pls/...> 访问）
 │   └── pls/

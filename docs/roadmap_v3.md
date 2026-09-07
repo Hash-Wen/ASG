@@ -1,0 +1,109 @@
+# PLS 路线图 v3：渲染演进 + 工程深化
+
+> 本路线图接续 v2（`docs/roadmap_v2.md`，里程碑 B/C/D 与「完整 core」对齐**已交付并存档**）。
+> v3 聚焦：
+> 1. **里程碑 E：后端渲染演进**——多线程 command 录制 → HLSL 资源外置 → 材质系统 → 光照；
+> 2. **收编 v2 未决项**——Trackball 技术债（§4.4）、core 尾项（§9）、随里程碑触发的搁置项。
+>
+> 先验决策引用（不再重复论证）：
+> - `docs/architecture.md` **ADR-010**：DG 组件采用决策（Core 内 GraphicsTools/ShaderTools；
+>   Tools 仅 Imgui / TextureLoader 触发；FX 留画面质量里程碑）；
+> - `docs/gl_mvp_ubo_bug_log.md` **§8.4**：texture array 统一纹理路线（单 SRB + 顶点 slice，
+>   录制期零纹理绑定竞争，为多线程铺路）；
+> - 代码现状：全后端已收敛**单一 HLSL**（`record_traversal.cpp`，2026-09-07）。
+
+---
+
+## 0. 背景与范围
+
+B/C/D 之后工程基础能力齐备：多后端渲染、真实模型加载、纹理（texture array）统一、四后端
+对比工具（`model_viewer --quad`）。v3 进入**渲染深度**：CPU 侧把"遍历即画"升级为可并行的
+录制-回放；把贴图纹理由"固定 slice"扩展为材质；引入光照着色；并把 shader 从 C++ 字符串
+迁移到资源文件以支撑高频迭代。
+
+范围边界（明确不做，随里程碑再评估）：CommandGraph 恢复与否（E.1 形态决策）、动画、
+DatabasePager、PBR/IBL 全部、DiligentFX 引入。
+
+---
+
+## 1. v2 承接清单
+
+| 来源 | 项 | v3 处置 | 状态 |
+|---|---|---|---|
+| v2 §4.4 | Trackball 债① 惯性 throw/视点动画 | 随动画系统出现再排（暂缓） | ⬜ 未排期 |
+| v2 §4.4 | Trackball 债② 键盘 auto-repeat | 同上 | ⬜ 未排期 |
+| v2 §4.4 | Trackball 债③ LookAt cast 不缓存 | 引入第二个 ViewMatrix 子类前必须还 | ⬜ 待触发 |
+| v2 §4.4 | Trackball 债⑤ 渲染区域判定 | 引入多 view/viewport 时还 | ⬜ 待触发 |
+| v2 §3.2 | 多线程提交 / `threading` | **里程碑 E.1**（本 v3 主目标） | 🔶 规划中 |
+| v2 §3.2 | StateGroup / 材质 | **里程碑 E.3** 触发评估 | 🔶 规划中 |
+| v2 §3.2 | CommandGraph | 由 E.1 形态决策触发评估 | ❓ 待决策 |
+| v2 §9 | Object 自定义内存分配 + 类外工具 | 无消费者，按需补 | ⬜ 未排期 |
+| v2 §3.2 | 视锥剔除 / bin 排序 / LOD、动画 / DatabasePager、触摸 | 继续搁置 | ⬜ 搁置 |
+| v2 §3.2 | CompileTraversal / 独立 threading 域 | 维持不做 | — |
+
+---
+
+## 2. 里程碑 E：后端渲染演进（主目标）
+
+### 2.1 总览与依赖
+
+```
+E.0 基线与回归基线（半天，先行）
+   ↓
+E.1 多线程 command 录制（deferred + GL 单线程回退）   ← 需先定「形态决策」（§3）
+   ↓
+E.2 HLSL 资源外置（shader 搬出 C++，资源管线一次建好） ← 在材质/光照高频改 shader 前
+   ↓
+E.3 材质系统（slice + sampler 索引 + 着色参数 → per-draw uniform）
+   ↓
+E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
+```
+
+- E.1 不依赖材质：录制期"绑定固化"先按现状 slice 落地，E.3 再把参数加入录制逻辑；
+- E.2 独立，但应早于 E.3/E.4（后两者高频改 shader，外置后无需重编 C++）。
+
+### 2.2 步骤明细
+
+| # | 步骤 | 域 | 内容 | 依赖 | 验收 | 状态 |
+|---|------|----|------|------|------|:---:|
+| E.0 | 性能基线 | backend/app | `record()` 每帧 CPU 耗时 + Present 间隔记录；`--quad` 留档 baseline；ctest 全绿基线 | 无 | baseline 数据落档（.ai_scratch/或 changelog） | ⬜ |
+| E.1 | 多线程 command 录制 | backend | 按形态决策（§3）拆分 record：worker 并行录制 → 主线程回放；GL 自动回退 immediate 单线程；`threads=0` 即现行为 | E.0 | 四后端画面与单线程一致；多线程下 CPU 帧耗时下降可测 | ⬜ |
+| E.2 | HLSL 资源外置 | backend/构建 | 建 shader 资源目录 + 各 example POST_BUILD 拷贝；RenderEngine 持有 stream factory 经 DgContext 注入；shader 改 FilePath 加载 | — | shader 文件可改不重编 C++；四后端一致 | ⬜ |
+| E.3 | 材质系统 | nodes/state/backend | 材质对象（贴图 slice + sampler 索引 + 参数）；per-draw uniform 携带；GL/VK 一致 | E.1/E.2 | 模型可按材质改参数（颜色/自发光等），四后端一致 | ⬜ |
+| E.4 | 光照 | backend | 简单光照（环境 + 平行光 diffuse/spec）；`normal_array` 回补；顶点法线 | E.3 | 模型有光影、四后端一致 | ⬜ |
+
+### 2.3 里程碑验收汇总
+
+- 四后端（含 GL）同场景同视角渲染一致（回归 `--quad`）；
+- 多线程收益有数据支撑（对比 E.0 baseline），GL 端行为不回归；
+- ctest 全绿；无新增 lint。
+
+---
+
+## 3. 关键技术决策（需在里程碑内逐项确认）
+
+| # | 决策 | 选项 | 参考/约束 |
+|---|------|------|-----------|
+| D1 | E.1 多线程形态 | (A) DG deferred context（VK/D3D12/D3D11 用，GL **不支持** → GL 走 immediate）<br>(B) 自建轻量 draw-list（worker 并行构建指令，各后端顺序回放；GL 也可复用并行构建收益） | DG GL 后端 `CreateDeferredContext` 直接报错（已查源码）；texture array 使 (B) 的"绑定固化"很轻 |
+| D2 | CommandGraph 是否恢复 | 依赖 D1：选 (B) 即接近"轻量命令图"，评估是否对齐 vsg::Commands 命名/结构 | v2 §3.2 原"继续搁置" |
+| D3 | 材质数据模型 | 材质 = slice/sampler/参数放哪（Geometry 上对象 vs 独立 Material 节点/引用）；如何对齐 VSG（StateGroup/MaterialStateGroup?） | PLS state 域纯数据惯例 |
+| D4 | shader 外置资源布局 | 目录位置、拷贝机制（每 example vs 公共 helper）、HLSL 单一源文件拆分（vs/ps 两文件 vs 两 entry 一文件） | 现有 female02 拷贝先例 |
+| D5 | 光照范围 | E.4 内先 diffuse/spec+平行光；法线从哪来（obj `vn` 现在被丢弃 → bridge 回补 normal_array） | v2 §3.3 已明示法线留光照里程碑 |
+
+---
+
+## 4. 排期/并行建议
+
+1. **首个里程碑内容 = E.0 + E.1**（含 D1/D2 决策落定），一次只推一段；
+2. E.1 验收通过后：E.2（HLSL 外置，基建）+ 回归；
+3. 再 E.3（材质，含 D3）→ E.4（光照，含 D5）；
+4. 并行低优先级：Trackball 债偿还（③⑤ 随触发里程碑）、core 尾项按需；
+5. 每个 E 步完成即更新本文件状态列与 CHANGELOG。
+
+---
+
+## 5. 决策与映射归档
+
+- 各步完成后将"关键差异/坑"记入对应 `docs/road_mappings/`（16_backend_mapping 等）与
+  `docs/architecture.md`（新增 ADR 或在 ADR-010 旁补渲染决策）；
+- GL 后端能力边界事实（deferred 不支持等）如需引用集中在 bug log / ADR 一处维护。

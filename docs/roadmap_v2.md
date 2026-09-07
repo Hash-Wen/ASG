@@ -1,5 +1,14 @@
 # PLS 路线图 v2：架构纠正 + 里程碑 B/C/D
 
+> **状态（2026-09-07）：已结束 / 归档。** B/C/D 里程碑与「完整 core」对齐（§9）已全部交付。
+> 未决清单与新增工作统一承接至 **v3**（`docs/roadmap_v3.md`）：
+> - §3.2 搁置项中的「多线程提交 / StateGroup 材质 / CommandGraph」随**里程碑 E** 触发；
+> - §4.4 Trackball 债①③⑤ 未还（④⑥ 已部分偿还：多窗口 `--quad` 落地、事件以 `window_`
+>   弱引用标源 + handled 短路分发）；
+> - §9 core 尾项（Object 自定义内存分配与类外工具）按需补；
+> - §6.3 的 GL MVP 遗留已由 `docs/gl_mvp_ubo_bug_log.md` §7/§8.4 解决（本文件该行已修订）。
+> 本文件正文作为 v2 历史存档保留，除必要的过时状态行修订外不再修改。
+
 > 本路线图接续 v1（`docs/roadmap.md`，里程碑 A M0~M5，**已全部完成并存档**）。
 > v2 做两件事：
 > 1. **纠正里程碑 A 为求快而做的架构取舍**（Geometry 简化、state 域内联、io 零依赖），对齐 VSG 生态布局；
@@ -151,6 +160,11 @@
 ### 4.4 技术债清单（Trackball 债①~⑥）
 
 > 这些不是「裁剪」，而是为 B 快速跑通选的更脆/更差替代，必须在对应里程碑显式归还。详细对照见 `docs/road_mappings/06_app_mapping.md`。
+>
+> **偿还状态（2026-09-07 核对）**：④ 已基本偿还（`model_viewer --quad` 多窗口落地；事件经
+> `WindowEvent::window_` 弱引用标识来源窗口，等价于窗口 id）；⑥ 部分偿还（分发已实现
+> handled 短路，但 handler 普遍未主动置位）；① 惯性 throw/视点动画、② 键盘 auto-repeat、
+> ③ LookAt cast 缓存、⑤ 渲染区域判定 **未还**，随动画系统/多 viewport 需求排期（→ v3）。
 
 | 债 | 隐患 | 还债时机 / 里程碑 |
 |----|------|------------------|
@@ -257,7 +271,7 @@
 - **D4 索引缓冲绘制**：`DrawIndexed` 已提前于 C4 完成（`record_traversal` 有 `indices` 走 `DrawIndexed`、无则 `Draw`）。后续修复**索引类型 bug**：原写死 `VT_UINT16`，但 AssimpReaderWriter 用 `UIntArray`（uint32）存索引 → DG 按 uint16 错位解释致顶点乱连，已改为按 `indices->value_size()==sizeof(uint16_t)` 动态选 `VT_UINT16`/`VT_UINT32`。
 - **D5 示例收口**：`examples/model_viewer` 加载真实 `female02` 人体模型（6 mesh、多贴图）+ Trackball 查看，`-m d3d11/d3d12/gl/vk` 选后端；`examples/data_bridge_demo` 验证 `pls::read` 经 AssimpReaderWriter 读 obj 并 dump 场景树。
 - **D5 后修复的真实 bug**（真实多 mesh 模型才暴露，此前 C5 单纹理单几何未暴露）：① 兜底缓冲固定容量假设崩溃（无 UV/无颜色几何顶点超 256 即 assert）→ 改为按需创建（`ensure_fallback_buffer` 按 `vertex_count` 建 IMMUTABLE 填充缓冲，按 `vertex_array` 指针缓存）；② `g_tex` 纹理变量 `MUTABLE` 不能多纹理（同一 SRB 上 MUTABLE 变量已绑非空资源再绑另一个被 DG 禁止）→ 改 `SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC`，`CommitShaderResources` 前 `Set`，per-geometry 多纹理正常；③ 模型坐标超大（female02 高 168 单位）相机对不上 → `model_viewer` 按**真实尺寸显示**并自动适配相机（只读收集 AABB 求包围球，按包围球半径与视野算观察距离落位 eye，near/far 随模型尺度自适应，不动顶点数据）。
-- **遗留（下里程碑处理）**：OpenGL 后端 `cbuffer SceneAttribs { float4x4 g_mvp }` 的 MVP uniform 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑是 DG GL 后端 UBO 绑定/反射层与 PLS PSO 资源声明不匹配导致 `glUniformBlockBinding` 静默跳过。完整排查记录见 `docs/gl_mvp_ubo_bug_log.md`。
+- ~~**遗留（下里程碑处理）**~~ **已解决（2026-09-07 修订）**：当时怀疑 OpenGL 后端 MVP uniform 在 GL shader 读到全零矩阵，根因实为 **Window 构造的空首帧破坏 DG GL 后端状态**（见 `docs/gl_mvp_ubo_bug_log.md` §7 根因修复，MVP uniform 正常）；其后 GL 多纹理缺陷又经 **texture array 统一纹理路线**彻底绕开（同文档 §8.4，2026-09-07）。
 
 ---
 
