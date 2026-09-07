@@ -8,6 +8,8 @@
 //   model_viewer -q [<model.obj>]         # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
 //                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
 //                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
+//   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
+//                                         # contexts；OpenGL 忽略；--quad 下同值应用各端）
 //
 // 资源：examples 构建时把 pls_data_bridge/resource/model/obj/female02/ 拷到运行目录。
 
@@ -32,6 +34,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <string>
@@ -96,7 +99,7 @@ pls::RenderEngine::Backend parse_backend(int argc, char* argv[])
     return pls::RenderEngine::Backend::Vulkan;
 }
 
-// 取命令行最后一个非选项参数作为模型路径（跳过 -m/--mode 与 -q/--quad 及其值）。
+// 取命令行最后一个非选项参数作为模型路径（跳过各选项及其值）。
 const char* parse_model(int argc, char* argv[])
 {
     const char* result = nullptr;
@@ -110,6 +113,11 @@ const char* parse_model(int argc, char* argv[])
         if (std::strcmp(argv[i], "-q") == 0 || std::strcmp(argv[i], "--quad") == 0)
         {
             continue; // --quad 无参数
+        }
+        if (std::strcmp(argv[i], "--threads") == 0)
+        {
+            ++i; // 跳过 --threads 的值
+            continue;
         }
         result = argv[i]; // 非选项参数视为模型路径（取最后一个）
     }
@@ -129,11 +137,26 @@ bool parse_quad(int argc, char* argv[])
     return false;
 }
 
+// --threads N：worker 线程数（默认 0 = 单线程现状）。
+int parse_threads(int argc, char* argv[])
+{
+    int result = 0;
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--threads") == 0)
+        {
+            result = std::atoi(argv[i + 1]);
+        }
+    }
+    return std::max(result, 0);
+}
+
 // --quad：单进程开 4 个后端窗口（D3D11/D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
 // 场景与相机——任选一个窗口用轨道球/键盘操作 → 四个后端视角同步联动，逐帧对比
 // 跨后端渲染一致性（如 GL 竖纹类差异一眼可见）。任一窗口关闭（X / Esc）即全部退出。
 // 依赖 Window::set_position 的外框坐标拼排语义（与 traits.x/y 的客户区坐标不同）。
-int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::Node>& scene)
+int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::Node>& scene,
+             int worker_threads)
 {
     struct WindowSlot
     {
@@ -179,6 +202,7 @@ int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::No
         traits.height = k_content_h;
         traits.backend = slots[i].backend;
         traits.title = base_title;
+        traits.num_worker_threads = worker_threads; // E.1b：OpenGL 后端内部忽略
 
         auto win = pls::Window::create(traits);
         if (!win || !win->valid())
@@ -324,15 +348,19 @@ int main(int argc, char* argv[])
     camera->set_perspective(k_fov_y, k_aspect, z_near, z_far);
     camera->set_look_at(eye, center, pls::vec3{0.0f, 1.0f, 0.0f});
 
+    // E.1b：worker 线程数（--threads N，默认 0 = 单线程现状）。
+    const int worker_threads = parse_threads(argc, argv);
+
     // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
     if (parse_quad(argc, argv))
     {
-        return run_quad(camera, scene);
+        return run_quad(camera, scene, worker_threads);
     }
 
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。
     auto viewer = pls::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
+    viewer->window_traits().num_worker_threads = worker_threads;
     viewer->set_view(camera, scene);
 
     viewer->add_event_handler(pls::CloseHandler::create());

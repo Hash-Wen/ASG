@@ -6,6 +6,7 @@
 
 #include <pls/backend/record_traversal.h>
 #include <pls/app/view.h>
+#include <pls/io/logger.h>
 
 #include "dg_context.h"
 #include "Common/interface/RefCntAutoPtr.hpp"
@@ -19,6 +20,7 @@
 #include "Platforms/interface/NativeWindow.h"
 
 #include <memory>
+#include <vector>
 
 namespace pls
 {
@@ -37,6 +39,10 @@ struct RenderEngine::Impl
     RefCntAutoPtr<IRenderDevice> device;
     RefCntAutoPtr<IDeviceContext> context;
     RefCntAutoPtr<ISwapChain> swap_chain;
+
+    // E.1b：worker 并行录制用的 deferred contexts（仅 VK/D3D12/D3D11；OpenGL 不支持，
+    // 数量恒为 0）。生命周期归本类；E.1c 由 RenderEngine 编排 worker 录制/回放。
+    std::vector<RefCntAutoPtr<IDeviceContext>> deferred_contexts;
 
     // 绘制链路（C4 拆分）：场景遍历 → DG 命令。持 DG 资源观察指针，生命周期归本类。
     std::unique_ptr<RecordTraversal> traversal;
@@ -172,7 +178,8 @@ RenderEngine::RenderEngine(Backend backend) : impl_(std::make_unique<Impl>(backe
 
 RenderEngine::~RenderEngine() = default;
 
-bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync)
+bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync,
+                              uint32_t num_worker_threads)
 {
     if (impl_->initialized)
     {
@@ -215,8 +222,44 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
         case Backend::Vulkan: dg_context.backend_name = "Vulkan"; break;
     }
     impl_->traversal = std::make_unique<RecordTraversal>(dg_context);
+
+    // E.1b：创建 deferred context 集合（OpenGL 无此能力，忽略 threads 并提示）。
+    impl_->deferred_contexts.clear();
+    if (impl_->backend == Backend::OpenGL)
+    {
+        if (num_worker_threads > 0)
+        {
+            pls::warn("[render_engine] OpenGL backend does not support deferred contexts; "
+                      "ignoring {} worker thread(s)", num_worker_threads);
+        }
+    }
+    else
+    {
+        for (uint32_t i = 0; i < num_worker_threads; ++i)
+        {
+            RefCntAutoPtr<IDeviceContext> deferred;
+            impl_->device->CreateDeferredContext(&deferred);
+            if (!deferred)
+            {
+                pls::warn("[render_engine] failed to create deferred context #{}", i);
+                break;
+            }
+            impl_->deferred_contexts.push_back(std::move(deferred));
+        }
+        if (impl_->deferred_contexts.size() > 0)
+        {
+            pls::info("[render_engine] created {} deferred context(s) for worker recording",
+                      impl_->deferred_contexts.size());
+        }
+    }
+
     impl_->initialized = true;
     return true;
+}
+
+uint32_t RenderEngine::num_deferred_contexts() const noexcept
+{
+    return static_cast<uint32_t>(impl_->deferred_contexts.size());
 }
 
 void RenderEngine::render_frame(const ref_ptr<View>& view)

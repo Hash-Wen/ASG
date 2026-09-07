@@ -34,6 +34,10 @@ struct WindowTraits
     // 是否开启垂直同步（Present 的 SyncInterval）：true = 等 vsync（默认，锁帧率防撕裂），
     // false = 立即呈现（不锁帧，可能画面撕裂）。高刷屏想提帧数时设为 false。
     bool vsync = true;
+
+    // 渲染 worker 线程数（里程碑 E.1b：>0 时创建对应数量的 deferred context 供并行
+    // 录制；0 = 单线程现状）。OpenGL 后端无 deferred context，会忽略该值并告警。
+    int num_worker_threads = 0;
 };
 
 } // namespace pls

@@ -16,6 +16,9 @@
 #    include <GLFW/glfw3native.h>
 #endif
 
+#include <algorithm>
+#include <cstdint>
+
 namespace pls
 {
 
@@ -325,7 +328,10 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
 #endif
 
     // 初始化渲染后端；失败则销毁窗口并标记为无效，避免进入「白屏且不报错」状态。
-    if (!impl_->render_engine.initialize(native_handle, impl_->fb_width, impl_->fb_height, traits.vsync))
+    // E.1b：worker 线程数随窗口 traits 传入（OpenGL 后端内部忽略）。
+    const auto worker_threads = static_cast<uint32_t>(std::max(traits.num_worker_threads, 0));
+    if (!impl_->render_engine.initialize(native_handle, impl_->fb_width, impl_->fb_height, traits.vsync,
+                                         worker_threads))
     {
         glfwDestroyWindow(impl_->glfw_window);
         impl_->glfw_window = nullptr;

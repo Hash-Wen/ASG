@@ -70,6 +70,7 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 | E.1a | 提交函数 context 参数化 | backend | 单 draw 提交（draw_geometry）改为 `ctx` 参数（Tutorial09 RenderSubset 同款），为 deferred/immediate 共用；collector 经 DrawPass{impl,ctx} 传递 | E.0 | 纯重构，四后端画面与基线一致（回归 --quad） | 🔶 进行中 |
 | E.1b | deferred context 集合 | backend/app | RenderEngine/RecordTraversal 支持 worker 数：创建 `NumDeferredContexts` 与每线程 ctx；GL 报错回退单线程 | E.1a | VK/D3D 可拿到 N 个 deferred ctx；GL 回退日志明确 | ⬜ |
 | E.1c | worker 并行录制 | backend | worker 池对场景子集并行录制 → 主线程 ExecuteCommandLists；`threads=0` 即现行为 | E.1b | 四后端画面与单线程一致；多线程下 CPU 帧耗时下降可测（对照 E.0 baseline） | ⬜ |
+| E.1.5 | record_traversal 拆分 | backend | `record_traversal.cpp`（~950 行）按职责拆 backend 内部组件：`texture_array.*`（array 构建/resample/slice 映射）、`geometry_cache.*`（interleaved VB/IB 打包缓存）、`pipeline_state.*`（shader/PSO/SRB/MVP，随 E.2 shader 外置同步）；RecordTraversal 回归"薄遍历器"。**对齐 VSG = 责任边界对齐，不恢复 Commands/StateGroup**（v2/D1 决策） | E.1c | 拆分后功能/画面不变；文件均 backend 私有、不新增公共 API | ⬜ |
 | E.2 | HLSL 资源外置 | backend/构建 | 建 shader 资源目录 + 各 example POST_BUILD 拷贝；RenderEngine 持有 stream factory 经 DgContext 注入；shader 改 FilePath 加载 | — | shader 文件可改不重编 C++；四后端一致 | ⬜ |
 | E.3 | 材质系统 | nodes/state/backend | 材质对象（贴图 slice + sampler 索引 + 参数）；per-draw uniform 携带；GL/VK 一致 | E.1/E.2 | 模型可按材质改参数（颜色/自发光等），四后端一致 | ⬜ |
 | E.4 | 光照 | backend | 简单光照（环境 + 平行光 diffuse/spec）；`normal_array` 回补；顶点法线 | E.3 | 模型有光影、四后端一致 | ⬜ |
@@ -96,6 +97,7 @@ Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预�
 | D3 | 材质数据模型 | 材质 = slice/sampler/参数放哪（Geometry 上对象 vs 独立 Material 节点/引用）；如何对齐 VSG（StateGroup/MaterialStateGroup?） | PLS state 域纯数据惯例 |
 | D4 | shader 外置资源布局 | 目录位置、拷贝机制（每 example vs 公共 helper）、HLSL 单一源文件拆分（vs/ps 两文件 vs 两 entry 一文件） | 现有 female02 拷贝先例 |
 | D5 | 光照范围 | E.4 内先 diffuse/spec+平行光；法线从哪来（obj `vn` 现在被丢弃 → bridge 回补 normal_array） | v2 §3.3 已明示法线留光照里程碑 |
+| D6 | E.1b 线程数入口 | `WindowTraits::num_worker_threads`（默认 0 = 现行为）；`model_viewer --threads N` 透传 | **已决议（2026-09-07）**：GL 后端无 deferred context，忽略 threads 并 warn |
 
 ---
 

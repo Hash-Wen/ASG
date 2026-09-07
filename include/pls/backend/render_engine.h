@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 
 #include <pls/export.h>
@@ -44,7 +45,13 @@ public:
 
     // 用原生窗口句柄（Windows 下为 HWND）初始化设备与交换链。返回是否成功。
     // vsync 控制 Present 的 SyncInterval（true = 等垂直同步锁帧，false = 立即呈现）。
-    bool initialize(void* native_window_handle, int width, int height, bool vsync = true);
+    // num_worker_threads > 0 时创建对应数量的 deferred context（E.1b，供并行录制；
+    // OpenGL 后端不支持 deferred context，内部忽略该值）。
+    bool initialize(void* native_window_handle, int width, int height, bool vsync = true,
+                    uint32_t num_worker_threads = 0);
+
+    // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
+    [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
 
     // 渲染一帧：遍历 view 的场景收集几何顶点，从 view 的 Camera 提取 MVP 并绘制呈现。
     // view 为空时无操作（不初始化/清屏/Flush，见 RecordTraversal::record 注释）。
