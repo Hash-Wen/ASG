@@ -66,7 +66,7 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 
 | # | 步骤 | 域 | 内容 | 依赖 | 验收 | 状态 |
 |---|------|----|------|------|------|:---:|
-| E.0 | 性能基线 | backend/app | `record()` 每帧 CPU 耗时 + Present 间隔记录；`--quad` 留档 baseline；ctest 全绿基线 | 无 | baseline 数据落档（.ai_scratch/或 changelog） | ⬜ |
+| E.0 | 性能基线 | backend/app | `record()` 每帧 CPU 耗时 + Present 间隔记录；`--quad` 留档 baseline；ctest 全绿基线 | 无 | baseline 数据落档（.ai_scratch/或 changelog） | ✅ 2026-09-07 |
 | E.1 | 多线程 command 录制 | backend | 按形态决策（§3）拆分 record：worker 并行录制 → 主线程回放；GL 自动回退 immediate 单线程；`threads=0` 即现行为 | E.0 | 四后端画面与单线程一致；多线程下 CPU 帧耗时下降可测 | ⬜ |
 | E.2 | HLSL 资源外置 | backend/构建 | 建 shader 资源目录 + 各 example POST_BUILD 拷贝；RenderEngine 持有 stream factory 经 DgContext 注入；shader 改 FilePath 加载 | — | shader 文件可改不重编 C++；四后端一致 | ⬜ |
 | E.3 | 材质系统 | nodes/state/backend | 材质对象（贴图 slice + sampler 索引 + 参数）；per-draw uniform 携带；GL/VK 一致 | E.1/E.2 | 模型可按材质改参数（颜色/自发光等），四后端一致 | ⬜ |
@@ -77,6 +77,11 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 - 四后端（含 GL）同场景同视角渲染一致（回归 `--quad`）；
 - 多线程收益有数据支撑（对比 E.0 baseline），GL 端行为不回归；
 - ctest 全绿；无新增 lint。
+
+**E.0 结果（2026-09-07，落档 `.ai_scratch/bench_baseline_single_thread.txt`）**：
+single-thread 下 female02 单窗渲染提交 ≈ D3D11 0.30 / D3D12 0.24 / OpenGL 0.14 /
+Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预算），**E.1 收益预期
+应设在大场景吞吐/关 vsync 高刷上限，而非本场景毫秒级下降**。
 
 ---
 
