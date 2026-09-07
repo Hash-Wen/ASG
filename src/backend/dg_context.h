@@ -30,10 +30,9 @@ struct DgContext
     // Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现。由 vsync 决定。
     Diligent::Uint32 sync_interval = 1;
 
-    // 后端是否为 OpenGL：GL 端走原生 GLSL 着色器源（显式 layout(location=...)），绕开
-    // DG 的 HLSL→GLSL attribute 语义映射 bug（多 attribute 场景 GL 端把 position 当作
-    // uv 采样，导致 model_viewer -m gl 贴图被压成竖条纹）。其他后端继续用 HLSL 源。
-    bool is_gl = false;
+    // 后端显示名（"D3D11"/"D3D12"/"OpenGL"/"Vulkan"）：供 bench/日志等输出区分来源
+    //（多窗口同进程共享 stdout 时，[record-bench] 需按后端标识归属）。
+    const char* backend_name = "unknown";
 };
 
 } // namespace pls

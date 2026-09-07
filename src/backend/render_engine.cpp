@@ -207,8 +207,13 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     impl_->sync_interval = vsync ? 1u : 0u;
     DgContext dg_context{impl_->device.RawPtr(), impl_->context.RawPtr(), impl_->swap_chain.RawPtr(),
                          impl_->sync_interval};
-    // GL 端走原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl 注释。
-    dg_context.is_gl = (impl_->backend == Backend::OpenGL);
+    switch (impl_->backend)
+    {
+        case Backend::D3D11: dg_context.backend_name = "D3D11"; break;
+        case Backend::D3D12: dg_context.backend_name = "D3D12"; break;
+        case Backend::OpenGL: dg_context.backend_name = "OpenGL"; break;
+        case Backend::Vulkan: dg_context.backend_name = "Vulkan"; break;
+    }
     impl_->traversal = std::make_unique<RecordTraversal>(dg_context);
     impl_->initialized = true;
     return true;

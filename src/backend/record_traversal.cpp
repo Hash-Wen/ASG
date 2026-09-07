@@ -21,10 +21,13 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -338,6 +341,30 @@ struct RecordTraversal::Impl
 
     bool initialized = false;
 
+    // [bench] PLS_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present），
+    // 供里程碑 E.1 多线程改造前后对比基线。累计满 30 帧或 RecordTraversal 析构时
+    // pls::info 打印一次均值（多窗口主循环约 15~20 fps，30 帧 ≈ 2 秒）。
+    bool bench = false;
+    // 后端显示名（"D3D11"/"D3D12"/"OpenGL"/"Vulkan"，来自 DgContext::backend_name）：
+    // 多窗口同进程共享 stdout，bench 行按后端归属。
+    std::string bench_label;
+    double bench_ms = 0.0;
+    uint32_t bench_frames = 0;
+
+    // 打印累计的 bench 均值并清零（周期上报 / 析构 flush 共用）。
+    void report_bench()
+    {
+        if (!bench || bench_frames == 0)
+        {
+            return;
+        }
+        const double avg_ms = bench_ms / static_cast<double>(bench_frames);
+        pls::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames",
+                  bench_label, avg_ms, bench_frames);
+        bench_ms = 0.0;
+        bench_frames = 0;
+    }
+
     // 确保 DG 缓冲与当前数据匹配，返回是否成功。
     // 用 Data::get_modified_count 判断数据是否变化（_modified_count 为 Data 的
     // protected 成员，backend 不可直接访问，走公共接口）。
@@ -419,7 +446,10 @@ struct RecordTraversal::Impl
         std::vector<const void*> keys = collect_image_keys(view);
         std::sort(keys.begin(), keys.end());
 
-        // 目标尺寸：所有贴图最大宽高；无贴图时退回 1×1（仅全白层）。
+        // 目标尺寸：所有贴图最大宽高，再向上对齐到 2 的幂（仅全白层时退回 1×1）。
+        // 对齐动机：老 GL 对 2 的幂纹理的优化路径（POT-only mipmap/LOD、压缩等）友好；
+        // 常见贴图本为 256/512/1024 等 2 的幂，max 本身即 POT → 无任何实际变化，
+        // 但可避免混入 300×300 这类 NPOT 图时整个 array 意外变 NPOT。
         uint32_t target_w = 1;
         uint32_t target_h = 1;
         for (const void* key : keys)
@@ -428,6 +458,16 @@ struct RecordTraversal::Impl
             target_w = std::max(target_w, pixel->width());
             target_h = std::max(target_h, pixel->height());
         }
+        const auto next_pow2 = [](uint32_t v) {
+            uint32_t p = 1;
+            while (p < v)
+            {
+                p <<= 1;
+            }
+            return p;
+        };
+        target_w = next_pow2(target_w);
+        target_h = next_pow2(target_h);
 
         const Uint32 num_images = static_cast<Uint32>(keys.size());
         const Uint32 num_layers = num_images + 1; // +1 全白兜底层
@@ -747,9 +787,19 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     // 注：2026-09-07 起全后端统一单一 HLSL 源（不再按后端选 GLSL/HLSL），
     // 实验确认 DG 在 GL 端的 HLSL→GLSL 转译路径渲染正确（见 k_vertex_shader_source
     // 收敛注记与 docs/gl_mvp_ubo_bug_log.md §8.4）。
+    // [bench] PLS_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
+    impl_->bench = std::getenv("PLS_BENCH") != nullptr;
+    impl_->bench_label = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 }
 
-RecordTraversal::~RecordTraversal() = default;
+RecordTraversal::~RecordTraversal()
+{
+    // [bench] 退出前补打未满阈值的均值：短跑（< 30 帧）关闭窗口也能留下基线。
+    if (impl_)
+    {
+        impl_->report_bench();
+    }
+}
 
 void RecordTraversal::resize(int width, int height)
 {
@@ -853,6 +903,11 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
     }
 
+    // [bench] 渲染提交主体计时起点（SetRenderTargets/清除已完成；不含 vsync/Present；
+    // MVP Map 失败早退的帧不计入）。
+    const auto bench_t0 = impl_->bench ? std::chrono::steady_clock::now()
+                                       : std::chrono::steady_clock::time_point{};
+
     // 绑定管线。着色器资源（单 SRB：array SRV + MVP buffer）在 draw_geometry 内每 draw
     // 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新，无需重 Set。
     impl_->context->SetPipelineState(impl_->pso);
@@ -868,6 +923,18 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     }
 
     impl_->context->Flush();
+
+    // [bench] 累计渲染提交耗时；满 30 帧上报一次（多窗口主循环约 15~20 fps → 约 2 秒）。
+    if (impl_->bench)
+    {
+        using ms_duration = std::chrono::duration<double, std::milli>;
+        impl_->bench_ms += ms_duration(std::chrono::steady_clock::now() - bench_t0).count();
+        ++impl_->bench_frames;
+        if (impl_->bench_frames >= 30)
+        {
+            impl_->report_bench();
+        }
+    }
 
     // SyncInterval 由 vsync 决定（1 = 等垂直同步锁帧，0 = 立即呈现）。
     // Present 由 RenderEngine::render_frame 控制，便于窗口首帧跳过提交（GL 交换链
