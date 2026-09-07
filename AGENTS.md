@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**；**「完整 core」对齐已收尾（2026-09，见 `docs/roadmap_v2.md` §9）**——Exception（改 Status/Result）、Value + Object 元数据、Array3D/External/MemorySlots/Objects 全部落地；**测试工程已按域/文件重构**（Catch2 v3，`tests/README.md` 规范，core 域首批每文件一用例）。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。遗留项：OpenGL 后端 MVP uniform 读零（见 `docs/gl_mvp_ubo_bug_log.md`）、Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。
+- **当前阶段**：**里程碑 B（相机交互）/ C（纹理系统）/ D（模型加载 + 日志）均已完成**；**「完整 core」对齐已收尾（2026-09，见 `docs/roadmap_v2.md` §9）**——Exception（改 Status/Result）、Value + Object 元数据、Array3D/External/MemorySlots/Objects 全部落地；**测试工程已按域/文件重构**（Catch2 v3，`tests/README.md` 规范，core 域首批每文件一用例）。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。遗留项：OpenGL 后端多纹理切换（DG GL 后端限制，已归档 `docs/gl_mvp_ubo_bug_log.md` §8.3）、Trackball 技术债（见 `docs/roadmap_v2.md` §4.4）。
 
 ---
 
@@ -111,8 +111,10 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 ## 5. 依赖管理约定
 
 - **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 pls 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
-- **DiligentEngine**：已**迁出独立构建**（锁定官方 **v2.5.6**，`DILIGENT_API_VERSION 255001`）。源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
-  - **v2.5.6 布局注意**（与旧版 DiligentCore 单组件 install 不同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端不再合并进 `DiligentCore.lib`，而是独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数由 `LoadAndGetEngineFactory*` 改为 `GetEngineFactory*`；`nvapi64/volk/xxhash` 不再单独产出库。
+- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
+  - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
+  - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
+  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），见 `docs/gl_mvp_ubo_bug_log.md` §8.3。
 - **新增依赖原则**：优先 vcpkg manifest。
 - **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 

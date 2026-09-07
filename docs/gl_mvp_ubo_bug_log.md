@@ -102,33 +102,25 @@ DYNAMIC 变量等差异均无法复现黑屏；最终用 viewer -m gl 加 `[prob
 
 ## 8. 后续工作（2026-09 记录）
 
-### 8.1 model_viewer -m gl：模型可见但贴图被拉成长竖条——已修
+### 8.1 model_viewer -m gl：模型可见但贴图被拉成长竖条——仍遗留
 
-#### 现象
-女性模型表面被拉成竖向条纹（贴图按错误坐标采样，色彩偏黄/偏棕）。
+与本次空首帧修复无关（模型本身已能绘制）。特征：女性模型表面被拉成竖向条纹（贴图按
+错误坐标采样，色彩偏黄）。已排查线索：
 
-#### 排查过程与最终根因
-- 同一 `record_traversal` + 同一 Image 数据：VK 正常 → 排除数据布局问题。
-- interleaved 单 buffer（对齐 DG 官方）→ 仍竖条；显式 stride/offset → 仍竖条；AUTO → 仍竖条。
-- `[probe-layout]` 打印确认 PSO desc 的 stride=32 / offset=0/12/20 **全部正确** → 排除 VAO
-  attribute 绑定与顶点布局问题。
-- 最终定位：**DG 的 HLSL→GLSL 转换在 GL 端对多 attribute 语义（`ATTRIB0/1/2`）的 layout
-  location 映射错误**——导致 GL shader 把 position 数据当 uv 采样，整模型 UV 异常、贴图被
-  压成竖条纹。DG 官方示例（Tutorial03 只用 2 attribute：pos+uv）未覆盖该多 attribute 路径。
+- 同一 `record_traversal` + 同一 Image 数据：VK 显示正常 → 不是数据布局问题。
+- 实验 K：在 `draw_geometry` 每几何重新 `SetPipelineState`（意图触发 GL program reapply
+  刷新 VAO attribute pointer）——**无效**，竖条仍存在。排除 VAO 程序级缓存假设。
 
-#### 修复（2026-09）：GL 端改用原生 GLSL 着色器源
-- `DgContext` 增加 `is_gl` 标志（由 `RenderEngine::initialize` 按 backend 置位），传给
-  `RecordTraversal`。
-- `record_traversal.cpp`：GL 后端用**原生 GLSL** VS/PS（显式 `layout(location=0/1/2)`），
-  其他后端保持 HLSL；`create_pipeline_resources` 按 `use_glsl` 选择语言与源码。
-- GLSL 源要点（对齐 DG 官方 GLSL 约定）：不带 `#version`（DG 自动 prepend）；separable
-  shader 下顶点着色器需显式重声明 `out gl_PerVertex { vec4 gl_Position; }`。
-- 同时落地 interleaved 顶点布局（per-mesh 单 IMMUTABLE buffer，pos+uv+color stride=32，
-  官方 Tutorial03 单缓冲写法），替代原三个独立 buffer + 三个 BufferSlot。
+**怀疑根因**：**DG GL 后端对 PSO `LayoutElement` 多 BufferSlot（0/1/2）+ 三个独立 vertex
+buffer 的 attribute pointer 绑定处理存在 bug**——GL 后端在多 mesh 共享同一 PSO/SRB 时，
+多 BufferSlot 的 attribute 0/1/2 未能正确分别绑定到 `SetVertexBuffers` 的 slot 0/1/2，
+导致后续 mesh 的 uv/color attribute 读到前一 mesh 的 buffer 或错位采样。
 
-#### 验证
-`model_viewer -m gl` 贴图正确（衣服纹理正常，无竖条）；viewer/checker_texture/model_viewer
-四后端均正常。GL 与 VK 的 sRGB 纹理 decode 仍有极细微亮度差异（DG 后端差异，纹理映射正确）。
+**修复方案（待实施）**：interleaved vertex buffer 重构——per mesh 拼 `pos+uv+color` 为单一
+IMMUTABLE buffer（stride=32, attribute offset=0/12/24），PSO LayoutElements 改为
+BufferSlot=0 + 三个 InputIndex。彻底绕开多 BufferSlot 路径。改动面：`create_pipeline_resources`
+LayoutElements + `draw_geometry` 的 pos/uv/color 分支合并为 interleaved buffer 创建 + 单
+slot SetVertexBuffers。工作量中等；需全后端回归（D3D/VK 已验证功能不能受影响）。
 
 ### 8.2 所有 GL 实例纯色背景与其他后端不一致——已修
 
@@ -145,3 +137,38 @@ GL 默认 UNORM 表面与其他后端 UNORM 显示路径不一致（GL 表面按
 #### 验证
 viewer/checker texture/model_viewer 跨 GL/VK/D3D 后端背景色与三角形/棋盘格颜色均一致；
 model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被本修复解决。
+
+### 8.3 model_viewer -m gl「贴图竖条」根因彻底定位：DG GL 后端 per-draw 纹理切换缺陷（2026-09-05 归档）
+
+§8.1 的"多 BufferSlot attribute bug"怀疑已证伪：PLS 已按 §8.1 方案重构为 **interleaved
+单 buffer + 原生 GLSL 显式 location**，竖条仍在。经最小复现与逐层实验，**真正的根因是
+DG v2.5.6 GL 后端在同一 PSO 下按 draw 切换纹理（不同 SRB）时，texture unit 绑定不生效**：
+所有 draw 实际采样同一张贴图。
+
+#### 最小复现（保留在 `pls_data_bridge/resource/model/obj/test_2quad/`）
+2 个 quad + 2 张不同 JPG（texA=01 头发、texB=02 五官）。VK 显示左右各不同贴图；GL 两个
+quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理（内容为头发竖条纹）在 GL 下
+正常显示**——即"竖纹"不是渲染错误，而是 female02 全身 mesh 都被绑到头发那张（01，竖向
+发丝）→ 看起来像"贴图被拉成竖条纹"。
+
+#### 逐层排除（均已实验证明正确，非根因）
+- CPU interleaved 打包数据 / DG InputLayout 解析（off=0/12/20, stride=32）/ assimp 解码字节
+- VS→PS varying 连接（固定 out=0 → PS 全黑，连接正确）
+- `in_color` attribute 读白 / GPU 纹理内容（固定坐标采样=肤色）/ `texture()` 尊重坐标
+- CPU 侧 SRB/纹理绑定**完美交替**（`[probe-bind]` draw0=A/draw1=B/draw2=A…每帧交替）
+- 已试无效：DYNAMIC 纹理变量、MUTABLE+ALLOW_OVERWRITE、per-texture 独立 SRB、每 draw
+  SetPipelineState、每 draw context Flush、GL 改用 HLSL（DG 官方转译路径）——**均无法让 GL
+  端切换纹理**；InvalidateState 过激直接崩（FBO 推断失败）。GLSL/HLSL 均复现 → 与 shader
+  源语言无关。
+
+#### 结论与保留改动
+- **结论**：DG GL 后端渲染状态层缺陷/限制（同 PSO 多 SRB 按 draw 切换纹理不重绑 unit）。
+  VK/D3D 同代码正常。属 DG 后端问题，超出 PLS 代码层。
+- **master 实测（2026-09-07）**：切到 DG master 分支（DiligentCore，2024-09→2026-09 持续维护，
+  含 ShaderResourceCacheGL/inline constants 等大量重构）重新编译 pls，`test_2quad -m gl` **仍
+  全部采样同一张**（API 完全兼容、零代码改动）。结合官方"不关心 OpenGL"表态 → 该问题在 DG
+  设计上长期存在，无修复预期。唯一 PLS 侧绕开手段 = **纹理图集**（多贴图合成一张、UV 重映射，
+  每帧只绑一张），未被采纳前 GL 后端多纹理不可用。
+- **保留**：per-texture SRB 架构（`texture_srbs`/`ensure_srb`，DG 标准多纹理写法，VK/D3D
+  受益）；`td.MipLevels = 1`（避免 DG GL sampler 强制 mipmap 变体采样垃圾 mip）。
+- 调试探针已全部清理；`main.cpp` model_viewer 默认模型为用户本地调试路径，勿提交。
