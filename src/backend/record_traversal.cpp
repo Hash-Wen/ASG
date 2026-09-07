@@ -107,58 +107,10 @@ void main(in PSInput ps_input, out float4 out_color : SV_Target)
 }
 )";
 
-// 原生 GLSL 着色器源（仅 OpenGL 后端使用）：显式 layout(location=0/1/2) 绑定顶点属性，
-// 绕开 DG 的 HLSL→GLSL 语义映射（多 attribute 场景下 DG GL 端会把 position 当作 uv 采样，
-// 导致 model_viewer -m gl 贴图被压成竖条纹）。写法对齐 DG 官方 GLSL 示例
-//（Tutorials/Tutorial24_VRS/assets/CubeFDM_*.glsl）：#version + layout(std140) uniform
-// block + 显式 location 的 in/out + combined sampler。
-const char* k_glsl_vertex_shader_source = R"(
-layout(std140) uniform SceneAttribs
-{
-    mat4 g_mvp;
-};
-
-// attribute location 顺序必须与 InputLayout/顶点内存一致：pos(0) uv(1) color(2) slice(3)，
-// 与 HLSL 的 ATTRIB2=color/ATTRIB3=slice 相同（slice 若与 color 互换 → GL 偏红/条纹）。
-layout(location=0) in vec3 in_pos;
-layout(location=1) in vec2 in_uv;
-layout(location=2) in vec3 in_color;
-layout(location=3) in float in_slice;
-
-// DG 使用 separable shader objects，GLSL 顶点着色器写 gl_Position 前必须显式
-// 重声明 gl_PerVertex 内置块（否则链接报 C7592）。
-out gl_PerVertex
-{
-    vec4 gl_Position;
-};
-
-layout(location=0) out vec2 out_uv;
-layout(location=1) out vec3 out_color;
-layout(location=2) out float out_slice;
-
-void main()
-{
-    gl_Position = g_mvp * vec4(in_pos, 1.0);
-    out_uv      = in_uv;
-    out_color   = in_color;
-    out_slice   = in_slice;
-}
-)";
-
-const char* k_glsl_pixel_shader_source = R"(
-uniform sampler2DArray g_tex;
-
-layout(location=0) in vec2 in_uv;
-layout(location=1) in vec3 in_color;
-layout(location=2) in float in_slice;
-
-layout(location=0) out vec4 out_color;
-
-void main()
-{
-    out_color = texture(g_tex, vec3(in_uv, in_slice)) * vec4(in_color, 1.0);
-}
-)";
+// 注（2026-09-07）：曾为 GL 后端另备原生 GLSL 源（显式 location），用于绕开 §8.1 的
+// 多 BufferSlot attribute 错位与 §8.3 的按 draw 换纹理缺陷；两者已分别被 interleaved
+// 单缓冲与 texture array 单 SRB 解决，实测 GL 端经 DG HLSL→GLSL 转译路径渲染正常，
+// 故已收敛为**单一 HLSL 源**（GLSL 双源已删除，见 docs/gl_mvp_ubo_bug_log.md §8.4）。
 
 // 按数据指针缓存一个 DG 缓冲 + 容量 + 修改计数（数据未变时复用，避免每帧重建）。
 struct CachedBuffer
@@ -384,9 +336,6 @@ struct RecordTraversal::Impl
         return true;
     }
 
-    // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl。
-    bool use_glsl = false;
-
     bool initialized = false;
 
     // 确保 DG 缓冲与当前数据匹配，返回是否成功。
@@ -586,14 +535,14 @@ struct RecordTraversal::Impl
         texture_array.Release();
         texture_array_srv.Release();
 
-        // 顶点着色器：非 GL 后端用 HLSL（DG 转译到各后端）；GL 后端用原生 GLSL
-        //（显式 attribute location），绕开 DG HLSL→GLSL 语义映射 bug。
+        // 顶点着色器：全后端统一单一 HLSL 源（DG 负责转译：GL→GLSL 转译已实测正常，
+        // 见文件头 k_vertex_shader_source 处的收敛注记）。
         ShaderCreateInfo vs_ci;
-        vs_ci.SourceLanguage = use_glsl ? SHADER_SOURCE_LANGUAGE_GLSL : SHADER_SOURCE_LANGUAGE_HLSL;
-        vs_ci.Desc.Name = use_glsl ? "RecordTraversal VS (GLSL)" : "RecordTraversal VS";
+        vs_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+        vs_ci.Desc.Name = "RecordTraversal VS";
         vs_ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
         vs_ci.Desc.UseCombinedTextureSamplers = True; // combined sampler（GL 后端要求）
-        vs_ci.Source = use_glsl ? k_glsl_vertex_shader_source : k_vertex_shader_source;
+        vs_ci.Source = k_vertex_shader_source;
         vs_ci.EntryPoint = "main";
         RefCntAutoPtr<IShader> vs;
         device->CreateShader(vs_ci, &vs);
@@ -603,13 +552,13 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 像素着色器：同 VS，GL 后端用原生 GLSL 源。
+        // 像素着色器：同 VS，全后端统一单一 HLSL 源。
         ShaderCreateInfo ps_ci;
-        ps_ci.SourceLanguage = use_glsl ? SHADER_SOURCE_LANGUAGE_GLSL : SHADER_SOURCE_LANGUAGE_HLSL;
-        ps_ci.Desc.Name = use_glsl ? "RecordTraversal PS (GLSL)" : "RecordTraversal PS";
+        ps_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+        ps_ci.Desc.Name = "RecordTraversal PS";
         ps_ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
         ps_ci.Desc.UseCombinedTextureSamplers = True;
-        ps_ci.Source = use_glsl ? k_glsl_pixel_shader_source : k_pixel_shader_source;
+        ps_ci.Source = k_pixel_shader_source;
         ps_ci.EntryPoint = "main";
         RefCntAutoPtr<IShader> ps;
         device->CreateShader(ps_ci, &ps);
@@ -795,10 +744,9 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->context = dg_context.context;
     impl_->swap_chain = dg_context.swap_chain;
     impl_->sync_interval = dg_context.sync_interval;
-    // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location）；其余后端用 HLSL
-    //（DG 转译）。注：排查确认 GL 后端多纹理切换缺陷与 shader 源语言无关（HLSL/GLSL
-    // 均复现），GLSL 方案保留，见 docs/gl_mvp_ubo_bug_log.md §8.3。
-    impl_->use_glsl = dg_context.is_gl;
+    // 注：2026-09-07 起全后端统一单一 HLSL 源（不再按后端选 GLSL/HLSL），
+    // 实验确认 DG 在 GL 端的 HLSL→GLSL 转译路径渲染正确（见 k_vertex_shader_source
+    // 收敛注记与 docs/gl_mvp_ubo_bug_log.md §8.4）。
 }
 
 RecordTraversal::~RecordTraversal() = default;
