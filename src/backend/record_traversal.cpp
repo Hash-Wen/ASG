@@ -201,8 +201,19 @@ struct RecordTraversal::Impl
     Uint32 sync_interval = 1;
 
     RefCntAutoPtr<IPipelineState> pso;
-    RefCntAutoPtr<IShaderResourceBinding> srb;
     RefCntAutoPtr<IBuffer> mvp_buffer;
+
+    // per-texture SRB：DG 要求每 draw 切换不同纹理时用独立 SRB——单 SRB 反复 Set 纹理
+    //（DYNAMIC 走 BindDynamicBuffers 只更新 uniform buffer；MUTABLE+ALLOW_OVERWRITE 覆盖后
+    // Commit 仍不标 stale）在 GL 后端都不会重绑纹理 → 多 mesh 全采样同一张贴图（model_viewer
+    // -m gl 竖纹/错贴图根因）。MVP 为 DYNAMIC per-SRB，每帧 record() 对所有 SRB 的 mvp_var
+    // Set 同一 mvp_buffer；纹理变量 MUTABLE，SRB 创建时一次性绑定，之后不可改。
+    struct TextureSrb
+    {
+        RefCntAutoPtr<IShaderResourceBinding> srb;
+        IShaderResourceVariable* mvp_var = nullptr; // DYNAMIC，每帧 Set mvp_buffer
+    };
+    std::map<ITextureView*, TextureSrb> texture_srbs;
 
     // 无纹理几何兜底：1×1 白纹理的默认 shader resource view。
     RefCntAutoPtr<ITextureView> white_texture_view;
@@ -251,6 +262,7 @@ struct RecordTraversal::Impl
             const auto col_esz = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
 
             const float white[3] = {1.0f, 1.0f, 1.0f};
+
             for (size_t i = 0; i < count; ++i)
             {
                 std::uint8_t* dst = packed.data() + i * k_vertex_stride;
@@ -297,10 +309,6 @@ struct RecordTraversal::Impl
 
     // 按数据指针缓存纹理 view（Image 未变时复用）。
     std::map<const void*, RefCntAutoPtr<ITextureView>> texture_views;
-
-    // SRB 资源变量句柄：MVP（DYNAMIC，每帧 Set buffer 指针）+ 纹理（per-geometry 动态绑定）。
-    IShaderResourceVariable* mvp_var = nullptr;
-    IShaderResourceVariable* tex_var = nullptr;
 
     // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location），见 DgContext::is_gl。
     bool use_glsl = false;
@@ -386,6 +394,12 @@ struct RecordTraversal::Impl
         td.Width = width ? width : 1;
         td.Height = height ? height : 1;
         td.ArraySize = 1;
+        // [mipmap] 显式只建 base level。此前不设 MipLevels → DG 自动分配完整 mip 链
+        // （512→1 共 10 级），但初始化数据只有 level 0，其余 level 是未初始化内存。
+        // DG GL sampler 把 MinFilter 强制组合成 mipmap 变体（GL_LINEAR_MIPMAP_LINEAR），
+        // 模型远离相机触发 minification 时 GL 采样垃圾 mip level → 贴图花屏/竖纹
+        // （VK 采样路径宽松未暴露）。MipLevels=1 后采样必然退化到 base level。
+        td.MipLevels = 1;
         // [色彩管理] 纹理格式标 sRGB：交换链已是 sRGB surface（见 render_engine.cpp），
         // 若纹理仍为 UNORM，采样得到的是 sRGB-encoded 值，输出到 sRGB surface 会被硬件
         // 再 encode 一次 → 双重 gamma → 贴图泛白（model_viewer 全后端对比 MeshLab 偏亮）。
@@ -425,18 +439,17 @@ struct RecordTraversal::Impl
     bool create_pipeline_resources()
     {
         // 幂等保护：仅当所有关键资源都创建成功才直接返回。若中途失败（pso 已建但
-        // srb/mvp_buffer/tex_var 缺失），必须释放全部资源重试，否则幂等保护会因 pso
-        // 非空直接 return，导致 draw_geometry 用空指针崩溃或无法绘制（GL 下三角形不显示）。
-        if (pso && srb && mvp_buffer && tex_var && white_texture_view)
+        // mvp_buffer/white_texture_view 缺失），必须释放全部资源重试，否则幂等保护会因
+        // pso 非空直接 return，导致 draw_geometry 用空指针崩溃或无法绘制（GL 下三角形不显示）。
+        // per-texture SRB 由 ensure_srb 延迟创建，不在此幂等范围。
+        if (pso && mvp_buffer && white_texture_view)
         {
             return true;
         }
         pso.Release();
-        srb.Release();
         mvp_buffer.Release();
         white_texture_view.Release();
-        mvp_var = nullptr;
-        tex_var = nullptr;
+        texture_srbs.clear();
 
         // 顶点着色器：非 GL 后端用 HLSL（DG 转译到各后端）；GL 后端用原生 GLSL
         //（显式 attribute location），绕开 DG HLSL→GLSL 语义映射 bug。
@@ -483,16 +496,18 @@ struct RecordTraversal::Impl
             LayoutElement{2, 0, 3, VT_FLOAT32, False},
         };
 
-        // 资源变量：MVP 与纹理都用 DYNAMIC（SRB 创建后运行时 Set）。
-        //   - MVP：每帧 Map DISCARD 更新后 Set buffer 指针（此前用 STATIC 在 VK 后端
-        //     与每帧 Map 配合读取不到最新内容，改 DYNAMIC 后正常）。
-        //   - g_tex：每几何 Set 不同纹理（真实模型多 mesh 多贴图）。必须 DYNAMIC——
-        //     MUTABLE 变量在同一个 SRB 上「已绑非空资源后再绑另一个」会被 DG 默认禁止
-        //     （Non-null texture view already bound... disallowed），除非每几何独立 SRB。
-        //     DYNAMIC 允许运行时改绑，配合 CommitShaderResources 前 Set 即可。
+        // 资源变量：
+        //   - MVP（SceneAttribs，DYNAMIC）：每帧 Map DISCARD 更新 buffer 内容后，record()
+        //     遍历所有 per-texture SRB 重新 Set buffer 指针（此前用 STATIC 在 VK 后端与
+        //     每帧 Map 配合读取不到最新内容，改 DYNAMIC 后正常）。
+        //   - g_tex（MUTABLE）：per-texture SRB 创建时一次性绑定（见 texture_srbs / ensure_srb）。
+        //     修复（2026-09）：DYNAMIC 纹理变量在 GL 后端每 draw 改绑不生效（Commit 只走
+        //     BindDynamicBuffers 更新 uniform buffer，纹理仅在 SRB stale 时经 BindResources
+        //     绑定），导致多 mesh 全采样第一张贴图（model_viewer -m gl 竖纹/错贴图）。
+        //     改用每纹理独立 SRB：每个 SRB 首次 commit 触发 BindResources 绑定各自纹理。
         const ShaderResourceVariableDesc variables[] = {
             {SHADER_TYPE_VERTEX, "SceneAttribs", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
-            {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         };
 
         // 默认线性采样器：immutable，烘焙进 PSO。combined sampler 模式下
@@ -558,26 +573,9 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 创建 SRB 并取资源变量（MVP DYNAMIC + 纹理 MUTABLE，均在 SRB 级运行时 Set）。
-        pso->CreateShaderResourceBinding(&srb, true);
-        if (!srb)
-        {
-            return false;
-        }
-        mvp_var = srb->GetVariableByName(SHADER_TYPE_VERTEX, "SceneAttribs");
-        if (!mvp_var)
-        {
-            return false;
-        }
-        mvp_var->Set(mvp_buffer);
-        tex_var = srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex");
-        if (!tex_var)
-        {
-            return false;
-        }
-
         // 白色 1×1 兜底纹理（RGBA 全 1），取其默认 SRV 供 shader 绑定。
         // 格式标 sRGB：全白 decode 后仍为 1.0，与真实纹理统一线性工作流（无副作用）。
+        // 注：per-texture SRB 不再在这里创建——由 ensure_srb 按纹理延迟创建并缓存。
         {
             const uint8_t white_pixel[4] = {255, 255, 255, 255};
             TextureDesc td;
@@ -610,6 +608,39 @@ struct RecordTraversal::Impl
         return true;
     }
 
+    // 取 tex_view 对应的 SRB（per-texture 缓存，每纹理一个独立 SRB）。创建时绑定：
+    //   - SceneAttribs（MVP，DYNAMIC）：Set mvp_buffer（内容每帧 record() Map 更新，
+    //     record() 遍历所有 SRB 重新 Set 同一 buffer 指针）；
+    //   - g_tex（MUTABLE）：Set tex_view，一次性绑定，之后不可改。
+    // 修复（2026-09）GL 多纹理不切换：每个 SRB 首次 Commit 才触发 DG GL 端 BindResources
+    // 绑定纹理；每 draw 用对应 SRB，保证各自纹理正确提交。
+    bool ensure_srb(ITextureView* tex_view, RefCntAutoPtr<IShaderResourceBinding>& out_srb)
+    {
+        auto it = texture_srbs.find(tex_view);
+        if (it != texture_srbs.end())
+        {
+            out_srb = it->second.srb;
+            return true;
+        }
+        TextureSrb ts;
+        pso->CreateShaderResourceBinding(&ts.srb, true);
+        if (!ts.srb)
+        {
+            return false;
+        }
+        ts.mvp_var = ts.srb->GetVariableByName(SHADER_TYPE_VERTEX, "SceneAttribs");
+        IShaderResourceVariable* tex_v = ts.srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex");
+        if (ts.mvp_var == nullptr || tex_v == nullptr)
+        {
+            return false;
+        }
+        ts.mvp_var->Set(mvp_buffer);
+        tex_v->Set(tex_view);
+        texture_srbs[tex_view] = std::move(ts);
+        out_srb = texture_srbs[tex_view].srb;
+        return true;
+    }
+
     // 处理单个 Geometry：打包 interleaved 顶点缓冲 + 绑定纹理，DrawIndexed（有索引）或 Draw。
     bool draw_geometry(Geometry& geometry)
     {
@@ -632,9 +663,15 @@ struct RecordTraversal::Impl
         {
             return false;
         }
-        tex_var->Set(tex_view);
-
-        // 提交着色器资源：MVP 动态已绑定，纹理 per-geometry 动态，须在 Draw 前提交。
+        // per-texture SRB：取 tex_view 对应的独立 SRB（缓存在 ensure_srb 内），Commit 该
+        // SRB 触发 DG GL 端 BindResources 绑定其固定纹理。注：DG v2.5.6 GL 后端按 draw
+        // 切换纹理存在缺陷（多 mesh 全采样同一张贴图），见 docs/gl_mvp_ubo_bug_log.md §8.3；
+        // per-texture SRB 是 DG 标准多纹理架构，VK/D3D 后端正常受益。
+        RefCntAutoPtr<IShaderResourceBinding> srb;
+        if (!ensure_srb(tex_view, srb))
+        {
+            return false;
+        }
         context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
@@ -680,6 +717,9 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->context = dg_context.context;
     impl_->swap_chain = dg_context.swap_chain;
     impl_->sync_interval = dg_context.sync_interval;
+    // OpenGL 后端使用原生 GLSL 着色器源（显式 attribute location）；其余后端用 HLSL
+    //（DG 转译）。注：排查确认 GL 后端多纹理切换缺陷与 shader 源语言无关（HLSL/GLSL
+    // 均复现），GLSL 方案保留，见 docs/gl_mvp_ubo_bug_log.md §8.3。
     impl_->use_glsl = dg_context.is_gl;
 }
 
@@ -775,10 +815,14 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
     }
 
-    // MVP 为 DYNAMIC 变量：每帧在 SRB 上 Set buffer 指针，确保提交时读取本帧最新内容。
-    if (impl_->mvp_var)
+    // MVP 为 DYNAMIC 变量：每帧对所有 per-texture SRB 的 mvp_var Set 同一 buffer 指针，
+    // 确保各 SRB 提交时读取本帧最新内容。
+    for (auto& [tex_view, ts] : impl_->texture_srbs)
     {
-        impl_->mvp_var->Set(impl_->mvp_buffer);
+        if (ts.mvp_var != nullptr)
+        {
+            ts.mvp_var->Set(impl_->mvp_buffer);
+        }
     }
 
     // 绑定管线。着色器资源在 draw_geometry 内按几何提交（纹理为 per-geometry 动态绑定）。
