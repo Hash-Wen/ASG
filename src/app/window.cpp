@@ -420,6 +420,19 @@ void Window::set_title(const std::string& title)
     }
 }
 
+void Window::set_position(int frame_x, int frame_y)
+{
+    if (impl_->glfw_window == nullptr)
+    {
+        return;
+    }
+    // glfwSetWindowPos 定位的是客户区左上角；把外框目标坐标换算成客户区坐标：
+    // 客户区 = 外框 + (左边框, 标题栏高)。frame size 由系统按窗口样式给出。
+    int left = 0, top = 0, right = 0, bottom = 0;
+    glfwGetWindowFrameSize(impl_->glfw_window, &left, &top, &right, &bottom);
+    glfwSetWindowPos(impl_->glfw_window, frame_x + left, frame_y + top);
+}
+
 const char* Window::class_name() const noexcept
 {
     return "pls::Window";

@@ -5,6 +5,9 @@
 // 用法：
 //   model_viewer                          # 默认读 female02/female02.obj（同目录 mtl+贴图）
 //   model_viewer -m d3d12 <model.obj>     # 指定后端 + 模型路径
+//   model_viewer -q [<model.obj>]         # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
+//                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
+//                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
 //
 // 资源：examples 构建时把 pls_data_bridge/resource/model/obj/female02/ 拷到运行目录。
 
@@ -13,7 +16,9 @@
 #include <pls/app/camera.h>
 #include <pls/app/close_handler.h>
 #include <pls/app/trackball.h>
+#include <pls/app/view.h>
 #include <pls/app/viewer.h>
+#include <pls/app/window.h>
 #include <pls/backend/render_engine.h>
 #include <pls/io/logger.h>
 #include <pls/io/options.h>
@@ -25,8 +30,12 @@
 #include <pls/nodes/node.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <format>
+#include <string>
+#include <vector>
 
 namespace
 {
@@ -87,7 +96,7 @@ pls::RenderEngine::Backend parse_backend(int argc, char* argv[])
     return pls::RenderEngine::Backend::Vulkan;
 }
 
-// 取命令行最后一个非 -m 参数作为模型路径（跳过 -m/--mode 及其值）。
+// 取命令行最后一个非选项参数作为模型路径（跳过 -m/--mode 与 -q/--quad 及其值）。
 const char* parse_model(int argc, char* argv[])
 {
     const char* result = nullptr;
@@ -98,9 +107,160 @@ const char* parse_model(int argc, char* argv[])
             ++i; // 跳过 -m/--mode 的值（如 d3d12）
             continue;
         }
-        result = argv[i]; // 非 -m 参数视为模型路径（取最后一个）
+        if (std::strcmp(argv[i], "-q") == 0 || std::strcmp(argv[i], "--quad") == 0)
+        {
+            continue; // --quad 无参数
+        }
+        result = argv[i]; // 非选项参数视为模型路径（取最后一个）
     }
     return result;
+}
+
+// 是否请求四后端对比模式（--quad / -q）。
+bool parse_quad(int argc, char* argv[])
+{
+    for (int i = 1; i < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--quad") == 0 || std::strcmp(argv[i], "-q") == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// --quad：单进程开 4 个后端窗口（D3D11/D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
+// 场景与相机——任选一个窗口用轨道球/键盘操作 → 四个后端视角同步联动，逐帧对比
+// 跨后端渲染一致性（如 GL 竖纹类差异一眼可见）。任一窗口关闭（X / Esc）即全部退出。
+// 依赖 Window::set_position 的外框坐标拼排语义（与 traits.x/y 的客户区坐标不同）。
+int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::Node>& scene)
+{
+    struct WindowSlot
+    {
+        pls::RenderEngine::Backend backend;
+        const char* title;
+    };
+    const WindowSlot slots[] = {
+        {pls::RenderEngine::Backend::D3D11, "D3D11"},
+        {pls::RenderEngine::Backend::D3D12, "D3D12"},
+        {pls::RenderEngine::Backend::OpenGL, "OpenGL"},
+        {pls::RenderEngine::Backend::Vulkan, "Vulkan"},
+    };
+
+    // 每窗口运行态：标题栏每 0.5s 刷新各自 fps（对齐 Viewer::run 的单窗行为）。
+    struct QuadWindow
+    {
+        pls::ref_ptr<pls::Window> window;
+        std::string base_title;
+        pls::time_point last_report;
+        std::uint32_t frame_count = 0;
+    };
+
+    // 四个窗口共享同一 View（相机 + 场景），Trackball 改 camera → 四端联动。
+    auto view = pls::View::create(camera, scene);
+
+    // 2×2 网格拼排（外框坐标）。pitch 按「内容尺寸 + 系统装饰 + 间隙」估算，
+    // 面向常见 1920×1080 桌面；像素级偏差不影响对比用途。
+    constexpr int k_cols = 2;
+    constexpr int k_content_w = 880;
+    constexpr int k_content_h = 440;
+    constexpr int k_pitch_x = 920; // ≈ 内容宽 + 左右边框 + 间隙
+    constexpr int k_pitch_y = 496; // ≈ 内容高 + 标题栏/边框 + 间隙
+    constexpr int k_origin_x = 8;
+    constexpr int k_origin_y = 8;
+
+    std::vector<QuadWindow> windows;
+    windows.reserve(4);
+    for (size_t i = 0; i < 4; ++i)
+    {
+        const std::string base_title = std::string("model_viewer [") + slots[i].title + "]";
+        pls::WindowTraits traits;
+        traits.width = k_content_w;
+        traits.height = k_content_h;
+        traits.backend = slots[i].backend;
+        traits.title = base_title;
+
+        auto win = pls::Window::create(traits);
+        if (!win || !win->valid())
+        {
+            pls::error("[quad] backend {} unavailable, skipped", slots[i].title);
+            continue;
+        }
+        const int col = static_cast<int>(i % k_cols);
+        const int row = static_cast<int>(i / k_cols);
+        win->set_position(k_origin_x + col * k_pitch_x, k_origin_y + row * k_pitch_y);
+
+        QuadWindow qw;
+        qw.window = std::move(win);
+        qw.base_title = base_title;
+        qw.last_report = pls::clock::now();
+        windows.push_back(std::move(qw));
+    }
+    if (windows.empty())
+    {
+        pls::error("[quad] no backend window created");
+        return 1;
+    }
+
+    // 事件处理器：CloseHandler（Esc 关产生事件的窗口）+ Trackball（共享相机）。
+    auto close_handler = pls::CloseHandler::create();
+    auto trackball = pls::Trackball::create(camera);
+    pls::EventHandlers handlers;
+    handlers.push_back(close_handler);
+    handlers.push_back(trackball);
+
+    // 多窗口循环（对齐 Viewer::run 单窗语义）：每帧各窗 poll_events 把各自缓冲事件
+    // 并入统一列表 → 分发给所有处理器；渲染所有窗口；任一窗口关闭则全部退出。
+    while (true)
+    {
+        pls::UIEvents events;
+        for (auto& qw : windows)
+        {
+            qw.window->poll_events(events);
+        }
+        for (auto& event : events)
+        {
+            for (auto& handler : handlers)
+            {
+                event->accept(*handler);
+                if (event->handled_)
+                {
+                    break;
+                }
+            }
+        }
+
+        bool should_quit = false;
+        for (auto& qw : windows)
+        {
+            if (qw.window->should_close())
+            {
+                should_quit = true;
+                break;
+            }
+        }
+        if (should_quit)
+        {
+            break;
+        }
+
+        // 渲染所有窗口，并按窗口各自统计 fps（每 0.5s 刷到对应标题栏）。
+        for (auto& qw : windows)
+        {
+            qw.window->render_frame(view);
+            ++qw.frame_count;
+            const auto now = pls::clock::now();
+            const auto elapsed = std::chrono::duration_cast<std::chrono::duration<double>>(now - qw.last_report);
+            if (elapsed.count() >= 0.5)
+            {
+                const double fps = static_cast<double>(qw.frame_count) / elapsed.count();
+                qw.window->set_title(std::format("{} fps={:.1f}", qw.base_title, fps));
+                qw.last_report = now;
+                qw.frame_count = 0;
+            }
+        }
+    }
+    return 0;
 }
 
 } // namespace
@@ -163,6 +323,12 @@ int main(int argc, char* argv[])
     auto camera = pls::Camera::create();
     camera->set_perspective(k_fov_y, k_aspect, z_near, z_far);
     camera->set_look_at(eye, center, pls::vec3{0.0f, 1.0f, 0.0f});
+
+    // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
+    if (parse_quad(argc, argv))
+    {
+        return run_quad(camera, scene);
+    }
 
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。
     auto viewer = pls::Viewer::create();

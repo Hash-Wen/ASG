@@ -59,6 +59,11 @@ public:
     // 设置窗口标题（运行时更新，如实时显示 FPS/后端名）。
     void set_title(const std::string& title);
 
+    // 移动窗口：参数为窗口「外框」左上角屏幕坐标（含标题栏/边框），与
+    // WindowTraits::x/y（客户区左上角）语义不同。多窗口拼排（如四后端 2×2 对比）
+    // 应使用外框坐标直接按网格对位，避免逐端补偿系统装饰尺寸差异。
+    void set_position(int frame_x, int frame_y);
+
     const char* class_name() const noexcept override;
 
 protected:
