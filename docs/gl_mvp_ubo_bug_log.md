@@ -145,7 +145,8 @@ model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被�
 DG v2.5.6 GL 后端在同一 PSO 下按 draw 切换纹理（不同 SRB）时，texture unit 绑定不生效**：
 所有 draw 实际采样同一张贴图。
 
-#### 最小复现（保留在 `pls_data_bridge/resource/model/obj/test_2quad/`）
+#### 最小复现（原保留在 `pls_data_bridge/resource/model/obj/test_2quad/`，2026-09-07 已随
+§8.4 解决而清理删除）
 2 个 quad + 2 张不同 JPG（texA=01 头发、texB=02 五官）。VK 显示左右各不同贴图；GL 两个
 quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理（内容为头发竖条纹）在 GL 下
 正常显示**——即"竖纹"不是渲染错误，而是 female02 全身 mesh 都被绑到头发那张（01，竖向
