@@ -2,11 +2,23 @@
 # 示例程序
 # ---------------------------------------------------------------------------
 
+# E.2 shader 外置：把 resources/shaders 拷到 target 运行目录 shaders/。scene_pipeline
+# 运行期从 exe 同目录 shaders/ 读取（见 src/backend/scene_pipeline.cpp resolve_shader_file），
+# 也可用环境变量 PLS_SHADER_PATH 覆盖。改 shader 文件无需重编 C++，重跑 exe 即生效。
+function(pls_deploy_shaders target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_SOURCE_DIR}/resources/shaders
+            $<TARGET_FILE_DIR:${target}>/shaders
+    )
+endfunction()
+
 # M5 最小可用 Viewer：三行核心逻辑出窗渲染多 Geometry 场景树。
 add_executable(viewer
     viewer/main.cpp
 )
 target_link_libraries(viewer PRIVATE pls::pls)
+pls_deploy_shaders(viewer)
 
 # C5 棋盘格贴图：程序化生成 Array2D<ubvec4> 棋盘格 → Image → create_box 贴图 → 渲染。
 # 验证「顶点 → 纹理 → 采样」端到端链路与 UV 方向。渲染后端由 -m 指定（默认 OpenGL）。
@@ -14,6 +26,7 @@ add_executable(checker_texture
     checker_texture/main.cpp
 )
 target_link_libraries(checker_texture PRIVATE pls::pls)
+pls_deploy_shaders(checker_texture)
 
 # D2 数据桥验证：Options 挂 AssimpReaderWriter 读 .obj，验证「工程 → assimp 链接 →
 # 扩展名分派 → 导入」链路。依赖 pls_data_bridge（独立工程，链接 assimp）。
@@ -21,6 +34,7 @@ add_executable(data_bridge_demo
     data_bridge_demo/main.cpp
 )
 target_link_libraries(data_bridge_demo PRIVATE pls::pls pls_data_bridge)
+pls_deploy_shaders(data_bridge_demo)
 # 拷贝测试模型到运行目录，使示例默认 box.obj 可被找到。
 add_custom_command(TARGET data_bridge_demo POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -34,6 +48,7 @@ add_executable(mt_stress
     mt_stress/main.cpp
 )
 target_link_libraries(mt_stress PRIVATE pls::pls)
+pls_deploy_shaders(mt_stress)
 
 # D5 模型查看器：加载真实 obj（带 UV + 贴图），Trackball 控制查看。
 # 依赖 pls_data_bridge（assimp 导入 + stb 贴图解码）。
@@ -41,6 +56,7 @@ add_executable(model_viewer
     model_viewer/main.cpp
 )
 target_link_libraries(model_viewer PRIVATE pls::pls pls_data_bridge)
+pls_deploy_shaders(model_viewer)
 # 拷贝 female02 模型资源（obj + mtl + 贴图）到运行目录，示例用相对路径读取。
 add_custom_command(TARGET model_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory

@@ -2,7 +2,12 @@
 
 #include "scene_pipeline.h"
 
+#include <pls/io/file_system.h>
 #include <pls/io/logger.h>
+#include <pls/io/path.h>
+
+#include <cstdio>
+#include <string>
 
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/InputLayout.h"
@@ -20,61 +25,58 @@ namespace backend
 namespace
 {
 
-// 顶点着色器：MVP 变换 + 透传 UV/颜色。顶点属性语义用 Diligent 约定的 ATTRIB0/1/2，
-// 与 InputLayout 的 InputIndex 一一对应（position/uv/color）。
-// 注：参数名避免用 input/output——Diligent HLSL→GLSL 转换会保留原名，而二者是 GLSL
-// 保留字（reserved for future use），GLSLang 编译会报语法错误。
-// MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」mul(g_mvp, pos)。
-const char* k_vertex_shader_source = R"(
-cbuffer SceneAttribs
+// 顶点/像素着色器源码已外置到 resources/shaders/*.hlsl（roadmap E.2）。运行期**经
+// pls io 读文本**再交给 CreateShader（宽字符 fopen，中文路径安全；勿让 DG 按其窄
+// 文件系统自读，否则不进本项目的路径搜索规则且不吃中文路径）。
+// 文件解析顺序（资源位置解耦——搬目录/拆工程只改搜索列表，不惊动代码）：
+//   1) 环境变量 PLS_SHADER_PATH/shaders/<file>（显式覆盖）
+//   2) exe 同目录 shaders/<file>（examples POST_BUILD copy_directory 产物）
+//   3) 当前工作目录 shaders/<file>
+pls::Path resolve_shader_file(const pls::Path& file_name)
 {
-    float4x4 g_mvp;
-};
-
-struct VSInput
-{
-    float3 pos   : ATTRIB0;
-    float2 uv    : ATTRIB1;
-    float3 color : ATTRIB2;
-    float  slice : ATTRIB3; // texture array slice index
-};
-
-struct PSInput
-{
-    float4 pos   : SV_Position;
-    float2 uv    : TEXCOORD0;
-    float3 color : COLOR0;
-    float  slice : TEXCOORD1;
-};
-
-void main(in VSInput vs_input, out PSInput ps_output)
-{
-    ps_output.pos   = mul(g_mvp, float4(vs_input.pos, 1.0));
-    ps_output.uv    = vs_input.uv;
-    ps_output.color = vs_input.color;
-    ps_output.slice = vs_input.slice;
+    if (const auto base = pls::env("PLS_SHADER_PATH"); !base.empty())
+    {
+        const pls::Path p = pls::Path(base) / "shaders" / file_name;
+        if (pls::file_exists(p))
+        {
+            return p;
+        }
+    }
+    if (!pls::executable_file_path().empty())
+    {
+        const pls::Path p = pls::file_path(pls::executable_file_path()) / "shaders" / file_name;
+        if (pls::file_exists(p))
+        {
+            return p;
+        }
+    }
+    return pls::Path("shaders") / file_name;
 }
-)";
 
-// 像素着色器：从 texture array 按 slice 采样纹理并乘顶点颜色（无纹理几何经全白
-// slice 兜底，等价于纯色输出）。Texture2DArray 的采样坐标是 float3(uv, slice)。
-const char* k_pixel_shader_source = R"(
-Texture2DArray g_tex;
-SamplerState   g_tex_sampler;
-
-struct PSInput
+// 读取 shader 文件全文（UTF-8 字节原样返回）。失败返回空串。
+std::string load_shader_text(const pls::Path& file_name)
 {
-    float4 pos   : SV_Position;
-    float2 uv    : TEXCOORD0;
-    float3 color : COLOR0;
-    float  slice : TEXCOORD1;
-};
-
-void main(in PSInput ps_input, out float4 out_color : SV_Target)
-{
-    out_color = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice)) * float4(ps_input.color, 1.0);
+    const pls::Path full = resolve_shader_file(file_name);
+    FILE* f = pls::fopen(full, "rb");
+    if (f == nullptr)
+    {
+        return {};
+    }
+    std::string text;
+    if (std::fseek(f, 0, SEEK_END) == 0)
+    {
+        const long size = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        if (size > 0)
+        {
+            text.resize(static_cast<size_t>(size));
+            const size_t got = std::fread(text.data(), 1, static_cast<size_t>(size), f);
+            text.resize(got);
+        }
+    }
+    std::fclose(f);
+    return text;
 }
-)";
 
 } // namespace
 
@@ -99,14 +101,21 @@ bool ScenePipeline::create()
     mvp_buffer_.Release();
     srb_.Release();
 
-    // 全后端统一单一 HLSL 源（DG 负责转译：GL→GLSL 已实测正常；收敛注记与历史
-    // GLSL 双源问题见 docs/gl_mvp_ubo_bug_log.md §8.4）。
+    // 全后端统一单一 HLSL 源，运行期从 shaders/record_vs.hlsl 读入（E.2 外置；DG 负责
+    // 转译 GL→GLSL。读取经 pls io——宽字符 fopen 中文路径安全、路径解析见 load_shader_text）。
+    const std::string vs_source = load_shader_text(pls::Path("record_vs.hlsl"));
+    if (vs_source.empty())
+    {
+        pls::error("[record] load shaders/record_vs.hlsl failed "
+                   "(check cwd / exe dir / PLS_SHADER_PATH)");
+        return false;
+    }
     Diligent::ShaderCreateInfo vs_ci;
     vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     vs_ci.Desc.Name = "RecordTraversal VS";
     vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
     vs_ci.Desc.UseCombinedTextureSamplers = Diligent::True; // combined sampler（GL 后端要求）
-    vs_ci.Source = k_vertex_shader_source;
+    vs_ci.Source = vs_source.c_str();
     vs_ci.EntryPoint = "main";
     Diligent::RefCntAutoPtr<Diligent::IShader> vs;
     device_->CreateShader(vs_ci, &vs);
@@ -116,12 +125,20 @@ bool ScenePipeline::create()
         return false;
     }
 
+    // 像素着色器：同 VS，从 shaders/record_ps.hlsl 读入。
+    const std::string ps_source = load_shader_text(pls::Path("record_ps.hlsl"));
+    if (ps_source.empty())
+    {
+        pls::error("[record] load shaders/record_ps.hlsl failed "
+                   "(check cwd / exe dir / PLS_SHADER_PATH)");
+        return false;
+    }
     Diligent::ShaderCreateInfo ps_ci;
     ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     ps_ci.Desc.Name = "RecordTraversal PS";
     ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
     ps_ci.Desc.UseCombinedTextureSamplers = Diligent::True;
-    ps_ci.Source = k_pixel_shader_source;
+    ps_ci.Source = ps_source.c_str();
     ps_ci.EntryPoint = "main";
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
     device_->CreateShader(ps_ci, &ps);

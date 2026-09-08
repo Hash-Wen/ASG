@@ -252,6 +252,14 @@
 - 解耦方式：组件间互不持有；slice 取值、array 重建后 srb 重绑与顶点缓存失效、MVP 上传均经编排器 `record()` 按序串联。slice 仍在顶点数据（行为不变），迁 per-draw uniform 留待 E.3 材质里程碑。
 - 无公共 API 新增；`record_traversal.h` 未变。
 
+**shader 资源外置（E.2）**
+
+- HLSL 源码移出 C++ 字符串 → `resources/shaders/record_vs.hlsl` / `record_ps.hlsl`（单一源、可独立编辑）；
+- `examples/CMakeLists.txt` 公共 helper `pls_deploy_shaders(target)`：POST_BUILD 拷贝到各 example 运行目录 `shaders/`；
+- `ScenePipeline` 运行期**经 pls io 读文本**（`load_shader_text`，宽字符 fopen 中文路径安全）再喂 `CreateShader`；解析链 `PLS_SHADER_PATH` → exe 同目录 `shaders/` → cwd `shaders/`。
+- 明确不接 DG 默认 `ShaderSourceStreamFactory`（窄文件系统 + 固定搜索语义，与项目路径体系/中文路径目标不符）；若将来需要 shader `#include` 再实现极薄 `IShaderSourceInputStreamFactory` 转发到 pls io。
+- 改 shader 文件无需重编 C++；`-q` 四后端回归画面一致。
+
 ### 验收结果
 
 - ✅ 四后端（D3D11/D3D12/OpenGL/Vulkan）正常渲染同一模型，无条纹/偏色；
