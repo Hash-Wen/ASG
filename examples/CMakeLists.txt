@@ -28,6 +28,13 @@ add_custom_command(TARGET data_bridge_demo POST_BUILD
         $<TARGET_FILE_DIR:data_bridge_demo>/box.obj
 )
 
+# E.1 压测：程序化大场景（--count 个独立立方体 draw），验证 deferred 并行录制
+# （--threads 0/1/4）的 cpu_submit 加速比。统计需 PLS_BENCH=1。
+add_executable(mt_stress
+    mt_stress/main.cpp
+)
+target_link_libraries(mt_stress PRIVATE pls::pls)
+
 # D5 模型查看器：加载真实 obj（带 UV + 贴图），Trackball 控制查看。
 # 依赖 pls_data_bridge（assimp 导入 + stb 贴图解码）。
 add_executable(model_viewer

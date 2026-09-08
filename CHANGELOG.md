@@ -222,7 +222,7 @@
 
 ## [里程碑 E] 统一纹理路线 + deferred 并行录制 / Unified Texture Array + Deferred Parallel Recording
 
-**日期**：2026-09-07
+**日期**：2026-09-08
 
 **目标**：消除 DG GL 后端按 draw 换纹理缺陷与多 BufferSlot attribute 绑定 bug（统一 texture array 单 SRB 路线）；随后打通 DG deferred context 并行录制（`--threads N`），为 command 拆分多线程绘制做地基。
 
@@ -246,16 +246,25 @@
 
 - ✅ 四后端（D3D11/D3D12/OpenGL/Vulkan）正常渲染同一模型，无条纹/偏色；
 - ✅ Vulkan `--threads 1/4 -m vk` 并行录制正常（真多线程分块日志交错可见）；
-- ✅ bench（`cpu_submit`，排除 vsync）：`--threads 0`（immediate）≈0.42ms、`--threads 1`（deferred 内联）≈0.42ms（**持平，deferred 路线零劣化**）、`--threads 4` ≈1.05ms（小场景 15 mesh 下 spawn/join 开销主导，倒挂属预期，需大场景才体现并行收益）。
+- ✅ 小场景（model_viewer 15 mesh）bench（`cpu_submit`）：`--threads 0`≈0.42ms、`--threads 1`≈0.42ms（deferred 路线持平）、`--threads 4`≈1.05ms（spawn/join 主导，小场景倒挂属预期）；
+- ✅ **大场景压测**（`examples/mt_stress`，程序化 N 个独立立方体 draw，Vulkan，`cpu_submit`）：
+
+  | count | threads 0 | threads 1 | threads 4 | threads 8 | 加速比（4 vs 0） |
+  |---|---|---|---|---|---|
+  | 1500 | ~9.2 ms | ~10.7 ms | ~5.4 ms | — | ~1.7× |
+  | 10000 | ~63 ms | — | ~34 ms | ~33.5 ms | ~1.9× |
+
+  `threads 1` 慢于 `threads 0` ~15% = deferred 每帧 Begin/Finish/Execute list 封装开销（单线程无并行收益）；`threads 8` 与 `threads 4` 持平 → 并行 draw 在 4 worker 近饱和，剩余瓶颈为主线程串行 `collect + 缓存 warm-up` 与 spawn/join。
 
 ### 踩坑记录（关键修复）
 
 - **worker 指针悬空（`0xDDDD...`/`0xCDCD...`）**：`RenderEngine::initialize` 把 `dg_context.worker_contexts` 指向 `if` 块内局部 vector `raw.data()`，但 `make_unique<RecordTraversal>` 在块外调用——`raw` 已析构，traversal 读到已释放（填 `0xDD`）或被复用（填 `0xCD`）的内存，deferred `Begin`/`AddRef` 处 AV。修复：`raw` 声明移出 `if` 块，生命周期覆盖构造调用。
 - **`Dynamic buffer 'MVP' has not been mapped`**：DYNAMIC 缓冲必须在**录制 draw 的那个 context** 上 Map（DG Vulkan `DvpVerifyDynamicAllocation` 校验）。deferred 路径下把 MVP Map 移入各 worker 的 deferred context 完成，单线程路径保留 immediate context 上 Map。
+- **窗口启动白闪**：窗口创建即 `glfwShowWindow`，首帧渲染前暴露空窗口。改为隐藏创建、首次 `render_frame` Present 完成后再显示。
 
 ### 遗留（下里程碑处理）
 
-- 多线程收益需**大场景**（数百+ draw call / 大模型）验证加速比；小场景 spawn/join 开销倒挂（见上 bench）。
+- 大场景线程扩展性：`threads 8` 无进一步收益，待分析主线程串行段（`collect_geometries` + 顶点/索引缓存 warm-up）与 spawn/join 开销；可能方向：持续 worker 线程（免每帧 spawn）或把 warm-up 也切块并行。
 - 运行期顶点/纹理数据变动（`images_dirty` 重建）在多线程路径尚未接入，仍需主线程串行兜底。
 
 ---
