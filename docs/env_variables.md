@@ -1,0 +1,38 @@
+# 环境变量清单 / Environment Variables
+
+> 当前 PLS 运行期读取的环境变量集中登记于此。值约定：未列默认即"未设置时不生效"。
+> 远期计划：收敛进统一 Configuration（本地配置 > 环境变量 > 默认），见 `docs/backlog.md` B 项；
+> 彼时本清单作为"哪些开关最终会被配置化"的索引保留。
+
+---
+
+## PLS_BENCH
+
+- **语义**：开启每帧「渲染提交主体」CPU 耗时统计（`[record-bench]` 行，按后端标注），
+  累计满 30 帧或退出前输出一次均值。
+- **设置方式**：设置即开启（值为空/任意非空均可），如 `set PLS_BENCH=1`。
+- **消费方**：`src/backend/record_traversal.cpp`（`RecordTraversal` 构造）。
+- **用法示例**：`mt_stress --count 1500 -m vk --threads 4` 前 `set PLS_BENCH=1`。
+
+## PLS_DG_INFO
+
+- **语义**：默认 DG（Diligent）Info 级日志降级到 pls `debug`（不显示）。设置该变量后，
+  DG Info 提级为 pls `info` 显示（保留完整 DG 输出，如 Vulkan layers/extensions 清单）。
+- **设置方式**：设置即开启，如 `set PLS_DG_INFO=1`。
+- **消费方**：`src/backend/render_engine.cpp`（DG 日志回调 `dg_message_callback`）。
+- **注意**：DG 的 WARNING/ERROR/FATAL 始终映射到 pls `warn/error/fatal`，不受本开关影响。
+
+## PLS_SHADER_PATH
+
+- **语义**：shader 外置资源（E.2）的搜索根目录**覆盖项**。非空时优先按
+  `<PLS_SHADER_PATH>/shaders/<file>` 查找（缺省解析链见下）。
+- **默认解析链**（未设置时）：exe 同目录 `shaders/` → 当前工作目录 `shaders/`。
+- **消费方**：`src/backend/scene_pipeline.cpp`（`resolve_shader_file`）。
+- **用法示例**：`set PLS_SHADER_PATH=D:\my_resources` 后运行各 example。
+
+---
+
+## 通用环境变量 API（非 PLS 专有）
+
+- `pls::env(var)` / `pls::env_paths(var)`（`io/file_system`）：按平台分隔符读取环境变量/
+  路径列表的通用工具。自身不绑定某个固定变量名，供需要读取其它环境变量的模块复用。
