@@ -18,7 +18,9 @@
 #include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
 #include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
 #include "Platforms/interface/NativeWindow.h"
+#include "Primitives/interface/DebugOutput.h"
 
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -28,6 +30,61 @@ namespace pls
 namespace
 {
 using namespace Diligent;
+
+// DG 日志重定向到 pls Logger（severity 映射 + 级别过滤），避免 DG info 刷屏：
+//   - DG INFO   → pls::debug（默认 Level::Info 不显示；设环境变量 PLS_DG_INFO=1 时
+//     提级为 pls::info 保留完整 DG 信息）
+//   - DG WARNING/ERROR/FATAL → pls::warn / error / fatal
+// 用 pls Logger 的过滤/前缀体系统一输出（warn 起走 stderr），不再让 DG 默认回调
+// 直接写 stdout。
+void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY severity,
+                                            const char* message,
+                                            const char* /*function*/,
+                                            const char* /*file*/,
+                                            int /*line*/)
+{
+    if (message == nullptr)
+    {
+        return;
+    }
+    const bool keep_dg_info = std::getenv("PLS_DG_INFO") != nullptr;
+    switch (severity)
+    {
+        case Diligent::DEBUG_MESSAGE_SEVERITY_INFO:
+            if (keep_dg_info)
+            {
+                pls::info("[dg] {}", message);
+            }
+            else
+            {
+                pls::debug("[dg] {}", message);
+            }
+            break;
+        case Diligent::DEBUG_MESSAGE_SEVERITY_WARNING:
+            pls::warn("[dg] {}", message);
+            break;
+        case Diligent::DEBUG_MESSAGE_SEVERITY_ERROR:
+            pls::error("[dg] {}", message);
+            break;
+        case Diligent::DEBUG_MESSAGE_SEVERITY_FATAL_ERROR:
+            pls::fatal("[dg] {}", message);
+            break;
+    }
+}
+
+// DG 的 callback 是进程级全局（DebugOutput.h SetDebugMessageCallback）。多后端/多窗口
+// 共享同一进程，首次引擎创建前安装一次即可；后续引擎创建期的 DG 输出也走该回调。
+void install_dg_log_redirect()
+{
+    static bool installed = false;
+    if (installed)
+    {
+        return;
+    }
+    Diligent::SetDebugMessageCallback(dg_message_callback);
+    installed = true;
+}
+
 } // namespace
 
 struct RenderEngine::Impl
@@ -218,6 +275,10 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     {
         return true;
     }
+
+    // DG 引擎创建/枚举期会输出大量 info（如 Vulkan layers/extensions 清单）；在首个
+    // 引擎创建前接管其日志回调，按 severity 映射进 pls Logger（info 默认隐藏）。
+    install_dg_log_redirect();
 
     // E.1b/c：OpenGL 无 deferred context，忽略 threads；其余后端在引擎创建时预分配。
     impl_->requested_worker_threads = 0;

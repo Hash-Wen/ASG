@@ -260,6 +260,12 @@
 - 明确不接 DG 默认 `ShaderSourceStreamFactory`（窄文件系统 + 固定搜索语义，与项目路径体系/中文路径目标不符）；若将来需要 shader `#include` 再实现极薄 `IShaderSourceInputStreamFactory` 转发到 pls io。
 - 改 shader 文件无需重编 C++；`-q` 四后端回归画面一致。
 
+**DG 日志降噪（回调接入 pls Logger）**
+
+- 首个引擎创建前经 `Diligent::SetDebugMessageCallback` 接管 DG 全局日志：DG INFO → `pls::debug`（默认 Level::Info 不显示，消除 VK/D3D 启动时的 layers/extensions 等大量 info 刷屏），WARNING/ERROR/FATAL → `pls::warn/error/fatal`；
+- 需要回看 DG 完整 info：设 `PLS_DG_INFO=1`（提级为 `pls::info`）；
+- 环境变量清单集中登记于 `docs/env_variables.md`。
+
 ### 验收结果
 
 - ✅ 四后端（D3D11/D3D12/OpenGL/Vulkan）正常渲染同一模型，无条纹/偏色；
