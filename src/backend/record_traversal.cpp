@@ -15,6 +15,7 @@
 #include <pls/nodes/node.h>
 
 #include "dg_context.h"
+#include "Graphics/GraphicsEngine/interface/CommandList.h"
 #include "Graphics/GraphicsEngine/interface/Sampler.h"
 #include "Graphics/GraphicsEngine/interface/Shader.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
@@ -28,6 +29,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -218,6 +220,14 @@ struct RecordTraversal::Impl
     ISwapChain* swap_chain = nullptr;
     // Present 的 SyncInterval（1 = 等 vsync，0 = 立即呈现）。
     Uint32 sync_interval = 1;
+
+    // E.1c：worker 并行录制用的 deferred contexts。持 RefCntAutoPtr 强引用（addref 拷贝，
+    // 见构造函数）：录制线程生命周期内对象必定存活，且本容器析构自动 Release，与
+    // RenderEngine 侧的 deferred_contexts 引用计数正确协作。为空 → 单线程 immediate 路径。
+    // 注：早期版本误持裸指针并因 RenderEngine::initialize 里局部 vector 悬空（dg_context.
+    // worker_contexts 指向已析构 raw.data()）读到 0xDDDD.../0xCDCD...，已在 render_engine.cpp
+    // 修复（raw 移出 if 块）。强引用使这里即使上层容器失效也不至于立即悬空。
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts;
 
     RefCntAutoPtr<IPipelineState> pso;
     RefCntAutoPtr<IBuffer> mvp_buffer;
@@ -790,6 +800,136 @@ struct RecordTraversal::Impl
         }
         return true;
     }
+
+    // 遍历场景收集有顶点的 Geometry（主线程轻量收集 → 切块分发到 worker；O(n) 遍历成本
+    // 远小于每 worker 各自重复遍历/计数）。
+    void collect_geometries(View& view, std::vector<Geometry*>& out)
+    {
+        out.clear();
+        GeometryCollector collector;
+        collector.handler = [](Geometry& geometry, void* user) {
+            auto* vec = static_cast<std::vector<Geometry*>*>(user);
+            if (geometry.vertex_array && geometry.vertex_array->data_available())
+            {
+                vec->push_back(&geometry);
+            }
+        };
+        collector.user = &out;
+        view.accept(collector);
+    }
+
+    // E.1c：多线程并行录制——各 worker 在自己 deferred context 上录制场景的一个几何子集，
+    // 完成后主线程 ExecuteCommandLists 统一提交。前置约定：
+    //   - view_proj 已由调用方算好；MVP 缓冲由各 worker 在自己 deferred context 上 Map
+    //     （DYNAMIC 缓冲必须在录制 draw 的 context 上 Map，见 record_chunk 内注释）；
+    //   - 清屏/RT 已在 immediate 上完成；worker 各自 SetRenderTargets 用 VERIFY（对齐
+    //     DG Tutorial09/06：deferred context 从空状态起，需在录制中重设状态）；
+    //   - 顶点/索引 IMMUTABLE 缓存已在主线程预热（见 warmup 注释），并行段只读缓存。
+    // 线程形态：每帧临时 spawn N 个 std::thread + join（录制是刚性同步、worker 数小，
+    // 通用任务池反而引入队列/唤醒开销）。后续若确需持续 worker（省 spawn 开销）再演进。
+    void record_parallel(View& view, ITextureView* rtv, ITextureView* dsv,
+                         const Viewport& viewport, const Rect& scissor,
+                         Uint32 rt_width, Uint32 rt_height,
+                         const pls::mat4& view_proj)
+    {
+        const size_t num_workers = worker_contexts.size();
+        if (num_workers == 0)
+        {
+            return;
+        }
+        std::vector<Geometry*> geoms;
+        collect_geometries(view, geoms);
+        if (geoms.empty())
+        {
+            return;
+        }
+        const size_t count = geoms.size();
+
+        // 主线程预热顶点/索引 IMMUTABLE 缓存（并行段 worker 仅只读缓存；dynamic 数据
+        // 变动会触发重建，多线程路径暂不处理，见注释）。
+        for (size_t i = 0; i < count; ++i)
+        {
+            RefCntAutoPtr<IBuffer> vb;
+            ensure_interleaved_buffer(*geoms[i], resolve_slice(*geoms[i]), vb);
+            if (geoms[i]->indices && geoms[i]->indices->data_available())
+            {
+                auto& idx_cache = index_buffers[geoms[i]->indices.get()];
+                ensure_cached_buffer("IndexBuffer", geoms[i]->indices.get(), idx_cache,
+                                     BIND_INDEX_BUFFER, geoms[i]->indices->value_size());
+            }
+        }
+        // 均分：前 rem 个 worker 各多领 1 个。
+        const size_t base = count / num_workers;
+        const size_t rem = count % num_workers;
+
+        std::vector<RefCntAutoPtr<ICommandList>> lists(num_workers);
+        std::vector<std::thread> threads;
+        threads.reserve(num_workers);
+
+        // worker 录制的单一实现：在给定 deferred context 上录制 [begin,end) 几何子集。
+        // 序列：Begin → MVP Map（必须在录制 draw 的 context 上 Map，否则 Vulkan 后端
+        // DvpVerifyDynamicAllocation 报 "Dynamic buffer 'MVP' has not been mapped"）→
+        // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐几何 draw → FinishCommandList。
+        // 各 worker 各自 Map 一次同一 MVP buffer（写同一份内容）：deferred context 的
+        // dynamic buffer Map 是在各自录制空间 reserve，可多 context 复用同一 buffer。
+        auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &geoms,
+                             &lists, &view_proj](IDeviceContext* worker_ctx, size_t w,
+                                                 size_t begin, size_t end) {
+            // SetRenderTargets 第 2 参按 DG 声明是 ITextureView*[]，需非 const 局部指针
+            //（lambda 捕获成员在 const operator() 内是 const，&rtv 类型不符）。
+            ITextureView* rt_view = rtv;
+            worker_ctx->Begin(0);
+            {
+                MapHelper<float> mvp(worker_ctx, mvp_buffer, MAP_WRITE, MAP_FLAG_DISCARD);
+                if (!mvp)
+                {
+                    pls::error("[record] worker {} MVP Map on deferred ctx failed", w);
+                }
+                else
+                {
+                    std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
+                }
+            }
+            worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
+            worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
+            worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
+            worker_ctx->SetPipelineState(pso);
+            for (size_t i = begin; i < end; ++i)
+            {
+                draw_geometry(worker_ctx, *geoms[i]);
+            }
+            worker_ctx->FinishCommandList(&lists[w]);
+        };
+
+        if (num_workers == 1)
+        {
+            // 单 worker：主线内联执行同一 deferred 序列（免去 spawn/join 开销，效果等同
+            // threads=1 的轻量路径；多线程拆分只在场景足够大时才划算，见 E.1c 注释）。
+            record_chunk(worker_contexts[0].RawPtr(), 0, 0, count);
+        }
+        else
+        {
+            for (size_t w = 0; w < num_workers; ++w)
+            {
+                const size_t begin = w * base + std::min(w, rem);
+                const size_t end = begin + base + (w < rem ? 1 : 0);
+                threads.emplace_back([this, w, begin, end, &record_chunk]() {
+                    record_chunk(worker_contexts[w].RawPtr(), w, begin, end);
+                });
+            }
+            for (auto& t : threads)
+            {
+                t.join();
+            }
+        }
+        // 主线程统一提交（无显式 Flush：ExecuteCommandLists 即提交；调用方后续 Present）。
+        std::vector<ICommandList*> list_ptrs(num_workers);
+        for (size_t w = 0; w < num_workers; ++w)
+        {
+            list_ptrs[w] = lists[w];
+        }
+        context->ExecuteCommandLists(static_cast<Uint32>(num_workers), list_ptrs.data());
+    }
 };
 
 RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_unique<Impl>())
@@ -805,6 +945,16 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     // [bench] PLS_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
     impl_->bench = std::getenv("PLS_BENCH") != nullptr;
     impl_->bench_label = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
+    // E.1c：从 DgContext 数组 addref 复制 worker deferred contexts（持有强引用，
+    // 录制线程生命周期内对象存活；本容器析构自动 Release，与 RenderEngine 侧的引用计数协作）。
+    if (dg_context.worker_contexts != nullptr)
+    {
+        impl_->worker_contexts.reserve(dg_context.num_worker_contexts);
+        for (Uint32 i = 0; i < dg_context.num_worker_contexts; ++i)
+        {
+            impl_->worker_contexts.emplace_back(dg_context.worker_contexts[i]);
+        }
+    }
 }
 
 RecordTraversal::~RecordTraversal()
@@ -905,39 +1055,54 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         view_proj = camera->projection_matrix() * camera->view_transform();
     }
 
-    // 上传 MVP（列主序 16 float，DYNAMIC 缓冲每帧 Map DISCARD）。
-    // 列主序 + shader mul(g_mvp, pos)（列向量）匹配，所有后端统一不转置。
-    {
-        MapHelper<float> mvp(impl_->context, impl_->mvp_buffer, MAP_WRITE, MAP_FLAG_DISCARD);
-        if (!mvp)
-        {
-            // Map 失败（GL/D3D12 等若 buffer 状态异常可能返回 null）即跳过 Draw/Present。
-            pls::error("[record] MVP Map failed, record aborted");
-            return;
-        }
-        std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
-    }
+    // 注：MVP 缓冲是 DYNAMIC，DG Vulkan/GL/D3D deferred context 录制 draw 时
+    // 要求该 buffer **在录制 draw 的那个 context 上**已被 Map（否则 DvpVerifyDynamicAllocation
+    // 抛 "Dynamic buffer 'MVP' has not been mapped"）。之前在 immediate context 上 Map 的
+    // 写法在 deferred 路径下不成立。改为：
+    //   - 并行（deferred）路径：每个 worker 自己在 worker_ctx 上 Map+写入；
+    //   - 单线程（immediate）路径：在 impl_->context 上 Map+写入。
+    // view_proj 在此先算好（与 view 关联），下方两个分支按需使用。
 
     // [bench] 渲染提交主体计时起点（SetRenderTargets/清除已完成；不含 vsync/Present；
     // MVP Map 失败早退的帧不计入）。
     const auto bench_t0 = impl_->bench ? std::chrono::steady_clock::now()
                                        : std::chrono::steady_clock::time_point{};
 
-    // 绑定管线。着色器资源（单 SRB：array SRV + MVP buffer）在 draw_geometry 内每 draw
-    // 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新，无需重 Set。
-    impl_->context->SetPipelineState(impl_->pso);
-
-    // 提交 pass：immediate context（E.1a 已统一 draw_geometry(ctx, geometry)，
-    // E.1c 将在此替换为各 worker 的 deferred ctx 并行录制子集）。
-    Impl::DrawPass draw_pass{impl_.get(), impl_->context};
-    GeometryCollector collector;
-    collector.handler = [](Geometry& geometry, void* user) {
-        auto* pass = static_cast<Impl::DrawPass*>(user);
-        pass->impl->draw_geometry(pass->ctx, geometry);
-    };
-    collector.user = &draw_pass;
-    if (view)
+    // E.1c：配置了 worker deferred contexts（--threads N，非 OpenGL）→ 并行录制；
+    // 否则走单线程 immediate（threads=0 默认或 OpenGL）。
+    if (!impl_->worker_contexts.empty())
     {
+        impl_->record_parallel(*view, rtv, dsv, viewport, scissor,
+                               sc_desc.Width, sc_desc.Height, view_proj);
+    }
+    else
+    {
+        // 单线程 immediate 路径：MVP 在本 ctx 上 Map+写。
+        {
+            MapHelper<float> mvp(impl_->context, impl_->mvp_buffer, MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!mvp)
+            {
+                // Map 失败（GL/D3D12 等若 buffer 状态异常可能返回 null）不早退：本帧 MVP
+                // 内容可能未更新但保留主循环，仅记录日志，避免一张坏帧直接退出流程。
+                pls::error("[record] MVP Map failed, MVP not updated this frame");
+            }
+            else
+            {
+                std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
+            }
+        }
+        // 绑定管线。着色器资源（单 SRB：array SRV + MVP buffer）在 draw_geometry 内每
+        // draw 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新。
+        impl_->context->SetPipelineState(impl_->pso);
+
+        // 单线程提交 pass：immediate context。
+        Impl::DrawPass draw_pass{impl_.get(), impl_->context};
+        GeometryCollector collector;
+        collector.handler = [](Geometry& geometry, void* user) {
+            auto* pass = static_cast<Impl::DrawPass*>(user);
+            pass->impl->draw_geometry(pass->ctx, geometry);
+        };
+        collector.user = &draw_pass;
         view->accept(collector);
     }
 

@@ -43,6 +43,9 @@ struct RenderEngine::Impl
     // E.1b：worker 并行录制用的 deferred contexts（仅 VK/D3D12/D3D11；OpenGL 不支持，
     // 数量恒为 0）。生命周期归本类；E.1c 由 RenderEngine 编排 worker 录制/回放。
     std::vector<RefCntAutoPtr<IDeviceContext>> deferred_contexts;
+    // 引擎创建时请求的 deferred context 数量（engine_ci.NumDeferredContexts 需在设备
+    // 创建前设置；OpenGL 为 0）。
+    uint32_t requested_worker_threads = 0;
 
     // 绘制链路（C4 拆分）：场景遍历 → DG 命令。持 DG 资源观察指针，生命周期归本类。
     std::unique_ptr<RecordTraversal> traversal;
@@ -61,11 +64,23 @@ struct RenderEngine::Impl
             return false;
         }
 
+        // deferred contexts 必须在引擎创建时经 NumDeferredContexts 预创建并由
+        // ppContexts[] 数组返回（后补 CreateDeferredContext 的 Begin 会阻塞）。
+        // 注意第 3 参是裸 IDeviceContext** 数组，长度须 ≥ NumImmediate+NumDeferred。
+        // NumImmediateContexts 保持默认 0（引擎自动视为 1，pContextInfo 允许为 null）。
         EngineD3D11CreateInfo engine_ci;
-        factory->CreateDeviceAndContextsD3D11(engine_ci, &device, &context);
-        if (!device || !context)
+        engine_ci.NumDeferredContexts = requested_worker_threads;
+        std::vector<IDeviceContext*> ctxs(1u + requested_worker_threads, nullptr);
+        factory->CreateDeviceAndContextsD3D11(engine_ci, &device, ctxs.data());
+        if (!device || !ctxs[0])
         {
             return false;
+        }
+        context = ctxs[0];
+        deferred_contexts.clear();
+        for (size_t i = 1; i < ctxs.size(); ++i)
+        {
+            deferred_contexts.emplace_back(ctxs[i]);
         }
 
         SwapChainDesc sc_desc;
@@ -90,11 +105,20 @@ struct RenderEngine::Impl
             return false;
         }
 
+        // 见 D3D11 注释：deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回。
         EngineD3D12CreateInfo engine_ci;
-        factory->CreateDeviceAndContextsD3D12(engine_ci, &device, &context);
-        if (!device || !context)
+        engine_ci.NumDeferredContexts = requested_worker_threads;
+        std::vector<IDeviceContext*> ctxs(1u + requested_worker_threads, nullptr);
+        factory->CreateDeviceAndContextsD3D12(engine_ci, &device, ctxs.data());
+        if (!device || !ctxs[0])
         {
             return false;
+        }
+        context = ctxs[0];
+        deferred_contexts.clear();
+        for (size_t i = 1; i < ctxs.size(); ++i)
+        {
+            deferred_contexts.emplace_back(ctxs[i]);
         }
 
         SwapChainDesc sc_desc;
@@ -119,11 +143,20 @@ struct RenderEngine::Impl
             return false;
         }
 
+        // 见 D3D11 注释：deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回。
         EngineVkCreateInfo engine_ci;
-        factory->CreateDeviceAndContextsVk(engine_ci, &device, &context);
-        if (!device || !context)
+        engine_ci.NumDeferredContexts = requested_worker_threads;
+        std::vector<IDeviceContext*> ctxs(1u + requested_worker_threads, nullptr);
+        factory->CreateDeviceAndContextsVk(engine_ci, &device, ctxs.data());
+        if (!device || !ctxs[0])
         {
             return false;
+        }
+        context = ctxs[0];
+        deferred_contexts.clear();
+        for (size_t i = 1; i < ctxs.size(); ++i)
+        {
+            deferred_contexts.emplace_back(ctxs[i]);
         }
 
         SwapChainDesc sc_desc;
@@ -186,6 +219,21 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
         return true;
     }
 
+    // E.1b/c：OpenGL 无 deferred context，忽略 threads；其余后端在引擎创建时预分配。
+    impl_->requested_worker_threads = 0;
+    if (impl_->backend == Backend::OpenGL)
+    {
+        if (num_worker_threads > 0)
+        {
+            pls::warn("[render_engine] OpenGL backend does not support deferred contexts; "
+                      "ignoring {} worker thread(s)", num_worker_threads);
+        }
+    }
+    else
+    {
+        impl_->requested_worker_threads = num_worker_threads;
+    }
+
     bool ok = false;
     switch (impl_->backend)
     {
@@ -221,37 +269,31 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
         case Backend::OpenGL: dg_context.backend_name = "OpenGL"; break;
         case Backend::Vulkan: dg_context.backend_name = "Vulkan"; break;
     }
+    // E.1b/c：deferred contexts 已随各 create_*（D3D11/D3D12/Vulkan）在引擎创建时经
+    // NumDeferredContexts 预创建（见各 create 注释）。把观察指针数组经 dg_context 交给
+    // RecordTraversal（traversal 内 addref 拷贝保存，生命周期归本 Impl）。
+    if (impl_->deferred_contexts.size() > 0)
+    {
+        pls::info("[render_engine] created {} deferred context(s) for worker recording",
+                  impl_->deferred_contexts.size());
+    }
+    // 关键生命周期要求：raw 的存活必须覆盖下方 make_unique<RecordTraversal>(dg_context)
+    // 的整个调用——dg_context.worker_contexts 指向 raw.data()（栈 buffer）。若 raw 在
+    // if 块尾先析构，RecordTraversal 构造会读到悬空内存：调试堆下已 free 块填 0xDD、
+    // 被复用的块填 0xCD，导致 worker_ctx 变成 0xDDDDDDDDDDDDDDDD 之类并在 deferred
+    // Begin/AddRef 处崩溃。因此 raw 声明在 if 之外，随 initialize 作用域存活。
+    std::vector<IDeviceContext*> raw;
+    if (!impl_->deferred_contexts.empty())
+    {
+        raw.reserve(impl_->deferred_contexts.size());
+        for (const auto& dctx : impl_->deferred_contexts)
+        {
+            raw.push_back(dctx.RawPtr());
+        }
+        dg_context.worker_contexts = raw.data();
+        dg_context.num_worker_contexts = static_cast<Uint32>(raw.size());
+    }
     impl_->traversal = std::make_unique<RecordTraversal>(dg_context);
-
-    // E.1b：创建 deferred context 集合（OpenGL 无此能力，忽略 threads 并提示）。
-    impl_->deferred_contexts.clear();
-    if (impl_->backend == Backend::OpenGL)
-    {
-        if (num_worker_threads > 0)
-        {
-            pls::warn("[render_engine] OpenGL backend does not support deferred contexts; "
-                      "ignoring {} worker thread(s)", num_worker_threads);
-        }
-    }
-    else
-    {
-        for (uint32_t i = 0; i < num_worker_threads; ++i)
-        {
-            RefCntAutoPtr<IDeviceContext> deferred;
-            impl_->device->CreateDeferredContext(&deferred);
-            if (!deferred)
-            {
-                pls::warn("[render_engine] failed to create deferred context #{}", i);
-                break;
-            }
-            impl_->deferred_contexts.push_back(std::move(deferred));
-        }
-        if (impl_->deferred_contexts.size() > 0)
-        {
-            pls::info("[render_engine] created {} deferred context(s) for worker recording",
-                      impl_->deferred_contexts.size());
-        }
-    }
 
     impl_->initialized = true;
     return true;

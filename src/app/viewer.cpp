@@ -4,6 +4,7 @@
 #include <pls/app/viewer.h>
 
 #include <chrono>
+#include <cstdio>
 #include <format>
 #include <iostream>
 #include <string>
@@ -53,54 +54,69 @@ void Viewer::handle_events()
 
 void Viewer::run()
 {
-    // 基础标题：原始标题 + 后端名（后续实时拼接 fps 显示在标题栏）。
-    base_title_ = traits_.title;
-    if (base_title_.find(backend_name(traits_.backend)) == std::string::npos)
+    try
     {
-        base_title_ += " [" + std::string(backend_name(traits_.backend)) + "]";
-    }
-
-    // 懒创建窗口：run 前未显式创建则用当前窗口参数创建。
-    if (!window_)
-    {
-        window_ = Window::create(traits_);
-    }
-
-    if (!window_ || !window_->valid())
-    {
-        std::cerr << "error: failed to create window (backend unavailable?)\n";
-        return;
-    }
-
-    // 启动即显示基础标题（含后端名），之后每 0.5 秒实时刷新 fps。
-    window_->set_title(base_title_);
-
-    // 帧率统计（每 0.5 秒在标题栏刷新一次）。
-    auto last_report = std::chrono::steady_clock::now();
-    std::uint32_t frame_count = 0;
-
-    while (!window_->should_close())
-    {
-        // 收集并分发本帧事件：清空上一帧残留，从窗口取新事件，喂给处理器。
-        events_.clear();
-        window_->poll_events(events_);
-        handle_events();
-
-        // 渲染一帧：MVP 由后端内部从 view 的 Camera 提取（对齐 VSG），调用方不再手动
-        // 计算投影×视图矩阵。view 为空时后端仅清屏。
-        window_->render_frame(view_);
-
-        // 周期在标题栏实时刷新 FPS（每 0.5 秒一次）。
-        ++frame_count;
-        const auto now = std::chrono::steady_clock::now();
-        const auto elapsed = std::chrono::duration_cast<std::chrono::duration<double>>(now - last_report);
-        if (elapsed.count() >= 0.5)
+        // 基础标题：原始标题 + 后端名（后续实时拼接 fps 显示在标题栏）。
+        base_title_ = traits_.title;
+        if (base_title_.find(backend_name(traits_.backend)) == std::string::npos)
         {
-            const double fps = static_cast<double>(frame_count) / elapsed.count();
-            window_->set_title(std::format("{} fps={:.1f}", base_title_, fps));
-            last_report = now;
-            frame_count = 0;
+            base_title_ += " [" + std::string(backend_name(traits_.backend)) + "]";
         }
+
+        // 懒创建窗口：run 前未显式创建则用当前窗口参数创建。
+        if (!window_)
+        {
+            window_ = Window::create(traits_);
+        }
+
+        if (!window_ || !window_->valid())
+        {
+            std::cerr << "error: failed to create window (backend unavailable?)\n";
+            return;
+        }
+
+        // 启动即显示基础标题（含后端名），之后每 0.5 秒实时刷新 fps。
+        window_->set_title(base_title_);
+
+        // 帧率统计（每 0.5 秒在标题栏刷新一次）。
+        auto last_report = std::chrono::steady_clock::now();
+        std::uint32_t frame_count = 0;
+
+        while (!window_->should_close())
+        {
+            // 收集并分发本帧事件：清空上一帧残留，从窗口取新事件，喂给处理器。
+            events_.clear();
+            window_->poll_events(events_);
+            handle_events();
+
+            // 渲染一帧：MVP 由后端内部从 view 的 Camera 提取（对齐 VSG），调用方不再手动
+            // 计算投影×视图矩阵。view 为空时后端仅清屏。
+            window_->render_frame(view_);
+
+            // 周期在标题栏实时刷新 FPS（每 0.5 秒一次）。
+            ++frame_count;
+            const auto now = std::chrono::steady_clock::now();
+            const auto elapsed = std::chrono::duration_cast<std::chrono::duration<double>>(now - last_report);
+            if (elapsed.count() >= 0.5)
+            {
+                const double fps = static_cast<double>(frame_count) / elapsed.count();
+                window_->set_title(std::format("{} fps={:.1f}", base_title_, fps));
+                last_report = now;
+                frame_count = 0;
+            }
+        }
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "error: Viewer::run terminated by exception: " << e.what() << "\n";
+        std::fflush(stderr);
+        throw;
+    }
+    catch (...)
+    {
+        std::cerr << "error: Viewer::run terminated by unknown exception\n";
+        std::fflush(stderr);
+        throw;
     }
 }
 

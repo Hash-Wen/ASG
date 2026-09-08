@@ -39,6 +39,10 @@ struct Impl
     UIEvents buffered_events;
     // 当前按住的鼠标按钮集合（MoveEvent/ButtonReleaseEvent 需要携带）。
     ButtonMask button_mask = BUTTON_MASK_OFF;
+
+    // 首帧内容是否已上屏（glfwShowWindow 只调一次）。窗口创建时隐藏，首次
+    // render_frame 完成 Present 后再显示，避免"先显示空窗口 → 白屏一闪"。
+    bool content_shown = false;
 };
 
 namespace
@@ -339,12 +343,12 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
         return;
     }
 
-    // 显示窗口。首帧渲染推迟到 Viewer::run 主循环第一帧（带 view）——Window 构造不再渲染空帧。
+    // 不在此显示窗口：保持 GLFW_VISIBLE=FALSE 隐藏，等首次 render_frame 完成 Present
+    // 后再 glfwShowWindow（见 render_frame），避免"空窗口先显示 → 白屏一闪"。
     // 修复（2026-09）：曾在此用「空首帧清屏 + set_skip_next_present 跳过 Present」规避 DG GL
     // 交换链被 Clear-only 帧破坏的问题；但该空帧内 create_pipeline_resources + SetPipelineState
     // + Flush 在 GL 后端同样破坏状态，导致后续 Draw 提交但不显示（viewer/checker_texture -m gl
     // 只有背景）。现由 RecordTraversal::record 对空 view 直接返回处理，构造阶段不做任何渲染。
-    glfwShowWindow(impl_->glfw_window);
 }
 
 Window::~Window()
@@ -406,6 +410,13 @@ void Window::render_frame(const ref_ptr<View>& view)
     }
 
     impl_->render_engine.render_frame(view);
+
+    // 首帧内容已绘制并 Present 完成 → 此刻显示窗口，避免白屏闪帧。仅触发一次。
+    if (!impl_->content_shown)
+    {
+        glfwShowWindow(impl_->glfw_window);
+        impl_->content_shown = true;
+    }
 }
 
 int Window::width() const noexcept

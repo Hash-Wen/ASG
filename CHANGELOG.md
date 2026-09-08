@@ -219,3 +219,43 @@
 - **OpenGL MVP uniform 全零**：`cbuffer SceneAttribs` 的 `g_mvp` 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑 DG GL 后端 UBO 绑定/反射层与 PSO 资源声明不匹配。完整排查记录见 `docs/gl_mvp_ubo_bug_log.md`。
 
 ---
+
+## [里程碑 E] 统一纹理路线 + deferred 并行录制 / Unified Texture Array + Deferred Parallel Recording
+
+**日期**：2026-09-07
+
+**目标**：消除 DG GL 后端按 draw 换纹理缺陷与多 BufferSlot attribute 绑定 bug（统一 texture array 单 SRB 路线）；随后打通 DG deferred context 并行录制（`--threads N`），为 command 拆分多线程绘制做地基。
+
+**对应路线图**：`docs/roadmap_v2.md` 里程碑 E（command 拆分 / 多线程提交前瞻）。
+
+### 实现内容
+
+**纹理统一（GL 缺陷收敛）**
+
+- 场景内所有贴图（无 mip、RGBA8_sRGB）打包进一个 `TEX_2D_ARRAY`（单 SRB），末层全白兜底无纹理几何；顶点属性携带 `slice`，PS 按 `float3(uv, slice)` 采样。
+- 顶点/索引/材质数据收敛为**单一 HLSL 源** + interleaved 单顶点缓冲（pos+uv+color+slice），绕开 DG GL 后端多 BufferSlot attribute 错位与 per-draw 换纹理缺陷。
+- 弃用 per-texture SRB 前身路线（`cbc2850`），被 texture array 统一路线（`6b9fff6`）取代。
+
+**deferred 并行录制（E.1c）**
+
+- `RenderEngine` 引擎创建时经 `NumDeferredContexts` 预创建 worker deferred contexts（D3D11/D3D12/Vulkan；OpenGL 不支持忽略）。
+- `record_parallel`：主线程收集 `Geometry` 列表并按 worker 均分 → 每 worker 在自己 deferred context 上 `Begin → SetRT → SetPSO → DrawIndexed → FinishCommandList`（每帧临时 spawn `std::thread` + join）→ 主线程 `ExecuteCommandLists` 统一提交。
+- worker deferred contexts 在 `RecordTraversal` 内持 `RefCntAutoPtr` **强引用**（addref 拷贝）。
+
+### 验收结果
+
+- ✅ 四后端（D3D11/D3D12/OpenGL/Vulkan）正常渲染同一模型，无条纹/偏色；
+- ✅ Vulkan `--threads 1/4 -m vk` 并行录制正常（真多线程分块日志交错可见）；
+- ✅ bench（`cpu_submit`，排除 vsync）：`--threads 0`（immediate）≈0.42ms、`--threads 1`（deferred 内联）≈0.42ms（**持平，deferred 路线零劣化**）、`--threads 4` ≈1.05ms（小场景 15 mesh 下 spawn/join 开销主导，倒挂属预期，需大场景才体现并行收益）。
+
+### 踩坑记录（关键修复）
+
+- **worker 指针悬空（`0xDDDD...`/`0xCDCD...`）**：`RenderEngine::initialize` 把 `dg_context.worker_contexts` 指向 `if` 块内局部 vector `raw.data()`，但 `make_unique<RecordTraversal>` 在块外调用——`raw` 已析构，traversal 读到已释放（填 `0xDD`）或被复用（填 `0xCD`）的内存，deferred `Begin`/`AddRef` 处 AV。修复：`raw` 声明移出 `if` 块，生命周期覆盖构造调用。
+- **`Dynamic buffer 'MVP' has not been mapped`**：DYNAMIC 缓冲必须在**录制 draw 的那个 context** 上 Map（DG Vulkan `DvpVerifyDynamicAllocation` 校验）。deferred 路径下把 MVP Map 移入各 worker 的 deferred context 完成，单线程路径保留 immediate context 上 Map。
+
+### 遗留（下里程碑处理）
+
+- 多线程收益需**大场景**（数百+ draw call / 大模型）验证加速比；小场景 spawn/join 开销倒挂（见上 bench）。
+- 运行期顶点/纹理数据变动（`images_dirty` 重建）在多线程路径尚未接入，仍需主线程串行兜底。
+
+---
