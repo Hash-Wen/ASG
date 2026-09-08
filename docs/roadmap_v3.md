@@ -34,7 +34,7 @@ DatabasePager、PBR/IBL 全部、DiligentFX 引入。
 | v2 §4.4 | Trackball 债② 键盘 auto-repeat | 同上 | ⬜ 未排期 |
 | v2 §4.4 | Trackball 债③ LookAt cast 不缓存 | 引入第二个 ViewMatrix 子类前必须还 | ⬜ 待触发 |
 | v2 §4.4 | Trackball 债⑤ 渲染区域判定 | 引入多 view/viewport 时还 | ⬜ 待触发 |
-| v2 §3.2 | 多线程提交 / `threading` | **里程碑 E.1**（本 v3 主目标） | 🔶 规划中 |
+| v2 §3.2 | 多线程提交 / `threading` | **里程碑 E.1**（本 v3 主目标） | ✅ 2026-09-08（E.1a~c） |
 | v2 §3.2 | StateGroup / 材质 | **里程碑 E.3** 触发评估 | 🔶 规划中 |
 | v2 §3.2 | CommandGraph | 由 E.1 形态决策触发评估 | ❓ 待决策 |
 | v2 §9 | Object 自定义内存分配 + 类外工具 | 无消费者，按需补 | ⬜ 未排期 |
@@ -67,9 +67,9 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 | # | 步骤 | 域 | 内容 | 依赖 | 验收 | 状态 |
 |---|------|----|------|------|------|:---:|
 | E.0 | 性能基线 | backend/app | `record()` 每帧 CPU 耗时 + Present 间隔记录；`--quad` 留档 baseline；ctest 全绿基线 | 无 | baseline 数据落档（.ai_scratch/或 changelog） | ✅ 2026-09-07 |
-| E.1a | 提交函数 context 参数化 | backend | 单 draw 提交（draw_geometry）改为 `ctx` 参数（Tutorial09 RenderSubset 同款），为 deferred/immediate 共用；collector 经 DrawPass{impl,ctx} 传递 | E.0 | 纯重构，四后端画面与基线一致（回归 --quad） | 🔶 进行中 |
-| E.1b | deferred context 集合 | backend/app | RenderEngine/RecordTraversal 支持 worker 数：创建 `NumDeferredContexts` 与每线程 ctx；GL 报错回退单线程 | E.1a | VK/D3D 可拿到 N 个 deferred ctx；GL 回退日志明确 | ⬜ |
-| E.1c | worker 并行录制 | backend | worker 池对场景子集并行录制 → 主线程 ExecuteCommandLists；`threads=0` 即现行为 | E.1b | 四后端画面与单线程一致；多线程下 CPU 帧耗时下降可测（对照 E.0 baseline） | ⬜ |
+| E.1a | 提交函数 context 参数化 | backend | 单 draw 提交（draw_geometry）改为 `ctx` 参数（Tutorial09 RenderSubset 同款），为 deferred/immediate 共用；collector 经 DrawPass{impl,ctx} 传递 | E.0 | 纯重构，四后端画面与基线一致（回归 --quad） | ✅ 2026-09-08 |
+| E.1b | deferred context 集合 | backend/app | RenderEngine/RecordTraversal 支持 worker 数：创建 `NumDeferredContexts` 与每线程 ctx；GL 报错回退单线程 | E.1a | VK/D3D 可拿到 N 个 deferred ctx；GL 回退日志明确 | ✅ 2026-09-08 |
+| E.1c | worker 并行录制 | backend | worker 池对场景子集并行录制 → 主线程 ExecuteCommandLists；`threads=0` 即现行为 | E.1b | 四后端画面与单线程一致；多线程下 CPU 帧耗时下降可测（对照 E.0 baseline） | ✅ 2026-09-08 |
 | E.1.5 | record_traversal 拆分 | backend | `record_traversal.cpp`（~950 行）按职责拆 backend 内部组件：`texture_array.*`（array 构建/resample/slice 映射）、`geometry_cache.*`（interleaved VB/IB 打包缓存）、`pipeline_state.*`（shader/PSO/SRB/MVP，随 E.2 shader 外置同步）；RecordTraversal 回归"薄遍历器"。**对齐 VSG = 责任边界对齐，不恢复 Commands/StateGroup**（v2/D1 决策） | E.1c | 拆分后功能/画面不变；文件均 backend 私有、不新增公共 API | ⬜ |
 | E.2 | HLSL 资源外置 | backend/构建 | 建 shader 资源目录 + 各 example POST_BUILD 拷贝；RenderEngine 持有 stream factory 经 DgContext 注入；shader 改 FilePath 加载 | — | shader 文件可改不重编 C++；四后端一致 | ⬜ |
 | E.3 | 材质系统 | nodes/state/backend | 材质对象（贴图 slice + sampler 索引 + 参数）；per-draw uniform 携带；GL/VK 一致 | E.1/E.2 | 模型可按材质改参数（颜色/自发光等），四后端一致 | ⬜ |
@@ -85,6 +85,15 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 single-thread 下 female02 单窗渲染提交 ≈ D3D11 0.30 / D3D12 0.24 / OpenGL 0.14 /
 Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预算），**E.1 收益预期
 应设在大场景吞吐/关 vsync 高刷上限，而非本场景毫秒级下降**。
+
+**E.1 结果（2026-09-08，数据落档 CHANGELOG 里程碑 E）**：
+- Vulkan 小场景（15 mesh）`threads0≈0.42ms / threads1≈0.42ms / threads4≈1.05ms`——
+  deferred 路线零劣化，小场景 spawn/join 倒挂属预期；
+- `examples/mt_stress`（程序化 N 独立立方体 draw）Vulkan `cpu_submit`：
+  count=1500 → threads4/0 ≈ 5.4/9.2 ms（**~1.7×**）；count=10000 → ≈34/63 ms（**~1.9×**）；
+  threads8 ≈ threads4（并行 draw 段 4 worker 近饱和，主线程 `collect`+缓存 `warm-up`
+  与 spawn/join 为残余串行瓶颈，见 E.1.5/遗留）。
+- GL 无 deferred，`--threads` 忽略并 warn（immediate 回退，行为不回归）。
 
 ---
 
