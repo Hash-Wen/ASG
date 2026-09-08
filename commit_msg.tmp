@@ -1,0 +1,8 @@
+[REFACTOR] E.1.5 record_traversal 拆分为 backend 私有组件
+
+- texture_array.h/.cpp -> TextureBank：texture array 构建/resample/slice 映射/resolve_slice
+- geometry_cache.h/.cpp -> GeometryCache：interleaved VB/IB 打包缓存（slice 入参，不认纹理层序）
+- scene_pipeline.h/.cpp -> ScenePipeline：shader/PSO/SRB/MVP/采样器 + bind_texture(srv)（E.2 挂载点）
+- vertex_layout.h / scene_collect.h：布局常量与遍历收集工具共享
+- record_traversal.cpp 瘦身为薄编排器：组件互不持有，slice/重建失效/srb 重绑/MVP 经 record() 串联
+- 行为不变：-q 四端与 mt_stress 数值回归一致；无公共 API 变化；roadmap/CHANGELOG 同步 E.1.5

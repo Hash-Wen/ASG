@@ -242,6 +242,16 @@
 - `record_parallel`：主线程收集 `Geometry` 列表并按 worker 均分 → 每 worker 在自己 deferred context 上 `Begin → SetRT → SetPSO → DrawIndexed → FinishCommandList`（每帧临时 spawn `std::thread` + join）→ 主线程 `ExecuteCommandLists` 统一提交。
 - worker deferred contexts 在 `RecordTraversal` 内持 `RefCntAutoPtr` **强引用**（addref 拷贝）。
 
+**record_traversal 拆分（E.1.5）**
+
+- `record_traversal.cpp`（原约 1129 行单 `Impl`）按职责拆为 backend 私有组件，`RecordTraversal` 回归薄编排器：
+  - `texture_array.*` → `TextureBank`：texture array 构建 / bilinear resample / slice 映射 / `resolve_slice`；
+  - `geometry_cache.*` → `GeometryCache`：interleaved 顶点缓冲打包 + 索引缓冲缓存（slice 由编排器传入，组件不认识纹理层序）；
+  - `scene_pipeline.*` → `ScenePipeline`：shader/PSO/SRB/MVP 缓冲/采样器，`bind_texture(array_srv)` 重建单 SRB（E.2 shader 外置挂载点）；
+  - `vertex_layout.h` / `scene_collect.h`：布局常量与遍历收集工具共享（打包 ↔ InputLayout 单点对齐）。
+- 解耦方式：组件间互不持有；slice 取值、array 重建后 srb 重绑与顶点缓存失效、MVP 上传均经编排器 `record()` 按序串联。slice 仍在顶点数据（行为不变），迁 per-draw uniform 留待 E.3 材质里程碑。
+- 无公共 API 新增；`record_traversal.h` 未变。
+
 ### 验收结果
 
 - ✅ 四后端（D3D11/D3D12/OpenGL/Vulkan）正常渲染同一模型，无条纹/偏色；

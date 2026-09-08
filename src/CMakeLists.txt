@@ -82,7 +82,15 @@ add_library(pls SHARED
     app/viewer.cpp
     backend/render_engine.cpp
     backend/record_traversal.cpp
+    backend/texture_array.cpp
+    backend/geometry_cache.cpp
+    backend/scene_pipeline.cpp
     backend/dg_context.h
+    backend/scene_collect.h
+    backend/vertex_layout.h
+    backend/texture_array.h
+    backend/geometry_cache.h
+    backend/scene_pipeline.h
 )
 
 add_library(pls::pls ALIAS pls)
