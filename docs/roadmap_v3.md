@@ -125,3 +125,23 @@ Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预�
 - 各步完成后将"关键差异/坑"记入对应 `docs/road_mappings/`（16_backend_mapping 等）与
   `docs/architecture.md`（新增 ADR 或在 ADR-010 旁补渲染决策）；
 - GL 后端能力边界事实（deferred 不支持等）如需引用集中在 bug log / ADR 一处维护。
+
+---
+
+## 6. 中文路径 / 中文资产支持（发现清单，随 E.2 与数据桥排期）
+
+**背景（2026-09-08 调研）**：核心 io 层已为中文环境设计——`pls::Path` Windows 内部为
+UTF-16（`wchar_t`），`file_system` 全走宽 API（`_wfopen_s`/`_wstat64`/`_wmkdir`/
+`FindFirstFileW`），`convert_utf` 提供 UTF-8 ↔ UTF-16。凡经 `pls::read(Path)` + pls io
+的链路中文文件名无碍。但以下三处边界在中文路径/中文资产（模型目录、mtl 贴图名含中文）
+时会暴露，现无处理：
+
+| # | 边界点 | 问题 | 建议做法 | 建议随里程碑 |
+|---|---|---|---|---|
+| a | exe `main(int, char* argv[])` | CRT 按本地代码页（GBK）转 argv，`Path(const char*)` 按 UTF-8 解码 → 中文参数乱码 | Windows 用 `__wargv`/`CommandLineToArgvW` 取宽参数转 `Path` | E.2 或独立小条目 |
+| b | assimp 主文件导入 | `importer.ReadFile(utf8)` 内部窄 fopen 按本地代码页，中文目录/名打不开 | 给 assimp 挂自定义 `aiFileIO`，内部走 pls 宽 fopen | 数据桥随手项 |
+| c | stb 贴图加载 | `stbi_load(utf8)` 窄 fopen；未开 `STBI_WINDOWS_UTF8` | 版本支持则定义 `STBI_WINDOWS_UTF8`，或 `stbi_load_from_callbacks` 走 pls io | 数据桥随手项 |
+| d | E.2 shader 外置 | 若让 DG 按文件名自读（窄字符、不进 pls 搜索规则）中文路径同样失败 | shader **经 pls io 读文本**再喂 `CreateShader.Source`；加载统一走 `Options::paths`/`find_file`（顺带实现"资源位置解耦"） | **E.2 必做** |
+
+**结论**：b/c/d 中 d 与 E.2 强耦合（E.2 必须经 pls io 加载，勿让 DG 自读）；a 独立、
+成本最低（入口转宽）；b/c 属数据桥随手补。全部项均不影响已交付的 ASCII 资产路径回归。
