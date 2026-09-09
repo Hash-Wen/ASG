@@ -6,6 +6,7 @@
 #include <pls/io/logger.h>
 #include <pls/io/path.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -80,13 +81,21 @@ std::string load_shader_text(const pls::Path& file_name)
 
 } // namespace
 
-ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, Diligent::ISwapChain* swap_chain) :
+ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, Diligent::ISwapChain* swap_chain,
+                             size_t num_srbs) :
     device_(device),
-    swap_chain_(swap_chain)
+    swap_chain_(swap_chain),
+    num_srbs_(std::max<size_t>(num_srbs, 1))
 {
+    srbs_.reserve(num_srbs_);
 }
 
 ScenePipeline::~ScenePipeline() = default;
+
+Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t index) const noexcept
+{
+    return (index < srbs_.size()) ? srbs_[index] : nullptr;
+}
 
 bool ScenePipeline::create()
 {
@@ -99,7 +108,7 @@ bool ScenePipeline::create()
     }
     pso_.Release();
     mvp_buffer_.Release();
-    srb_.Release();
+    srbs_.clear();
 
     // 全后端统一单一 HLSL 源，运行期从 shaders/record_vs.hlsl 读入（E.2 外置；DG 负责
     // 转译 GL→GLSL。读取经 pls io——宽字符 fopen 中文路径安全、路径解析见 load_shader_text）。
@@ -235,23 +244,30 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* array_srv)
     {
         return false;
     }
-    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> new_srb;
-    pso_->CreateShaderResourceBinding(&new_srb, true);
-    if (!new_srb)
+
+    // 重建全部 SRB（texture array 层序/资源可能已变）。每路径（单线程 + 各 worker）
+    // 独立绑定同一 array SRV 与 MVP buffer——变量状态互不共享，worker 并行录制安全。
+    srbs_.clear();
+    for (size_t i = 0; i < num_srbs_; ++i)
     {
-        return false;
+        Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> new_srb;
+        pso_->CreateShaderResourceBinding(&new_srb, true);
+        if (!new_srb)
+        {
+            return false;
+        }
+        Diligent::IShaderResourceVariable* mvp_var =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "SceneAttribs");
+        Diligent::IShaderResourceVariable* tex_v =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_tex");
+        if (mvp_var == nullptr || tex_v == nullptr)
+        {
+            return false;
+        }
+        mvp_var->Set(mvp_buffer_);
+        tex_v->Set(array_srv);
+        srbs_.push_back(std::move(new_srb));
     }
-    Diligent::IShaderResourceVariable* mvp_var =
-        new_srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "SceneAttribs");
-    Diligent::IShaderResourceVariable* tex_v =
-        new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_tex");
-    if (mvp_var == nullptr || tex_v == nullptr)
-    {
-        return false;
-    }
-    mvp_var->Set(mvp_buffer_);
-    tex_v->Set(array_srv);
-    srb_ = std::move(new_srb);
     return true;
 }
 

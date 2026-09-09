@@ -99,19 +99,23 @@ struct RecordTraversal::Impl
     }
 
     // 单 draw 提交的统一执行上下文（E.1a）：deferred 与 immediate 共用同一提交函数
-    // draw_geometry(ctx, geometry)——worker 持 deferred context 录制子集，GL 用 immediate。
+    // draw_geometry(ctx, srb, geometry)——worker 持 deferred context 录制子集，GL 用
+    // immediate。srb 为调用方所属路径的 SRB（E3-s-a：每录制路径独立 SRB，避免共享
+    // SRB 变量被多线程改写）。
     struct DrawPass
     {
         Impl* impl = nullptr;
         IDeviceContext* ctx = nullptr;
+        Diligent::IShaderResourceBinding* srb = nullptr;
     };
 
-    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 单 SRB，
-    // DrawIndexed（有索引）或 Draw。ctx 由调用方给定（immediate 或 deferred）。
+    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 所属 SRB，
+    // DrawIndexed（有索引）或 Draw。ctx/srb 由调用方给定（immediate 或 deferred）。
     // draw 间不切换纹理/绑定——统一由顶点 slice 选层。
-    bool draw_geometry(IDeviceContext* ctx, Geometry& geometry)
+    bool draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
+                       Geometry& geometry)
     {
-        if (ctx == nullptr)
+        if (ctx == nullptr || srb == nullptr)
         {
             return false;
         }
@@ -132,8 +136,8 @@ struct RecordTraversal::Impl
             return false;
         }
 
-        // 单 SRB（ScenePipeline：array SRV + MVP），所有 draw 共用。
-        ctx->CommitShaderResources(pipeline->srb(), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        // 本录制路径的 SRB（ScenePipeline：array SRV + MVP）。
+        ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
         IBuffer* vb = vertex_buffer;
@@ -242,9 +246,11 @@ struct RecordTraversal::Impl
             worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
             worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
             worker_ctx->SetPipelineState(pipeline->pso());
+            // E3-s-a：worker w 用第 w 个 SRB（变量状态不与其他录制路径共享）。
+            Diligent::IShaderResourceBinding* worker_srb = pipeline->srb(w);
             for (size_t i = begin; i < end; ++i)
             {
-                draw_geometry(worker_ctx, *geoms[i]);
+                draw_geometry(worker_ctx, worker_srb, *geoms[i]);
             }
             worker_ctx->FinishCommandList(&lists[w]);
         };
@@ -291,12 +297,6 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->bench = std::getenv("PLS_BENCH") != nullptr;
     impl_->bench_label = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 
-    // E.1.5：三个 backend 组件（观察 device/swap_chain，生命周期仍归 RenderEngine）。
-    impl_->texture_bank = std::make_unique<backend::TextureBank>(dg_context.device);
-    impl_->geometry_cache = std::make_unique<backend::GeometryCache>(dg_context.device);
-    impl_->pipeline = std::make_unique<backend::ScenePipeline>(dg_context.device,
-                                                               dg_context.swap_chain);
-
     // E.1c：从 DgContext 数组 addref 复制 worker deferred contexts（持有强引用，
     // 录制线程生命周期内对象存活；本容器析构自动 Release，与 RenderEngine 侧的引用计数协作）。
     if (dg_context.worker_contexts != nullptr)
@@ -307,6 +307,15 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
             impl_->worker_contexts.emplace_back(dg_context.worker_contexts[i]);
         }
     }
+
+    // E.1.5：三个 backend 组件（观察 device/swap_chain，生命周期仍归 RenderEngine）。
+    // E3-s-a：ScenePipeline 的 SRB 数 = 每录制路径一个（单线程 1 + 每 worker 1）。
+    const size_t srb_count = impl_->worker_contexts.empty() ? 1 : impl_->worker_contexts.size();
+    impl_->texture_bank = std::make_unique<backend::TextureBank>(dg_context.device);
+    impl_->geometry_cache = std::make_unique<backend::GeometryCache>(dg_context.device);
+    impl_->pipeline = std::make_unique<backend::ScenePipeline>(dg_context.device,
+                                                               dg_context.swap_chain,
+                                                               srb_count);
 }
 
 RecordTraversal::~RecordTraversal()
@@ -443,16 +452,16 @@ void RecordTraversal::record(const ref_ptr<View>& view)
                 std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
             }
         }
-        // 绑定管线。着色器资源（单 SRB：array SRV + MVP buffer）在 draw_geometry 内每
-        // draw 重复 Commit 同一 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新。
+        // 绑定管线。着色器资源（SRB[0]：array SRV + MVP buffer）在 draw_geometry 内每
+        // draw 重复 Commit 该 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新。
         impl_->context->SetPipelineState(impl_->pipeline->pso());
 
-        // 单线程提交 pass：immediate context。
-        Impl::DrawPass draw_pass{impl_.get(), impl_->context};
+        // 单线程提交 pass：immediate context，用 SRB 索引 0。
+        Impl::DrawPass draw_pass{impl_.get(), impl_->context, impl_->pipeline->srb()};
         backend::GeometryCollector collector;
         collector.handler = [](Geometry& geometry, void* user) {
             auto* pass = static_cast<Impl::DrawPass*>(user);
-            pass->impl->draw_geometry(pass->ctx, geometry);
+            pass->impl->draw_geometry(pass->ctx, pass->srb, geometry);
         };
         collector.user = &draw_pass;
         view->accept(collector);
