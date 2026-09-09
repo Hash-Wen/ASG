@@ -109,7 +109,7 @@ Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预�
 | D5 | 光照范围 | E.4 内先 diffuse/spec+平行光；法线从哪来（obj `vn` 现在被丢弃 → bridge 回补 normal_array） | v2 §3.3 已明示法线留光照里程碑 |
 | D6 | E.1b 线程数入口 | `WindowTraits::num_worker_threads`（默认 0 = 现行为）；`model_viewer --threads N` 透传 | **已决议（2026-09-07）**：GL 后端无 deferred context，忽略 threads 并 warn |
 | D7 | 延迟/多 pass 预留约束（随 E.4 记录） | E.4 前向实现与未来延迟（FX Hydrogent）如何共存 | **约束（2026-09-09）**：① 灯光/材质等只入**数据域与遍历收集**，不假设单 pass；② `ScenePipeline` 不在公共约定里写死"唯一 PSO"——内部保留按 pass 扩展形状（多 PSO/RT 组是 backend 增量，非推翻）；③ 若走 DiligentFX 延迟，需另立「多 pass + offscreen RT」backend 里程碑（E.4 不需要，不建）；④ FX 官方重心为 VK/D3D11/D3D12，GL 仅保留前向兜底——"四端一致"验收口径届时切换 |
-| D8 | 后端策略分叉（GL 不再否决全后端架构） | DG GL 官方 legacy、按 draw 状态变化不重放且无修复预期 → 全后端被逼走 attribute+单 array 路线。现代端（VK/D3D11/D3D12）vs GL 第二实现如何共存 | **决议（2026-09-09，随 backlog 记档，下一里程碑正式排期）**：**一套渲染语义、两套提交策略**——共享层（场景遍历/材质/光照纯数据）不变，分叉层（per-draw uniform vs 折顶点、独立纹理 vs array、SRB）按后端切；现代端走标准 descriptor/per-draw uniform + mip 恢复性能与结构，GL 保留 attribute 路线复刻效果但**不再否决架构**。实施三步见 `docs/backlog.md` 2026-09-09 条：先文档口径 → 自动对拍基建 → 以 emissive 贴图为真实需求切开 backend。WebGPU 记远期（DG 实验性，成熟后作为第五后端接入） |
+| D8 | 后端策略分叉（GL 不再否决全后端架构） | DG GL 官方 legacy、按 draw 状态变化不重放且无修复预期 → 全后端被逼走 attribute+单 array 路线。现代端（VK/D3D11/D3D12）vs GL 第二实现如何共存 | **决议（2026-09-09，随 backlog 记档，下一里程碑正式排期）**：**一套渲染语义、两套提交策略**——共享层（场景遍历/材质/光照纯数据）不变，分叉层（per-draw uniform vs 折顶点、独立纹理 vs array、SRB）按后端切；现代端走标准 descriptor/per-draw uniform + mip 恢复性能与结构，GL 保留 attribute 路线复刻效果但**不再否决架构**。实施三步见 `docs/backlog.md` 2026-09-09 条：先文档口径 → 自动对拍基建 → 以 emissive 贴图为真实需求切开 backend。WebGPU 记远期，触发条件＝DG WebGPU 后端达可用稳定性 + 出现明确 Web 部署需求，两者满足再评估（不做僵尸项） |
 
 ---
 
