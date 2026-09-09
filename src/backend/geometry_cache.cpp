@@ -56,7 +56,8 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
     return true;
 }
 
-Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float slice)
+Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float slice,
+                                                     const pls::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -85,16 +86,25 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     const auto nrm_esz = nrm_ptr ? nrm->value_size() : 0u; // 期望 12（vec3）
 
     // E3-b：材质主色系数折进每顶点 color（attribute 路线，per-geometry 常量冗余到顶点）。
-    // 缓存键含 material/color/uv/normal 来源，杜绝共享 pos 但材质/UV/颜色/法线不同的
-    // 几何串用缓冲。
+    // 缓存键含 material/color/uv/normal/贴图来源 + 世界矩阵值（ST）：同一几何挂不同
+    // MT 变换结果不同，须独立缓冲。
     const pls::vec4 factor = base_color_factor(geometry);
     const float factor_rgb[3] = {factor.x, factor.y, factor.z};
+    std::array<float, 16> world_key{};
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            world_key[static_cast<size_t>(c) * 4 + static_cast<size_t>(r)] = world.value[c][r];
+        }
+    }
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
                                     nrm != nullptr ? nrm : nullptr,
                                     geometry.material.get(),
-                                    image_key}];
+                                    image_key,
+                                    world_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -112,10 +122,31 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
 
         const float white[3] = {1.0f, 1.0f, 1.0f};
 
+        // ST：方向（法线）变换用世界矩阵 3x3 线性部分（不含平移），再做归一化。
+        // 注意：非均匀缩放下应使用逆转置（法线语义）；本里程碑以旋转/均匀缩放为主，
+        // 非均匀缩放的法线在后续光照精度提升时补逆转置。
+        auto transform_direction = [&world](const pls::vec3& n) {
+            pls::vec3 out{world.value[0][0] * n.x + world.value[1][0] * n.y +
+                              world.value[2][0] * n.z,
+                          world.value[0][1] * n.x + world.value[1][1] * n.y +
+                              world.value[2][1] * n.z,
+                          world.value[0][2] * n.x + world.value[1][2] * n.y +
+                              world.value[2][2] * n.z};
+            const float len = pls::length(out);
+            return (len > 1e-6f) ? pls::vec3{out.x / len, out.y / len, out.z / len} : out;
+        };
+
         for (size_t i = 0; i < count; ++i)
         {
             std::uint8_t* dst = packed.data() + i * pls::k_vertex_stride;
-            std::memcpy(dst + pls::k_pos_offset, pos_ptr + i * pos_esz, sizeof(float) * 3);
+            // 位置：p_world = world * p（齐次乘，含平移；矩阵库 operator* 处理 w=1）。
+            pls::vec3 p;
+            std::memcpy(&p, pos_ptr + i * pos_esz, sizeof(float) * 3);
+            p = world * p;
+            auto* out_pos = reinterpret_cast<float*>(dst + pls::k_pos_offset);
+            out_pos[0] = p.x;
+            out_pos[1] = p.y;
+            out_pos[2] = p.z;
             if (uv_ptr)
             {
                 std::memcpy(dst + pls::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
@@ -140,17 +171,18 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
                 out[1] = white[1] * factor_rgb[1];
                 out[2] = white[2] * factor_rgb[2];
             }
-            // E.4：normal（无则兜底 (0,1,0)，有光照不黑死）。法线是逐顶点数据，
-            // attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
+            // E.4 normal + ST 世界变换：源法线（无则兜底 (0,1,0)）经 3x3 线性部分变换
+            // 并归一化。attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
+            pls::vec3 n{0.0f, 1.0f, 0.0f};
             if (nrm_ptr)
             {
-                std::memcpy(dst + pls::k_normal_offset, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
+                std::memcpy(&n, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
             }
-            else
-            {
-                const float up[3] = {0.0f, 1.0f, 0.0f};
-                std::memcpy(dst + pls::k_normal_offset, up, sizeof(float) * 3);
-            }
+            n = transform_direction(n);
+            auto* out_normal = reinterpret_cast<float*>(dst + pls::k_normal_offset);
+            out_normal[0] = n.x;
+            out_normal[1] = n.y;
+            out_normal[2] = n.z;
             // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
             //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
             std::memcpy(dst + pls::k_slice_offset, &slice, sizeof(float));

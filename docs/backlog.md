@@ -33,13 +33,14 @@
 
 ## 2026-09-09：nodes 域场景变换（Transform 族）缺口（备忘）
 
-- VSG nodes 域有 `Transform`/`MatrixTransform`/`AbsoluteTransform`/`CoordinateFrame`，PLS nodes
-  仅 `Node/Group/Geometry/geometry_builder`，**无矩阵变换节点**。
-- 现状影响：拼场景靠直接改顶点数据（如 mt_stress 平移写死进顶点），模型层级带动矩阵、实例
-  摆放等真实场景不便；对 E.4 光照（法线变换）与多实例化也是前置。
-- 建议：作为独立小里程碑（scene transform）排期，与 E.3 材质解耦；形态参考
-  vsg::MatrixTransform 的纯数据切片（Transform 持有 Matrix 字段，遍历期累乘）。
-- **状态**：未规划、未排期（先记档）。
+- VSG nodes 域有 `Transform`/`MatrixTransform`/`AbsoluteTransform`/`CoordinateFrame`；PLS
+  原仅 `Node/Group/Geometry/MatrixTransform/geometry_builder`。
+- 现状影响：拼场景靠直接改顶点数据（如早期 mt_stress 平移写死进顶点），模型层级带动矩阵、
+  实例摆放等真实场景不便；对 E.4 光照（法线变换）与多实例化是前置。
+- **状态：✅ 2026-09-09 已落地（ST 里程碑）**：`MatrixTransform : Inherit<Group,...>`
+  （纯数据切片，列主序 mat4）；backend `collect_draw_items` 沿 MT 子树累乘世界矩阵，
+  geometry_cache 打包时把世界矩阵烘焙进位置/法线（attribute 路线、GL 安全）；缓存键含
+  矩阵值。遗留：非均匀缩放的法线应逆转置；`AbsoluteTransform`/`CoordinateFrame` 未做。
 
 ---
 

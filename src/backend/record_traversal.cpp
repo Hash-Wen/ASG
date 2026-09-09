@@ -98,27 +98,17 @@ struct RecordTraversal::Impl
         bench_frames = 0;
     }
 
-    // 单 draw 提交的统一执行上下文（E.1a）：deferred 与 immediate 共用同一提交函数
-    // draw_geometry(ctx, srb, geometry)——worker 持 deferred context 录制子集，GL 用
-    // immediate。srb 为调用方所属路径的 SRB（E3-s-a：每录制路径独立 SRB，避免共享
-    // SRB 变量被多线程改写）。
-    struct DrawPass
-    {
-        Impl* impl = nullptr;
-        IDeviceContext* ctx = nullptr;
-        Diligent::IShaderResourceBinding* srb = nullptr;
-    };
-
-    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含 slice）+ Commit 所属 SRB，
-    // DrawIndexed（有索引）或 Draw。ctx/srb 由调用方给定（immediate 或 deferred）。
-    // draw 间不切换纹理/绑定——统一由顶点 slice 选层。
+    // 处理单个 Geometry：打包 interleaved 顶点缓冲（含世界矩阵烘焙）+ Commit 所属 SRB，
+    // DrawIndexed（有索引）或 Draw。ctx/srb/draw_item 由调用方给定（immediate 或
+    // deferred；每录制路径独立 SRB）。
     bool draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
-                       Geometry& geometry)
+                       const backend::DrawGeometry& draw_item)
     {
-        if (ctx == nullptr || srb == nullptr)
+        if (ctx == nullptr || srb == nullptr || draw_item.geometry == nullptr)
         {
             return false;
         }
+        Geometry& geometry = *draw_item.geometry;
         if (!geometry.vertex_array || !geometry.vertex_array->data_available())
         {
             return true; // 无顶点则跳过
@@ -128,9 +118,11 @@ struct RecordTraversal::Impl
         // slice 层号来自 TextureBank（无贴图走白层，新贴图置 dirty 下帧重建）。
         const float slice = texture_bank->resolve_slice(geometry);
 
-        // interleaved 顶点缓冲（pos+uv+slice+color 单 buffer，stride=36），按顶点数组
-        // + image 缓存一次。
-        IBuffer* vertex_buffer = geometry_cache->ensure_interleaved(geometry, slice);
+        // interleaved 顶点缓冲（pos+uv+color+normal+slice 单 buffer，stride=48）：
+        // 世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线，
+        // 无 per-draw uniform 可依赖）。
+        IBuffer* vertex_buffer =
+            geometry_cache->ensure_interleaved(geometry, slice, draw_item.world);
         if (vertex_buffer == nullptr)
         {
             return false;
@@ -257,37 +249,33 @@ struct RecordTraversal::Impl
     //   - 顶点/索引 IMMUTABLE 缓存已在主线程预热（见 warmup 注释），并行段只读缓存。
     // 线程形态：每帧临时 spawn N 个 std::thread + join（录制是刚性同步、worker 数小，
     // 通用任务池反而引入队列/唤醒开销）。
-    void record_parallel(View& view, ITextureView* rtv, ITextureView* dsv,
-                         const Viewport& viewport, const Rect& scissor,
-                         Uint32 rt_width, Uint32 rt_height,
+    void record_parallel(View& view, const std::vector<backend::DrawGeometry>& draw_items,
+                         ITextureView* rtv, ITextureView* dsv, const Viewport& viewport,
+                         const Rect& scissor, Uint32 rt_width, Uint32 rt_height,
                          const pls::mat4& view_proj)
     {
         const size_t num_workers = worker_contexts.size();
-        if (num_workers == 0)
+        if (num_workers == 0 || draw_items.empty())
         {
             return;
         }
-        std::vector<Geometry*> geoms;
-        backend::collect_geometries(view, geoms);
-        if (geoms.empty())
-        {
-            return;
-        }
-        const size_t count = geoms.size();
+        const size_t count = draw_items.size();
 
         // E.4：整帧灯参在主线程求值一次，worker 只读同一份拷贝。
         float light_params[20] = {0.0f};
         compute_light_params(view, light_params);
 
         // 主线程预热顶点/索引 IMMUTABLE 缓存（并行段 worker 仅只读缓存；dynamic 数据
-        // 变动会触发重建，多线程路径暂不处理，见注释）。
+        // 变动会触发重建，多线程路径暂不处理，见注释）。世界矩阵一并传入烘焙。
         for (size_t i = 0; i < count; ++i)
         {
-            geometry_cache->ensure_interleaved(*geoms[i],
-                                               texture_bank->resolve_slice(*geoms[i]));
-            if (geoms[i]->indices && geoms[i]->indices->data_available())
+            Geometry* geometry = draw_items[i].geometry;
+            geometry_cache->ensure_interleaved(*geometry,
+                                               texture_bank->resolve_slice(*geometry),
+                                               draw_items[i].world);
+            if (geometry->indices && geometry->indices->data_available())
             {
-                geometry_cache->ensure_index(geoms[i]->indices.get());
+                geometry_cache->ensure_index(geometry->indices.get());
             }
         }
         // 均分：前 rem 个 worker 各多领 1 个。
@@ -304,7 +292,7 @@ struct RecordTraversal::Impl
         // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐几何 draw → FinishCommandList。
         // 各 worker 各自 Map 一次同一 MVP buffer（写同一份内容）：deferred context 的
         // dynamic buffer Map 是在各自录制空间 reserve，可多 context 复用同一 buffer。
-        auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &geoms,
+        auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &draw_items,
                              &lists, &view_proj, light_params](IDeviceContext* worker_ctx, size_t w,
                                                                size_t begin, size_t end) {
             // SetRenderTargets 第 2 参按 DG 声明是 ITextureView*[]，需非 const 局部指针
@@ -344,7 +332,7 @@ struct RecordTraversal::Impl
             Diligent::IShaderResourceBinding* worker_srb = pipeline->srb(w);
             for (size_t i = begin; i < end; ++i)
             {
-                draw_geometry(worker_ctx, worker_srb, *geoms[i]);
+                draw_geometry(worker_ctx, worker_srb, draw_items[i]);
             }
             worker_ctx->FinishCommandList(&lists[w]);
         };
@@ -512,6 +500,12 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         view_proj = camera->projection_matrix() * camera->view_transform();
     }
 
+    // Scene Transform（ST1）：主线程收集「几何 + 世界矩阵」绘制项，一次遍历决定全帧
+    // draw 序（单线程与并行共用同一列表；MatrixTransform 局部矩阵在收集期累乘成世界
+    // 矩阵，随后于 geometry_cache 烘焙进顶点）。
+    std::vector<backend::DrawGeometry> draw_items;
+    backend::collect_draw_items(*view, draw_items);
+
     // 注：MVP 缓冲是 DYNAMIC，DG Vulkan/GL/D3D deferred context 录制 draw 时要求该
     // buffer **在录制 draw 的那个 context 上**已被 Map（否则 DvpVerifyDynamicAllocation
     // 报 "Dynamic buffer 'MVP' has not been mapped"）。故：
@@ -526,7 +520,7 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     // 否则走单线程 immediate（threads=0 默认或 OpenGL）。
     if (!impl_->worker_contexts.empty())
     {
-        impl_->record_parallel(*view, rtv, dsv, viewport, scissor,
+        impl_->record_parallel(*view, draw_items, rtv, dsv, viewport, scissor,
                                sc_desc.Width, sc_desc.Height, view_proj);
     }
     else
@@ -566,15 +560,12 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         // 刚 Map 更新。
         impl_->context->SetPipelineState(impl_->pipeline->pso());
 
-        // 单线程提交 pass：immediate context，用 SRB 索引 0。
-        Impl::DrawPass draw_pass{impl_.get(), impl_->context, impl_->pipeline->srb()};
-        backend::GeometryCollector collector;
-        collector.handler = [](Geometry& geometry, void* user) {
-            auto* pass = static_cast<Impl::DrawPass*>(user);
-            pass->impl->draw_geometry(pass->ctx, pass->srb, geometry);
-        };
-        collector.user = &draw_pass;
-        view->accept(collector);
+        // 单线程提交：immediate context，用 SRB 索引 0，遍历 draw_items（含世界矩阵）。
+        Diligent::IShaderResourceBinding* srb0 = impl_->pipeline->srb();
+        for (const auto& draw_item : draw_items)
+        {
+            impl_->draw_geometry(impl_->context, srb0, draw_item);
+        }
     }
 
     impl_->context->Flush();

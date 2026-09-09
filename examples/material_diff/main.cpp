@@ -20,7 +20,9 @@
 #include <pls/maths/vec3.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/geometry_builder.h>
+#include <pls/maths/transform.h>
 #include <pls/nodes/group.h>
+#include <pls/nodes/matrix_transform.h>
 #include <pls/nodes/node.h>
 #include <pls/state/light.h>
 #include <pls/state/material.h>
@@ -50,17 +52,17 @@ pls::RenderEngine::Backend parse_backend(int argc, char* argv[])
     return pls::RenderEngine::Backend::Vulkan;
 }
 
-// 构造一个带指定主色系数、无贴图的纯色立方体（单位盒沿 X 平移 ox）。
-pls::ref_ptr<pls::Geometry> make_colored_box(float ox, pls::vec4 factor)
+// 构造一个带指定主色系数、无贴图的纯色单位立方体（留在原点，摆位交给 MatrixTransform）。
+pls::ref_ptr<pls::Geometry> make_colored_box(pls::vec4 factor)
 {
     auto geom = pls::create_box(); // 单位立方体，24 顶点 / 36 索引 + UV
     auto* verts = dynamic_cast<pls::Vec3Array*>(geom->vertex_array.get());
     if (verts != nullptr)
     {
         // E.4 法线：create_box 角点处 |x|=|y|=|z|=0.5，按"绝对值最大轴"判定会三面抢轴
-        // 误判（产生左右两半对半错的诡异光照，见提交前调试）。改用"径向外法线"——
-        // 直接取位置向量归一化，平移不影响法线（先于位置平移计算）——既消除歧义，
-        // 又给立方体以连续明暗，便于观察。
+        // 误判（见提交前调试）。改用"径向外法线"——取位置向量归一化，消除歧义且给
+        // 立方体以连续明暗。ST：法线相对单位盒局部空间，随 MatrixTransform 由 backend
+        // 烘焙（平移不影响方向）。
         auto normals = pls::Vec3Array::create(static_cast<uint32_t>(verts->size()));
         for (size_t i = 0; i < verts->size(); ++i)
         {
@@ -68,12 +70,6 @@ pls::ref_ptr<pls::Geometry> make_colored_box(float ox, pls::vec4 factor)
             (*normals)[i] = pls::normalize(v);
         }
         geom->normal_array = normals;
-
-        for (auto& v : *verts)
-        {
-            v = pls::vec3{v.x + ox, v.y, v.z};
-        }
-        verts->dirty();
     }
 
     // E3-b：材质显式挂 Geometry.material（决策 D3）。base_color_image 留空 → 采样白层，
@@ -84,14 +80,25 @@ pls::ref_ptr<pls::Geometry> make_colored_box(float ox, pls::vec4 factor)
     return geom;
 }
 
-// 一排 4 个立方体：红 / 绿 / 蓝 / 黄（主色系数仅影响 base_color_factor）。
+// 一排 4 个立方体：红 / 绿 / 蓝 / 黄，各挂一个 MatrixTransform 平移摆位。
+// ST：局部矩阵经收集器累乘成世界矩阵，backend 在打包时烘焙进顶点——不依赖
+// per-draw uniform（DG GL 不可用），四端一致。
 pls::ref_ptr<pls::Node> build_scene()
 {
     auto root = pls::Group::create();
-    root->add_child(make_colored_box(-3.0f, pls::vec4{0.85f, 0.2f, 0.2f, 1.0f})); // 红
-    root->add_child(make_colored_box(-1.0f, pls::vec4{0.2f, 0.85f, 0.2f, 1.0f})); // 绿
-    root->add_child(make_colored_box(1.0f, pls::vec4{0.2f, 0.2f, 0.85f, 1.0f}));  // 蓝
-    root->add_child(make_colored_box(3.0f, pls::vec4{0.9f, 0.8f, 0.2f, 1.0f}));   // 黄
+    const float xs[4] = {-3.0f, -1.0f, 1.0f, 3.0f};
+    const pls::vec4 colors[4] = {
+        {0.85f, 0.2f, 0.2f, 1.0f}, // 红
+        {0.2f, 0.85f, 0.2f, 1.0f}, // 绿
+        {0.2f, 0.2f, 0.85f, 1.0f}, // 蓝
+        {0.9f, 0.8f, 0.2f, 1.0f},  // 黄
+    };
+    for (int i = 0; i < 4; ++i)
+    {
+        auto mt = pls::MatrixTransform::create(pls::translate(pls::vec3{xs[i], 0.0f, 0.0f}));
+        mt->add_child(make_colored_box(colors[i]));
+        root->add_child(mt);
+    }
     return root;
 }
 

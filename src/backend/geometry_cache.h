@@ -2,20 +2,25 @@
 
 // backend 私有组件：interleaved 顶点缓冲 / 索引缓冲的打包与缓存。
 //
-// 职责（roadmap_v3 E.1.5 geometry_cache 拆分；E3-b 材质参数折色）：
-//   - 把 Geometry 分离顶点数组打包成单 vertex buffer（pos+uv+color+slice，见
-//     vertex_layout.h 常量）并缓存（key = pos/uv/color/材质/贴图 数据指针五元组）；
-//   - 打包时把材质的 base_color_factor.rgb 折进每顶点的 color（attribute 路线，
-//     DG GL 无法按 draw 改 uniform——per-geometry 常量按顶点冗余表达）；
+// 职责（roadmap_v3 E.1.5 geometry_cache 拆分；E3-b 材质折色；ST Scene Transform）：
+//   - 把 Geometry 分离顶点数组打包成单 vertex buffer（pos+uv+color+normal+slice，见
+//     vertex_layout.h 常量）并缓存（key = pos/uv/color/normal/材质/贴图 指针 +
+//     世界矩阵值）；
+//   - 打包时把材质的 base_color_factor.rgb 折进每顶点的 color，把**世界矩阵**烘焙进
+//     位置/法线（attribute 路线：per-draw uniform 在 DG GL 不可用，变换同样烘焙进
+//     顶点而非按 draw 传矩阵，见 docs/gl_mvp_ubo_bug_log.md §8.5）；
 //   - 按数据指针缓存各几何的索引缓冲（IMMUTABLE，modified 变化时重建）；
 //   - 纹理 array 重建后层序变化 → 编排器调 invalidate_vertex_buffers()。
 //
 // 与 TextureBank 解耦：打包所需的 slice 层号由**调用方**（编排器）从 TextureBank
 // resolve_slice 后传入，本组件不认识纹理层序。
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <tuple>
+
+#include <pls/maths/mat4.h>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
@@ -39,9 +44,10 @@ public:
     GeometryCache(const GeometryCache&) = delete;
     GeometryCache& operator=(const GeometryCache&) = delete;
 
-    // 打包并返回 geometry 的 interleaved 顶点缓冲（含 slice）。失败返回 nullptr。
-    // 无顶点数据返回 nullptr（调用方据此跳过该几何）。
-    Diligent::IBuffer* ensure_interleaved(Geometry& geometry, float slice);
+    // 打包并返回 geometry 的 interleaved 顶点缓冲（含 slice；ST：world 矩阵烘焙位置/
+    // 法线，默认单位=不烘焙）。失败返回 nullptr；无顶点数据返回 nullptr（调用方跳过）。
+    Diligent::IBuffer* ensure_interleaved(Geometry& geometry, float slice,
+                                          const pls::mat4& world = {});
 
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);
@@ -65,12 +71,12 @@ private:
 
     Diligent::IRenderDevice* device_ = nullptr;
 
-    // interleaved 顶点缓冲缓存：key = (pos, uv, color, normal, material, image) 指针六元组。
-    // 打包内容含 slice 层号、「color × material.base_color_factor」与 normal，任一输入
-    // 不同（尤其两个共享 pos 的 Geometry 挂不同材质/UV/颜色/法线）都必须独立缓冲，不得串用。
-    std::map<std::tuple<const void*, const void*, const void*, const void*, const void*, const void*>,
-             CachedBuffer>
-        vertex_buffers_;
+    // interleaved 顶点缓冲缓存 key：输入决定者指针 + 世界矩阵（16 float，扁平化列主序）。
+    // 打包内容含 slice 层号、normal、color×factor 与**世界变换后的位置/法线**，任一输入
+    // 不同（含同一几何挂不同 MT）都必须独立缓冲，不得串用。
+    using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*,
+                                       const void*, const void*, std::array<float, 16>>;
+    std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers_;

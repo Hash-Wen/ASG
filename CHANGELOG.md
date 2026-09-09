@@ -328,4 +328,13 @@
 - **示例**：`material_diff` 挂灯并采用径向外法线（create_box 角点处按绝对值最大轴判面有歧义，改用位置归一化方向避免"左右对半错光"）；`model_viewer` 默认挂"低环境光 + 高平行光"并对比拉大（ambient 0.1 / dir 1.3）；
 - 验收：女模有连续明暗与高光、`material_diff` 立方体明暗连续过渡，四后端一致；架构预留见 roadmap D7（多 pass/离屏留给未来延迟，GL 前向兜底）。
 
+### ST Scene Transform（2026-09-09，独立小里程碑，backlog 归档）
+
+- **节点**：新增 `MatrixTransform : Inherit<Group, ...>`（对齐 vsg::MatrixTransform 纯数据切片），持列主序 `mat4 matrix`（默认单位），含 clone/read/write/compare。**继承 Group** → 现有 GeometryCollector 自动递归（apply(Group&) 降级派发），零核心 Visitor 改动；
+- **收集**：`scene_collect` 新增 `DrawGeometry{geometry, world}` 与 `collect_draw_items()`——手工递归沿 MT 子树把局部矩阵累乘为世界矩阵（列向量左乘），绘制单线程/并行统一走该列表；
+- **烘焙**：`geometry_cache` 打包时把世界矩阵烘焙进位置（`world * p`）与法线（3×3 线性部分 + 归一化）——延续 attribute 路线（per-draw uniform 在 DG GL 不可用，变换同样进顶点而非按 draw 传矩阵）；缓存键含矩阵值（同一几何挂不同 MT 独立缓冲）；
+- **示例**：`material_diff` 四个盒子改用 `MatrixTransform(translate)` 摆位（不再写死顶点平移）；
+- 验收：`material_diff`/`model_viewer` 四后端视觉与改造前一致；
+- 已知边界：法线用世界矩阵线性部分（旋转/均匀缩放正确；非均匀缩放应逆转置，留光照精度项）；运行时改 MT 矩阵不失效缓存（与静态顶点同语义，dynamic 场景分级见 backlog）。
+
 ---

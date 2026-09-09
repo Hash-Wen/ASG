@@ -70,6 +70,7 @@ add_library(pls SHARED
     maths/transform.cpp
     nodes/node.cpp
     nodes/group.cpp
+    nodes/matrix_transform.cpp
     nodes/geometry.cpp
     nodes/geometry_builder.cpp
     state/image.cpp
