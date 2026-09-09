@@ -70,7 +70,24 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     {
         image_key = img->data.get();
     }
-    auto& cached = vertex_buffers_[{pos, image_key}];
+
+    // 分离数组来源（打包内容的输入决定者）。
+    Data* uv = geometry.tex_coord_array.get();
+    Data* col = geometry.color_array.get();
+    auto* col_ptr = (col != nullptr && col->data_available())
+        ? static_cast<const std::uint8_t*>(col->data_pointer())
+        : nullptr;
+    const auto col_esz = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
+
+    // E3-b：材质主色系数折进每顶点 color（attribute 路线，per-geometry 常量冗余到顶点）。
+    // 缓存键含 material 指针与 color/uv 来源，杜绝共享 pos 但材质/UV/颜色不同的几何串用。
+    const pls::vec4 factor = base_color_factor(geometry);
+    const float factor_rgb[3] = {factor.x, factor.y, factor.z};
+    auto& cached = vertex_buffers_[{pos,
+                                    uv != nullptr ? uv : nullptr,
+                                    col != nullptr ? col : nullptr,
+                                    geometry.material.get(),
+                                    image_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -81,17 +98,10 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
         const auto* pos_ptr = static_cast<const std::uint8_t*>(pos->data_pointer());
         const auto pos_esz = pos->value_size(); // 期望 12（vec3）
 
-        Data* uv = geometry.tex_coord_array.get();
         const auto* uv_ptr = (uv != nullptr && uv->data_available())
             ? static_cast<const std::uint8_t*>(uv->data_pointer())
             : nullptr;
         const auto uv_esz = uv_ptr ? uv->value_size() : 0u; // 期望 8（vec2）
-
-        Data* col = geometry.color_array.get();
-        const auto* col_ptr = (col != nullptr && col->data_available())
-            ? static_cast<const std::uint8_t*>(col->data_pointer())
-            : nullptr;
-        const auto col_esz = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
 
         const float white[3] = {1.0f, 1.0f, 1.0f};
 
@@ -107,13 +117,21 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
             {
                 std::memset(dst + pls::k_uv_offset, 0, sizeof(float) * 2);
             }
+            // color = 顶点色（无则白）× 材质 base_color_factor.rgb（E3-b）。
             if (col_ptr)
             {
-                std::memcpy(dst + pls::k_color_offset, col_ptr + i * col_esz, sizeof(float) * 3);
+                const float* src = reinterpret_cast<const float*>(col_ptr + i * col_esz);
+                auto* out = reinterpret_cast<float*>(dst + pls::k_color_offset);
+                out[0] = src[0] * factor_rgb[0];
+                out[1] = src[1] * factor_rgb[1];
+                out[2] = src[2] * factor_rgb[2];
             }
             else
             {
-                std::memcpy(dst + pls::k_color_offset, white, sizeof(float) * 3);
+                auto* out = reinterpret_cast<float*>(dst + pls::k_color_offset);
+                out[0] = white[0] * factor_rgb[0];
+                out[1] = white[1] * factor_rgb[1];
+                out[2] = white[2] * factor_rgb[2];
             }
             // slice 放内存末尾：与 DG AUTO offset（pos/uv/color/slice 依 element 序连续）
             // 一致（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。

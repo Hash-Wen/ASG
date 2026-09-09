@@ -16,6 +16,7 @@
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 #include <pls/state/image.h>
+#include <pls/state/material.h>
 #include <pls/state/sampler.h>
 
 #include <assimp/Importer.hpp>
@@ -99,7 +100,41 @@ public:
         return pls::Image::create(pixels);
     }
 
-    // aiMesh → pls::Geometry：分离数组 position + uv + indices（vn 丢弃）+ 材质贴图。
+    // aiMaterial → pls::Material（E3-b，决策 D3 材质显式挂 Geometry.material）：
+    //   - base_color_image：DIFFUSE 贴图（stb 解码，同原 load_texture 路径）；
+    //   - base_color_factor：obj/glTF 均按 aiColor4D(DIFFUSE) 读取（assimp 对 glTF
+    //     baseColorFactor 大多落回 $clr.diffuse 语义），再乘 OPACITY 透明度；
+    //   - double_sided：AI_MATKEY_TWOSIDED。
+    // 无任何可表达差异时仍产出默认 Material（后端与旧隐式 image 路径等价的兜底走位）。
+    pls::ref_ptr<pls::Material> convert_material(const aiMaterial* ai_mat,
+                                                 const pls::Path& model_dir) const
+    {
+        if (ai_mat == nullptr)
+        {
+            return {};
+        }
+        auto material = pls::Material::create();
+        material->base_color_image = load_texture(ai_mat, model_dir);
+        if (material->base_color_image)
+        {
+            material->sampler = pls::Sampler::create();
+        }
+
+        aiColor4D color{1.0f, 1.0f, 1.0f, 1.0f};
+        const bool has_color = aiGetMaterialColor(ai_mat, AI_MATKEY_COLOR_DIFFUSE, &color) == AI_SUCCESS;
+        float opacity = 1.0f;
+        aiGetMaterialFloat(ai_mat, AI_MATKEY_OPACITY, &opacity);
+        // factor.a：无 DIFFUSE 色时以 opacity 为 alpha，否则 DIFFUSE.a × opacity。
+        material->base_color_factor = pls::vec4{
+            color.r, color.g, color.b, has_color ? color.a * opacity : opacity};
+
+        int twosided = 0;
+        aiGetMaterialInteger(ai_mat, AI_MATKEY_TWOSIDED, &twosided);
+        material->double_sided = twosided != 0;
+        return material;
+    }
+
+    // aiMesh → pls::Geometry：分离数组 position + uv + indices（vn 丢弃）+ 材质。
     pls::ref_ptr<pls::Geometry> convert_mesh(const aiMesh* mesh, const aiScene* scene,
                                              const pls::Path& model_dir) const
     {
@@ -140,15 +175,18 @@ public:
         }
         geometry->indices = indices;
 
-        // 材质贴图：mesh 关联的 aiMaterial 的 DIFFUSE 贴图 → pls::Image 挂到 Geometry。
-        // 无贴图或解码失败则 image 为空（backend 兜底白纹理）。
-        if (const auto* material = scene->mMaterials[mesh->mMaterialIndex])
+        // E3-b 材质：mesh 关联的 aiMaterial → pls::Material 挂 geometry->material
+        //（贴图/主色系数/双面，见 convert_material）。backend 统一经 material_util 取
+        // base_color_image / base_color_factor；旧 geometry->image 字段不再由本插件产出
+        //（材质语义 per-mesh，决策 D3；无 material 的旧几何路径保持不变）。
+        const aiMaterial* ai_mat = nullptr;
+        if (scene != nullptr && scene->mNumMaterials > 0 && mesh->mMaterialIndex < scene->mNumMaterials)
         {
-            if (auto image = load_texture(material, model_dir))
-            {
-                geometry->image = image;
-                geometry->sampler = pls::Sampler::create();
-            }
+            ai_mat = scene->mMaterials[mesh->mMaterialIndex];
+        }
+        if (auto material = convert_material(ai_mat, model_dir))
+        {
+            geometry->material = material;
         }
 
         return geometry;

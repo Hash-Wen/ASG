@@ -25,5 +25,14 @@ inline const Image* base_color_image(const Geometry& geometry)
     return geometry.image.get(); // 旧隐式材质兼容（C4 image 字段）
 }
 
+// 返回某几何的主色系数（E3-b）：material 有效取 base_color_factor；无 material（旧
+// 隐式材质/纯几何）为白 1，保证不改变既有行为。
+// 消费方式（attribute 路线，DG GL 无法按 draw 改 uniform）：GeometryCache 打包时把
+// factor.rgb 乘进每顶点的 color 属性——per-geometry 常量按顶点冗余表达，四后端一致。
+inline pls::vec4 base_color_factor(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->base_color_factor : pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+}
+
 } // namespace backend
 } // namespace pls

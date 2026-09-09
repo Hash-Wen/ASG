@@ -2,19 +2,20 @@
 
 // backend 私有组件：interleaved 顶点缓冲 / 索引缓冲的打包与缓存。
 //
-// 职责（roadmap_v3 E.1.5 geometry_cache 拆分）：
+// 职责（roadmap_v3 E.1.5 geometry_cache 拆分；E3-b 材质参数折色）：
 //   - 把 Geometry 分离顶点数组打包成单 vertex buffer（pos+uv+color+slice，见
-//     vertex_layout.h 常量）并缓存（key = vertex_array 指针 + image 数据指针）；
+//     vertex_layout.h 常量）并缓存（key = pos/uv/color/材质/贴图 数据指针五元组）；
+//   - 打包时把材质的 base_color_factor.rgb 折进每顶点的 color（attribute 路线，
+//     DG GL 无法按 draw 改 uniform——per-geometry 常量按顶点冗余表达）；
 //   - 按数据指针缓存各几何的索引缓冲（IMMUTABLE，modified 变化时重建）；
 //   - 纹理 array 重建后层序变化 → 编排器调 invalidate_vertex_buffers()。
 //
 // 与 TextureBank 解耦：打包所需的 slice 层号由**调用方**（编排器）从 TextureBank
-// resolve_slice 后传入，本组件不认识纹理层序。slice 从顶点数据迁到 per-draw uniform
-// （E.3 材质）后，本组件与纹理彻底无关。
+// resolve_slice 后传入，本组件不认识纹理层序。
 
 #include <cstdint>
 #include <map>
-#include <utility>
+#include <tuple>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
@@ -64,9 +65,12 @@ private:
 
     Diligent::IRenderDevice* device_ = nullptr;
 
-    // interleaved 顶点缓冲缓存：key = (vertex_array 指针, image 数据指针)。打包内容含
-    // 每顶点的 slice 层号，两个共享 pos 数据但贴图不同的 Geometry 互不串用。
-    std::map<std::pair<const void*, const void*>, CachedBuffer> vertex_buffers_;
+    // interleaved 顶点缓冲缓存：key = (pos, uv, color, material, image) 数据指针五元组。
+    // 打包内容含每顶点的 slice 层号与「color × material.base_color_factor」，任一输入
+    // 不同（尤其两个共享 pos 的 Geometry 挂不同材质/UV/颜色）都必须独立缓冲，不得串用。
+    std::map<std::tuple<const void*, const void*, const void*, const void*, const void*>,
+             CachedBuffer>
+        vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers_;
