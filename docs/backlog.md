@@ -41,8 +41,11 @@
   （纯数据切片，列主序 mat4）；backend `collect_draw_items` 沿 MT 子树累乘世界矩阵，
   geometry_cache 打包时把世界矩阵烘焙进位置/法线（attribute 路线、GL 安全）；缓存键含
   矩阵值。数据桥已把每个 `aiNode` 包成 `MatrixTransform`（row-major→列主序转置），
-  glTF/FBX 层级导入正确性前提具备。遗留：非均匀缩放的法线应逆转置；
-  `AbsoluteTransform`/`CoordinateFrame` 未做；**非单位层级变换待 glTF/FBX 真实资产实测**。
+  glTF/FBX 层级导入正确性前提具备。
+- **遗留收尾：✅ 2026-09-09**：① 法线在非均匀缩放下改乘世界矩阵 3x3 的**逆转置**
+  （`geometry_cache.cpp`，A/B 对照验证：非均匀拉伸下直接线性法线明暗错位、逆转置正确，
+  四端回归一致）；② 非单位层级变换经真实 glTF 实测（ToyCar scale=1e-4，`model_viewer`
+  相机适配补世界空间 AABB 收集）。仍遗留：`AbsoluteTransform`/`CoordinateFrame` 未做。
 
 ---
 
@@ -61,4 +64,39 @@
 - 约束：CPU 打包/上传放主线程"预热/预填"段（worker 只读），与并行录制兼容。
 
 **状态**：未规划、未排期（先记档，实施随 E3-s 槽通道成熟后评估）。
+
+---
+
+## 2026-09-09：后端「现代化 / GL 分道」里程碑（备忘，下次正式排期）
+
+**背景**：DG OpenGL 后端是官方定位的 legacy 模拟后端；实测同一 PSO 连续 draw 间的任何
+变化（换 SRB/纹理、per-draw uniform 三种机制、inline constants）均不按 draw 重放
+（`docs/gl_mvp_ubo_bug_log.md` §8.3/§8.5，master 分支仍复现，官方无修复预期）。为保
+GL 画面一致，PLS 被逼成「一切每几何常量折进顶点 attribute + 单 Texture2DArray + slice」
+的统一路线（E3-s-b 回退），材质/纹理/变换的**架构自由持续被 legacy 后端否决**。
+
+**方向决策（2026-09-09 对齐）**：目标是「一套渲染语义、两套提交策略」——
+
+- 现代端（**Vulkan / D3D11 / D3D12** 为主，WebGPU 记远期待 DG 成熟）：标准 per-draw
+  uniform / descriptor、per-material SRB、正常 mipmap，结构合理、性能可发挥；
+- OpenGL 端：**保留为第二实现**（attribute 折入 + array + slice 沿用现状），复刻同一
+  视觉效果但不与 VK 等共享渲染路径——**不再让 GL 的能力边界否决全后端架构**。
+
+**划界**：共享层＝场景遍历/collect_draw_items、材质纯数据（state/material.h）、光照等
+纯数据语义；分叉层＝「每 draw 可变状态如何送达 shader」（UBO/descriptor vs 折顶点）、
+纹理组织（独立 mip 纹理 vs array）、PSO/SRB 绑定。
+
+**实施路线（三步，下次排期）**：
+1. **第 0 步**：roadmap_v3 声明后端策略分叉 + GL 降为 dev-only 调试窗/第二实现，WebGPU
+   记远期（今天只动文档，已随本条落档）；
+2. **第 1 步**：自动对拍基建——model_viewer 离屏渲染三端各出 PNG + 像素 diff（双轨对齐
+   的验证地基，否则后续全裸奔）；
+3. **第 2 步**：以 emissive 贴图（ToyCar 实测资产自带 emissive texture）为真实需求，把
+   backend 在分叉层切开：现代端恢复 per-draw uniform + 独立纹理 + mip；GL 保留现有路线。
+
+**约束/教训**：不搞"为删而删"的空转架构翻新，须以真实需求（如 emissive/法线贴图）驱动；
+现代端性能收益在当前演示场景不可感知，价值在结构健康与未来能力；E3-s 槽位通道（见上
+一条动态场景备忘）是 per-draw 数据自然归宿，勿与之脱节。
+
+**状态**：未排期（2026-09-09 记档，等待正式启动）。
 
