@@ -41,11 +41,13 @@ public:
     //   aiProcess_FlipUVs：obj 等格式的 V 约定（V=0 底部）与图形 API（DirectX 约定
     //     V=0 顶部）相反，翻转 V 使贴图方向正确——否则人脸/纹理上下颠倒。
     //   aiProcess_Triangulate：保证每面 3 索引（DrawIndexed 用）。
+    //   aiProcess_GenSmoothNormals（E.4）：网格**缺法线**（如无 vn 的 obj）时按面绕序
+    //     cross 自动生成**平滑顶点法线**；自带 vn 的模型原样保留不受影响。
     //   不用 aiProcess_JoinIdenticalVertices：obj 按 v/vt/vn 组合索引，assimp 已正确
     //     拆分独立顶点；强制合并可能破坏纹理接缝。不用 OptimizeGraph（重组节点树）。
     static constexpr unsigned int k_import_flags =
-        aiProcess_Triangulate | aiProcess_FlipUVs | aiProcess_SortByPType | aiProcess_OptimizeMeshes |
-        aiProcess_ImproveCacheLocality;
+        aiProcess_Triangulate | aiProcess_FlipUVs | aiProcess_GenSmoothNormals | aiProcess_SortByPType |
+        aiProcess_OptimizeMeshes | aiProcess_ImproveCacheLocality;
 
     // 支持的扩展名（小写，assimp 可读的模型格式）。
     static constexpr const char* k_extensions[] = {
@@ -159,6 +161,19 @@ public:
                 (*uvs)[i] = pls::vec2{t.x, t.y};
             }
             geometry->tex_coord_array = uvs;
+        }
+
+        // E.4 法线（D5 回补）：obj `vn` / assimp 导入法线 → normal_array；无则留空，
+        // backend 打包兜底 (0,1,0)。
+        if (mesh->HasNormals())
+        {
+            auto normals = pls::Vec3Array::create(mesh->mNumVertices);
+            for (unsigned i = 0; i < mesh->mNumVertices; ++i)
+            {
+                const auto& n = mesh->mNormals[i];
+                (*normals)[i] = pls::vec3{n.x, n.y, n.z};
+            }
+            geometry->normal_array = normals;
         }
 
         // 索引（已三角化；obj 每面展开为多个三角，assimp 已处理）。

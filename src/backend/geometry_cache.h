@@ -65,10 +65,10 @@ private:
 
     Diligent::IRenderDevice* device_ = nullptr;
 
-    // interleaved 顶点缓冲缓存：key = (pos, uv, color, material, image) 数据指针五元组。
-    // 打包内容含每顶点的 slice 层号与「color × material.base_color_factor」，任一输入
-    // 不同（尤其两个共享 pos 的 Geometry 挂不同材质/UV/颜色）都必须独立缓冲，不得串用。
-    std::map<std::tuple<const void*, const void*, const void*, const void*, const void*>,
+    // interleaved 顶点缓冲缓存：key = (pos, uv, color, normal, material, image) 指针六元组。
+    // 打包内容含 slice 层号、「color × material.base_color_factor」与 normal，任一输入
+    // 不同（尤其两个共享 pos 的 Geometry 挂不同材质/UV/颜色/法线）都必须独立缓冲，不得串用。
+    std::map<std::tuple<const void*, const void*, const void*, const void*, const void*, const void*>,
              CachedBuffer>
         vertex_buffers_;
 

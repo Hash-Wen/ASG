@@ -74,7 +74,7 @@ E.4 光照（先简单 diffuse/spec + 平行光；PBR/IBL 明确不做）
 | E.1.5 | record_traversal 拆分 | backend | `record_traversal.cpp`（~950 行）按职责拆 backend 内部组件：`texture_array.*`（array 构建/resample/slice 映射）、`geometry_cache.*`（interleaved VB/IB 打包缓存）、`scene_pipeline.*`（shader/PSO/SRB/MVP，随 E.2 shader 外置同步）；RecordTraversal 回归"薄编排器"。**对齐 VSG = 责任边界对齐，不恢复 Commands/StateGroup**（v2/D1 决策） | E.1c | 拆分后功能/画面不变；文件均 backend 私有、不新增公共 API | ✅ 2026-09-08 |
 | E.2 | HLSL 资源外置 | backend/构建 | shader 源码移出 C++ 字符串 → `resources/shaders/record_{vs,ps}.hlsl`；examples POST_BUILD `pls_deploy_shaders` 拷贝到 exe 旁 `shaders/`；ScenePipeline 运行期**经 pls io 读文本**再喂 `CreateShader`（三级解析：`PLS_SHADER_PATH` → exe 同目录 `shaders/` → cwd `shaders/`，**不用 DG 默认 stream factory**——窄文件系统与路径体系不符） | E.1.5 | shader 文件可改不重编 C++；四后端一致；中文路径安全（roadmap §6.d） | ✅ 2026-09-08 |
 | E.3 | 材质系统 | nodes/state/backend | 材质对象（贴图 slice + sampler 索引 + 参数）；**着色参数经顶点属性（attribute 路线）折入顶点**——DG GL 无法按 draw 改 uniform/绑定（gl_mvp_ubo_bug_log.md §8.5），per-draw uniform 方案已回退；GL/VK 一致 | E.1/E.2 | 模型可按材质改参数（base_color_factor 颜色等），四后端一致 | 🚧 进行中：E3-b（bridge 产 Material + factor 折色）+ E3-v（material_diff 四端一致）已落地；自发光等剩余参数未排 |
-| E.4 | 光照 | backend | 简单光照（环境 + 平行光 diffuse/spec）；`normal_array` 回补；顶点法线 | E.3 | 模型有光影、四后端一致 | ⬜ |
+| E.4 | 光照 | nodes/state/backend | 简单前向光照（环境 + 平行光 diffuse/spec）；`normal_array` 回补；顶点法线；灯光数据（`state/light.h`，View 持有，见 D7） | E.3 | 模型有光影、四后端一致 | ✅ 2026-09-09 |
 
 ### 2.3 里程碑验收汇总
 
@@ -108,6 +108,7 @@ Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预�
 | D4 | shader 外置资源布局 | 目录位置、拷贝机制（每 example vs 公共 helper）、HLSL 单一源文件拆分（vs/ps 两文件 vs 两 entry 一文件） | **决议（2026-09-08，随 E.2）**：`resources/shaders/record_{vs,ps}.hlsl` 两文件；公共 `pls_deploy_shaders(target)` helper 拷贝到 `$<TARGET_FILE_DIR>/shaders`；加载经 pls io 读文本（勿让 DG 自读，见 §6.d） |
 | D5 | 光照范围 | E.4 内先 diffuse/spec+平行光；法线从哪来（obj `vn` 现在被丢弃 → bridge 回补 normal_array） | v2 §3.3 已明示法线留光照里程碑 |
 | D6 | E.1b 线程数入口 | `WindowTraits::num_worker_threads`（默认 0 = 现行为）；`model_viewer --threads N` 透传 | **已决议（2026-09-07）**：GL 后端无 deferred context，忽略 threads 并 warn |
+| D7 | 延迟/多 pass 预留约束（随 E.4 记录） | E.4 前向实现与未来延迟（FX Hydrogent）如何共存 | **约束（2026-09-09）**：① 灯光/材质等只入**数据域与遍历收集**，不假设单 pass；② `ScenePipeline` 不在公共约定里写死"唯一 PSO"——内部保留按 pass 扩展形状（多 PSO/RT 组是 backend 增量，非推翻）；③ 若走 DiligentFX 延迟，需另立「多 pass + offscreen RT」backend 里程碑（E.4 不需要，不建）；④ FX 官方重心为 VK/D3D11/D3D12，GL 仅保留前向兜底——"四端一致"验收口径届时切换 |
 
 ---
 

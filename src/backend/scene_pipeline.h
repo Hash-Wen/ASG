@@ -54,6 +54,8 @@ public:
     Diligent::IShaderResourceBinding* srb(size_t index) const noexcept;
     Diligent::IShaderResourceBinding* srb() const noexcept { return srb(0); }
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
+    // E.4 灯光参数 uniform（DYNAMIC，每帧每录制 ctx Map 一次；帧粒度，GL 安全）。
+    Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
     size_t srb_count() const noexcept { return srbs_.size(); }
 
 private:
@@ -65,6 +67,8 @@ private:
     // 每录制路径一个 SRB（索引 0 = 单线程/immediate；其余对应 worker deferred）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> srbs_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
+    // E.4 灯光参数 uniform（cbuffer LightParams，20 floats = 80B）。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> light_buffer_;
 };
 
 } // namespace backend

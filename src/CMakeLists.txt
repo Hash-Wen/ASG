@@ -75,6 +75,7 @@ add_library(pls SHARED
     state/image.cpp
     state/sampler.cpp
     state/material.cpp
+    state/light.cpp
     app/camera.cpp
     app/close_handler.cpp
     app/trackball.cpp

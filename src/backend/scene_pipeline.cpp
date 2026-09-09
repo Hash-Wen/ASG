@@ -160,22 +160,27 @@ bool ScenePipeline::create()
     // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
     // 完全对齐 DG 官方 Tutorial03 写法（LayoutElement 只给前 5 参，offset/stride 用
     // LAYOUT_ELEMENT_AUTO_*，由 DG 按紧凑交错布局自动计算）。打包数据严格紧凑
-    // （pos+uv+color+slice，无 padding，见 vertex_layout.h），AUTO 自动得 stride=36、
-    // offset=0/12/20/32，与 GeometryCache 打包一致。ATTRIB3 = texture array slice。
+    // （pos+uv+color+normal+slice，无 padding，见 vertex_layout.h），AUTO 自动得
+    // stride=48、offset=0/12/20/32/44，与 GeometryCache 打包一致。
+    // ATTRIB3 = world normal（E.4）；ATTRIB4 = texture array slice。
     const Diligent::LayoutElement layout_elements[] = {
         Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{3, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{4, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：
     //   - SceneAttribs（MVP，DYNAMIC）：每帧 Map DISCARD 更新 buffer 内容后即可，指针
     //     绑定一次（单 SRB）。此前 STATIC 在 VK 与每帧 Map 配合读不到最新内容。
+    //   - LightParams（DYNAMIC，E.4）：环境/平行光 + 相机位置 + spec 参数，整帧恒定，
+    //     与 MVP 同机制每帧每录制 ctx Map——帧粒度 uniform，GL 安全。
     //   - g_tex（MUTABLE）：单 SRB 内一次性绑 texture array SRV，draw 间零纹理切换
     //     （绕开 DG GL 后端 per-draw 换纹理缺陷，docs/gl_mvp_ubo_bug_log.md §8.3）。
     const Diligent::ShaderResourceVariableDesc variables[] = {
         {Diligent::SHADER_TYPE_VERTEX, "SceneAttribs", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {Diligent::SHADER_TYPE_PIXEL, "LightParams", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {Diligent::SHADER_TYPE_PIXEL, "g_tex", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
     };
 
@@ -196,7 +201,8 @@ bool ScenePipeline::create()
     Diligent::GraphicsPipelineStateCreateInfo pso_ci;
     pso_ci.PSODesc.Name = "RecordTraversal PSO";
     pso_ci.PSODesc.ResourceLayout.Variables = variables;
-    pso_ci.PSODesc.ResourceLayout.NumVariables = 2;
+    pso_ci.PSODesc.ResourceLayout.NumVariables =
+        sizeof(variables) / sizeof(variables[0]); // 3: SceneAttribs/LightParams/g_tex
     pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
     pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
@@ -235,6 +241,20 @@ bool ScenePipeline::create()
     {
         return false;
     }
+
+    // E.4 灯光参数 uniform（cbuffer LightParams，20 floats = 80B；对齐 record_ps.hlsl
+    // 的 LightParams 声明，不得漂移）。与 MVP 同 DYNAMIC + 每帧 Map DISCARD。
+    Diligent::BufferDesc light_bd;
+    light_bd.Name = "LightParams";
+    light_bd.Size = 20 * sizeof(float);
+    light_bd.Usage = Diligent::USAGE_DYNAMIC;
+    light_bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    light_bd.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    device_->CreateBuffer(light_bd, nullptr, &light_buffer_);
+    if (!light_buffer_)
+    {
+        return false;
+    }
     return true;
 }
 
@@ -258,13 +278,16 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* array_srv)
         }
         Diligent::IShaderResourceVariable* mvp_var =
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "SceneAttribs");
+        Diligent::IShaderResourceVariable* light_var =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "LightParams");
         Diligent::IShaderResourceVariable* tex_v =
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_tex");
-        if (mvp_var == nullptr || tex_v == nullptr)
+        if (mvp_var == nullptr || light_var == nullptr || tex_v == nullptr)
         {
             return false;
         }
         mvp_var->Set(mvp_buffer_);
+        light_var->Set(light_buffer_);
         tex_v->Set(array_srv);
         srbs_.push_back(std::move(new_srb));
     }

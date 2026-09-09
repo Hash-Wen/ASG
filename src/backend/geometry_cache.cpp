@@ -74,18 +74,25 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     // 分离数组来源（打包内容的输入决定者）。
     Data* uv = geometry.tex_coord_array.get();
     Data* col = geometry.color_array.get();
+    Data* nrm = geometry.normal_array.get();
     auto* col_ptr = (col != nullptr && col->data_available())
         ? static_cast<const std::uint8_t*>(col->data_pointer())
         : nullptr;
     const auto col_esz = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
+    const auto* nrm_ptr = (nrm != nullptr && nrm->data_available())
+        ? static_cast<const std::uint8_t*>(nrm->data_pointer())
+        : nullptr;
+    const auto nrm_esz = nrm_ptr ? nrm->value_size() : 0u; // 期望 12（vec3）
 
     // E3-b：材质主色系数折进每顶点 color（attribute 路线，per-geometry 常量冗余到顶点）。
-    // 缓存键含 material 指针与 color/uv 来源，杜绝共享 pos 但材质/UV/颜色不同的几何串用。
+    // 缓存键含 material/color/uv/normal 来源，杜绝共享 pos 但材质/UV/颜色/法线不同的
+    // 几何串用缓冲。
     const pls::vec4 factor = base_color_factor(geometry);
     const float factor_rgb[3] = {factor.x, factor.y, factor.z};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
+                                    nrm != nullptr ? nrm : nullptr,
                                     geometry.material.get(),
                                     image_key}];
 
@@ -133,8 +140,19 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
                 out[1] = white[1] * factor_rgb[1];
                 out[2] = white[2] * factor_rgb[2];
             }
-            // slice 放内存末尾：与 DG AUTO offset（pos/uv/color/slice 依 element 序连续）
-            // 一致（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
+            // E.4：normal（无则兜底 (0,1,0)，有光照不黑死）。法线是逐顶点数据，
+            // attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
+            if (nrm_ptr)
+            {
+                std::memcpy(dst + pls::k_normal_offset, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
+            }
+            else
+            {
+                const float up[3] = {0.0f, 1.0f, 0.0f};
+                std::memcpy(dst + pls::k_normal_offset, up, sizeof(float) * 3);
+            }
+            // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
+            //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
             std::memcpy(dst + pls::k_slice_offset, &slice, sizeof(float));
         }
 

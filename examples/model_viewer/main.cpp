@@ -30,6 +30,7 @@
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/node.h>
+#include <pls/state/light.h>
 
 #include <algorithm>
 #include <chrono>
@@ -42,6 +43,25 @@
 
 namespace
 {
+
+// E.4 默认光照：环境光 + 平行光（视图级 Light 列表，见 state/light.h）。模型自带
+// assimp 法线（vn），渲染后应有明暗/高光；无法线几何由 backend 兜底 (0,1,0)。
+void attach_default_lights(pls::View& view)
+{
+    // 对比拉大：低环境光 + 高平行光 → 亮面更亮、暗面更暗（法线经 assimp 自动生成后
+    // 人物各朝向面应有连续明暗）。
+    auto ambient = pls::AmbientLight::create();
+    ambient->color = pls::vec3{1.0f, 1.0f, 1.0f};
+    ambient->intensity = 0.1f;
+
+    auto sun = pls::DirectionalLight::create();
+    sun->color = pls::vec3{1.0f, 0.97f, 0.9f};
+    sun->intensity = 1.3f;
+    sun->direction = pls::normalize(pls::vec3{0.45f, -1.0f, -0.35f});
+
+    view.add_light(ambient);
+    view.add_light(sun);
+}
 
 // ---------------------------------------------------------------------------
 // 模型 AABB 收集（模型查看器通用）：递归收集所有 Geometry 顶点包围盒，用于按
@@ -179,8 +199,9 @@ int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::No
         std::uint32_t frame_count = 0;
     };
 
-    // 四个窗口共享同一 View（相机 + 场景），Trackball 改 camera → 四端联动。
+    // 四个窗口共享同一 View（相机 + 场景 + E.4 默认灯），Trackball 改 camera → 四端联动。
     auto view = pls::View::create(camera, scene);
+    attach_default_lights(*view);
 
     // 2×2 网格拼排（外框坐标）。pitch 按「内容尺寸 + 系统装饰 + 间隙」估算，
     // 面向常见 1920×1080 桌面；像素级偏差不影响对比用途。
@@ -357,11 +378,13 @@ int main(int argc, char* argv[])
         return run_quad(camera, scene, worker_threads);
     }
 
-    // Viewer：渲染后端由 -m 指定（默认 D3D12）。
+    // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
     auto viewer = pls::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->window_traits().num_worker_threads = worker_threads;
-    viewer->set_view(camera, scene);
+    auto view = pls::View::create(camera, scene);
+    attach_default_lights(*view);
+    viewer->set_view(view);
 
     viewer->add_event_handler(pls::CloseHandler::create());
     viewer->add_event_handler(pls::Trackball::create(camera));

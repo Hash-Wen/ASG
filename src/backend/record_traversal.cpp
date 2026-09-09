@@ -172,6 +172,83 @@ struct RecordTraversal::Impl
         return true;
     }
 
+    // E.4：把 View 上的 Light 列表打包为 LightParams cbuffer（20 floats）。帧粒度、
+    // 整帧恒定，随 MVP 同一机制每帧每录制 ctx Map（GL 安全）。
+    // 布局与 record_ps.hlsl 的 cbuffer LightParams 严格对齐，不得漂移：
+    //   [0..3]   g_ambient     (rgb = color×intensity)
+    //   [4..7]   g_directional (rgb = color×intensity)
+    //   [8..11]  g_dir.xyz     = 表面→光源单位方向（DirectionalLight.direction 取反）
+    //   [12..15] g_view_pos.xyz = 相机世界位置（spec）
+    //   [16..19] g_spec.x      = 高光幂
+    void compute_light_params(const View& view, float (&out)[20]) const
+    {
+        for (int i = 0; i < 20; ++i)
+        {
+            out[i] = 0.0f;
+        }
+        // 默认：无环境灯 → 环境白光 1（等价旧「无光照」输出，既有示例不回退）。
+        out[0] = out[1] = out[2] = 1.0f;
+        out[3] = 1.0f;
+        out[16] = 32.0f; // 默认 shininess
+
+        bool has_ambient = false;
+        bool has_directional = false;
+        for (const auto& light : view.lights())
+        {
+            if (!light)
+            {
+                continue;
+            }
+            const float irr[3] = {light->color.r * light->intensity,
+                                  light->color.g * light->intensity,
+                                  light->color.b * light->intensity};
+            if (auto* ambient = light->cast<AmbientLight>())
+            {
+                out[0] = irr[0];
+                out[1] = irr[1];
+                out[2] = irr[2];
+                has_ambient = true;
+            }
+            else if (auto* directional = light->cast<DirectionalLight>())
+            {
+                out[4] = irr[0];
+                out[5] = irr[1];
+                out[6] = irr[2];
+                pls::vec3 dir = directional->direction;
+                const float len2 = pls::dot(dir, dir);
+                if (len2 > 1e-6f)
+                {
+                    dir = pls::normalize(dir);
+                }
+                else
+                {
+                    dir = pls::vec3{0.0f, -1.0f, 0.0f}; // 默认自顶向下
+                }
+                out[8] = -dir.x; // 表面→光源
+                out[9] = -dir.y;
+                out[10] = -dir.z;
+                has_directional = true;
+            }
+        }
+        // 显式给了灯但没给环境光：压低调子避免纯黑（有光才有意义；model_viewer 示例
+        // 会同时配 ambient + directional）。
+        if (has_directional && !has_ambient)
+        {
+            out[0] = out[1] = out[2] = 0.15f;
+        }
+
+        // 相机位置（spec 的视线向量）。LookAt 策略暴露 eye；非 LookAt 则用原点。
+        if (view.camera())
+        {
+            if (const auto* look_at = view.camera()->view_matrix()->cast<LookAt>())
+            {
+                out[12] = look_at->eye.x;
+                out[13] = look_at->eye.y;
+                out[14] = look_at->eye.z;
+            }
+        }
+    }
+
     // E.1c：多线程并行录制——各 worker 在自己 deferred context 上录制场景的一个几何子集，
     // 完成后主线程 ExecuteCommandLists 统一提交。前置约定：
     //   - view_proj 已由调用方算好；MVP 缓冲由各 worker 在自己 deferred context 上 Map
@@ -197,6 +274,10 @@ struct RecordTraversal::Impl
             return;
         }
         const size_t count = geoms.size();
+
+        // E.4：整帧灯参在主线程求值一次，worker 只读同一份拷贝。
+        float light_params[20] = {0.0f};
+        compute_light_params(view, light_params);
 
         // 主线程预热顶点/索引 IMMUTABLE 缓存（并行段 worker 仅只读缓存；dynamic 数据
         // 变动会触发重建，多线程路径暂不处理，见注释）。
@@ -224,8 +305,8 @@ struct RecordTraversal::Impl
         // 各 worker 各自 Map 一次同一 MVP buffer（写同一份内容）：deferred context 的
         // dynamic buffer Map 是在各自录制空间 reserve，可多 context 复用同一 buffer。
         auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &geoms,
-                             &lists, &view_proj](IDeviceContext* worker_ctx, size_t w,
-                                                 size_t begin, size_t end) {
+                             &lists, &view_proj, light_params](IDeviceContext* worker_ctx, size_t w,
+                                                               size_t begin, size_t end) {
             // SetRenderTargets 第 2 参按 DG 声明是 ITextureView*[]，需非 const 局部指针
             //（lambda 捕获成员在 const operator() 内是 const，&rtv 类型不符）。
             ITextureView* rt_view = rtv;
@@ -240,6 +321,19 @@ struct RecordTraversal::Impl
                 else
                 {
                     std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
+                }
+            }
+            {
+                // E.4 灯参：与 MVP 同机制（录制 draw 的 ctx 上 Map DISCARD）。
+                MapHelper<float> light(worker_ctx, pipeline->light_buffer(), MAP_WRITE,
+                                       MAP_FLAG_DISCARD);
+                if (!light)
+                {
+                    pls::error("[record] worker {} LightParams Map on deferred ctx failed", w);
+                }
+                else
+                {
+                    std::memcpy(light, light_params, 20 * sizeof(float));
                 }
             }
             worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
@@ -452,8 +546,24 @@ void RecordTraversal::record(const ref_ptr<View>& view)
                 std::memcpy(mvp, view_proj.data(), 16 * sizeof(float));
             }
         }
-        // 绑定管线。着色器资源（SRB[0]：array SRV + MVP buffer）在 draw_geometry 内每
-        // draw 重复 Commit 该 SRB；MVP buffer 指针已固定，内容本帧刚 Map 更新。
+        // E.4 灯参：与 MVP 同机制，在 immediate ctx 上 Map DISCARD（帧粒度，GL 安全）。
+        {
+            float light_params[20] = {0.0f};
+            impl_->compute_light_params(*view, light_params);
+            MapHelper<float> light(impl_->context, impl_->pipeline->light_buffer(), MAP_WRITE,
+                                   MAP_FLAG_DISCARD);
+            if (!light)
+            {
+                pls::error("[record] LightParams Map failed, lights not updated this frame");
+            }
+            else
+            {
+                std::memcpy(light, light_params, 20 * sizeof(float));
+            }
+        }
+        // 绑定管线。着色器资源（SRB[0]：array SRV + MVP + LightParams buffer）在
+        // draw_geometry 内每 draw 重复 Commit 该 SRB；MVP/灯 buffer 指针已固定，内容本帧
+        // 刚 Map 更新。
         impl_->context->SetPipelineState(impl_->pipeline->pso());
 
         // 单线程提交 pass：immediate context，用 SRB 索引 0。

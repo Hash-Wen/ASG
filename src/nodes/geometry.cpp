@@ -53,6 +53,7 @@ Geometry::Geometry(const Geometry& rhs, const CopyOp& copyop)
       vertex_array(copyop(rhs.vertex_array)),
       tex_coord_array(copyop(rhs.tex_coord_array)),
       color_array(copyop(rhs.color_array)),
+      normal_array(copyop(rhs.normal_array)),
       indices(copyop(rhs.indices)),
       image(copyop(rhs.image)),
       sampler(copyop(rhs.sampler)),
@@ -88,6 +89,7 @@ void Geometry::read(Input& input)
     vertex_array = input.read_object<Data>("vertex_array");
     tex_coord_array = input.read_object<Data>("tex_coord_array");
     color_array = input.read_object<Data>("color_array");
+    normal_array = input.read_object<Data>("normal_array");
     indices = input.read_object<Data>("indices");
 
     // C4 纹理挂载：image/sampler 同样是对象引用读写（可为空）。
@@ -104,6 +106,7 @@ void Geometry::write(Output& output) const
     output.write_object("vertex_array", vertex_array.get());
     output.write_object("tex_coord_array", tex_coord_array.get());
     output.write_object("color_array", color_array.get());
+    output.write_object("normal_array", normal_array.get());
     output.write_object("indices", indices.get());
 
     output.write_object("image", image.get());
@@ -129,6 +132,10 @@ int Geometry::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_data(color_array, other.color_array); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_data(normal_array, other.normal_array); r != 0)
     {
         return r;
     }

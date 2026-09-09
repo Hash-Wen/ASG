@@ -36,6 +36,9 @@ public:
     ref_ptr<Data> vertex_array;      // 顶点位置（vec3）
     ref_ptr<Data> tex_coord_array;   // 纹理坐标（vec2，C4 纹理管线起用）
     ref_ptr<Data> color_array;       // 顶点颜色（vec3，兼容现有彩色示例）
+    // E.4 法线（vec3，roadmap D5 回补）：bridge 自 obj `vn`/assimp 法线导入。
+    // 空 = 几何无法线，backend 打包兜底为 (0,1,0)（有光照后不会全黑）。
+    ref_ptr<Data> normal_array;
     ref_ptr<Data> indices;           // 索引数据（D4 DrawIndexed 起用）
 
     // C4 纹理挂载：纹理随几何走（PLS 砍掉 StateGroup/DescriptorImage 体系后最贴近的

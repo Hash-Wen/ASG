@@ -13,6 +13,7 @@
 #include <pls/app/camera.h>
 #include <pls/app/close_handler.h>
 #include <pls/app/trackball.h>
+#include <pls/app/view.h>
 #include <pls/app/viewer.h>
 #include <pls/backend/render_engine.h>
 #include <pls/core/array.h>
@@ -21,8 +22,10 @@
 #include <pls/nodes/geometry_builder.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/node.h>
+#include <pls/state/light.h>
 #include <pls/state/material.h>
 
+#include <cmath>
 #include <cstring>
 
 namespace
@@ -54,6 +57,18 @@ pls::ref_ptr<pls::Geometry> make_colored_box(float ox, pls::vec4 factor)
     auto* verts = dynamic_cast<pls::Vec3Array*>(geom->vertex_array.get());
     if (verts != nullptr)
     {
+        // E.4 法线：create_box 角点处 |x|=|y|=|z|=0.5，按"绝对值最大轴"判定会三面抢轴
+        // 误判（产生左右两半对半错的诡异光照，见提交前调试）。改用"径向外法线"——
+        // 直接取位置向量归一化，平移不影响法线（先于位置平移计算）——既消除歧义，
+        // 又给立方体以连续明暗，便于观察。
+        auto normals = pls::Vec3Array::create(static_cast<uint32_t>(verts->size()));
+        for (size_t i = 0; i < verts->size(); ++i)
+        {
+            const auto& v = (*verts)[i];
+            (*normals)[i] = pls::normalize(v);
+        }
+        geom->normal_array = normals;
+
         for (auto& v : *verts)
         {
             v = pls::vec3{v.x + ox, v.y, v.z};
@@ -84,16 +99,27 @@ pls::ref_ptr<pls::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
-    // 相机：反深度透视 + 正视一排立方体（fov 60°，16:9）。
+    // 相机：俯视略斜——同时看到顶/前/左/右四个面，便于观察逐面法线带来的明暗差。
     auto camera = pls::Camera::create();
     camera->set_perspective(3.14159265f / 3.0f, 16.0f / 9.0f, 0.1f, 100.0f);
-    camera->set_look_at(pls::vec3{0.0f, 0.8f, 6.5f}, pls::vec3{0.0f, 0.0f, 0.0f},
+    camera->set_look_at(pls::vec3{2.5f, 3.2f, 5.0f}, pls::vec3{0.0f, 0.0f, 0.0f},
                         pls::vec3{0.0f, 1.0f, 0.0f});
+
+    // E.4：视图级默认灯（环境 + 平行光，从右上斜下），让逐面法线的明暗差可见。
+    auto view = pls::View::create(camera, build_scene());
+    auto ambient = pls::AmbientLight::create();
+    ambient->intensity = 0.22f;
+    view->add_light(ambient);
+    auto sun = pls::DirectionalLight::create();
+    sun->color = pls::vec3{1.0f, 0.98f, 0.92f};
+    sun->intensity = 1.0f;
+    sun->direction = pls::normalize(pls::vec3{-0.5f, -1.0f, 0.3f});
+    view->add_light(sun);
 
     auto viewer = pls::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->window_traits().vsync = true;
-    viewer->set_view(camera, build_scene());
+    viewer->set_view(view);
 
     viewer->add_event_handler(pls::CloseHandler::create());
     viewer->add_event_handler(pls::Trackball::create(camera));

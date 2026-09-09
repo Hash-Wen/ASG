@@ -317,4 +317,15 @@
 - `model_viewer` 四后端回归一致；
 - `mt_stress`（Vulkan，count=1500，`cpu_submit`）复测：`threads0 ≈ 10.2ms / threads4 ≈ 5.9ms`（加速比 ~1.73×，与 E1 存档 ~1.7× 一致；绝对值 +~10% 属机器/环境浮动，E3-b 仅首次打包改动、非逐帧热点）。
 
+### E.4 前向光照（2026-09-09，roadmap_v3 E.4 完成）
+
+- **法线数据回补**（D5）：
+  - `Geometry.normal_array`（vec3/顶点）；bridge 自 assimp `mNormals` 导入 `vn`；缺法线模型导入加 `aiProcess_GenSmoothNormals` 自动生成平滑顶点法线（自带 vn 不受影响）；
+  - interleaved 顶点格式扩为 `pos+uv+color+normal+slice`（stride 48，AUTO offset 0/12/20/32/44）；geometry_cache 打包法线，无法线几何兜底 `(0,1,0)`；缓存键含 normal 来源。
+- **光照数据**：新增 `state/light.h`（`Light`/`AmbientLight`/`DirectionalLight` 纯数据）；由 `View` 持有（`view->lights()`/`add_light`，PLS 暂无变换节点，VSG node-light 语义留待 MatrixTransform 迁移）；
+- **光照 uniform**：新增 DYNAMIC `LightParams` cbuffer（ambient/directional/g_dir/view_pos/spec），随 MVP 同机制**每帧每录制 ctx Map**——帧粒度 uniform，GL 安全；
+- **shader**：`record_vs/ps.hlsl` 增加法线/世界坐标 varying 与 Blinn-Phong（环境 + 平行光 diffuse/spec）；
+- **示例**：`material_diff` 挂灯并采用径向外法线（create_box 角点处按绝对值最大轴判面有歧义，改用位置归一化方向避免"左右对半错光"）；`model_viewer` 默认挂"低环境光 + 高平行光"并对比拉大（ambient 0.1 / dir 1.3）；
+- 验收：女模有连续明暗与高光、`material_diff` 立方体明暗连续过渡，四后端一致；架构预留见 roadmap D7（多 pass/离屏留给未来延迟，GL 前向兜底）。
+
 ---

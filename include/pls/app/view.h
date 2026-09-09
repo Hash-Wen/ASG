@@ -1,8 +1,11 @@
 #pragma once
 
+#include <vector>
+
 #include <pls/app/camera.h>
 #include <pls/core/copy_op.h>
 #include <pls/nodes/group.h>
+#include <pls/state/light.h>
 
 namespace pls
 {
@@ -33,6 +36,19 @@ public:
     const ref_ptr<Camera>& camera() const noexcept { return camera_; }
     void set_camera(ref_ptr<Camera> camera) { camera_ = std::move(camera); }
 
+    // E.4 灯光：纯数据 Light 列表（环境光 + 平行光；PLS 暂无变换节点，光不随节点
+    // 变换——VSG node-light 语义待补 MatrixTransform 后迁移，见 state/light.h）。
+    using Lights = std::vector<ref_ptr<Light>>;
+    const Lights& lights() const noexcept { return lights_; }
+    void add_light(ref_ptr<Light> light)
+    {
+        if (light)
+        {
+            lights_.push_back(std::move(light));
+        }
+    }
+    void set_lights(Lights lights) { lights_ = std::move(lights); }
+
     const char* class_name() const noexcept override;
 
 protected:
@@ -40,6 +56,7 @@ protected:
 
 private:
     ref_ptr<Camera> camera_;
+    Lights lights_;
 };
 
 } // namespace pls
