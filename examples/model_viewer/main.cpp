@@ -27,8 +27,10 @@
 #include <pls/io/read.h>
 #include <pls/core/array.h>
 #include <pls/maths/vec3.h>
+#include <pls/maths/mat4.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
+#include <pls/nodes/matrix_transform.h>
 #include <pls/nodes/node.h>
 #include <pls/state/light.h>
 
@@ -68,8 +70,10 @@ void attach_default_lights(pls::View& view)
 // 真实尺寸自动适配相机（不归一化顶点数据，保持模型原始坐标）。
 // ---------------------------------------------------------------------------
 
-// 递归收集所有 Geometry 顶点 AABB（mn/mx 由调用方初始化）。返回是否收集到顶点。
-bool collect_bounds(const pls::Node& node, pls::vec3& mn, pls::vec3& mx)
+// 递归收集所有 Geometry 的**世界空间** AABB（沿 MatrixTransform 累乘局部矩阵，
+// 与 backend collect_draw_items 同一语义）——否则含非单位变换（如 glTF 节点
+// scale=1e-4）的模型会用错误包围球摆相机导致空屏。mn/mx 由调用方初始化。
+bool collect_bounds_rec(const pls::Node& node, const pls::mat4& world, pls::vec3& mn, pls::vec3& mx)
 {
     bool found = false;
     if (const auto* geometry = dynamic_cast<const pls::Geometry*>(&node))
@@ -79,10 +83,20 @@ bool collect_bounds(const pls::Node& node, pls::vec3& mn, pls::vec3& mx)
         {
             for (const auto& v : *vertices)
             {
-                mn = pls::vec3{std::min(mn.x, v.x), std::min(mn.y, v.y), std::min(mn.z, v.z)};
-                mx = pls::vec3{std::max(mx.x, v.x), std::max(mx.y, v.y), std::max(mx.z, v.z)};
+                const pls::vec3 w = world * v; // 齐次乘（含 scale/rotation/translation）
+                mn = pls::vec3{std::min(mn.x, w.x), std::min(mn.y, w.y), std::min(mn.z, w.z)};
+                mx = pls::vec3{std::max(mx.x, w.x), std::max(mx.y, w.y), std::max(mx.z, w.z)};
             }
             found = true;
+        }
+        return found;
+    }
+    if (const auto* mt = dynamic_cast<const pls::MatrixTransform*>(&node))
+    {
+        const pls::mat4 child_world = world * mt->matrix;
+        for (const auto& child : mt->children())
+        {
+            found = collect_bounds_rec(*child, child_world, mn, mx) || found;
         }
         return found;
     }
@@ -90,10 +104,16 @@ bool collect_bounds(const pls::Node& node, pls::vec3& mn, pls::vec3& mx)
     {
         for (const auto& child : group->children())
         {
-            found = collect_bounds(*child, mn, mx) || found;
+            found = collect_bounds_rec(*child, world, mn, mx) || found;
         }
     }
     return found;
+}
+
+// 便捷入口：世界坐标从单位矩阵起步。
+bool collect_bounds(const pls::Node& node, pls::vec3& mn, pls::vec3& mx)
+{
+    return collect_bounds_rec(node, pls::mat4{}, mn, mx);
 }
 
 } // namespace
@@ -358,8 +378,11 @@ int main(int argc, char* argv[])
     // 观察方向：从 +x,+y,+z 方向略侧视以显立体，eye 按 dist 落位。
     const pls::vec3 eye = center + pls::normalize(pls::vec3{0.6f, 0.4f, 1.0f}) * dist;
 
-    // near/far 按模型尺度适配：过大模型不被远平面裁剪，near 又不致过小损深度精度。
-    const float z_near = std::max(dist - radius, radius * 0.01f);
+    // near/far 按模型尺度适配：过大模型不被远平面裁剪；near 若取 dist - radius 会
+    // 恰好顶在初始视点到球面前点处，滚轮一放大相机往前移就被近平面削掉。故按
+    // (dist - radius) 的 5% 取（≈1.08r*5%≈5.4%半径，已允许贴近模型观察；反深度
+    // 投影下该近远比值精度足够），并以 0.1% 半径兜底避免模型过小时 near 过小。
+    const float z_near = std::max((dist - radius) * 0.05f, radius * 0.001f);
     const float z_far = dist + radius * 2.0f;
 
     pls::info("[model_viewer] model AABB center=({:.2f},{:.2f},{:.2f}) size=({:.2f},{:.2f},{:.2f}) radius={:.2f} dist={:.2f}",
