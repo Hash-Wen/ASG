@@ -4,6 +4,7 @@
 #include <pls/core/data.h>
 #include <pls/nodes/node.h>
 #include <pls/state/image.h>
+#include <pls/state/material.h>
 #include <pls/state/sampler.h>
 
 namespace pls
@@ -42,6 +43,11 @@ public:
     // 用默认线性采样。
     ref_ptr<Image> image;
     ref_ptr<Sampler> sampler;
+
+    // E.3 材质挂载（决策 D3：材质显式挂 Geometry，不引入 StateGroup/状态栈）。
+    // material 为空 → 回退到上面 image/sampler 字段构成的隐式材质（旧几何兼容）；
+    // material 非空 → backend 以其 base_color_image/sampler/参数为准。
+    ref_ptr<Material> material;
 
     Geometry() = default;
 

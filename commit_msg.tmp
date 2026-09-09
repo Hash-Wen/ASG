@@ -1,0 +1,8 @@
+[E.3] 材质数据层：state Material + Geometry.material + backend 消费（决策 D3）
+
+- state/material.h/.cpp：Material 纯数据（base_color_image/sampler/base_color_factor/double_sided），
+  含 copy/read/write/compare；obj/glTF 材质 per-mesh，不引入 VSG StateGroup/状态栈（D3 决议落档）
+- Geometry.material ref_ptr<Material> 字段 + 序列化/拷贝/compare；为空回退旧 image/sampler
+- backend material_util.h：base_color_image(geometry) 统一「material 优先，image 回退」；
+  TextureBank collect/resolve 与 GeometryCache 打包 image_key 全部改走该解析（行为零变化）
+- roadmap_v3 D-3 决议；backlog 记 nodes Transform 缺口（独立小里程碑，另排）

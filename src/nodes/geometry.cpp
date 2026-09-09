@@ -55,7 +55,8 @@ Geometry::Geometry(const Geometry& rhs, const CopyOp& copyop)
       color_array(copyop(rhs.color_array)),
       indices(copyop(rhs.indices)),
       image(copyop(rhs.image)),
-      sampler(copyop(rhs.sampler))
+      sampler(copyop(rhs.sampler)),
+      material(copyop(rhs.material))
 {
 }
 
@@ -92,6 +93,8 @@ void Geometry::read(Input& input)
     // C4 纹理挂载：image/sampler 同样是对象引用读写（可为空）。
     image = input.read_object<Image>("image");
     sampler = input.read_object<Sampler>("sampler");
+    // E.3 材质挂载：可为空（回退 image/sampler）。
+    material = input.read_object<Material>("material");
 }
 
 void Geometry::write(Output& output) const
@@ -105,6 +108,7 @@ void Geometry::write(Output& output) const
 
     output.write_object("image", image.get());
     output.write_object("sampler", sampler.get());
+    output.write_object("material", material.get());
 }
 
 int Geometry::compare(const Object& rhs) const
@@ -137,6 +141,10 @@ int Geometry::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_object(sampler, other.sampler); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_object(material, other.material); r != 0)
     {
         return r;
     }

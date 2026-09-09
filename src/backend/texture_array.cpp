@@ -176,11 +176,12 @@ bool TextureBank::rebuild(View& view)
 
 float TextureBank::resolve_slice(Geometry& geometry)
 {
-    if (!geometry.image || !geometry.image->data || !geometry.image->data->data_available())
+    const Image* img = base_color_image(geometry);
+    if (!img || !img->data || !img->data->data_available())
     {
         return static_cast<float>(white_slice_);
     }
-    const void* key = geometry.image->data.get();
+    const void* key = img->data.get();
     auto it = slice_of_image_.find(key);
     if (it != slice_of_image_.end())
     {

@@ -103,7 +103,7 @@ Vulkan 0.30 ms/帧。当前场景 CPU 提交开销极小（远低于 vsync 预�
 |---|------|------|-----------|
 | D1 | E.1 多线程形态 | (A) DG deferred context（VK/D3D12/D3D11 用，GL **不支持** → GL 走 immediate）<br>(B) 自建轻量 draw-list（worker 并行构建指令，各后端顺序回放；GL 也可复用并行构建收益） | **决议（2026-09-07）选 (A)**：未来主力为 VK/D3D12/D3D11 高吞吐，deferred 是唯一官方真并行路径且随 DG 演进；GL 保底可用（immediate 回退，不追性能）。约束：GL 后端 `CreateDeferredContext` 直接报错（已查源码）；**单 draw 提交抽成以 context 为参数的统一函数**（Tutorial09 `RenderSubset` 同款），杜绝双路径代码；参考源限定 DG Tutorial06/09，OSG 的窗口级并行仅留作"未来多后端各自线程"备查 |
 | D2 | CommandGraph 是否恢复 | 依赖 D1：选 (B) 即接近"轻量命令图"，评估是否对齐 vsg::Commands 命名/结构 | v2 §3.2 原"继续搁置" |
-| D3 | 材质数据模型 | 材质 = slice/sampler/参数放哪（Geometry 上对象 vs 独立 Material 节点/引用）；如何对齐 VSG（StateGroup/MaterialStateGroup?） | PLS state 域纯数据惯例 |
+| D3 | 材质数据模型 | 材质 = slice/sampler/参数放哪（Geometry 上对象 vs 独立 Material 节点/引用）；如何对齐 VSG（StateGroup/MaterialStateGroup?） | **决议（2026-09-09，随 E.3）**：state 域纯数据 `Material`，显式挂 `Geometry.material`；**不引入 VSG StateGroup/状态栈**（PLS 无 Command/编译遍历，状态遍历现取现绑）。obj/glTF 材质语义均 per-mesh，无需子树继承；若未来出现"子树共享材质"需求，再新增极薄 `MaterialGroup`（StateGroup 切片：仅 material 引用 + 遍历 tip 继承，渲染侧只影响 slice/参数解析），届时另行决议 |
 | D4 | shader 外置资源布局 | 目录位置、拷贝机制（每 example vs 公共 helper）、HLSL 单一源文件拆分（vs/ps 两文件 vs 两 entry 一文件） | **决议（2026-09-08，随 E.2）**：`resources/shaders/record_{vs,ps}.hlsl` 两文件；公共 `pls_deploy_shaders(target)` helper 拷贝到 `$<TARGET_FILE_DIR>/shaders`；加载经 pls io 读文本（勿让 DG 自读，见 §6.d） |
 | D5 | 光照范围 | E.4 内先 diffuse/spec+平行光；法线从哪来（obj `vn` 现在被丢弃 → bridge 回补 normal_array） | v2 §3.3 已明示法线留光照里程碑 |
 | D6 | E.1b 线程数入口 | `WindowTraits::num_worker_threads`（默认 0 = 现行为）；`model_viewer --threads N` 透传 | **已决议（2026-09-07）**：GL 后端无 deferred context，忽略 threads 并 warn |

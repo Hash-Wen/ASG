@@ -15,6 +15,8 @@
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 
+#include "material_util.h"
+
 namespace pls
 {
 namespace backend
@@ -79,11 +81,12 @@ inline std::vector<const void*> collect_image_keys(View& view)
     GeometryCollector collector;
     collector.handler = [](Geometry& geometry, void* user) {
         auto* vec = static_cast<std::vector<const void*>*>(user);
-        if (!geometry.image || !geometry.image->data || !geometry.image->data->data_available())
+        const Image* img = base_color_image(geometry);
+        if (!img || !img->data || !img->data->data_available())
         {
             return;
         }
-        const void* key = geometry.image->data.get();
+        const void* key = img->data.get();
         if (std::find(vec->begin(), vec->end(), key) == vec->end())
         {
             vec->push_back(key);

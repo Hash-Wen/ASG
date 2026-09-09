@@ -28,3 +28,16 @@
 - 现有 ASCII/Binary 序列化保留（向后兼容，tests 依赖）。
 
 **状态**：未规划、未排期。实施时机另行评估（可能与 roadmap_v3 E 系列正交，穿插进行）。
+
+---
+
+## 2026-09-09：nodes 域场景变换（Transform 族）缺口（备忘）
+
+- VSG nodes 域有 `Transform`/`MatrixTransform`/`AbsoluteTransform`/`CoordinateFrame`，PLS nodes
+  仅 `Node/Group/Geometry/geometry_builder`，**无矩阵变换节点**。
+- 现状影响：拼场景靠直接改顶点数据（如 mt_stress 平移写死进顶点），模型层级带动矩阵、实例
+  摆放等真实场景不便；对 E.4 光照（法线变换）与多实例化也是前置。
+- 建议：作为独立小里程碑（scene transform）排期，与 E.3 材质解耦；形态参考
+  vsg::MatrixTransform 的纯数据切片（Transform 持有 Matrix 字段，遍历期累乘）。
+- **状态**：未规划、未排期（先记档）。
+

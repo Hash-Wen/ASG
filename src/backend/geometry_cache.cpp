@@ -9,6 +9,7 @@
 #include <pls/core/data.h>
 #include <pls/nodes/geometry.h>
 
+#include "material_util.h"
 #include "vertex_layout.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
@@ -64,9 +65,10 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     }
 
     const void* image_key = nullptr;
-    if (geometry.image && geometry.image->data && geometry.image->data->data_available())
+    const Image* img = base_color_image(geometry);
+    if (img != nullptr && img->data && img->data->data_available())
     {
-        image_key = geometry.image->data.get();
+        image_key = img->data.get();
     }
     auto& cached = vertex_buffers_[{pos, image_key}];
 

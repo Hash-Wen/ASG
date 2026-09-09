@@ -74,6 +74,7 @@ add_library(pls SHARED
     nodes/geometry_builder.cpp
     state/image.cpp
     state/sampler.cpp
+    state/material.cpp
     app/camera.cpp
     app/close_handler.cpp
     app/trackball.cpp
