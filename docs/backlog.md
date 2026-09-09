@@ -41,3 +41,21 @@
   vsg::MatrixTransform 的纯数据切片（Transform 持有 Matrix 字段，遍历期累乘）。
 - **状态**：未规划、未排期（先记档）。
 
+---
+
+## 2026-09-09：动态场景分级策略（备忘）
+
+**背景**：讨论"后期实时变化模型如何处理"。结论是**按变化性质分级治理**，勿全塞"动态顶点"：
+
+- **A. 变换/参数每帧变**（位移/骨骼矩阵/材质参数）：顶点静态，只更新 uniform / dynamic-buffer 槽
+  —— E3-s 的"大槽位 + 每 draw offset"通道天然覆盖。
+- **C. 蒙皮/实例（大 mesh，主流路径）**：顶点保持 IMMUTABLE/STATIC，VS 用每帧 bone/instance
+  参数槽做变换（GPU skinning / instance transform）；同是 E3-s 槽通道的容量扩展。
+- **B. 拓扑/顶点形状每帧变**（CPU 蒙皮、软体、编辑器改 mesh、粒子重建）：顶点缓冲切
+  `USAGE_DYNAMIC` 按需 Map 上传；并须给 GeometryCache 顶点路径补 **modified 判定**（现在
+  顶点打包只看 key、不看 Data 变化；索引路径已有 modified 重建）。大 mesh 全 CPU 重传是反模式。
+- 纹理运行时更新：走 `images_dirty` 重建（现成），高频再评估 `UpdateData` 通道。
+- 约束：CPU 打包/上传放主线程"预热/预填"段（worker 只读），与并行录制兼容。
+
+**状态**：未规划、未排期（先记档，实施随 E3-s 槽通道成熟后评估）。
+
