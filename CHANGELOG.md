@@ -291,4 +291,30 @@
 - 大场景线程扩展性：`threads 8` 无进一步收益，待分析主线程串行段（`collect_geometries` + 顶点/索引缓存 warm-up）与 spawn/join 开销；可能方向：持续 worker 线程（免每帧 spawn）或把 warm-up 也切块并行。
 - 运行期顶点/纹理数据变动（`images_dirty` 重建）在多线程路径尚未接入，仍需主线程串行兜底。
 
+### E3 材质系统追加（2026-09-09，roadmap_v3 E.3 起步）
+
+**E3-s-a：ScenePipeline 单 SRB → 每录制路径独立 SRB**（commit `34678f8`）
+
+- `ScenePipeline` 按「1 + worker 数」持多 SRB；`bind_texture` 一次性重建全部 SRB（同一 array SRV + MVP buffer）；
+- `draw_geometry(ctx, srb, geom)` 的 srb 由调用方（录制路径）给定，RecordTraversal 构造先复制 worker contexts 再定 SRB 数；
+- 纯重构：画面/回归零变化，为 worker 各自 uniform/绑定状态不互相改写铺路。
+
+**E3-s-b：slice 上移 per-draw uniform —— 尝试并回退（未提交）**
+
+- 三种官方 per-draw 机制（`SetBufferOffset` dynamic offset、每 draw `SetBufferRange`、inline constants `SetInlineConstants`）在 VK/D3D 正常、**GL 全部按 draw 不生效**（同 PSO 连续 draw 间的变化不被重放），GL 复现贴图竖条纹；
+- 结论：per-draw uniform 在 DG GL 后端系统性不可行（归档 `docs/gl_mvp_ubo_bug_log.md §8.5`），改动整体回退，slice 继续走顶点属性；**E.3 材质着色参数改走顶点属性（attribute 路线，DG Tutorial05 同款）**。
+
+**E3-b：bridge 产 Material + base_color_factor 折入顶点色**（commit `85da2f0`）
+
+- `assimp_reader_writer`：`aiMaterial` → `pls::Material`（DIFFUSE 贴图 + Kd/opacity 主色系数 + twosided）per-mesh 挂 `geometry.material`（决策 D3；`geometry.image` 不再由插件产出）；
+- `material_util`：`base_color_factor(geometry)` 统一解析（无 material 回退白）；
+- `geometry_cache`：打包 color = 顶点色（无则白）× factor.rgb（attribute 路线，per-geometry 常量按顶点冗余）；interleaved 缓存键扩为 pos/uv/color/material/image 五元组，杜绝共享 pos 但材质/UV/颜色不同的几何串用缓冲；
+- 四后端画面一致无回归。
+
+**E3-v：材质参数区分渲染验收**
+
+- 新增 `examples/material_diff`：同一 `create_box` 几何 × 4 个 `base_color_factor`（红/绿/蓝/黄，无贴图）——四个后端渲染完全一致（材质参数经顶点色到达 shader）；
+- `model_viewer` 四后端回归一致；
+- `mt_stress`（Vulkan，count=1500，`cpu_submit`）复测：`threads0 ≈ 10.2ms / threads4 ≈ 5.9ms`（加速比 ~1.73×，与 E1 存档 ~1.7× 一致；绝对值 +~10% 属机器/环境浮动，E3-b 仅首次打包改动、非逐帧热点）。
+
 ---

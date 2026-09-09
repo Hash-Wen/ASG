@@ -50,6 +50,13 @@ add_executable(mt_stress
 target_link_libraries(mt_stress PRIVATE pls::pls)
 pls_deploy_shaders(mt_stress)
 
+# E3-v 材质参数区分：同一几何 × 4 个不同 base_color_factor（attribute 路线，四端一致）。
+add_executable(material_diff
+    material_diff/main.cpp
+)
+target_link_libraries(material_diff PRIVATE pls::pls)
+pls_deploy_shaders(material_diff)
+
 # D5 模型查看器：加载真实 obj（带 UV + 贴图），Trackball 控制查看。
 # 依赖 pls_data_bridge（assimp 导入 + stb 贴图解码）。
 add_executable(model_viewer

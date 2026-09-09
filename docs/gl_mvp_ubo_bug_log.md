@@ -209,3 +209,30 @@ quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理�
 - 残余：256 等小贴图统一放大到 512 有轻微柔化（显存静态占用上升可忽略）；运行期出现新 image
   会触发 array 重建（`images_dirty` 机制，本帧先用白层兜底、下帧重建后恢复）。
 - 注：§8.3 保留的 per-texture SRB 架构已被本方案取代删除（VK/D3D 虽受益但为统一架构一并收敛）。
+
+### 8.5 per-draw uniform 在 GL 后端不可用——结论与架构影响（2026-09-09 归档）
+
+§8.3 的缺陷（同 PSO 连续 draw 间按 draw 变化不被 GL 重放）不是纹理专属。E3-s-b 把
+`slice` 从顶点属性迁到 per-draw uniform 时系统性验证了三种官方 per-draw 机制，GL 全部失效：
+
+| 机制 | VK/D3D | OpenGL |
+|---|---|---|
+| 大 UBO + 槽 + `SetBufferOffset`（dynamic uniform offset） | ✅ | ❌（draw 间不切，全场景读到首槽 → 竖条纹） |
+| 每 draw `SetBufferRange` 重选 UBO 范围 | ✅ | ❌（同上） |
+| inline constants（`SHADER_VARIABLE_FLAG_INLINE_CONSTANTS` + `SetInlineConstants`，
+  VK push / D3D12 root / GL 模拟 CB） | ✅ | ❌（VK 正常对照、GL 全部 draw 仍用首几何值 → 竖条纹） |
+
+其中 inline constants 的 GL 模拟在 DG 源码上按 draw 更新（
+`PipelineResourceSignatureGLImpl::UpdateInlineConstantBuffers` 每个 draw 重传共享 CB），
+实测仍不生效——同 §8.3 结论：**该 DG GL 后端对「同一 PSO 连续 draw 之间」的任何变化
+都不按 draw 重放**，VK/D3D 同代码正常。官方把 GL 定位为 legacy 模拟后端、不按 draw
+同步的资源差异在本项目可视为不可用。
+
+**架构结论**：per-draw uniform / 每对象 uniform 分化在 DG GL 后端系统性不可行。材质/
+slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗余表达**（attribute 路线）：
+每个几何的常量按顶点重复打包（与 DG 官方 Tutorial05_TextureArray 的 per-vertex slice
+同款惯例），四后端一致。落地：
+- E3-s-b（slice 上移 per-draw uniform）**整体回退**（2026-09-09，未提交，保留 E3-s-a
+  多 SRB）；slice 继续走顶点属性；
+- E.3 材质参数（`base_color_factor`）按 attribute 路线折进每顶点 color 打包
+  （`geometry_cache` / `material_util`），`examples/material_diff` 四后端一致验收。
