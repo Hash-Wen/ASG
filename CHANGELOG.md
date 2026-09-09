@@ -337,4 +337,13 @@
 - 验收：`material_diff`/`model_viewer` 四后端视觉与改造前一致；
 - 已知边界：法线用世界矩阵线性部分（旋转/均匀缩放正确；非均匀缩放应逆转置，留光照精度项）；运行时改 MT 矩阵不失效缓存（与静态顶点同语义，dynamic 场景分级见 backlog）。
 
+### ST-b 数据桥 aiNode 层级变换（2026-09-09）
+
+- `assimp_reader_writer`：`aiNode` 每个节点包一层 `pls::MatrixTransform`，局部变换
+  （row-major `aiMatrix4x4` → 本项目列主序 `mat4`，即转置）入矩阵；mesh 转 Geometry、
+  子节点递归为其子 → glTF/FBX 层级（含非单位变换）导入正确性前提已具备；
+- backend ST 收集期累乘世界矩阵并烘焙进顶点，桥接无需新改动；
+- 验证：obj（节点多为单位变换）回归四端一致；**非单位层级变换待 glTF/FBX 真实资产
+  实测**（暂无资产，roadmap/backlog 已注记）。
+
 ---

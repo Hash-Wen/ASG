@@ -40,7 +40,9 @@
 - **状态：✅ 2026-09-09 已落地（ST 里程碑）**：`MatrixTransform : Inherit<Group,...>`
   （纯数据切片，列主序 mat4）；backend `collect_draw_items` 沿 MT 子树累乘世界矩阵，
   geometry_cache 打包时把世界矩阵烘焙进位置/法线（attribute 路线、GL 安全）；缓存键含
-  矩阵值。遗留：非均匀缩放的法线应逆转置；`AbsoluteTransform`/`CoordinateFrame` 未做。
+  矩阵值。数据桥已把每个 `aiNode` 包成 `MatrixTransform`（row-major→列主序转置），
+  glTF/FBX 层级导入正确性前提具备。遗留：非均匀缩放的法线应逆转置；
+  `AbsoluteTransform`/`CoordinateFrame` 未做；**非单位层级变换待 glTF/FBX 真实资产实测**。
 
 ---
 

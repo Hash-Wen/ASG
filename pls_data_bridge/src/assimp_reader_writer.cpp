@@ -15,6 +15,7 @@
 #include <pls/io/logger.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
+#include <pls/nodes/matrix_transform.h>
 #include <pls/state/image.h>
 #include <pls/state/material.h>
 #include <pls/state/sampler.h>
@@ -207,21 +208,38 @@ public:
         return geometry;
     }
 
-    // aiNode 递归 → pls::Group：节点自身 mesh 转为 Geometry 并入，子节点递归。
+    // aiMatrix4x4（row-major，a1 起连续 16 元素）→ 本项目列主序 mat4。
+    // 列主序存储 value[c][r] = 第 c 列第 r 行 = row-major 元素 data[r*4 + c]（即转置）。
+    pls::mat4 convert_matrix(const aiMatrix4x4& m) const
+    {
+        const float* data = &m.a1;
+        pls::mat4 out;
+        for (int c = 0; c < 4; ++c)
+        {
+            for (int r = 0; r < 4; ++r)
+            {
+                out.value[c][r] = data[r * 4 + c];
+            }
+        }
+        return out;
+    }
+
+    // aiNode 递归 → pls::MatrixTransform：节点局部变换入矩阵，mesh 转 Geometry 为子，
+    // 子节点递归。ST：backend 收集期把局部矩阵累乘为世界矩阵并烘焙进顶点。
     pls::ref_ptr<pls::Node> convert_node(const aiNode* node, const aiScene* scene,
                                          const pls::Path& model_dir) const
     {
-        auto group = pls::Group::create();
+        auto transform = pls::MatrixTransform::create(convert_matrix(node->mTransformation));
         for (unsigned i = 0; i < node->mNumMeshes; ++i)
         {
             const auto* mesh = scene->mMeshes[node->mMeshes[i]];
-            group->add_child(convert_mesh(mesh, scene, model_dir));
+            transform->add_child(convert_mesh(mesh, scene, model_dir));
         }
         for (unsigned c = 0; c < node->mNumChildren; ++c)
         {
-            group->add_child(convert_node(node->mChildren[c], scene, model_dir));
+            transform->add_child(convert_node(node->mChildren[c], scene, model_dir));
         }
-        return group;
+        return transform;
     }
 
     // aiScene → pls::Node（root Group）：从根节点递归转换。
