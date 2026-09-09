@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <pls/core/data.h>
+#include <pls/maths/transform.h>
 #include <pls/nodes/geometry.h>
 
 #include "material_util.h"
@@ -122,16 +123,14 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
 
         const float white[3] = {1.0f, 1.0f, 1.0f};
 
-        // ST：方向（法线）变换用世界矩阵 3x3 线性部分（不含平移），再做归一化。
-        // 注意：非均匀缩放下应使用逆转置（法线语义）；本里程碑以旋转/均匀缩放为主，
-        // 非均匀缩放的法线在后续光照精度提升时补逆转置。
-        auto transform_direction = [&world](const pls::vec3& n) {
-            pls::vec3 out{world.value[0][0] * n.x + world.value[1][0] * n.y +
-                              world.value[2][0] * n.z,
-                          world.value[0][1] * n.x + world.value[1][1] * n.y +
-                              world.value[2][1] * n.z,
-                          world.value[0][2] * n.x + world.value[1][2] * n.y +
-                              world.value[2][2] * n.z};
+        // ST：法线是方向（不受平移影响），但非均匀缩放下不能直接乘世界矩阵 3x3
+        // 线性部分——那样法线会随缩放歪斜、不再垂直于表面。正确做法是乘该线性
+        // 部分的**逆转置**（inverse transpose）：对纯旋转/均匀缩放其退化为原 3x3
+        // 变换（结果一致），对非均匀缩放则保持法线语义。逆矩阵每个几何求一次，
+        // 顶点循环只做 3x3 乘向量 + 归一化。
+        const pls::mat3 normal_matrix = pls::transpose(pls::inverse_3x3(world));
+        auto transform_direction = [&normal_matrix](const pls::vec3& n) {
+            const pls::vec3 out = normal_matrix * n;
             const float len = pls::length(out);
             return (len > 1e-6f) ? pls::vec3{out.x / len, out.y / len, out.z / len} : out;
         };
