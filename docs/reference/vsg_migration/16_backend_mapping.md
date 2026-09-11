@@ -3,21 +3,24 @@
 VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原生，`backend` 域即 `vk`
 的替代实现：一套代码同时支撑 D3D11 / D3D12 / OpenGL / Vulkan。
 
-> 与 [15_vk_mapping.md](15_vk_mapping.md) 的关系：前者列 VSG `vk` 原版文件清单（全部 ➖，
-> 已被 DG 替代）；本文件记录 PLS `backend` 域的实现要点与**多后端踩坑**。
+> VSG `vk` 模块全部 ➖（已被 DG 替代；原 `15_vk_mapping.md` 空壳清单档案已随收拢删除，
+> 见本目录 `road_mappings.md`「未迁移 / 不迁移模块」）；本文件记录 PLS `backend` 域的
+> 实现要点与**多后端踩坑**。
 
-## Diligent 版本锁定
+## Diligent 版本基线
 
-- **当前锁定**：官方 **v2.5.6**，`DILIGENT_API_VERSION 255001`
-  （`DiligentCore/Graphics/GraphicsEngine/interface/APIInfo.h`），相比日常 master 更稳定。
-- **策略**：Diligent API 演进快（`ReleaseHistory.md` 里几乎全是 breaking change），个人项目
-  **锁定稳定 tag（v2.5.6），不追 daily master**。
-- **源码位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`
-- **产物位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（迁出独立构建），
+- **当前基线**：官方 **master 分支**（`Source_latest`，本地 commit `bf9b8ae`，2026-09-07 构建）；
+  master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）。
+- **策略演进**：原锁定 v2.5.6 稳定 tag（"不追 daily master"，因 DG API 演进快、breaking change 多）；
+  后为排查 / 验证 GL 后端缺陷切回 master 复现（2026-09-07，见 `docs/troubleshooting/gl_backend.md` §8.3），
+  此后以 master 为基线。路径演进见 `docs/decisions/decisions.md` D11。
+- **源码位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（submodule 结构），
+  独立构建于同层 `BUILD/`。
+- **产物位置**：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`，
   `src/CMakeLists.txt` 经 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 引用，只集成 DiligentCore。
-- **v2.5.6 布局变更**：头文件在 `include/DiligentCore/` 子目录；各后端独立产出
-  `GraphicsEngine*_64<d|r>.lib`（不再合并进 `DiligentCore.lib`）；工厂函数改为 `GetEngineFactory*`；
-  `nvapi64/volk/xxhash` 不再单独产出。
+- **布局注意**：头文件在 `include/DiligentCore/` 子目录；各后端独立产出
+  `GraphicsEngine*_64<d|r>.lib`；工厂函数为 `GetEngineFactory*`；master 另需显式链接
+  `volk.lib` / `xxhash.lib`（Vulkan 后端引用）与 `nvapi64.lib`（D3D11/D3D12 引用）。
 
 ## 对应关系
 
@@ -227,7 +230,7 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
   与 VK/D3D 有差异，重点对照 Diligent 官方 GL 示例的
   `IVertexBufferBinding` 提交方式与 RecordTraversal 的差异。
 
-> **后续结论已深化（见 `docs/gl_mvp_ubo_bug_log.md`）**：黑盒二分确认问题**不是**顶点缓冲
+> **后续结论已深化（见 `docs/troubleshooting/gl_backend.md`）**：黑盒二分确认问题**不是**顶点缓冲
 > stride/offset/input layout，而是 GL 端 `cbuffer SceneAttribs { float4x4 g_mvp }` 的 MVP
 > uniform 恒读到**全零矩阵**——VS 顶点位置直通 NDC 时三角形能正常显示（证明顶点/attribute/
 > 纹理/PSO/draw 全链路 GL 正常），但用 g_mvp 对角线编码颜色探针显示纯黑。根因怀疑 DG GL

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Value<T>：单值数据封装（Data 的子类，标量/字符串/vec 等单个值的容器）。
 //
-// 对齐 VSG vsg/core/Value.h。与 VSG 原版的差异（记录于 docs/road_mappings/
+// 对齐 VSG vsg/core/Value.h。与 VSG 原版的差异（记录于 docs/reference/vsg_migration/
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - accept() 定义在类内，派发到 Visitor::apply(Data&) 兜底（不迁移 VSG
 //     的逐 Value 类型模板 apply，同 Array 决策）。

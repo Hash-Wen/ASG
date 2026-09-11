@@ -1,7 +1,7 @@
 # 远期想法 / Backlog
 
 > 这里只记录"方向性想法"（可能永远不实施），不做排期与步骤细化。
-> 规划状态以 `docs/roadmap_v3.md` 为准；本文件避免把未成熟想法写进 roadmap。
+> 规划状态以 `docs/planning/roadmap_v4.md` 为准；本文件避免把未成熟想法写进 roadmap。
 
 ---
 
@@ -54,9 +54,10 @@
 **背景**：讨论"后期实时变化模型如何处理"。结论是**按变化性质分级治理**，勿全塞"动态顶点"：
 
 - **A. 变换/参数每帧变**（位移/骨骼矩阵/材质参数）：顶点静态，只更新 uniform / dynamic-buffer 槽
-  —— E3-s 的"大槽位 + 每 draw offset"通道天然覆盖。
+  —— 由 v4 现代端 per-draw uniform **槽位通道**（D8 第 2 步）覆盖。⚠️ 原引用「E3-s 槽位通道」
+  已随 E3-s-b 回退作废（该通道当前不存在，勿当既有能力引用）。
 - **C. 蒙皮/实例（大 mesh，主流路径）**：顶点保持 IMMUTABLE/STATIC，VS 用每帧 bone/instance
-  参数槽做变换（GPU skinning / instance transform）；同是 E3-s 槽通道的容量扩展。
+  参数槽做变换（GPU skinning / instance transform）；同是 v4 槽位通道的容量扩展。
 - **B. 拓扑/顶点形状每帧变**（CPU 蒙皮、软体、编辑器改 mesh、粒子重建）：顶点缓冲切
   `USAGE_DYNAMIC` 按需 Map 上传；并须给 GeometryCache 顶点路径补 **modified 判定**（现在
   顶点打包只看 key、不看 Data 变化；索引路径已有 modified 重建）。大 mesh 全 CPU 重传是反模式。
@@ -71,7 +72,7 @@
 
 **背景**：DG OpenGL 后端是官方定位的 legacy 模拟后端；实测同一 PSO 连续 draw 间的任何
 变化（换 SRB/纹理、per-draw uniform 三种机制、inline constants）均不按 draw 重放
-（`docs/gl_mvp_ubo_bug_log.md` §8.3/§8.5，master 分支仍复现，官方无修复预期）。为保
+（`docs/troubleshooting/gl_backend.md` §8.3/§8.5，master 分支仍复现，官方无修复预期）。为保
 GL 画面一致，PLS 被逼成「一切每几何常量折进顶点 attribute + 单 Texture2DArray + slice」
 的统一路线（E3-s-b 回退），材质/纹理/变换的**架构自由持续被 legacy 后端否决**。
 
@@ -119,4 +120,23 @@ GL 画面一致，PLS 被逼成「一切每几何常量折进顶点 attribute + 
 
 **状态**：未排期（2026-09-09 记档 + 同日补充对拍容差/槽位通道/GL dev 入口/WebGPU 触发
 条件评审建议，等待正式启动）。
+
+---
+
+## 2026-09-10：v3 归档移交项（来自 `docs/planning/archive/roadmap_v3.md` 收口）
+
+- **E.3 尾部扩展**（v3 E.3 验收已达标，扩展未排）：
+  - `Material.sampler` 接入渲染——当前 backend 硬编码 immutable linear sampler（`scene_pipeline.cpp`），
+    字段有而未消费；
+  - `emissive`（`emissiveFactor` + emissive 贴图）未实现——ToyCar 自带真实需求；
+  - `double_sided` 仅留槽未消费。
+  - **建议**：随 v4 主线 F.2「以 emissive 切开 backend」一并落地（现代端 per-draw uniform 承载，
+    见下方 backend「现代化 / GL 分道」第 2 步）。
+- **中文路径 a/b/c**（原 `roadmap_v3.md` §6，d 已随 E.2 完成）：
+  - a) exe `argv` 转宽（`__wargv` / `CommandLineToArgvW`）——独立小条目，成本最低；
+  - b) assimp 自定义 `aiFileIO` 走 pls 宽 fopen（数据桥）；
+  - c) stb 开 `STBI_WINDOWS_UTF8` 或改 `stbi_load_from_callbacks` 走 pls io（数据桥）。
+  - 均为随手项，触发场景＝真实中文路径/中文资产需求。
+- **CommandGraph 结案**：v3 决策 D2 定为**不恢复**（D1 选 DG deferred context 路线，无轻量命令图
+  收益），结论落档于 `roadmap_v3.md` §3 D2，不再挂"待决策"。
 

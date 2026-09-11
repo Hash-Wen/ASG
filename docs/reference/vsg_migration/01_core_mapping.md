@@ -2,7 +2,7 @@
 
 VSG `core` 模块 → PLS `core` 域的迁移档案。记录命名整改、bug 修复、设计差异。
 
-> **逐项审计导览（2026-09-03）**：以 VSG 1.1.16 为基准的逐文件/逐族审计产出在 **`01_core_module/`**（`core_mapping.md` 总清单、`core_different.md` 差异明细 + 全局 G-1 RTTI 发现、`core_todo_list.md` 待办、`core_test.md` 测试盘点）。本文件为历史迁移记录，审计新发现不回填本表（避免双维护），以 `01_core_module/` 为准。
+> **逐项审计导览（2026-09-03）**：以 VSG 1.1.16 为基准的逐文件/逐族审计产出在 **`docs/audit/core/`**（`core_mapping.md` 总清单、`core_different.md` 差异明细 + 全局 G-1 RTTI 发现、`core_todo_list.md` 待办、`core_test.md` 测试盘点）。本文件为历史迁移记录，审计新发现不回填本表（避免双维护），以 `docs/audit/core/` 为准。
 
 ## 文件清单
 

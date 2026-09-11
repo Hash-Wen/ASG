@@ -53,7 +53,7 @@
 
 ## 5. 最终怀疑目标（下里程碑切入点）
 
-子代理对 DG GL 后端源码的研究结论（`Source_v2.5.6/.../GraphicsEngineOpenGL`）：
+子代理对 DG GL 后端源码的研究结论（**当时基线 `Source_v2.5.6`**；本节的怀疑已随 §7 修复作废，仅留排查痕迹）：
 
 1. **`PipelineResourceSignatureGLImpl.cpp:327-329` `ApplyBindings`/`ApplyUBBindigs` 静默跳过**：
    若 GLSL 转译后的 uniform block 名/ShaderStage 与 PSO 签名里声明的资源
@@ -236,3 +236,31 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
   多 SRB）；slice 继续走顶点属性；
 - E.3 材质参数（`base_color_factor`）按 attribute 路线折进每顶点 color 打包
   （`geometry_cache` / `material_util`），`examples/material_diff` 四后端一致验收。
+
+---
+
+## 9. 附录：早期黑屏排查归档（原 `docs/debug_black_screen.md`，2026-08，该文件已删除）
+
+> **归档说明**：原记录写于「native GLSL + 分离数组顶点缓冲」时代，相关代码路径（分离式顶点
+> slot、GLSL shader 路线）已随架构演进（**单一 HLSL + interleaved 顶点 + texture array**）整体
+> 重写，原记录的多数坑已失效。原文已并入本节、独立文件已删除；下方仅保留**对当前仍然有效**的
+> DG 通用约束，失效项一句话留痕。
+
+### 仍然有效（DG 通用约束）
+
+- **UBO 变量必须声明为 `DYNAMIC`**：`SHADER_RESOURCE_VARIABLE_TYPE_STATIC` 下
+  `GetVariableByName` 返回 null，无法逐帧绑定（`SceneAttribs` 即用 DYNAMIC）。
+- **GL 后端必须 `UseCombinedTextureSamplers = True`**：OpenGL 强制要求；当前
+  `scene_pipeline.cpp` 仍照此设置。
+- **`USAGE_IMMUTABLE` 缓冲的 `Size` 必须精确等于初始数据大小**：DG `ValidateBufferInitData`
+  不允许向上取整；数据变化即按新大小重建。
+- **D3D12 动态缓冲使用前必须 Map**：否则触发 `DvpVerifyDynamicAllocation` 断言；deferred 并行
+  路径下须在**录制该 draw 的 context** 上 Map（见 CHANGELOG 里程碑 E 踩坑）。
+
+### 已失效（勿再参考）
+
+- GL `SeparablePrograms` 未启用导致 UBO 不绑定——§7 已证真正根因是「空首帧破坏 GL 状态」
+  （空 view 直接返回即可），与 separable 开关无关。
+- native GLSL 源不能写 `#version`——属已废弃的 GLSL 路线约定，现统一 HLSL。
+- GL `g_tex` 临时移除、y 翻转方向未定论——均为当时诊断中间态，结论已随 NDC 翻转适配与
+  texture array 路线落定。

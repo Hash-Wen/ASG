@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D 与「完整 core」对齐、测试工程重构（Catch2 v3 按域）均已完成（历史归档见 `docs/roadmap_v2.md`）；**下一步 = 里程碑 E 渲染演进**（多线程 command 录制 / HLSL 资源外置 / 材质系统 / 光照），规划见 **`docs/roadmap_v3.md`**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/roadmap.md`。GL 端多纹理切换缺陷（DG GL 后端限制）已用 **texture array 统一纹理路线绕开**（2026-09-07，`docs/gl_mvp_ubo_bug_log.md` §8.4：场景贴图打包单 `Texture2DArray` + 每顶点 slice，单 SRB 零 draw 间切换，GL/VK 统一）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/roadmap_v2.md` §4.4 承接至 v3）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**下一步 = v4「GL 与现代化的分离」**（后端策略分叉：现代端恢复 per-draw uniform/descriptor + 独立 mip 纹理，GL 保留 attribute + array 路线复刻但不否决架构），规划见 **`docs/planning/roadmap_v4.md`**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
@@ -50,13 +50,15 @@ pls_project/
 ├── vcpkg.json              # vcpkg manifest 依赖清单
 ├── .clang-format           # 代码格式化配置（c++20）
 ├── AGENTS.md               # 本文件（AI 入口）
-├── docs/
-│   ├── cpp_project_standard.md  # 权威编码规范（必读）
-│   ├── architecture.md          # 架构设计
-│   ├── roadmap.md               # 路线图 v1（里程碑 A：最小可用 Viewer，已存档）
-│   ├── roadmap_v2.md            # 路线图 v2（架构纠正 + 里程碑 B/C/D，已完成归档）
-│   ├── roadmap_v3.md            # 路线图 v3（当前：里程碑 E 渲染演进 + 工程深化）
-│   └── vsg_mapping.md           # VSG → PLS 迁移对照表
+├── docs/                   # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
+│   ├── README.md           #   文档地图（分类入口，文档增删须回来更新）
+│   ├── standards/          #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
+│   ├── decisions/          #   ② 决策：architecture.md（架构 + ADR）、backlog.md（未决）
+│   ├── planning/           #   ③ 规划：roadmap_v4.md（现行）+ archive/（v1~v3 已归档）
+│   ├── reference/          #   ④ 事实：env_variables.md、vsg_migration/（VSG 差异档案，冻结）
+│   ├── troubleshooting/    #   ⑤ 排障：gl_backend.md（GL/DG 后端能力边界与踩坑）
+│   ├── verification/       #   ⑥ 验证：性能基线 / 对拍基准登记
+│   └── audit/              #   ⑦ 审计：core/（core 域 ↔ VSG 逐项对照审计工作区）
 ├── include/                # 公共头文件（使用方通过 #include <pls/...> 访问）
 │   └── pls/
 │       ├── export.h        # 统一导出宏 PLS_API
@@ -95,7 +97,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
 | `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
 | `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
-| `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary 格式类（**io 域 1~9 阶段已完成**，见 `docs/road_mappings/08_io_mapping.md`） | 零 |
+| `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary 格式类（**io 域 1~9 阶段已完成**，见 `docs/reference/vsg_migration/08_io_mapping.md`） | 零 |
 | `ui` | 事件数据：`UIEvent`/`WindowEvent`/`PointerEvent`/`KeyEvent`/`ScrollWheelEvent`（对齐 VSG `vsg/ui`） | 零（纯数据，header-only） |
 | `app` | 应用控制：`Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`（对齐 VSG `vsg/app`） | 通过 backend 接口间接使用 Diligent |
 | `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制 | Diligent（PRIVATE） |
@@ -104,7 +106,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
-- `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/roadmap_v2.md`）。
+- `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
 - **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples 平级，当前同仓库不分离）。
 
 ---
@@ -115,7 +117,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 - **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
   - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
-  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），PLS 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/gl_mvp_ubo_bug_log.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
+  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），PLS 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
 - **新增依赖原则**：优先 vcpkg manifest。
 - **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
@@ -123,7 +125,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 ## 6. 编码规范（强制执行）
 
-**所有代码必须遵循 `docs/cpp_project_standard.md` 与 `.clang-format`。** 关键要点摘要：
+**所有代码必须遵循 `docs/standards/cpp_project_standard.md` 与 `.clang-format`。** 关键要点摘要：
 
 - **命名**：
   - 文件/目录：`snake_case`（`ref_ptr.h`、`texture_manager.cpp`）
@@ -151,7 +153,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 2. **错误处理策略**：项目**禁用异常**（与 Google 风格、Diligent 接口一致）。错误处理优先级：
    - 内部不变量/前置条件 → `assert`
-   - 可预见的运行时错误（资源加载失败、初始化失败）→ 返回 `Status` / `Result<T>`（`core/status.h` / `core/result.h`，错误处理**值类型体系**，与 Object/ref_ptr 引用计数体系平行；详见 `docs/road_mappings/01_core_mapping.md`「Status/Result」）
+   - 可预见的运行时错误（资源加载失败、初始化失败）→ 返回 `Status` / `Result<T>`（`core/status.h` / `core/result.h`，错误处理**值类型体系**，与 Object/ref_ptr 引用计数体系平行；详见 `docs/reference/vsg_migration/01_core_mapping.md`「Status/Result」）
    - 必须检查所有返回值
 
 3. **`noexcept` 分层使用**：
@@ -178,14 +180,14 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 ## 7. 工作约定（针对 AI 助手）
 
 1. **大任务先拆解，后动手**：承接大任务（跨文件、跨域、多步骤的里程碑任务）时，先完成拆解再开写，不直接动手：
-   - **评估整体任务**：通读相关文档（`AGENTS.md`、当前路线图 `docs/roadmap_v2.md`、涉及域的架构说明），明确任务范围、目标与验收标准；
+   - **评估整体任务**：通读相关文档（`AGENTS.md`、当前路线图 `docs/planning/roadmap_v4.md`、涉及域的架构说明），明确任务范围、目标与验收标准；
    - **对齐里程碑**：确认任务归属当前哪个里程碑/步骤（如 B1~B5 / C1~C5 / D1~D5），只做该步，不越界抢跑后续里程碑；
    - **确认整体技术路线**：关键技术决策先与用户对齐（见第 2 条「先确认，后动手」），优先参考 VSG 已验证模式，不临时发明新方案；
    - **拆解任务**：把任务拆成可独立验证的子任务，标清依赖关系（对应路线图「依赖」列）；
    - **划分步骤**：每个子任务写出具体动作（读什么、改什么、怎么验收），形成任务清单后再动手；
    - **分阶段推进**：每阶段只做「读该读的、改该改的」，完成即验证，再进入下一阶段（与第 7 条防死循环策略配合）。
 2. **先确认，后动手**：涉及架构、命名、依赖等关键决策时，先向用户确认方案，不要抢跑。
-3. **先读规范再写码**：开始任何编码前，先阅读 `docs/cpp_project_standard.md`。
+3. **先读规范再写码**：开始任何编码前，先阅读 `docs/standards/cpp_project_standard.md`。
 4. **保持一致性**：严格遵循统一风格，不引入个人偏好写法。
 5. **中文注释**：新代码注释使用中文。
 6. **提交规范**：仅在用户明确要求时提交，完整流程：
@@ -200,9 +202,14 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
    - **关键约定存 memory**：长期有效的项目事实用 `update_memory` 持久化，避免每次重读长文档；
    - **批量并行读 + 按需精读**：一次调用并行读多个文件；大文件用 `offset`/`limit` 只读目标段落，不整读；
    - **分阶段推进**：任务先拆成明确阶段，每阶段只做「读该读的、改该改的」，不做无目的反复搜索（与第 1 条拆解流程配合）。
-8. **临时产物统一收纳 `.ai_scratch/`**：AI 产出、与代码无关的临时文件（验证日志、测试输出、排查痕迹等）一律写入项目根 `.ai_scratch/`（已加入 `.gitignore` 忽略），**不得散落项目根**。区分两类 AI 产物：
+8. **临时产物统一收纳 `.ai_scratch/`**：AI 产出、与代码无关的临时文件（验证日志、测试输出、排查痕迹、**git 提交信息临时文件**等）一律写入项目根 `.ai_scratch/`（已加入 `.gitignore` 忽略），**不得散落项目根**。区分两类 AI 产物：
    - **`.ai_scratch/`** → 一次性/可丢弃的临时输出（跑完即可清，但保留排查痕迹）；
    - **`.codebuddy/notes/`** → 需持久化的分析结论/笔记（长期参考）。
+9. **VSG 迁移对照约定**（早期要求，迁移类任务适用）：
+   - 以本地 VSG 源码为基准逐文件对照（`F:\03_WORKSPACE\Clion\.github_codes\VulkanSceneGraph`）；
+   - **不丢失原版函数**——裁剪须给出明确理由并记录（记入 `docs/reference/vsg_migration/`）；
+   - 检查是否牵连 VSG 其他定义类的依赖；
+   - 实现体现 C++20 风格，并适配 `docs/standards/cpp_project_standard.md` 与本文件 §6。
 
 ---
 
@@ -223,3 +230,43 @@ pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（
 # 代码格式化（clang-format）
 clang-format -i <file>
 ```
+
+---
+
+## 9. 文档维护规则
+
+**权威源分工**（同一信息只在一处维护，其他位置用引用）：
+
+| 信息类型 | 权威源 | 更新时机 |
+|---|---|---|
+| 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
+| 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
+| 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D73 + P 待定） | 决策落定 / 状态演进时 |
+| 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
+| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v4.md`（现行） | 每步完成 |
+| 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |
+| 未决方向 / 想法 | `docs/decisions/backlog.md` | 有想法即记档 |
+| 运行期开关 | `docs/reference/env_variables.md` | 新增 / 删除开关时 |
+| VSG 迁移差异 | `docs/reference/vsg_migration/`（**冻结**） | 仅当差异决策变化 |
+| 后端踩坑 / 能力边界 | `docs/troubleshooting/gl_backend.md` | 新增结论时追加 |
+| 验证证据 | `docs/verification/` + 正文 | 验收后 |
+| 文档总入口 | `docs/README.md` | 文档增删时 |
+
+**里程碑结束回写清单**（每次里程碑完成，逐项检查）：
+
+1. `docs/decisions/decisions.md`：本周期**新拍板的决策**登记为 D 条；待定项（P）状态更新；被推翻 /
+   演进的旧条目加「现状」标注（不改原文）；
+2. 当前 roadmap：状态列 ✅ + 验收结果；
+3. `CHANGELOG.md`：实现内容 + 踩坑 + 验收数据（**性能 / 回归数据写在正文表格中**）；
+4. `docs/reference/env_variables.md`：新增 / 移除的环境变量；
+5. `docs/troubleshooting/gl_backend.md`：新的后端能力边界结论；
+6. `docs/verification/README.md`：新增验证证据登记；
+7. `docs/reference/vsg_migration/`：仅当与 VSG 的差异决策变化时；
+8. 文档增删 / 性质变化 → 更新 `docs/README.md` 文档地图。
+
+**证据留存规则**：
+
+- 需长期引用的验证数据（性能基线、对拍结果）**写进正文**（`CHANGELOG.md` / roadmap 表格）或
+  `docs/verification/`，**不得只放 `.ai_scratch/` 并引用**——该目录为临时产物、不入库、随时可清；
+- 过程产物（原始日志、中间输出、排查痕迹）放 `.ai_scratch/`，可随时删除。

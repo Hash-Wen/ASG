@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Data：场景图数据基类（顶点/索引/纹理像素等 CPU 数据的抽象）。
 //
-// 对齐 VSG vsg/core/Data.h。与 VSG 原版的差异（记录于 docs/road_mappings/
+// 对齐 VSG vsg/core/Data.h。与 VSG 原版的差异（记录于 docs/reference/vsg_migration/
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - format 用 uint32_t 存 Vulkan VkFormat 数值（0 = 未定义），不引入
 //     vulkan.h 依赖；backend 域负责与 VkFormat 互转（AGENTS.md 数学约定 5）。

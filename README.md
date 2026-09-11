@@ -6,7 +6,7 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨
 平台（D3D11/D3D12/OpenGL/Vulkan/Metal）。
 
-> 项目已完成里程碑 A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、D（模型加载 + 日志）。进展详见 [CHANGELOG.md](CHANGELOG.md)，路线图见 [docs/roadmap_v2.md](docs/roadmap_v2.md)。
+> 项目已完成里程碑 A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）。进展详见 [CHANGELOG.md](CHANGELOG.md)，当前路线图见 [docs/planning/roadmap_v4.md](docs/planning/roadmap_v4.md)。
 
 ## 目录结构
 
@@ -15,7 +15,8 @@ pls_project/
 ├── CMakeLists.txt          # 顶层 CMake（C++20）
 ├── CMakePresets.json       # 构建预设（vcpkg toolchain）
 ├── vcpkg.json              # vcpkg manifest 依赖清单
-├── docs/                   # 文档
+├── docs/                   # 文档（按性质分类：standards/decisions/planning/reference/
+│                           #   troubleshooting/verification/audit；总入口 docs/README.md）
 ├── include/pls/            # 公共头文件（功能域划分）
 │   ├── core/               #   基础设施（Object / ref_ptr / allocator）
 │   ├── maths/              #   数学（vec3 / vec4 / mat4）
@@ -60,15 +61,16 @@ cmake --build --preset default
 
 ### Diligent Engine 集成
 
-DiligentEngine 已迁出**独立构建**，不再由 PLS 在配置阶段拉取。锁定官方 **v2.5.6**
-（`DILIGENT_API_VERSION 255001`）：源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，
-install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`。
+DiligentEngine 已迁出**独立构建**，不再由 PLS 在配置阶段拉取。基线 = **官方 master 分支**
+（2026-09 切源；原 v2.5.6 已弃置；master 无 release tag，官方最新 tag 仍为 v2.5.6）：
+源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（submodule 结构），
+独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`。
 PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 引用该产物
 （头文件 + 静态库），不再下载/编译源码。当前只集成 DiligentCore，后续有需要再扩展 Tools/FX。
 
-> v2.5.6 的 install 布局与旧版 DiligentCore 不同：头文件按组件分层在
-> `include/DiligentCore/` 子目录；各图形后端独立产出 `GraphicsEngine*_64<d|r>.lib`
-> （不再合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`。
+> install 布局注意：头文件按组件分层在 `include/DiligentCore/` 子目录；各图形后端独立产出
+> `GraphicsEngine*_64<d|r>.lib`（不合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`；
+> master 另需显式链接 `volk` / `xxhash` / `nvapi64`（详见 `AGENTS.md` §5）。
 
 ## 运行测试
 

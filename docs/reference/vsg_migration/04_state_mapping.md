@@ -26,7 +26,7 @@ VSG `state` 模块的迁移档案。
 | ImageInfo.h | ImageInfo.cpp | 图像信息 | |
 | ImageView.h | ImageView.cpp | 图像视图 | |
 | InputAssemblyState.h | InputAssemblyState.cpp | 输入装配状态 | |
-| material.h | | 材质组合工具 | |
+| material.h | | 材质组合工具 | ✅ v3 E.3（include/pls/state/material.h，Material 纯数据）|
 | MultisampleState.h | MultisampleState.cpp | 多重采样状态 | |
 | PipelineLayout.h | PipelineLayout.cpp | 管线布局 | |
 | PushConstants.h | PushConstants.cpp | 推送常量 | |

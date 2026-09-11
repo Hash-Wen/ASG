@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // MipmapLayout：mipmap 布局（各级尺寸），挂在 Data 的 auxiliary 上。
 //
-// 对齐 VSG vsg/core/MipmapLayout.h。差异（记录于 docs/road_mappings/
+// 对齐 VSG vsg/core/MipmapLayout.h。差异（记录于 docs/reference/vsg_migration/
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - VSG 用 vsg::uivec4 存每级尺寸；PLS maths 无 uivec4，改为自定 Mipmap
 //     结构（x/y/z 三级尺寸，w 分量无消费者故裁剪）。

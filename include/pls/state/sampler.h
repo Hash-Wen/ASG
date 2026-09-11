@@ -8,7 +8,7 @@
 //   minLod/maxLod、borderColor、unnormalizedCoordinates 均无消费者故不实现；
 //   若出现 mipmap/阴影采样等需求再按 08_io_mapping.md 惯例回补。
 // 枚举值对齐 Vulkan（backend 与 VkFilter/VkSamplerAddressMode 1:1 数值互转）。
-// 详见 docs/road_mappings/04_state_mapping.md。
+// 详见 docs/reference/vsg_migration/04_state_mapping.md。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/copy_op.h>

@@ -6,7 +6,7 @@
 // 职责：把鼠标/键盘/滚轮事件转换为对相机 LookAt（eye/center/up）的修改，实现
 // 「旋转 / 平移 / 缩放」三种基本相机操作。
 //
-// 裁剪说明（对齐 docs/roadmap_v2.md 3.3 决策）：
+// 裁剪说明（对齐 docs/planning/archive/roadmap_v2.md 3.3 决策）：
 //   - 触摸事件、惯性 throw、视点动画、经纬度/椭球模型（EllipsoidModel）均不实现；
 //   - 键盘漫游采用「按键即时步进」（依赖 GLFW auto-repeat 提供持续移动），
 //     不引入 Keyboard 持续按键状态类，留待需要平滑漫游时再补。

@@ -21,7 +21,7 @@ VSG `nodes` 模块的迁移档案。
 | InstrumentationNode.h | InstrumentationNode.cpp | 插桩节点 | |
 | Layer.h | Layer.cpp | 渲染层 | |
 | LOD.h | LOD.cpp | 层次细节 | |
-| MatrixTransform.h | MatrixTransform.cpp | 矩阵变换节点 | |
+| MatrixTransform.h | MatrixTransform.cpp | 矩阵变换节点 | ✅已实现（matrix_transform.h，ST 里程碑）|
 | Node.h | Node.cpp | 节点基类 | ✅已实现（node.h/node.cpp，对照说明见下）|
 | PagedLOD.h | PagedLOD.cpp | 分页 LOD | |
 | QuadGroup.h | QuadGroup.cpp | 四叉分组 | |
@@ -54,7 +54,7 @@ VSG `nodes` 模块的迁移档案。
 - `Geometry`（叶子节点，`Inherit<Node, Geometry>`，D4 决策）：
   - ✅ **已实现（C1 分离数组重构）**：删除 `Vertex` 交错结构体与 `Vertices` 别名，改四个公有 `ref_ptr<Data>` 成员（`vertex_array`（vec3）/`tex_coord_array`（vec2）/`color_array`（vec3）/`indices`，对齐 VSG 公有成员直接读写风格）；`assign(ref_ptr<Data>)` 便捷接口（仅设 `vertex_array`）；拷贝构造（四个成员按值复制，非对象图节点、无需逐元素克隆登记）；`clone(const CopyOp&)` 覆写（**必须**，否则 `Node::clone` 会把 `Geometry` 切片成 `Node`）。
   - **继承差异**：VSG 原版 `Geometry : public Inherit<Command, Geometry>`（走 state 域 Command 体系，配合 `VertexDraw`/`BufferInfo` 命令缓冲渲染）；PLS 按 roadmap D4 决策**砍掉 Command 体系**，改为继承 `Node`，作为场景图叶子、自持顶点数组。
-  - **分离数组（C1 架构纠正）**：`BufferInfoList arrays / BufferInfo indices`（VSG）→ 直接 `ref_ptr<Data>` 四成员；`assignArrays(DataList)` → `assign`（单数组）。`normal_array` 仍未引入（D3 模型加载已落地，但同样丢 vn 法线，光照里程碑再接）。backend 按 slot 0 position / slot 1 color 双顶点缓冲绑定（`src/backend/render_engine.cpp`，C4 纹理管线再挂 UV slot 2）。
+  - **分离数组（C1 架构纠正）**：`BufferInfoList arrays / BufferInfo indices`（VSG）→ 直接 `ref_ptr<Data>` 四成员；`assignArrays(DataList)` → `assign`（单数组）。`normal_array` **已引入**（v3 E.4 光照里程碑回补：bridge 自 assimp `mNormals` 导入，缺法线走 `aiProcess_GenSmoothNormals`）。backend 顶点布局见 `16_backend_mapping.md`（interleaved 单缓冲）。
   - ✅ **已实现（io 阶段 9 交错版 → C1 分离版重写）**：`compare`（基类元数据 + 四成员逐个 `ref_ptr` 解引用递归内容比较；数组内容经 `Array<T>::compare` 逐元素比较，见 01_core_mapping.md 的 Array）、`read/write` 序列化（四成员逐个对象引用读写，共享引用去重与 Group 子节点一致）。
 
 ## 几何体生成器（C3，对齐 VSG `utils/Builder.h` 的 `createBox`）

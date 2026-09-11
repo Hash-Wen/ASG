@@ -20,7 +20,7 @@ namespace pls
 //   - RTTI 三件套（2026-09 P0-G1 修复）：type_info()/is_compatible()/
 //     sizeof_object() 返回 Derived 层信息（对齐 VSG Inherit 自动生成；此前
 //     派生类型未覆写导致 type_info() 失真返回 typeid(Object)，见
-//     docs/road_mappings/01_core_module/core_different.md「全局发现 G-1」）。
+//     docs/audit/core/core_different.md「全局发现 G-1」）。
 //
 // 派生类型只需再声明自己的构造、数据成员与 class_name()，不再手写遍历样板。
 // 要求：Derived 必须在 visitor.h / const_visitor.h 中注册了对应 apply 重载。

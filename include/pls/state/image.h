@@ -8,7 +8,7 @@
 // 裁剪项（对齐 VSG 1.1.16 原版）：Vulkan 资源字段（_implementation/vk()/
 //   compile()/usage()/layout() 等）一律不持有，纹理资源在 backend 域按需
 //   创建；构造函数不做 RGB→RGBA remap（Vulkan 限制由 backend 消费时处理）。
-// 详见 docs/road_mappings/04_state_mapping.md。
+// 详见 docs/reference/vsg_migration/04_state_mapping.md。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/copy_op.h>

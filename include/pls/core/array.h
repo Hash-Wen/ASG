@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Array<T>：一维数据数组（Data 的主要子类）。
 //
-// 对齐 VSG vsg/core/Array.h。与 VSG 原版的差异（记录于 docs/road_mappings/
+// 对齐 VSG vsg/core/Array.h。与 VSG 原版的差异（记录于 docs/reference/vsg_migration/
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - accept() 定义在类内，visitor.apply(*this) 派发到 Visitor::apply(Data&)
 //     兜底重载（数组元素类型不参与双重派发），不依赖 Visitor.h 的模板机制。

@@ -591,7 +591,7 @@ template<typename type>
 
 好的，我完全理解你的需求。ChatGPT 的规划非常出色，已经为这份规范奠定了坚实的基础和高标准。我会严格按照你和他共同确定的风格、结构和理念，从第 3 章开始，继续完成这份《Modern C++ Project Standard》。
 
-这份文档将直接采用 Markdown 格式，你可以直接复制保存为 `docs/cpp_project_standard.md`。
+这份文档将直接采用 Markdown 格式，你可以直接复制保存为 `docs/standards/cpp_project_standard.md`。
 
 ---
 

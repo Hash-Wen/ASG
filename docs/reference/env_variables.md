@@ -1,7 +1,7 @@
 # 环境变量清单 / Environment Variables
 
 > 当前 PLS 运行期读取的环境变量集中登记于此。值约定：未列默认即"未设置时不生效"。
-> 远期计划：收敛进统一 Configuration（本地配置 > 环境变量 > 默认），见 `docs/backlog.md` B 项；
+> 远期计划：收敛进统一 Configuration（本地配置 > 环境变量 > 默认），见 `docs/decisions/backlog.md` B 项；
 > 彼时本清单作为"哪些开关最终会被配置化"的索引保留。
 
 ---

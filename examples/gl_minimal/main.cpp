@@ -158,7 +158,7 @@ bool create_device_and_swap_chain(Backend backend, void* native_window, int widt
     sc_desc.Width = static_cast<Uint32>(width);
     sc_desc.Height = static_cast<Uint32>(height);
     // 跨四后端用 sRGB 表面（2026-09 背景色一致化修复）：与 PLS render_engine 同步，
-    // 保证 GL 与 D3D/VK 显示路径一致。详情见 docs/gl_mvp_ubo_bug_log.md §8.2。
+    // 保证 GL 与 D3D/VK 显示路径一致。详情见 docs/troubleshooting/gl_backend.md §8.2。
     sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
     NativeWindow native_window_wrapper{native_window};

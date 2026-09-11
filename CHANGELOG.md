@@ -1,7 +1,7 @@
 # 变更日志 / Changelog
 
 > 本文档按里程碑记录 PLS 项目的重要变更。每条记录包含：目标、实现内容、示例与验收结果。
-> 详细的技术决策见 `docs/architecture.md`（ADR），迁移对照见 `docs/road_mappings/`，路线图见 `docs/roadmap.md`。
+> 详细的技术决策见 `docs/decisions/architecture.md`（ADR），迁移对照见 `docs/reference/vsg_migration/`，路线图见 `docs/planning/archive/roadmap.md`。
 
 ---
 
@@ -11,7 +11,7 @@
 
 **目标**：打通「`pls::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染」的最小端到端链路，并验证 Diligent 多后端（D3D11/D3D12/OpenGL/Vulkan）切换能力。
 
-**对应路线图**：`docs/roadmap.md` M0～M5 全部完成。
+**对应路线图**：`docs/planning/archive/roadmap.md` M0～M5 全部完成。
 
 ### 实现内容
 
@@ -69,7 +69,7 @@
 
 ### 踩坑记录
 
-详见 `docs/road_mappings/06_app_mapping.md`「踩坑记录」章节：
+详见 `docs/reference/vsg_migration/06_app_mapping.md`「踩坑记录」章节：
 
 - GLFW 关闭按钮只置位 `should_close` 标志、不自动销毁窗口，需主动释放 `ref_ptr<Window>` 触发析构。
 - `glfwSetWindowPos` 的坐标是客户区左上角（不含标题栏/边框），传 0 会把标题栏推出屏幕外。
@@ -89,13 +89,13 @@
 
 **目标**：`Trackball` 操纵器（参考 `vsg::Trackball`）接管相机，鼠标 + 键盘控制查看场景。
 
-**对应路线图**：`docs/roadmap_v2.md` 里程碑 B（B1~B5）。
+**对应路线图**：`docs/planning/archive/roadmap_v2.md` 里程碑 B（B1~B5）。
 
 ### 实现内容
 
 **ui（事件数据，header-only）**
 
-- 13 个事件类：`UIEvent`/`WindowEvent`/`CloseWindowEvent`/`FocusInEvent`/`FocusOutEvent`/`PointerEvent`/`ButtonPressEvent`/`ButtonReleaseEvent`/`MoveEvent`/`KeyEvent`/`KeyPressEvent`/`KeyReleaseEvent`/`ScrollWheelEvent`，对齐 `vsg/ui`（详见 `docs/road_mappings/13_ui_mapping.md`）。
+- 13 个事件类：`UIEvent`/`WindowEvent`/`CloseWindowEvent`/`FocusInEvent`/`FocusOutEvent`/`PointerEvent`/`ButtonPressEvent`/`ButtonReleaseEvent`/`MoveEvent`/`KeyEvent`/`KeyPressEvent`/`KeyReleaseEvent`/`ScrollWheelEvent`，对齐 `vsg/ui`（详见 `docs/reference/vsg_migration/13_ui_mapping.md`）。
 
 **app（应用层）**
 
@@ -120,7 +120,7 @@
 - **转久了就乱（根因：坐标系不匹配，非万向节锁）**：`tball` 返回的旋转轴是相机 NDC/屏幕空间轴，之前直接在世界空间绕该轴转 eye-center，相机旋转后 NDC 轴与世界轴错配 → 改为相机局部空间旋转（`inverse(lookAt)` 包裹旋转，对齐 VSG 原版 `rotate()`）。
 - **左键反向**：`cross(a,b)` 参数顺序反 → 改 `cross(b,a)`。
 
-### 技术债（详见 `docs/roadmap_v2.md` §4.4）
+### 技术债（详见 `docs/planning/archive/roadmap_v2.md` §4.4）
 
 惯性 throw + 视点动画、持续按键用 GLFW auto-repeat、`cast<LookAt>()` 不缓存、多窗口、渲染区域判定、`handled` 不置位——需在 C/D 动画系统建成后归还。
 
@@ -136,7 +136,7 @@
 
 **目标**：`Geometry` 重构为 VSG 式分离数组 + `state` 域纹理纯数据 + backend 纹理管线，渲染贴图盒子。
 
-**对应路线图**：`docs/roadmap_v2.md` 里程碑 C（C1~C5）。
+**对应路线图**：`docs/planning/archive/roadmap_v2.md` 里程碑 C（C1~C5）。
 
 ### 实现内容
 
@@ -180,7 +180,7 @@
 
 **目标**：补上 v1 暂缓的 `Logger`；`pls_data_bridge` 工程落地；obj 模型正确加载渲染。
 
-**对应路线图**：`docs/roadmap_v2.md` 里程碑 D（D1~D5）。
+**对应路线图**：`docs/planning/archive/roadmap_v2.md` 里程碑 D（D1~D5）。
 
 ### 实现内容
 
@@ -216,7 +216,7 @@
 
 ### 遗留（下里程碑处理）
 
-- **OpenGL MVP uniform 全零**：`cbuffer SceneAttribs` 的 `g_mvp` 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑 DG GL 后端 UBO 绑定/反射层与 PSO 资源声明不匹配。完整排查记录见 `docs/gl_mvp_ubo_bug_log.md`。
+- **OpenGL MVP uniform 全零**：`cbuffer SceneAttribs` 的 `g_mvp` 在 GL shader 恒读到全零矩阵（几何能画、D3D11/D3D12/VK 正常），根因怀疑 DG GL 后端 UBO 绑定/反射层与 PSO 资源声明不匹配。完整排查记录见 `docs/troubleshooting/gl_backend.md`。
 
 ---
 
@@ -226,7 +226,7 @@
 
 **目标**：消除 DG GL 后端按 draw 换纹理缺陷与多 BufferSlot attribute 绑定 bug（统一 texture array 单 SRB 路线）；随后打通 DG deferred context 并行录制（`--threads N`），为 command 拆分多线程绘制做地基。
 
-**对应路线图**：`docs/roadmap_v2.md` 里程碑 E（command 拆分 / 多线程提交前瞻）。
+**对应路线图**：`docs/planning/archive/roadmap_v2.md` 里程碑 E（command 拆分 / 多线程提交前瞻）。
 
 ### 实现内容
 
@@ -264,7 +264,7 @@
 
 - 首个引擎创建前经 `Diligent::SetDebugMessageCallback` 接管 DG 全局日志：DG INFO → `pls::debug`（默认 Level::Info 不显示，消除 VK/D3D 启动时的 layers/extensions 等大量 info 刷屏），WARNING/ERROR/FATAL → `pls::warn/error/fatal`；
 - 需要回看 DG 完整 info：设 `PLS_DG_INFO=1`（提级为 `pls::info`）；
-- 环境变量清单集中登记于 `docs/env_variables.md`。
+- 环境变量清单集中登记于 `docs/reference/env_variables.md`。
 
 ### 验收结果
 
@@ -302,7 +302,7 @@
 **E3-s-b：slice 上移 per-draw uniform —— 尝试并回退（未提交）**
 
 - 三种官方 per-draw 机制（`SetBufferOffset` dynamic offset、每 draw `SetBufferRange`、inline constants `SetInlineConstants`）在 VK/D3D 正常、**GL 全部按 draw 不生效**（同 PSO 连续 draw 间的变化不被重放），GL 复现贴图竖条纹；
-- 结论：per-draw uniform 在 DG GL 后端系统性不可行（归档 `docs/gl_mvp_ubo_bug_log.md §8.5`），改动整体回退，slice 继续走顶点属性；**E.3 材质着色参数改走顶点属性（attribute 路线，DG Tutorial05 同款）**。
+- 结论：per-draw uniform 在 DG GL 后端系统性不可行（归档 `docs/troubleshooting/gl_backend.md §8.5`），改动整体回退，slice 继续走顶点属性；**E.3 材质着色参数改走顶点属性（attribute 路线，DG Tutorial05 同款）**。
 
 **E3-b：bridge 产 Material + base_color_factor 折入顶点色**（commit `85da2f0`）
 
@@ -345,5 +345,26 @@
 - backend ST 收集期累乘世界矩阵并烘焙进顶点，桥接无需新改动；
 - 验证：obj（节点多为单位变换）回归四端一致；**非单位层级变换待 glTF/FBX 真实资产
   实测**（暂无资产，roadmap/backlog 已注记）。
+
+### ST 收尾：法线逆转置 + 相机世界空间适配（2026-09-09）
+
+**法线逆转置**（commit `8306139`，`src/backend/geometry_cache.cpp`）
+
+- 非均匀缩放下法线不可直接乘世界矩阵 3×3（会歪斜），改用其**逆转置**；A/B 对照验证：
+  非均匀拉伸下「直接线性法线」明暗错位、「逆转置」正确；四端回归一致。
+
+**model_viewer 相机适配修复**（commit `dd3a336`，`examples/model_viewer/main.cpp`）
+
+- AABB 收集沿 `MatrixTransform` 累乘**世界空间**变换（与 backend `collect_draw_items`
+  同语义），修掉含非单位变换（glTF 节点 `scale=1e-4`）的模型按错误包围球摆相机导致空屏；
+- `z_near` 由 `dist - radius` 改为 `max((dist - radius) * 5%, radius * 0.1%)`：原值恰好顶在
+  初始视点到包围球前点处，滚轮一放大相机前移即被近平面削掉；新值留放大余量 + 极小兜底。
+
+**非单位层级变换真实资产实测**
+
+- ToyCar.gltf（自带非单位节点变换；材质带 emissive 贴图，为 v4 后端分道的真实需求）四后端
+  画面一致——ST-b 遗留的「非单位层级变换待真实资产验证」闭环。
+
+**验收**：ctest 全绿（`pls_all` / `pls_core` / `pls_io`）；`model_viewer -q ToyCar` 四端一致。
 
 ---

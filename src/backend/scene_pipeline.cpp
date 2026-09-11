@@ -177,7 +177,7 @@ bool ScenePipeline::create()
     //   - LightParams（DYNAMIC，E.4）：环境/平行光 + 相机位置 + spec 参数，整帧恒定，
     //     与 MVP 同机制每帧每录制 ctx Map——帧粒度 uniform，GL 安全。
     //   - g_tex（MUTABLE）：单 SRB 内一次性绑 texture array SRV，draw 间零纹理切换
-    //     （绕开 DG GL 后端 per-draw 换纹理缺陷，docs/gl_mvp_ubo_bug_log.md §8.3）。
+    //     （绕开 DG GL 后端 per-draw 换纹理缺陷，docs/troubleshooting/gl_backend.md §8.3）。
     const Diligent::ShaderResourceVariableDesc variables[] = {
         {Diligent::SHADER_TYPE_VERTEX, "SceneAttribs", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {Diligent::SHADER_TYPE_PIXEL, "LightParams", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},

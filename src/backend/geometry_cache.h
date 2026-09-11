@@ -8,7 +8,7 @@
 //     世界矩阵值）；
 //   - 打包时把材质的 base_color_factor.rgb 折进每顶点的 color，把**世界矩阵**烘焙进
 //     位置/法线（attribute 路线：per-draw uniform 在 DG GL 不可用，变换同样烘焙进
-//     顶点而非按 draw 传矩阵，见 docs/gl_mvp_ubo_bug_log.md §8.5）；
+//     顶点而非按 draw 传矩阵，见 docs/troubleshooting/gl_backend.md §8.5）；
 //   - 按数据指针缓存各几何的索引缓冲（IMMUTABLE，modified 变化时重建）；
 //   - 纹理 array 重建后层序变化 → 编排器调 invalidate_vertex_buffers()。
 //

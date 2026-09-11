@@ -14,7 +14,7 @@
 // 语义：matrix 是该子树相对父系的**局部变换**（列主序 mat4，顶点列向量 p' = matrix * p）。
 // backend 遍历时把局部矩阵沿树累乘为世界矩阵，再于 geometry_cache 打包阶段把位置/
 // 法线烘焙进顶点（attribute 路线，per-draw uniform 在 DG GL 不可用，见
-// docs/gl_mvp_ubo_bug_log.md §8.5）。
+// docs/troubleshooting/gl_backend.md §8.5）。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/copy_op.h>

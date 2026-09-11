@@ -10,7 +10,7 @@
 //
 // 裁剪项：点光/聚光（position/radius/锥角）暂不引入——它们的位置语义依赖
 // 场景变换（MatrixTransform），留待补变换节点时再按 VSG lighting 模块摘取
-// （docs/road_mappings/09_lighting_mapping.md）。
+// （docs/reference/vsg_migration/09_lighting_mapping.md）。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/copy_op.h>

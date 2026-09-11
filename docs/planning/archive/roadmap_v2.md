@@ -1,15 +1,15 @@
 # PLS 路线图 v2：架构纠正 + 里程碑 B/C/D
 
 > **状态（2026-09-07）：已结束 / 归档。** B/C/D 里程碑与「完整 core」对齐（§9）已全部交付。
-> 未决清单与新增工作统一承接至 **v3**（`docs/roadmap_v3.md`）：
+> 未决清单与新增工作统一承接至 **v3**（`docs/planning/archive/roadmap_v3.md`）：
 > - §3.2 搁置项中的「多线程提交 / StateGroup 材质 / CommandGraph」随**里程碑 E** 触发；
 > - §4.4 Trackball 债①③⑤ 未还（④⑥ 已部分偿还：多窗口 `--quad` 落地、事件以 `window_`
 >   弱引用标源 + handled 短路分发）；
 > - §9 core 尾项（Object 自定义内存分配与类外工具）按需补；
-> - §6.3 的 GL MVP 遗留已由 `docs/gl_mvp_ubo_bug_log.md` §7/§8.4 解决（本文件该行已修订）。
+> - §6.3 的 GL MVP 遗留已由 `docs/troubleshooting/gl_backend.md` §7/§8.4 解决（本文件该行已修订）。
 > 本文件正文作为 v2 历史存档保留，除必要的过时状态行修订外不再修改。
 
-> 本路线图接续 v1（`docs/roadmap.md`，里程碑 A M0~M5，**已全部完成并存档**）。
+> 本路线图接续 v1（`docs/planning/archive/roadmap.md`，里程碑 A M0~M5，**已全部完成并存档**）。
 > v2 做两件事：
 > 1. **纠正里程碑 A 为求快而做的架构取舍**（Geometry 简化、state 域内联、io 零依赖），对齐 VSG 生态布局；
 > 2. 推进 **B 相机交互 → C 纹理系统 → D 模型加载 + 日志** 三个里程碑。
@@ -89,7 +89,7 @@
 
 ## 3. 继承 v1 的未完成 / 搁置 / 暂缓项
 
-以下均来自 `docs/roadmap.md`（v1）明确标注，v2 逐项继承并标注去向。
+以下均来自 `docs/planning/archive/roadmap.md`（v1）明确标注，v2 逐项继承并标注去向。
 
 ### 3.1 暂缓项（v1 明确"暂缓"，v2 排期）
 
@@ -146,20 +146,20 @@
 
 ### 4.3 完成总结（B 里程碑已交付）
 
-- **B1 事件接入**：`ui` 域 13 个事件类（header-only，无 `PLS_API`，见 `docs/road_mappings/13_ui_mapping.md`）+ `Window` GLFW 回调构造事件 → `Viewer` 分发；`CloseHandler`（Esc 关闭）落地。
+- **B1 事件接入**：`ui` 域 13 个事件类（header-only，无 `PLS_API`，见 `docs/reference/vsg_migration/13_ui_mapping.md`）+ `Window` GLFW 回调构造事件 → `Viewer` 分发；`CloseHandler`（Esc 关闭）落地。
 - **B2 `ViewMatrix`/`LookAt`**：`app/view_matrix.h`（header-only），`ViewMatrix` 抽象 + `LookAt` 公有 `eye/center/up`（构造时正交化 up），复用 `maths::lookAt`。
 - **B3 `Trackball`**：`app/trackball.h/cpp`，鼠标（左键轨迹球旋转 / 中键平移 / 滚轮缩放）+ 键盘漫游（WASD+QE 平移、JKILUO 旋转、空格回视点、数字键预设）+ 视点预设。
 - **B4 Camera 集成**：`Camera` 改持 `ref_ptr<ViewMatrix> view_matrix_`（替代裸 mat4），Trackball 与 Camera 共享同一 `LookAt` 实例。
 - **B5 Viewer 挂载**：`examples/viewer` 与 `examples/multi_backend` 挂上 Trackball（后者 MVP 改为每帧重算）。
 
-**与 VSG 原版 `vsg::Trackball` 的差异**（性质分类与完整对照见 `docs/road_mappings/06_app_mapping.md`）：
+**与 VSG 原版 `vsg::Trackball` 的差异**（性质分类与完整对照见 `docs/reference/vsg_migration/06_app_mapping.md`）：
 - **裁剪**：触摸、椭球模型、数值精度 float、右键缩放拖拽；
 - **简化**（含更优）：缩放改指数、平移按窗口高度归一化、轨迹球 Holroyd 投影、按键映射 WASD+JKILUO、Viewpoint 用 vec3 三元组、home 手动注册；
 - **技术债**（须显式还，见 §4.4）：惯性 throw / 视点动画、持续按键 auto-repeat、LookAt 实时 cast 不缓存、多窗口、渲染区域判定、handled 不置位。
 
 ### 4.4 技术债清单（Trackball 债①~⑥）
 
-> 这些不是「裁剪」，而是为 B 快速跑通选的更脆/更差替代，必须在对应里程碑显式归还。详细对照见 `docs/road_mappings/06_app_mapping.md`。
+> 这些不是「裁剪」，而是为 B 快速跑通选的更脆/更差替代，必须在对应里程碑显式归还。详细对照见 `docs/reference/vsg_migration/06_app_mapping.md`。
 >
 > **偿还状态（2026-09-07 核对）**：④ 已基本偿还（`model_viewer --quad` 多窗口落地；事件经
 > `WindowEvent::window_` 弱引用标识来源窗口，等价于窗口 id）；⑥ 部分偿还（分发已实现
@@ -208,7 +208,7 @@
 
 ### 5.4 C2 完成总结（已交付）
 
-- **`state` 域新建**：`include/pls/state/image.h` + `sampler.h`、`src/state/image.cpp` + `sampler.cpp`（对齐 `vsg/state/Image.h`/`Sampler.h`，裁剪详见 `docs/road_mappings/04_state_mapping.md`）。
+- **`state` 域新建**：`include/pls/state/image.h` + `sampler.h`、`src/state/image.cpp` + `sampler.cpp`（对齐 `vsg/state/Image.h`/`Sampler.h`，裁剪详见 `docs/reference/vsg_migration/04_state_mapping.md`）。
 - **`Image`**（`Inherit<Object, Image>`，带 `PLS_API`）：公有 `ref_ptr<Data> data` + `uint32_t format`（VkFormat 数值，0 = 未定义）；构造函数从 `data->properties.format` 继承 format（对齐 VSG 构造函数）；`width()/height()` 转发 Data（不重复存成员避免两处不一致）；裁剪 Vulkan 资源字段（`_implementation`/`vk()`/`compile()` 等）与 RGB→RGBA remap。
 - **`Sampler`**：6 个最简成员（`Filter`/`AddressMode` 枚举 + `max_anisotropy`，VSG 原版 15 个 Vulkan 成员裁剪 9 个：mipmapMode/mipLodBias/anisotropyEnable/compareEnable/compareOp/minLod/maxLod/borderColor/unnormalizedCoordinates）；枚举值对齐 VkFilter/VkSamplerAddressMode（backend 1:1 数值互转）；`max_anisotropy > 0` 即启用各向异性（anisotropyEnable 语义并入）。
 - **序列化**：`read/write/compare/clone/class_name` 仿 `geometry.cpp` 范式；枚举经 `read_value<uint32_t>` 通道（与 `Data::read` 的 origin 一致）；`Image::compare` 含 data 三态比较 + format 数值比较。
@@ -217,7 +217,7 @@
 
 ### 5.5 C3 完成总结（已交付）
 
-- **生成器**：`include/pls/nodes/geometry_builder.h` + `src/nodes/geometry_builder.cpp`——自由函数 `PLS_API create_box(const box& bb = 单位立方体)`（对齐 VSG `utils/Builder.h` 的 `createBox` 非 wireframe 分支），返回带 UV 的分离数组 `Geometry`。详档见 `docs/road_mappings/03_nodes_mapping.md`「几何体生成器（C3）」。
+- **生成器**：`include/pls/nodes/geometry_builder.h` + `src/nodes/geometry_builder.cpp`——自由函数 `PLS_API create_box(const box& bb = 单位立方体)`（对齐 VSG `utils/Builder.h` 的 `createBox` 非 wireframe 分支），返回带 UV 的分离数组 `Geometry`。详档见 `docs/reference/vsg_migration/03_nodes_mapping.md`「几何体生成器（C3）」。
 - **数据规格**：24 顶点（6 面 × 4，front/right/far/left/bottom/top 顺序逐字对齐 VSG）+ 36 索引（每面 `(0,1,2)(0,2,3)`）+ 每面独立 UV（`(0,0)(1,0)(1,1)(0,1)`，(0,0) 左下，固定 VSG `y_texcoord` 默认分支）。
 - **裁剪**：砍掉 `GeometryInfo`/`StateInfo`/`ShaderSet`/`VertexIndexDraw`/实例化/transform/缓存/`decorateAndCompileIfRequired` 全部依赖；不产 normals（D3 接 `normal_array`）；UV 翻转感知裁剪（backend 消费时按需）。
 - **CMake**：`src/CMakeLists.txt` 在 `nodes/geometry.cpp` 后追加 `nodes/geometry_builder.cpp`。
@@ -225,7 +225,7 @@
 
 ### 5.6 C4 完成总结（已交付）
 
-- **`RecordTraversal` 拆分**（backend 域）：`include/pls/backend/record_traversal.h` + `src/backend/record_traversal.cpp`（PIMPL 封装 DG，公共接口不泄漏）。`RenderEngine` 瘦身为「设备 + 交换链 + 呈现」，`render_frame`/`resize` 委托 `RecordTraversal`。详档见 `docs/road_mappings/16_backend_mapping.md`「RecordTraversal（C4 拆分）」。
+- **`RecordTraversal` 拆分**（backend 域）：`include/pls/backend/record_traversal.h` + `src/backend/record_traversal.cpp`（PIMPL 封装 DG，公共接口不泄漏）。`RenderEngine` 瘦身为「设备 + 交换链 + 呈现」，`render_frame`/`resize` 委托 `RecordTraversal`。详档见 `docs/reference/vsg_migration/16_backend_mapping.md`「RecordTraversal（C4 拆分）」。
 - **纹理挂载（决策 A）**：`Geometry` 新增 `ref_ptr<Image> image` + `ref_ptr<Sampler> sampler`（纹理随几何走，替代被砍的 StateGroup/DescriptorImage）；拷贝构造/clone/read/write/compare 全同步更新。这是对 C1 已交付 `Geometry` 的有意扩展。
 - **统一纹理管线**：HLSL VS 传 UV（ATTRIB1 slot2）+ color（ATTRIB2 slot1），PS `Texture2D`×`SamplerState` 采样 × 顶点颜色；无纹理几何用 1×1 白纹理兜底、无采样器用默认线性，单 PSO 覆盖纯色与贴图两路径。顶点布局：position slot0 / color slot1 / uv slot2（C1 已定 slot）。
 - **DrawIndexed（D4 提前）**：有 `indices` 走 `DrawIndexed`（`create_box` 的 36 索引直接用），无则 `Draw`。
@@ -271,7 +271,7 @@
 - **D4 索引缓冲绘制**：`DrawIndexed` 已提前于 C4 完成（`record_traversal` 有 `indices` 走 `DrawIndexed`、无则 `Draw`）。后续修复**索引类型 bug**：原写死 `VT_UINT16`，但 AssimpReaderWriter 用 `UIntArray`（uint32）存索引 → DG 按 uint16 错位解释致顶点乱连，已改为按 `indices->value_size()==sizeof(uint16_t)` 动态选 `VT_UINT16`/`VT_UINT32`。
 - **D5 示例收口**：`examples/model_viewer` 加载真实 `female02` 人体模型（6 mesh、多贴图）+ Trackball 查看，`-m d3d11/d3d12/gl/vk` 选后端；`examples/data_bridge_demo` 验证 `pls::read` 经 AssimpReaderWriter 读 obj 并 dump 场景树。
 - **D5 后修复的真实 bug**（真实多 mesh 模型才暴露，此前 C5 单纹理单几何未暴露）：① 兜底缓冲固定容量假设崩溃（无 UV/无颜色几何顶点超 256 即 assert）→ 改为按需创建（`ensure_fallback_buffer` 按 `vertex_count` 建 IMMUTABLE 填充缓冲，按 `vertex_array` 指针缓存）；② `g_tex` 纹理变量 `MUTABLE` 不能多纹理（同一 SRB 上 MUTABLE 变量已绑非空资源再绑另一个被 DG 禁止）→ 改 `SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC`，`CommitShaderResources` 前 `Set`，per-geometry 多纹理正常；③ 模型坐标超大（female02 高 168 单位）相机对不上 → `model_viewer` 按**真实尺寸显示**并自动适配相机（只读收集 AABB 求包围球，按包围球半径与视野算观察距离落位 eye，near/far 随模型尺度自适应，不动顶点数据）。
-- ~~**遗留（下里程碑处理）**~~ **已解决（2026-09-07 修订）**：当时怀疑 OpenGL 后端 MVP uniform 在 GL shader 读到全零矩阵，根因实为 **Window 构造的空首帧破坏 DG GL 后端状态**（见 `docs/gl_mvp_ubo_bug_log.md` §7 根因修复，MVP uniform 正常）；其后 GL 多纹理缺陷又经 **texture array 统一纹理路线**彻底绕开（同文档 §8.4，2026-09-07）。
+- ~~**遗留（下里程碑处理）**~~ **已解决（2026-09-07 修订）**：当时怀疑 OpenGL 后端 MVP uniform 在 GL shader 读到全零矩阵，根因实为 **Window 构造的空首帧破坏 DG GL 后端状态**（见 `docs/troubleshooting/gl_backend.md` §7 根因修复，MVP uniform 正常）；其后 GL 多纹理缺陷又经 **texture array 统一纹理路线**彻底绕开（同文档 §8.4，2026-09-07）。
 
 ---
 
@@ -294,7 +294,7 @@ D1(Logger) → D2(bridge 骨架) → D3(obj 解析) → D4(DrawIndexed) → D5(�
 
 ## 8. 里程碑 A 存档说明
 
-v1（`docs/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原样作为里程碑 A 的历史存档**，不再修改。里程碑 A 的 CHANGELOG 记录见 `CHANGELOG.md`。
+v1（`docs/planning/archive/roadmap.md`）记录 M0~M5 的目标、验收与边界，**保持原样作为里程碑 A 的历史存档**，不再修改。里程碑 A 的 CHANGELOG 记录见 `CHANGELOG.md`。
 
 ---
 

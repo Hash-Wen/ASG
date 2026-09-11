@@ -15,21 +15,20 @@
 # ---------------------------------------------------------------------------
 # Diligent Engine 产物（backend 需要）
 #
-# Diligent 已迁出独立构建（源码 F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6），
-# 此处只引用 install 产物（头文件 + 静态库），不再下载/编译源码。
+# Diligent 已迁出独立构建：源码在 F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\
+# （基线 = master 分支，Source_latest，submodule 结构；独立构建于同层 BUILD/），
+# 此处只引用顶层 INSTALL/ 产物（头文件 + 静态库），不再下载/编译源码。
 #
-# v2.5.6 的 install 布局按组件分目录（与旧版 DiligentCore 单组件布局不同）：
+# install 布局按组件分目录：
 #   <DIR>/include/DiligentCore/           头文件（其下即 Graphics/Common/Platforms/Primitives）
 #   <DIR>/include/DiligentFX/             暂不集成
 #   <DIR>/include/DiligentTools/          暂不集成
 #   <DIR>/lib/DiligentCore/<配置>/        引擎核心 + 各后端 + 第三方静态库
 #
-# 注意：v2.5.6 起各图形后端不再合并进 DiligentCore.lib，而是独立产出
+# 注意：各图形后端不合并进 DiligentCore.lib，而是独立产出
 #   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 # ---------------------------------------------------------------------------
-# Diligent Engine master 分支（2026-09 切源）install 产物。源码在
-# Source_latest（submodule 结构），独立构建于 BUILD/，安装于顶层 INSTALL/。
 set(DILIGENT_INSTALL_DIR
     "${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL"
     CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
@@ -105,7 +104,8 @@ target_include_directories(pls
 )
 
 # Diligent 头文件（PRIVATE，不泄漏给使用方）。
-# v2.5.6 头文件按组件分层，需指到 DiligentCore 子目录，其下才是 Graphics/Common/... 。
+# DG 头文件按组件分层（master / v2.5.6 同布局），需指到 DiligentCore 子目录，
+# 其下才是 Graphics/Common/... 。
 target_include_directories(pls
     PRIVATE
         ${DILIGENT_INSTALL_DIR}/include/DiligentCore
@@ -121,13 +121,13 @@ find_package(glfw3 CONFIG REQUIRED)
 target_link_libraries(pls PRIVATE glfw)
 
 # Diligent 静态库链接（PRIVATE）。
-# 说明（v2.5.6）：
+# 说明：
 #   - DiligentCore.lib 仅为核心层；各图形后端独立产出，须逐个显式链接；
 #   - 后端库名含 64 位标识 + 配置后缀：Debug 为 _64d，Release 为 _64r；
 #   - glslang / SPIRV-Cross 系列 Debug 带 d 后缀、Release 不带；
 #   - SPIRV-Tools / glew-static 两配置同名；
-#   - nvapi64 / volk / xxhash 在 v2.5.6 不再单独产出（已并入后端库或改由内部提供），
-#     故此处不再链接（旧版 DiligentCore 布局需要它们）；
+#   - nvapi64 / volk / xxhash：v2.5.6 曾并入后端库、无需单独链接；当前 **master 基线
+#     重新单独产出，须显式链接**（见列表末尾）；
 #   - 使用方无需定义 DILIGENT_*_SHARED 宏（未定义即静态链接路径）。
 set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 
@@ -136,7 +136,7 @@ target_link_libraries(pls
         # 核心引擎（两配置同名）
         "${DILIGENT_LIB_DIR}/DiligentCore.lib"
 
-        # 图形后端：v2.5.6 起不再合并进 DiligentCore.lib。
+        # 图形后端：不合并进 DiligentCore.lib（v2.5.6 起即如此，master 同）。
         # RenderEngine 支持四后端运行时切换，故四个后端全部链接。
         "${DILIGENT_LIB_DIR}/GraphicsEngineD3D11_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
         "${DILIGENT_LIB_DIR}/GraphicsEngineD3D12_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"

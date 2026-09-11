@@ -5,7 +5,7 @@
 - **状态图例**：✅ 完整对应（族审计完成）· 🟡 对应但形态/内容有差异（见 core_different）· ➖ 无对应（有意：替代/合并/裁剪）。
 - **族编号**：2=Object 族 · 3=数据族 · 4=内存族 · 5=派发族 · 6=工具与引用族 · 7=容器/错误族。
 - **族审计进度**：2–7 全部 ✅ 完成（2026-09-03）；**全局发现 G-1（P0，RTTI 虚接口未覆写）见 core_different.md「全局发现」**。
-- 旧迁移档案 `../01_core_mapping.md` 已记录的差异不在此重述（引用其「对照说明」段；两文档关系见该文件顶部导览）。
+- 旧迁移档案 `docs/reference/vsg_migration/01_core_mapping.md` 已记录的差异不在此重述（引用其「对照说明」段；两文档关系见该文件顶部导览）。
 
 ## 1. 总清单（VSG 文件 → PLS 对应）
 
@@ -43,7 +43,7 @@
 
 | PLS 文件 | 说明 | 来源 |
 |---|---|---|
-| copy_op.h | VSG 的 CopyOp/Duplicate 内联在 Object.h；PLS 拆独立头（避免 object.h 依赖 map/完整 CopyOp，见 01_core_mapping「CopyOp/Duplicate」） | 设计拆分 |
+| copy_op.h | VSG 的 CopyOp/Duplicate 内联在 Object.h；PLS 拆独立头（避免 object.h 依赖 map/完整 CopyOp，见 docs/reference/vsg_migration/01_core_mapping「CopyOp/Duplicate」） | 设计拆分 |
 | status.h / status.cpp / result.h | 替代 VSG Exception.h（异常禁用 → Status/Result 值类型错误体系） | 设计替代 |
 | visitor.h / const_visitor.h + visitor.cpp | VSG apply 重载 out-of-line（.cpp）；PLS 原 header-only 类内空实现（截断语义）→ **✅ P1-V（2026-09-04）**：apply 改纯声明、新建 `src/core/visitor.cpp` 实现 26（Visitor）+ 13（ConstVisitor）条逐级降级转调对齐 VSG（见 core_different 族 5 / core_todo_list P1-V） | 族 5 已审 → ✅ |
 

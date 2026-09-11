@@ -1,7 +1,7 @@
 # PLS 架构设计
 
 > 本文档描述 PLS 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
-> 目录结构、编码规范、构建约定详见 `AGENTS.md`；当前阶段的实现规划见 `docs/roadmap.md`。
+> 目录结构、编码规范、构建约定详见 `AGENTS.md`；当前阶段的实现规划见 `docs/planning/roadmap_v4.md`。
 
 ---
 
@@ -135,9 +135,9 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 ### ADR-003：DiligentCore 迁出独立构建（取代原「FetchContent 直连」）
 
-- **决策**：DiligentEngine 独立构建（锁定官方 v2.5.6，`DILIGENT_API_VERSION 255001`），源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_v2.5.6`，install 产物在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\INSTALL`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/<组件>/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
-- **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 PLS 都重编。
-- **状态**：已采纳（**取代**旧 ADR-003「FetchContent + GIT_TAG master」）。
+- **决策**：DiligentEngine 独立构建。源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\`，**基线 = 官方 master 分支**（`Source_latest`，本地 commit `bf9b8ae`，2026-09-07 构建；此前曾用 v2.5.6 稳定 tag，为排查 GL 后端缺陷于 2026-09 切回 master），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/<组件>/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
+- **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 PLS 都重编；GL 缺陷需在 master 复现验证（`troubleshooting/gl_backend.md` §8.3）。
+- **状态**：已采纳（**取代**旧 ADR-003「FetchContent + GIT_TAG master」）。版本路径演进见 `decisions.md` D11。
 
 ### ADR-004：vcpkg manifest 模式管理第三方依赖
 
@@ -145,7 +145,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 - **理由**：跨平台一致、依赖声明即文档。
 - **状态**：已采纳。
 
-### ADR-005：编码规范对齐 `docs/cpp_project_standard.md`
+### ADR-005：编码规范对齐 `docs/standards/cpp_project_standard.md`
 
 - **决策**：命名、格式、现代 C++ 特性使用均遵循该规范，`snake_case` 文件/函数/变量、`PascalCase` 类型、中文注释。
 - **理由**：第一个个人项目，追求严格一致性，为长期可维护性奠基。
@@ -173,7 +173,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 - **决策**：新增 `app` 域（`include/pls/app/` + `src/app/`），承载 `Viewer`/`View`/`Camera`/`Window`，对齐 VSG `vsg/app`；`app` 通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
 - **理由**：延续 VSG「窗口与 Viewer 分离」「View = Camera + 子场景」的分层思想，同时守住 ADR-001 的边界（DG 隔离在 backend）。
-- **状态**：已采纳（已落地，里程碑 B 实现，见 `docs/roadmap_v2.md`）。
+- **状态**：已采纳（已落地，里程碑 B 实现，见 `docs/planning/archive/roadmap_v2.md`）。
 
 ### ADR-010：Diligent 组件采用决策（Core / Tools / FX）
 
@@ -187,4 +187,4 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 ---
 
-> 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准见 `docs/roadmap_v2.md`（v1 存档见 `docs/roadmap.md`）。
+> 注：本文件聚焦**架构与决策**；具体实现里程碑、验收标准见 `docs/planning/roadmap_v4.md`（v1~v3 存档见 `docs/planning/archive/roadmap.md` / `roadmap_v2.md` / `roadmap_v3.md`）。
