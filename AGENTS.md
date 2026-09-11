@@ -192,7 +192,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 5. **中文注释**：新代码注释使用中文。
 6. **提交规范**：仅在用户明确要求时提交，完整流程：
    - **提交前**：`git status` 确认改动范围，`git log --oneline -5` 对齐现有提交风格；
-   - **提交信息格式**：遵循 conventional commits（如 `[FEAT]:`、`[PERF]:`、`[FIX]:`、`[REFACTOR]:`、`[STYLE]:`、`[TEST]:`、`[DOCS]:`），**中文 + 英文双语**书写（如 `[FEAT]: 新增日志模块 / Add logging module`），中英文之间用 ` / ` 分隔，英文首字母大写；
+   - **提交信息格式**：遵循 conventional commits（如 `[FEAT]:`、`[PERF]:`、`[FIX]:`、`[REFACTOR]:`、`[STYLE]:`、`[TEST]:`、`[DOC]:`），**中文 + 英文双语**书写（如 `[FEAT]: 新增日志模块 / Add logging module`），中英文之间用 ` / ` 分隔，英文首字母大写；
    - ⚠️ **Windows cmd 下禁止 `git commit -m "<中文>"` 直接传参**：中文经 cmd 命令行传递链会被编码破坏，实际存进 git 对象的是乱码字节（终端可能显示正常，但存储是坏的，换 UTF-8 环境即现形）。必须把 message 写入 UTF-8 文件，用 `git commit -F <msg_file>` 提交，绕开命令行传参；
    - **提交后验证**：`git log -1 --format=%s` 检查 message；cmd 终端显示乱码可能是 GBK 代码页显示层的假象，与存储层乱码是两回事，以存储字节为准（`git cat-file commit <hash>`），走 `-F` 流程即可信任；
    - **收尾**：删除临时 msg 文件，`git status` 确认工作区干净。
