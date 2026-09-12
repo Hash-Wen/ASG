@@ -253,7 +253,7 @@ clang-format -i <file>
 | 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
 | 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
-| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D84 + P 待定） | 决策落定 / 状态演进时 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D85 + P 待定） | 决策落定 / 状态演进时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
 | 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**四库拆分**，进行中、§3 六项待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
 | 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |

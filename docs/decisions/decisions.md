@@ -53,6 +53,7 @@
 | D10 | **放弃 spdlog**，日志自研（C++20 `std::format` 替代） | 08-28 | C++20 已够用；避免外部依赖 |
 | D11 | DG 版本路线：master → 回退 **v2.5.6 稳定版** → 再切回 **master** | 08-31~09-07 | 为排查 GL 问题反复横跳。**现状：master（`Source_latest`，commit `bf9b8ae`，2026-09-07 构建）；`Source_v2.5.6_release` 已弃置** |
 | D12 | 放弃自造 `.pls` 模型格式，**对齐 glTF**（json+bin） | 09-08 | 不再造轮子；未来所有带 option 的都支持 json 化。**现状：记 `backlog.md`（未排期）** |
+| D85 | **开源许可证定为 MIT**，四仓统一（`pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`） | 09-12 | v5 启动决策（`planning/roadmap_v5.md` **MD5**）：v4 收官后进入四库开源发布阶段，**本仓此前无 LICENSE** → 无法对外分发/被合规消费；MIT 最简、兼容面最广，适合库形态。落地 = **V5.0**：各仓补 `LICENSE` + README 声明（含第三方依赖声明） |
 
 ---
 
@@ -69,7 +70,7 @@
 | D19 | AI 临时产物统一放 **`.ai_scratch`** 目录并 gitignore | 09-01 | 避免污染工程 → `AGENTS.md` §7.8 |
 | D20 | `tests/` 按模块+文件分离组织，用 tag 标注（模块/文件/序号/类别） | 09-03 | 支持跑整组、单模块、单文件 → `tests/README.md` |
 | D79 | **验证工具独立为 `tools/`**：`scene_diff` / `mt_stress` / `material_diff` / `gl_minimal` 从 `examples/` 迁出；`examples/` 定位为**纯演示**且**将来独立成工程**；工具随库留在本仓 | 09-11 | 示例要外放、而门禁工具须随库（且依赖 `pls_data_bridge` + shader 契约资产，外放即失守）；目录划分对齐 VSG——库仓只含 `include`/`src`，示例与集成程序在独立仓 `vsgExamples` 的 `examples/` + `tests/` → `planning/roadmap_v4.md` MD4 现状、`tools/CMakeLists.txt` |
-| D80 | **项目结构演进为「四库 + 总集」**：`pls`（总集，最外层）以 **FetchContent** 链接 `pls_scenegraph`（场景图/库本体）+ `pls_examples`（示例）+ `pls_data_bridge`（数据桥）；四个库在 GitHub 建库开源 | 09-11 | 从"单仓多目录"走向"多仓 + 总集"，对齐开源分发形态；实施 = **已定为「下一里程碑」**（2026-09-11 决定；v4 已随 F 系列收官而结束），**本期不做实现**。**取代**"examples 单独迁出"的早期设想；`tools/` 归属待定 → `decisions/backlog.md` 2026-09-11 条 |
+| D80 | **项目结构演进为「四库 + 总集」**：`pls`（总集，最外层）以 **FetchContent** 链接 `pls_scenegraph`（场景图/库本体）+ `pls_examples`（示例）+ `pls_data_bridge`（数据桥）；四个库在 GitHub 建库开源 | 09-11 | 从"单仓多目录"走向"多仓 + 总集"，对齐开源分发形态；实施 = **已定为「下一里程碑」**（2026-09-11 决定；v4 已随 F 系列收官而结束），**本期不做实现**。**取代**"examples 单独迁出"的早期设想；`tools/` 归属待定 → **现状（09-12）**：已立项为 `planning/roadmap_v5.md`（四库拆分，MD1~MD6）；其中 `tools/` 归属**搁置** → 登记为 **P8** |
 | D81 | **GPU 集成回归纳入 CTest 门禁**（`label=gpu`）：`scene_diff` 的 15 条用例（T1/T2 正例 + 2 条契约负例 + GL 拒 T2 用 `WILL_FAIL` + 4 场景 × `--threads 0/4` 回归）注册在 `tools/CMakeLists.txt`；**今后新增的 GPU 验证应一并注册进该组** | 09-11 | 单元（`ctest -LE gpu`，毫秒级）与集成（`-L gpu`，≈34s）分家，全量 18/18；前置判据 = 用户 shader 落地三态 `UserShaderState`——**无判据时注册只会得到"永远绿的空测试"**（先做判据后注册）→ `CHANGELOG.md` v4 F.4 收尾节 |
 | D82 | **T1-P4 收敛（经对抗审查后）**：① **扩展 B（额外纹理）不做**；② **ABI core 冻结**，扩展能力走 **T2「自声明」轨**（= `planning/t1_contract_abi.md` §8 R4 的既定退路）；③ 仅落地 §3「自定义 uniform」，且定位为**验证实例、非需求驱动** | 09-11 | 对抗审查（攻击→辩护→裁决）判 4 条 HIGH：额外纹理与 F.2b「独立纹理 + per-material SRB」是**输出契约类型差异**（`texture_cache.h:41` 返回单 `ITextureView*`），**不存在"array 并存"形态**；整体 array 化 = 回退 F.2b（**MD1 架构红线**）；T1 承诺「同一份用户源四端通用」属**不可违反级**不变量 2；§6「舒适上限」无实测。试算结论：扩展成本**高度不对称**（modern 近零 / GL 每 per-draw 值 +16B 顶点）→ `planning/t1_contract_abi.md` §6/§8、`CHANGELOG.md` |
 | D83 | **`shader 热重载`正式关闭**（评估判定**当前无用**，保留触发条件） | 09-11 | 改 shader 后重跑一条 `scene_diff` 只需数秒；而热重载要付"监听文件 + 重走 `load_shader`（含 `#include` 展开与契约校验）+ 重建 PSO/SRB + 四端 PSO 缓存失效"的代价，收益与成本不成比例，且它一直是 dev-experience 功能、非库能力。**触发条件**：出现"改 shader 必须即时可见、且重启/重跑不可接受"的真实场景（如运行时调试器 / 编辑器集成）再启用。至此 **F 系列全部完成** → `planning/roadmap_v4.md` §4 2.2 ③ |
@@ -172,7 +173,7 @@
 
 ## 八、待定 / 未完决策
 
-| # | 事项 | 时间 | 现状（2026-09-10） |
+| # | 事项 | 时间 | 现状（2026-09-12） |
 |---|------|------|------|
 | P1 | **GL 与现代化分道扬镳** | 09-09 | 已转为 **v4 主线**（`planning/roadmap_v4.md` F.0~F.3） |
 | P2 | 对拍基建 **DiffTolerance 分级**（exact/perceptual/structural） | 09-09 | 已纳入 **v4 F.1**（容差三级 + 固定场景集） |
@@ -181,6 +182,7 @@
 | P5 | `pls::application` 抽象 + json 配置体系 | 09-08 | 远期，见 `decisions/backlog.md` B 项 |
 | P6 | WebGPU 支持 | 09-09 | 远期，附**触发条件**（见 `backlog.md`，不做僵尸项） |
 | P7 | `reset` 语义与 std 相背（更像 move） | 09-04 | 留痕待重构 |
+| P8 | **`tools/` 归属**（四库拆分后：随总集 / 随 `pls_examples` / 独立第 5 仓） | 09-12 | **搁置**（v5 启动决策："暂不考虑"）。**不阻塞** V5.0~V5.2；影响面仅 V5.3/V5.4 的放置与 `gl_minimal` 的 DG 路径配置 → `planning/roadmap_v5.md` **MD1**、`decisions/backlog.md` 2026-09-11 条 |
 
 ---
 
