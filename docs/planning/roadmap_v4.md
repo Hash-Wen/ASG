@@ -183,3 +183,4 @@ F.4 外部 shader 接入（F.4a 契约基础设施 ✅ → F.4b 接入开放）
 - ~~关键差异/坑记入 `docs/reference/vsg_migration/16_backend_mapping.md`~~ —— 该目录自 2026-09-07 起
   **冻结**（见 `docs/README.md` §3：只做 VSG 差异档案、不维护当前实现状态），**v4 不再回填**；
 - GL 后端能力边界事实统一维护在 `gl_backend.md`，勿在多处分散。
+- **本档已收官（2026-09-12）**；后续里程碑立项为 `planning/roadmap_v5.md`（**四库拆分**，`decisions.md` D80）。

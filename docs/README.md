@@ -38,6 +38,7 @@ docs/
 │   ├── backlog.md          #   未决决策 / 方向性想法
 │   └── decisions.md        #   项目级决策总账（D1~D84 + 待定 P1~P7）
 ├── planning/               # ③ 规划状态
+│   ├── roadmap_v5.md       #   当前规划：四库拆分（2026-09-12 立项，§3 待拍板）
 │   ├── roadmap_v4.md       #   已收官（2026-09-12）
 │   ├── t1_contract_abi.md  #   T1（pls_*() ABI）设计草案，待拍板
 │   └── archive/
@@ -88,6 +89,7 @@ docs/
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
+| `roadmap_v5.md` | **进行中（2026-09-12 立项）** | **四库拆分与开源发布**：`pls` 总集以 FetchContent 链接 `pls_scenegraph` + `pls_examples` + `pls_data_bridge`；§3 六项决策待拍板，**拍板前不动工** |
 | `roadmap_v4.md` | **已收官**（2026-09-12） | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成；下一里程碑 = 四库拆分（`decisions.md` **D80**，未排期） |
 | `t1_contract_abi.md` | 现行（待拍板） | **T1 契约轨（`pls_*()` ABI）设计草案**：一份 HLSL 跑四端（含 GL）的唯一剩余路径；含 ABI 表面、GL 实现要点、校验规则、分阶段、决策表与前置验证项。落定后并入 `reference/shader_contract.md` |
 | `archive/roadmap.md` | 归档 | v1：里程碑 A（最小可用 Viewer + 多后端） |

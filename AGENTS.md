@@ -255,7 +255,7 @@ clang-format -i <file>
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
 | **项目级决策总账** | `docs/decisions/decisions.md`（D1~D84 + P 待定） | 决策落定 / 状态演进时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
-| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**；下一里程碑 = 四库拆分 `decisions.md` D80，未见现） | 每步完成 |
+| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**四库拆分**，进行中、§3 六项待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
 | 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |
 | 未决方向 / 想法 | `docs/decisions/backlog.md` | 有想法即记档 |
 | 运行期开关 | `docs/reference/env_variables.md` | 新增 / 删除开关时 |
