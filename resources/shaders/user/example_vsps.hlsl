@@ -1,0 +1,97 @@
+// user/example_vsps.hlsl —— 用户自定义**完整 VS + PS**样例（v4 F.4，T2b 轨）。
+//
+// 接入方式：与 T2a **同一个字段** —— `geometry->material->shader = "user/example_vsps.hlsl"`
+// （文件名相对 shaders/，支持子目录）。分轨判据由文件自身决定：出现 `#pragma vertex` → T2b
+// （用户 VS + 用户 PS）；不出现 → T2a（复用 PLS 内置 VS，只换 PS）。
+//
+// 契约（docs/reference/shader_contract.md）：
+//   - 公共区 = 第一个 pragma 之前；VS/PS 专属声明分放各自段（两份编译单元互不污染）；
+//   - VS 段必须声明 SceneAttribs + DrawItem（校验器按名检查）；顶点输入固定 ATTRIB0..3；
+//   - PS 段必须声明 LightParams + g_base_tex / g_emissive_tex / g_base_sampler /
+//     g_emissive_sampler；**不得**声明 DrawItem（走甲：per-draw 值经 PSInput 传入）；
+//   - SM ≤ 5.1（D3D11 无 DXC）；仅现代三端（VK/D3D11/D3D12）；GL 端会显式拒绝并回退内置着色。
+//
+// 本样例刻意与内置/T2a 都不同，便于对拍确认「用户 VS 真的生效」：
+//   - VS：沿模型空间法线按**世界位置**做正弦形变（确定性、无时间输入 → 对拍可复现。
+//     若 VS 被忽略，几何形状会与内置一致，对拍/肉眼立即可见）；
+//   - PS：半兰伯特 + 暖色自发光（与内置 Blinn-Phong、T2a 双段 toon 都不同）。
+//
+// 说明：T2b 可以复用契约结构体 `PlsPSInput` 作为 VS→PS 接口（本样例即如此）——这样 PS 侧与
+// T2a 写法完全一致；也可以完全自定义 PSInput 结构体（两端自行对齐即可）。
+
+#include "pls_psinput.hlsli"
+
+// =============================== VS 区 ===============================
+#pragma vertex vs_main
+
+cbuffer SceneAttribs
+{
+    float4x4 g_mvp;
+};
+
+// per-draw uniform 槽：布局与 backend/draw_item.h 的 DrawItemData 严格对齐（176B）。
+cbuffer DrawItem
+{
+    float4x4 g_world;      // 世界矩阵（列主序）
+    float4x4 g_normal;     // world 的逆转置（法线变换）
+    float4   g_base_color; // 材质主色系数（× 顶点色）
+    float4   g_emissive;   // 自发光系数（经 PlsPSInput.emissive 传给 PS）
+    float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局（176B）与 CPU 侧一致
+};
+
+struct VSInput
+{
+    float3 pos    : ATTRIB0;
+    float2 uv     : ATTRIB1;
+    float3 color  : ATTRIB2;
+    float3 normal : ATTRIB3;
+};
+
+PlsPSInput vs_main(in VSInput vs_input)
+{
+    // 世界位置（形变强度的输入；不用时间，保证可复现）。
+    const float4 world_pos = mul(g_world, float4(vs_input.pos, 1.0));
+
+    // 自定义顶点形变：沿模型空间法线起伏（世界 x/y 驱动的确定性正弦）。
+    const float wave = 0.22 * sin(world_pos.x * 2.5) * cos(world_pos.y * 2.0);
+    const float3 displaced = vs_input.pos + vs_input.normal * wave;
+    const float4 world_pos2 = mul(g_world, float4(displaced, 1.0));
+
+    PlsPSInput ps_output;
+    ps_output.pos   = mul(g_mvp, world_pos2);
+    ps_output.uv    = vs_input.uv;
+    ps_output.color = vs_input.color * g_base_color.rgb;
+    ps_output.normal = mul((float3x3)g_normal, vs_input.normal);
+    ps_output.world  = world_pos2.xyz;
+    ps_output.emissive = g_emissive.rgb;
+    return ps_output;
+}
+
+// =============================== PS 区 ===============================
+#pragma fragment ps_main
+
+Texture2D    g_base_tex;
+SamplerState g_base_sampler;
+Texture2D    g_emissive_tex; // 本样例不采样自发光贴图，但契约要求声明
+SamplerState g_emissive_sampler;
+
+cbuffer LightParams
+{
+    float4 g_ambient;
+    float4 g_directional;
+    float4 g_dir;
+    float4 g_view_pos;
+    float4 g_spec;
+};
+
+float4 ps_main(in PlsPSInput ps_input) : SV_Target
+{
+    const float3 albedo = g_base_tex.Sample(g_base_sampler, ps_input.uv).rgb * ps_input.color;
+
+    const float3 n = normalize(ps_input.normal);
+    const float3 l = normalize(g_dir.xyz);
+    // 半兰伯特（与内置 max(dot,0) 不同）+ 暖色自发光偏置（与 T2a 样例也不同）。
+    const float half_lambert = 0.5 + 0.5 * dot(n, l);
+    const float3 light = g_ambient.xyz + g_directional.xyz * half_lambert;
+    return float4(albedo * light + ps_input.emissive * 0.15, 1.0);
+}

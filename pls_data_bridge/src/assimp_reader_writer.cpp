@@ -66,12 +66,14 @@ public:
     // RGBA8 纹理格式的 VkFormat 数值（VK_FORMAT_R8G8B8A8_UNORM = 37），backend 据此映射。
     static constexpr uint32_t k_rgba8_unorm = 37;
 
-    // 从 aiMaterial 读 DIFFUSE 贴图，stb 解码成 pls::Image（RGBA8，Array2D<ubvec4>）。
-    // 贴图路径相对模型文件目录；无贴图或解码失败返回空（backend 兜底白纹理）。
-    pls::ref_ptr<pls::Image> load_texture(const aiMaterial* material, const pls::Path& model_dir) const
+    // 从 aiMaterial 读指定类型贴图（DIFFUSE/EMISSIVE…），stb 解码成 pls::Image
+    //（RGBA8，Array2D<ubvec4>）。贴图路径相对模型文件目录；无贴图或解码失败返回空
+    //（backend 兜底白纹理 / 无 emissive）。
+    pls::ref_ptr<pls::Image> load_texture(const aiMaterial* material, const pls::Path& model_dir,
+                                          aiTextureType type) const
     {
         aiString tex_path;
-        if (material->GetTexture(aiTextureType_DIFFUSE, 0, &tex_path) != AI_SUCCESS)
+        if (material->GetTexture(type, 0, &tex_path) != AI_SUCCESS)
         {
             return {};
         }
@@ -117,10 +119,17 @@ public:
             return {};
         }
         auto material = pls::Material::create();
-        material->base_color_image = load_texture(ai_mat, model_dir);
+        material->base_color_image = load_texture(ai_mat, model_dir, aiTextureType_DIFFUSE);
         if (material->base_color_image)
         {
             material->sampler = pls::Sampler::create();
+        }
+        // v4 F.2：emissive 贴图 + 系数（glTF emissiveTexture/emissiveFactor；obj 无则为默认 0）。
+        material->emissive_image = load_texture(ai_mat, model_dir, aiTextureType_EMISSIVE);
+        aiColor4D emissive{0.0f, 0.0f, 0.0f, 1.0f};
+        if (aiGetMaterialColor(ai_mat, AI_MATKEY_COLOR_EMISSIVE, &emissive) == AI_SUCCESS)
+        {
+            material->emissive_factor = pls::vec4{emissive.r, emissive.g, emissive.b, 1.0f};
         }
 
         aiColor4D color{1.0f, 1.0f, 1.0f, 1.0f};

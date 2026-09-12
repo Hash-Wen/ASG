@@ -1,0 +1,218 @@
+# ---------------------------------------------------------------------------
+# 验证 / 基准 / 排障工具（与 examples 平级）
+#
+# 归属说明：本目录**不是"示例"**，而是项目自身的**质量保障资产**——四端对拍回归
+# （scene_diff）、材质参数区分（material_diff）、并行录制基准（mt_stress）、
+# 后端最小验证/排障（gl_minimal）。放此而非 examples/ 的原因：examples/ 面向使用方
+# 演示 API 用法、将来会独立成工程；工具随库走，须留在库仓。
+# 目录划分对齐 VSG：库仓（VulkanSceneGraph）只含 include/src，示例与验证程序在独立仓
+# vsgExamples 的 examples/ 与 tests/ 两个目录——将来若抽取，本目录 1:1 映射其 tests/。
+#
+# 抽取预留：本文件不引用 ${CMAKE_SOURCE_DIR}（一律 ${CMAKE_CURRENT_SOURCE_DIR} 与
+# ${PLS_SHADER_SOURCE_DIR}），链接一律用 pls::pls 而非 pls。将来迁出为独立工程时，
+# 仅需把 pls::pls 的来源换成 find_package(pls)，路径无需改动。
+# ---------------------------------------------------------------------------
+
+# 共享前置：gl_minimal 直链 Diligent 四后端（不经 pls 封装），需知道 DG install 布局。
+# DILIGENT_INSTALL_DIR 为 src/CMakeLists.txt 定义的 CACHE 变量，此处直接复用。
+find_package(glfw3 CONFIG REQUIRED) # scene_diff（GL 隐藏窗口）/ gl_minimal 需要
+set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
+
+# F.1 对拍基建：四端离屏渲染同一场景 → 出 PNG → 两步像素对拍（以 VK 为基准）。
+# 现代三端同源档 + GL↔VK 跨实现档（容差分档），见 docs/planning/roadmap_v4.md F.1。
+# glfw：仅 GL 后端离屏需要隐藏窗口提供 GL context（其余后端不需要）。
+add_executable(scene_diff
+    scene_diff/main.cpp
+)
+target_link_libraries(scene_diff PRIVATE pls::pls pls_data_bridge)
+target_link_libraries(scene_diff PRIVATE glfw)
+pls_deploy_shaders(scene_diff)
+# ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
+add_custom_command(TARGET scene_diff POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/../pls_data_bridge/resource/model/gltf/ToyCar
+        $<TARGET_FILE_DIR:scene_diff>/ToyCar
+)
+
+# 契约校验负例 fixture（`--expect rejected` 用例用）：**不放进 resources/shaders/**——那是随库
+# 安装的契约资产（share/pls/shaders），不该混入测试用的非法文件。这里只部署到 scene_diff 的运行
+# 目录，且落在 `user/`（与既有样例同级同深度，include 解析路径已验证）。
+add_custom_command(TARGET scene_diff POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        ${CMAKE_CURRENT_SOURCE_DIR}/scene_diff/fixtures
+        $<TARGET_FILE_DIR:scene_diff>/shaders/user
+)
+
+# E3-v 材质参数区分：同一几何 × 4 个不同 base_color_factor（attribute 路线，四端一致）。
+add_executable(material_diff
+    material_diff/main.cpp
+)
+target_link_libraries(material_diff PRIVATE pls::pls)
+pls_deploy_shaders(material_diff)
+
+# E.1 压测：程序化大场景（--count 个独立立方体 draw），验证 deferred 并行录制
+# （--threads 0/1/4）的 cpu_submit 加速比。统计需 PLS_BENCH=1。
+add_executable(mt_stress
+    mt_stress/main.cpp
+)
+target_link_libraries(mt_stress PRIVATE pls::pls)
+pls_deploy_shaders(mt_stress)
+
+# 多后端最小验证：对照 DG 官方 Tutorial01，独立于 PLS backend 验证 Diligent 在
+# D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
+# 直接链接 DG 四后端库 + glfw，不走 pls 的 DgContext 封装。
+# 用法：gl_minimal [-m d3d11|d3d12|gl|vk]，默认 OpenGL。
+add_executable(gl_minimal
+    gl_minimal/main.cpp
+)
+target_link_libraries(gl_minimal PRIVATE glfw)
+target_include_directories(gl_minimal PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(gl_minimal
+    PRIVATE
+        # 核心引擎（两配置同名）
+        "${DILIGENT_LIB_DIR}/DiligentCore.lib"
+
+        # 图形后端：v2.5.6 起不再合并进 DiligentCore.lib，四后端独立产出，须逐个链接。
+        # gl_minimal 支持运行时切换后端（-m d3d11/d3d12/gl/vk），故四个全部链接。
+        "${DILIGENT_LIB_DIR}/GraphicsEngineD3D11_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineD3D12_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineOpenGL_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        "${DILIGENT_LIB_DIR}/GraphicsEngineVk_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+
+        # glslang 系列（shader 编译）：Debug 带 d 后缀
+        "${DILIGENT_LIB_DIR}/glslang$<$<CONFIG:Debug>:d>.lib"
+        "${DILIGENT_LIB_DIR}/GenericCodeGen$<$<CONFIG:Debug>:d>.lib"
+        "${DILIGENT_LIB_DIR}/MachineIndependent$<$<CONFIG:Debug>:d>.lib"
+        "${DILIGENT_LIB_DIR}/OSDependent$<$<CONFIG:Debug>:d>.lib"
+        "${DILIGENT_LIB_DIR}/SPIRV$<$<CONFIG:Debug>:d>.lib"
+
+        # SPIRV-Cross（HLSL2GLSL 等）：Debug 带 d 后缀
+        "${DILIGENT_LIB_DIR}/spirv-cross-core$<$<CONFIG:Debug>:d>.lib"
+        "${DILIGENT_LIB_DIR}/spirv-cross-glsl$<$<CONFIG:Debug>:d>.lib"
+
+        # 其余第三方库：Debug/Release 同名
+        "${DILIGENT_LIB_DIR}/SPIRV-Tools.lib"
+        "${DILIGENT_LIB_DIR}/SPIRV-Tools-opt.lib"
+        "${DILIGENT_LIB_DIR}/glew-static.lib"
+
+        # master 分支需额外链接：volk/xxhash（Vulkan 后端引用）、nvapi64（D3D 后端引用
+        # NvAPI，构建时由 FetchContent 拉取，已手动复制进 install lib/DiligentCore）。
+        "${DILIGENT_LIB_DIR}/volk.lib"
+        "${DILIGENT_LIB_DIR}/xxhash.lib"
+        "${DILIGENT_LIB_DIR}/nvapi64.lib"
+)
+if(WIN32)
+    target_compile_definitions(gl_minimal PRIVATE PLATFORM_WIN32=1)
+    # Windows 系统库：Diligent 各后端引用的系统符号（d3d11/dxgi/d3d12/d3dcompiler 等）
+    # 由最终链接目标提供（Diligent 静态库自身不携带系统库依赖），与 pls 库一致。
+    target_link_libraries(gl_minimal PRIVATE opengl32 gdi32 user32 d3d11 dxgi d3d12 dxguid d3dcompiler)
+endif()
+
+# DG 资源数组 / descriptor indexing 支持度**实测探针**：`shader_contract.md` §13.4 把
+# "先实测 Diligent 的 descriptor indexing / 资源数组支持度"定为将来任何「很多纹理」路线的
+# **唯一入口**（`roadmap_v4.md` §3 MD2「bindless 后置」/ `decisions.md` D82）。
+# 与 gl_minimal 同分类：不经 pls 封装、直链 DG 四后端。只测、不改 pls。
+# 用法：dg_array_probe -m d3d11|d3d12|gl|vk [--runtime-arrays] [--expect L0=ok,L1=ok,...]
+add_executable(dg_array_probe
+    dg_array_probe/main.cpp
+)
+target_link_libraries(dg_array_probe PRIVATE glfw)
+target_include_directories(dg_array_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+# 复用 gl_minimal 已配置好的 DG 库清单，避免把 40 行清单抄第二遍（同一 DG install，同一配置）。
+get_target_property(_gl_minimal_dg_libs gl_minimal LINK_LIBRARIES)
+target_link_libraries(dg_array_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(dg_array_probe PRIVATE PLATFORM_WIN32=1)
+endif()
+
+# ---------------------------------------------------------------------------
+# 集成用例注册（CTest，label = gpu）
+#
+# 为何注册在这里而非 tests/：这些用例跑的是 scene_diff 这个**工具**，属集成/回归验证；与
+# tests/ 的 Catch2 单元测试（零依赖纯逻辑、毫秒级）是两类东西（见 tests/README.md §1）。
+# 前置：顶层 CMakeLists 已 include(CTest) → enable_testing() 在**源码根**生效（CMake 官方要求；
+# 此前只在 tests/ 调用，靠它恰好是最后一个子目录才碰巧可用）。
+#
+# 跑法：
+#   ctest -C Debug -L gpu     # 只跑本组（GPU 集成与回归）
+#   ctest -C Debug -LE gpu    # 跳过本组（只跑单元测试，快）
+#   ctest -C Debug            # 全部
+# ---------------------------------------------------------------------------
+if(BUILD_TESTING)
+    # 产物落构建目录（工具的输出属临时验证产物，见 AGENTS §7.8）。
+    set(_scene_diff_out "${CMAKE_BINARY_DIR}/.ai_scratch/ctest")
+    set(_gpu_tests "")
+
+    macro(gpu_case name)
+        add_test(NAME ${name}
+                 COMMAND $<TARGET_FILE:scene_diff> ${ARGN})
+        list(APPEND _gpu_tests ${name})
+    endmacro()
+
+    # 正例：T1 四端通用 + T2 两轨。每条都含「用户 shader 落地断言」→ "被静默拒绝后回退内置"
+    # 无法再蒙混过关（这正是 ⑤ 补上的判据，也是本组有意义的前提）。
+    gpu_case(gpu_t1    --scene t1 --out ${_scene_diff_out}/t1)
+    gpu_case(gpu_t1_mt --scene t1 --threads 4 --out ${_scene_diff_out}/t1-mt)
+    gpu_case(gpu_t2a   --scene custom   --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2a)
+    gpu_case(gpu_t2b   --scene customvs --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2b)
+
+    # 负例：`--expect rejected` 断言"被契约拒绝"——**未被拒绝即判失败**。
+    gpu_case(gpu_neg_typo --scene custom --shader user/_bad_typo.hlsl --backends vk
+             --expect rejected --out ${_scene_diff_out}/neg-typo)
+    gpu_case(gpu_neg_forbidden --scene custom --shader user/_bad_forbidden.hlsl --backends vk
+             --expect rejected --out ${_scene_diff_out}/neg-forbidden)
+
+    # 预期失败：GL 显式拒绝 T2 轨是其**既定行为**（reference/shader_contract.md §8）。用 WILL_FAIL
+    # 把它变成断言——若哪天 GL 不再拒绝（或工具不再判失败），本用例报警，提示回来核对口径。
+    gpu_case(gpu_gl_rejects_t2 --scene custom --out ${_scene_diff_out}/gl-rejects-t2)
+
+    # v4 F.4 收尾（验证实例，shader_contract.md §13）：自定义 uniform 的 **A/B 双向**断言。
+    #   A：改参数 → 副本必须与内置**不同**（证明参数真的送达 shader；四端皆然，含 GL 折入路径）
+    gpu_case(gpu_t1_params_set --scene t1 --params 0.8,1,1,1 --expect-replica differ
+             --out ${_scene_diff_out}/t1-params-set)
+    #   B（元断言）：默认恒等 → 副本必然逐位相同 → `--expect-replica differ` **必须判失败**。
+    #   它保证 A 的判据不是空转（否则 differ 检查一旦退化成恒真，A 仍会通过而毫无察觉）。
+    gpu_case(gpu_t1_params_identity --scene t1 --expect-replica differ
+             --out ${_scene_diff_out}/t1-params-identity)
+
+    # 标准回归：四场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
+    foreach(_scene materials transform toycar grid)
+        foreach(_threads 0 4)
+            gpu_case(gpu_rg_${_scene}_t${_threads} --scene ${_scene} --threads ${_threads}
+                     --out ${_scene_diff_out}/rg-${_scene}-t${_threads})
+        endforeach()
+    endforeach()
+
+    set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
+    set_tests_properties(gpu_gl_rejects_t2 gpu_t1_params_identity PROPERTIES WILL_FAIL TRUE)
+
+    # --- DG 资源数组 / descriptor indexing 支持度：把**实测能力表**固化成断言 ---------
+    # 数据来源与判读见 docs/verification/dg_resource_arrays.md（2026-09-11，四后端 × 5 量级）。
+    # 量级：L0 单纹理（对照，四端必须 ok）/ L1 定长数组+均匀索引 / L2 逐像素索引 /
+    #       L2n +NonUniformResourceIndex（真 descriptor indexing 语义）/ L3 运行时尺寸（无界）数组。
+    # 每条都带 `--expect`：若将来 DG 升级或后端行为变化（例如 VK 的 glslang 补上
+    # NonUniformResourceIndex、或运行时尺寸数组真能建出 SRB），这些用例会**主动报警**，
+    # 提示回来复核 roadmap_v4.md MD2 的「bindless 后置」结论。这是本组用例的长期价值所在。
+    add_test(NAME gpu_dgarrays_d3d11
+             COMMAND $<TARGET_FILE:dg_array_probe> -m d3d11
+                     --expect L0-single=ok,L1-static-uniform=fail,L2-static-perpixel=fail,L2n-static-nonuniform=fail,L3-runtime-sized=fail)
+    add_test(NAME gpu_dgarrays_d3d12
+             COMMAND $<TARGET_FILE:dg_array_probe> -m d3d12
+                     --expect L0-single=ok,L1-static-uniform=ok,L2-static-perpixel=ok,L2n-static-nonuniform=ok,L3-runtime-sized=fail)
+    add_test(NAME gpu_dgarrays_vk
+             COMMAND $<TARGET_FILE:dg_array_probe> -m vk
+                     --expect L0-single=ok,L1-static-uniform=ok,L2-static-perpixel=ok,L2n-static-nonuniform=fail,L3-runtime-sized=fail)
+    # 对照：显式请求 ShaderResourceRuntimeArrays（DG 的 VK 工厂只在看到该特性时才启用
+    # VK_EXT_descriptor_indexing）。断言"opt-in 只改设备能力、不改这五级结果"，
+    # 以免将来误以为"开了 opt-in 就能用"。
+    add_test(NAME gpu_dgarrays_vk_runtime_arrays
+             COMMAND $<TARGET_FILE:dg_array_probe> -m vk --runtime-arrays
+                     --expect L0-single=ok,L1-static-uniform=ok,L2-static-perpixel=ok,L2n-static-nonuniform=fail,L3-runtime-sized=fail)
+    add_test(NAME gpu_dgarrays_gl
+             COMMAND $<TARGET_FILE:dg_array_probe> -m gl
+                     --expect L0-single=ok,L1-static-uniform=ok,L2-static-perpixel=fail,L2n-static-nonuniform=fail,L3-runtime-sized=fail)
+
+    set_tests_properties(gpu_dgarrays_d3d11 gpu_dgarrays_d3d12 gpu_dgarrays_vk
+                         gpu_dgarrays_vk_runtime_arrays gpu_dgarrays_gl
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+endif()

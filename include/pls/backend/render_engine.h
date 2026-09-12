@@ -2,14 +2,30 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include <pls/export.h>
 #include <pls/nodes/node.h>
+#include <pls/state/image.h>
 
 namespace pls
 {
 
 class View;
+
+// ---------------------------------------------------------------------------
+// 用户 shader（`Material::shader` 指定的自定义着色程序）在某条渲染路径上的落地状态。
+//
+// 存在意义：**"生效"与"回退内置"必须可区分**——用户 shader 被契约校验或后端能力拒绝时，
+// 渲染会静默回退内置材质：画面照旧"正常"、退出码也是成功，人眼只能靠日志分辨，**机器分辨不了**。
+// 本查询把这件事变成可判定（v4 F.4 收尾；消费方见 tools/scene_diff 的 `--expect`）。
+// ---------------------------------------------------------------------------
+enum class UserShaderState
+{
+    NotRequested, // 该 shader 名从未被本路径请求过（场景里没用到它）
+    Active,       // 已成功建立 PSO，确实在用
+    Rejected,     // 被契约校验或后端能力拒绝，已回退内置
+};
 
 // ---------------------------------------------------------------------------
 // RenderEngine
@@ -50,8 +66,27 @@ public:
     bool initialize(void* native_window_handle, int width, int height, bool vsync = true,
                     uint32_t num_worker_threads = 0);
 
+    // F.1 离屏渲染模式：不创建（也不使用）窗口交换链，渲染到内部离屏目标，读回见
+    // render_to_image。用于自动对拍基建（tools/scene_diff）。
+    // GL 后端受 DG 限制（OpenGL 无「无窗口创建设备/上下文」API，见 EngineFactoryOpenGL.h
+    // 的 CreateDeviceAndSwapChainGL），必须传原生窗口句柄以取得 GL context；其余后端忽略
+    // 该参数（可传 nullptr）。
+    bool initialize_offscreen(int width, int height, void* native_window_handle_for_gl = nullptr,
+                              uint32_t num_worker_threads = 0);
+
+    // 离屏渲染一帧并读回像素：返回 RGBA8（sRGB 编码字节）的 pls::Image，不 Present。
+    // 非离屏模式 / 渲染失败 / 读回失败返回空 ref_ptr。
+    ref_ptr<Image> render_to_image(const ref_ptr<View>& view);
+
+    // 是否处于离屏渲染模式（initialize_offscreen 成功后为 true）。
+    [[nodiscard]] bool is_offscreen() const noexcept;
+
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
+
+    // 指定用户 shader（文件名，相对 shaders/）在当前渲染路径上的落地状态。
+    // 未初始化 / 内部遍历器缺失时返回 NotRequested（见 UserShaderState 注释）。
+    [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const;
 
     // 渲染一帧：遍历 view 的场景收集几何顶点，从 view 的 Camera 提取 MVP 并绘制呈现。
     // view 为空时无操作（不初始化/清屏/Flush，见 RecordTraversal::record 注释）。

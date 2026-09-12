@@ -1,0 +1,195 @@
+#pragma once
+
+// backend 私有组件（v4 F.2 现代端）：per-draw uniform 槽 + per-material SRB 的 PSO / 缓冲 / 绑定。
+//
+// 形态（与 ScenePipeline 的 GL 形态相对）：
+//   - InputLayout 4 元素（pos/uv/color/normal，stride 44，无 slice 属性）；
+//   - 资源变量：SceneAttribs(MVP, VS) + LightParams(PS) + DrawItem(per-draw 槽, **仅 VS**；
+//     v4 F.4 走甲后 PS 不再声明，值经 PlsPSInput 传入) 三个 DYNAMIC，
+//     以及 g_base_tex / g_emissive_tex（独立纹理，PS, MUTABLE）与 g_base_sampler /
+//     g_emissive_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
+//   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组 **64KB 块**（每块 256 槽 × 256B，64KB 是
+//     D3D11 constant buffer 硬上限），块数按需增长（上限 k_draw_item_max_blocks）；写块在该块被任何
+//     Commit 引用**之前**一次性 Map(DISCARD) 完成，随后每 draw 只 SetBufferOffset（跨块时重绑缓冲）；
+//   - 每材质一个 SRB（含该材质的纹理/采样器 + MVP/灯参/本路径槽缓冲），按
+//     (**PSO**, base_tex, emissive_tex, sampler) 缓存、每路径各一份；
+//   - v4 F.4b（T2a/T2b）：材质可指定**自定义着色程序**（`Material::shader`）→ 按 shader 名缓存独立 PSO；
+//     **同一入口按文件形态自动分轨**：给了 `#pragma vertex` = T2b（用户 VS + 用户 PS），
+//     否则 = T2a（复用内置 vs_shader_，只换 PS）；两侧均经契约校验，失败回退内置 PSO。
+//
+// 三条 D3D11 硬约束（实测）决定了上述形态，勿改回：
+//   ① 不能用 USAGE_DEFAULT + UpdateBuffer：UpdateSubresource 更新「已绑定为 CBV 的 buffer」
+//      不生效 → 槽保持 0 → world 全零 → 几何退化不可见；
+//   ② deferred context 的 Map 只接受 MAP_FLAG_DISCARD（NO_OVERWRITE 断言失败）→ 每路径独立
+//      槽缓冲 + DISCARD 整块（未写尾部槽不被引用）；
+//   ③ 不能在「已 Commit」之后再 Map 同一块槽缓冲 → 槽写入必须先于任何 Commit（两阶段）。
+
+#include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
+
+#include <cstddef>
+#include <set>
+#include <map>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+#include "Common/interface/RefCntAutoPtr.hpp"
+#include "dg_context.h"
+#include "draw_item.h"
+
+namespace Diligent
+{
+struct IBuffer;
+struct IDeviceContext;
+struct IPipelineState;
+struct IRenderDevice;
+struct ISampler;
+struct IShader;
+struct IShaderResourceBinding;
+struct ITextureView;
+} // namespace Diligent
+
+namespace pls
+{
+
+class Sampler;
+
+namespace backend
+{
+
+class ModernPipeline
+{
+public:
+    // device：DG 观察指针（生命周期归 RenderEngine）。
+    // target_desc：渲染目标颜色/深度格式（PSO 的 RTVFormats/DSVFormat 来源）。
+    // num_srbs：需创建的 SRB 数（= 录制路径数 = 1 + worker 数；槽缓冲数与之一一对应）。
+    ModernPipeline(Diligent::IRenderDevice* device, const RenderTargetDesc& target_desc,
+                   size_t num_srbs = 1);
+    ~ModernPipeline();
+    ModernPipeline(const ModernPipeline&) = delete;
+    ModernPipeline& operator=(const ModernPipeline&) = delete;
+
+    // 惰性建 PSO + MVP/LightParams/槽缓冲（幂等；中途失败释放全部关键资源以便重试）。
+    bool create();
+
+    // 内置 PSO：按**是否双面**取（`double_sided` 是 **PSO 状态**而非 per-draw 数据，
+    // 见 material_util.h）。索引 0 = 单面（背面剔除）/ 1 = 双面（不剔除）。
+    Diligent::IPipelineState* pso(bool double_sided) const noexcept
+    {
+        return pso_[double_sided ? 1u : 0u];
+    }
+    Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
+    Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
+    size_t path_count() const noexcept { return num_srbs_; }
+
+    // 槽位通道容量（= 每块槽数 × 最大块数，见 draw_item.h）。
+    static constexpr size_t slot_capacity() noexcept { return k_draw_item_slot_capacity; }
+
+    // **主线程**按需补齐每路径的槽位块（至少 1 块；上限 k_draw_item_max_blocks）。
+    // worker 线程禁止创建 GPU 资源 → 必须在录制开始前调用（见 ModernPath::render_frame 预热阶段）。
+    bool ensure_slot_blocks(size_t blocks);
+
+    // 每帧开始清空「SRB → 已绑定槽块」备忘（主线程，早于任何录制）。
+    // 作用：动态缓冲每帧 Map(DISCARD) 会换新分配，绑定必须在本帧内至少刷新一次；但**不必逐 draw**
+    // 重绑（重复 Set/SetBufferRange 会让 DG 无法复用已提交的绑定，实测 CPU 成本约翻倍）。
+    void begin_frame_slot_binding();
+
+    // 采样器缓存（按 pls::Sampler 指针；空 → 默认 linear+clamp+三线性 mip）。
+    Diligent::ISampler* sampler(const pls::Sampler* sampler_desc);
+
+    // 取（或创建）指定自定义着色程序对应的 PSO（v4 F.4b-2，T2a）。
+    //   - shader_file 为空 → 返回内置 PSO（pso(double_sided)）；
+    //   - 用户 PS 经 load_shader(Platform::modern, Stage::pixel) 加载并过契约校验，
+    //     **VS 复用内置 vs_shader_**（用户只写 PS，见 contract §1 T2a）；
+    //   - double_sided：**PSO 状态**维度（剔除模式），故同一 shader 的单面/双面各一份 PSO；
+    //   - create_if_missing：true 仅**主线程预热阶段**用；false = 录制期只查缓存，
+    //     未命中返回 nullptr（调用方应回退内置 PSO 或跳过该 draw）。
+    Diligent::IPipelineState* pso_for(const std::string& shader_file, bool double_sided,
+                                      bool create_if_missing);
+
+    // 取得某材质组合的 SRB（path_index 决定绑哪块槽缓冲）。
+    // **pso 决定 SRB 归属**：DG 的 SRB 由 PSO 创建，缓存键含 pso——否则不同 shader 会复用
+    // 同一 SRB（跨 PSO 错绑，见 F.4b-2 审查结论）。
+    // 创建时绑定：SceneAttribs/LightParams/DrawItem(本路径槽 buffer) + base/emissive 纹理 + 采样器。
+    // create_if_missing 语义同 pso_for。
+    Diligent::IShaderResourceBinding* material_srb(size_t path_index, Diligent::IPipelineState* pso,
+                                                   Diligent::ITextureView* base_srv,
+                                                   Diligent::ITextureView* emissive_srv,
+                                                   Diligent::ISampler* sampler,
+                                                   bool create_if_missing);
+
+    // 写入**一块**槽（≤ k_draw_item_slots_per_block 项）：Map(DISCARD) 该块 → 写 [0, count) → Unmap。
+    // 每块每帧只写一次；**写块必须先于引用该块的任何 CommitShaderResources**（D3D11 约束 ③）。
+    // 返回写入的槽数（0 = 失败或空输入）。
+    size_t write_slot_block(Diligent::IDeviceContext* ctx, size_t path_index, size_t block_index,
+                            const std::vector<DrawItemData>& items);
+
+    // 把 SRB 的 DrawItem 变量指向 (path, block, slot)。跨块时重绑缓冲 + 重设范围，块内只改动态偏移
+    //（DrawItem 是 DYNAMIC 变量，允许逐 draw 改绑定，不需重建 SRB）。
+    void set_draw_item_offset(Diligent::IShaderResourceBinding* srb, size_t path_index, size_t block_index,
+                              size_t slot);
+
+    // 指定用户 shader（文件名，相对 shaders/）在本管线的落地状态（v4 F.4 收尾）。
+    // T2 轨（a/b 均同）：成功建 PSO → user_psos_；被契约校验拒绝 → rejected_shaders_。
+    [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const
+    {
+        for (const auto& entry : user_psos_)
+        {
+            if (entry.first.first == shader_file)
+            {
+                return UserShaderState::Active;
+            }
+        }
+        if (rejected_shaders_.count(shader_file) != 0)
+        {
+            return UserShaderState::Rejected;
+        }
+        return UserShaderState::NotRequested;
+    }
+
+private:
+    // 创建 PSO（显式指定 VS 与 PS 与**剔除模式**）：内置 PSO 传内置两者；T2a 传内置 VS + 用户 PS；
+    // T2b 传用户 VS + 用户 PS。`double_sided` 决定 CullMode（见 material_util.h）。失败返回空。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> create_pso(Diligent::IShader* vs, Diligent::IShader* ps,
+                                                                 bool double_sided, const char* name);
+
+    // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
+    // 见本文件顶部三条约束）。失败返回空。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> create_slot_block(const char* name);
+
+    // 每路径一块 per-draw 槽缓冲。
+    Diligent::IRenderDevice* device_ = nullptr;
+    RenderTargetDesc target_desc_{};
+    size_t num_srbs_ = 1;
+
+    // 内置 PSO：索引 0 = 单面（背面剔除），1 = 双面（不剔除）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2];
+    // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 PLS 固定提供）。
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
+    // 用户着色程序 PSO 缓存：key = (**shader 文件名**, 是否双面)——剔除是 PSO 状态，
+    // 同一 shader 的单面/双面各需一份 PSO。
+    std::map<std::pair<std::string, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> user_psos_;
+    // 已被契约校验拒绝过的 shader 文件名：避免逐 draw / 逐录制路径重复报同一条错误（日志刷屏）。
+    std::set<std::string> rejected_shaders_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> light_buffer_;
+    // 槽位通道：per 录制路径 → per 块（每块 64KB；块 0 在 create 时建，其余按需补）。
+    std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>>> draw_item_blocks_;
+
+    // 采样器缓存（key = pls::Sampler 指针；空采样器用 default_sampler_）。
+    std::map<const pls::Sampler*, Diligent::RefCntAutoPtr<Diligent::ISampler>> samplers_;
+
+    // 「本帧某 SRB 已绑定哪个槽块」备忘：**每录制路径一份**（并行录制时各 worker 只碰自己那份，
+    // 避免 map 并发写；每帧清空，见 begin_frame_slot_binding）。
+    std::vector<std::map<const void*, size_t>> slot_binding_memo_;
+    Diligent::RefCntAutoPtr<Diligent::ISampler> default_sampler_;
+
+    // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, sampler)，值是**每路径一个** SRB。
+    // PSO 进键是必须的：SRB 由 PSO 创建，缺该维度会让不同 shader 复用同一 SRB（跨 PSO 错绑）。
+    using MaterialKey = std::tuple<const void*, const void*, const void*, const void*>;
+    std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
+};
+
+} // namespace backend
+} // namespace pls

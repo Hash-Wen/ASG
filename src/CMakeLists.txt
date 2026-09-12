@@ -84,10 +84,29 @@ add_library(pls SHARED
     app/viewer.cpp
     backend/render_engine.cpp
     backend/record_traversal.cpp
+    backend/render_path.cpp
+    backend/gl_compat_path.cpp
+    backend/modern_path.cpp
     backend/texture_array.cpp
+    backend/texture_cache.cpp
     backend/geometry_cache.cpp
+    backend/geometry_cache_modern.cpp
     backend/scene_pipeline.cpp
+    backend/modern_pipeline.cpp
+    backend/shader_loader.cpp
     backend/dg_context.h
+    backend/shader_contract.h
+    backend/draw_item.h
+    backend/light_params.h
+    backend/material_util.h
+    backend/render_path.h
+    backend/gl_compat_path.h
+    backend/modern_path.h
+    backend/geometry_cache_modern.h
+    backend/modern_pipeline.h
+    backend/shader_loader.h
+    backend/sampler_util.h
+    backend/texture_cache.h
     backend/scene_collect.h
     backend/vertex_layout.h
     backend/texture_array.h
@@ -98,9 +117,13 @@ add_library(pls SHARED
 add_library(pls::pls ALIAS pls)
 
 # 公共头文件目录（使用方通过 #include <pls/...> 访问）。
+# BUILD_INTERFACE 供源树内使用（examples / tools / tests），INSTALL_INTERFACE 供
+# install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 pls 是顶层
+# 工程，一旦 pls 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
 target_include_directories(pls
     PUBLIC
-        ${CMAKE_SOURCE_DIR}/include
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<INSTALL_INTERFACE:include>
 )
 
 # Diligent 头文件（PRIVATE，不泄漏给使用方）。
@@ -225,8 +248,10 @@ endif()
 # 注意：Windows DLL 目标下不要写 LIBRARY DESTINATION——CMake 3.31 会把它误用于
 # 导入库（.lib 被吸到 bin/）。只写 RUNTIME + ARCHIVE，PDB 用 TARGET_PDB_FILE 单独装。
 install(TARGETS pls
+    EXPORT plsTargets
     RUNTIME DESTINATION bin/$<CONFIG>
     ARCHIVE DESTINATION lib/$<CONFIG>
+    INCLUDES DESTINATION include
 )
 
 install(FILES $<TARGET_PDB_FILE:pls>
@@ -234,9 +259,57 @@ install(FILES $<TARGET_PDB_FILE:pls>
     OPTIONAL
 )
 
-install(DIRECTORY ${CMAKE_SOURCE_DIR}/include/
+# pls.dll 自身的**运行期依赖**随库安装（Windows），使 install 产物自包含。
+# 背景：vcpkg 的 glfw3 是 **DLL**（非静态），仓内运行时靠 vcpkg toolchain 的
+# VCPKG_APPLOCAL_DEPS 自动把 glfw3.dll 拷到各 exe 旁；一旦消费方不使用 vcpkg
+# toolchain（例如只 find_package(pls) + 拷 pls.dll），pls.dll 会在**加载期**直接
+# 失败（0xC0000135 STATUS_DLL_NOT_FOUND，且**没有任何可读报错**，极难排查）。
+if(WIN32)
+    install(FILES $<TARGET_RUNTIME_DLLS:pls>
+        DESTINATION bin/$<CONFIG>
+    )
+endif()
+
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/
     DESTINATION include
     FILES_MATCHING PATTERN "*.h"
+)
+
+# ---------------------------------------------------------------------------
+# 包导出（find_package(pls CONFIG) 支持）
+#
+# 安装前缀下产出的包结构：
+#   include/pls/...                  公共头（上方 install(DIRECTORY)）
+#   lib/cmake/pls/pls-config.cmake   包配置（本段生成）
+#   lib/cmake/pls/plsTargets.cmake   导出目标 pls::pls（含 PLS_USE_DLL 与头文件路径）
+#   share/pls/shaders/               shader 契约资产（顶层 CMakeLists.txt 安装）
+#
+# 目的：让外部工程（将来的独立 examples 工程等）以 **install 产物为唯一依赖** 消费
+# pls，不再依赖源码树布局（find_package(pls CONFIG REQUIRED) + pls::pls）。
+# ---------------------------------------------------------------------------
+install(EXPORT plsTargets
+    NAMESPACE pls::
+    DESTINATION lib/cmake/pls
+)
+
+include(CMakePackageConfigHelpers)
+
+configure_package_config_file(
+    ${PROJECT_SOURCE_DIR}/cmake/pls-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/pls-config.cmake
+    INSTALL_DESTINATION lib/cmake/pls
+)
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/pls-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/pls-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/pls-config-version.cmake
+    DESTINATION lib/cmake/pls
 )
 
 # C++20 已在顶层设置。

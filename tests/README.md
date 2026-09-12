@@ -7,7 +7,7 @@
 
 - **目录 = 被测域**：`tests/core/`、`tests/maths/`、`tests/nodes/`… 与 `include/pls/<域>/` 一一对应。
 - **文件 = 被测头文件面**：`<被测文件>_test.cpp`，如 `core/array3d_test.cpp` 测 `include/pls/core/array3d.h`。
-- **backend 域不设单测**：依赖 DG 设备/窗口渲染环境，成本高且不稳定，其行为由 examples/manual 验证。
+- **backend 域不设单测**：依赖 DG 设备/窗口渲染环境，成本高且不稳定，其行为由 `tools/` 下的验证工具（对拍 / 基准 / 排障）验证，并以 **CTest `gpu` 组自动执行**（用例注册在 `tools/CMakeLists.txt`，跑法见 §3）。
 - **起步节奏**：每个测试文件先实现**一个代表性用例**（对应完整 core 的“每文件先一个测试”），
   后续深化时在文件内按需增补用例，不必重构组织。
 
@@ -36,6 +36,10 @@ TEST_CASE("core/array3d.h 3D 访问/拷贝/比较", "[core][array3d][data][compa
 ctest --preset default -R pls_core    # 只跑 [core] 组
 ctest --preset default -R pls_all     # 全量
 ctest --preset default -N             # 列出已注册测试
+
+# GPU 集成组（**非本目录单测**：跑 tools/scene_diff，注册在 tools/CMakeLists.txt，label=gpu，≈34s）
+ctest --preset default -L gpu         # 只跑 GPU 集成组
+ctest --preset default -LE gpu        # 跳过 GPU 组（只跑本目录单测，快）
 
 # 直接运行二进制（bin/<配置>/pls_tests.exe），TestSpec 语法：
 pls_tests "[core]"                    # 含 [core] 的用例

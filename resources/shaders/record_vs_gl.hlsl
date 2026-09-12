@@ -1,0 +1,47 @@
+// record_vs_gl.hlsl —— GL 兼容变体顶点着色器（v4 F.2 分叉的「第二实现」，仅 DG GL 后端使用）。
+//
+// 与 record_vs.hlsl（现代变体）语义相同、送达方式不同：DG GL 后端不按 draw 重放任何
+// per-draw 变化（换 SRB/纹理、per-draw uniform、inline constants 均失效，见
+// docs/troubleshooting/gl_backend.md §8.3/§8.5），故 world 矩阵 / 法线矩阵 / 材质主色 /
+// slice / 自发光系数全部由 CPU 折进顶点属性（GlCompatPath + GeometryCache）。
+//
+// v4 F.4：VS→PS 接口结构体改由 PLS 提供的 include 给出——`pls_psinput.hlsli` 在 GL 平台
+// 展开为 `pls_psinput_gl.hlsli`（成员名相同、语义索引保持 GL 既有分配），
+// 因此用户侧只需依赖成员名（契约文档 §4.3）。
+//
+// 加载方：backend::ScenePipeline（经 pls io 读文本 + shader_loader 展开 include）。
+// MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」mul(g_mvp, pos)。
+
+#include "pls_psinput.hlsli"
+
+cbuffer SceneAttribs
+{
+    float4x4 g_mvp;
+};
+
+struct VSInput
+{
+    float3 pos            : ATTRIB0;
+    float2 uv             : ATTRIB1;
+    float3 color          : ATTRIB2;
+    float3 normal         : ATTRIB3; // 法线（world，未归一化也可，PS normalize）
+    float  slice          : ATTRIB4; // 主色 texture array slice index
+    float  emissive_slice : ATTRIB5; // 自发光 texture array slice index（v4 F.2b）
+    float3 emissive       : ATTRIB6; // 自发光系数（v4 F.2b；逐几何常量折入）
+    float4 params         : ATTRIB7; // 自定义参数（v4 F.4 收尾验证实例；逐几何常量折入）
+};
+
+PlsPSInput main(in VSInput vs_input)
+{
+    PlsPSInput ps_output;
+    ps_output.pos            = mul(g_mvp, float4(vs_input.pos, 1.0));
+    ps_output.uv             = vs_input.uv;
+    ps_output.color          = vs_input.color;
+    ps_output.normal         = vs_input.normal;
+    ps_output.world          = vs_input.pos;
+    ps_output.slice          = vs_input.slice;
+    ps_output.emissive_slice = vs_input.emissive_slice;
+    ps_output.emissive       = vs_input.emissive;
+    ps_output.params         = vs_input.params;
+    return ps_output;
+}

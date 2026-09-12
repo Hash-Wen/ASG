@@ -108,14 +108,37 @@ inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out)
     collect_draw_children(view, pls::mat4{}, out);
 }
 
-// 遍历场景收集所有 Geometry 的贴图像素数据指针（去重、保持原样供调用方排序）。
-inline std::vector<const void*> collect_image_keys(View& view)
+// 遍历场景收集所有 Geometry 的主色贴图像素数据指针（去重、保持原样供调用方排序）。
+inline std::vector<const void*> collect_base_color_keys(View& view)
 {
     std::vector<const void*> keys;
     GeometryCollector collector;
     collector.handler = [](Geometry& geometry, void* user) {
         auto* vec = static_cast<std::vector<const void*>*>(user);
         const Image* img = base_color_image(geometry);
+        if (!img || !img->data || !img->data->data_available())
+        {
+            return;
+        }
+        const void* key = img->data.get();
+        if (std::find(vec->begin(), vec->end(), key) == vec->end())
+        {
+            vec->push_back(key);
+        }
+    };
+    collector.user = &keys;
+    view.accept(collector);
+    return keys;
+}
+
+// 遍历场景收集所有 Geometry 的**自发光**贴图像素数据指针（v4 F.2b；去重、供排序）。
+inline std::vector<const void*> collect_emissive_keys(View& view)
+{
+    std::vector<const void*> keys;
+    GeometryCollector collector;
+    collector.handler = [](Geometry& geometry, void* user) {
+        auto* vec = static_cast<std::vector<const void*>*>(user);
+        const Image* img = emissive_image(geometry);
         if (!img || !img->data || !img->data->data_available())
         {
             return;

@@ -1,29 +1,33 @@
 #pragma once
 
-// backend 私有组件：场景贴图打包为单个 TEX_2D_ARRAY（texture array）+ slice 映射。
+// backend 私有组件：场景贴图打包为 Texture2DArray + slice 映射（GL 兼容路径专用）。
 //
-// 职责（roadmap_v3 E.1.5 texture_array 拆分）：
-//   - 收集场景全部贴图（RGBA8、无 mip），按最大宽高（2 的幂对齐）建 TEX_2D_ARRAY，
-//     末层全白兜底无纹理几何；
-//   - 维护 image 像素数据指针 → array 层号映射（slice_of_image / white_slice）；
-//   - 录制期 resolve_slice() 提供「某 Geometry 该采第几层」；
+// v4 F.2b 起维护**两个** array：主色（base_color）与自发光（emissive）。GL 后端不按 draw
+// 重放绑定，故所有贴图打包进 array、用顶点 slice 选择，单 SRB 零切换；
+// 现代端不走本组件（用 TextureCache 的独立纹理 + per-material SRB）。
+//
+// 职责：
+//   - 收集场景贴图（RGBA8、无 mip），按最大宽高（2 的幂对齐）建 TEX_2D_ARRAY，末层全白兜底；
+//   - 维护 image 像素数据指针 → array 层号映射（resolve_base_slice / resolve_emissive_slice）；
 //   - 运行期出现集合外新贴图 → 置 dirty，由 record() 触发下帧 rebuild。
 //
-// 与 ScenePipeline / GeometryCache 解耦：本组件只产出纹理资源与层序状态，不做
-// shader 绑定（ScenePipeline::bind_texture），不打包顶点（GeometryCache）。
-// slice 层号本身写入顶点数据的打包由编排器从本组件取值后传给 GeometryCache。
+// 与 ScenePipeline / GeometryCache 解耦：本组件只产出纹理资源与层序状态，不做 shader 绑定、
+// 不打包顶点。slice 层号写入顶点数据的打包由编排器取值后传给 GeometryCache。
 
 #include <cstdint>
 #include <map>
+#include <vector>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/Texture.h"
+#include "Graphics/GraphicsEngine/interface/TextureView.h"
 
 namespace pls
 {
 
 class Geometry;
+class Image;
 class View;
 
 namespace backend
@@ -39,27 +43,41 @@ public:
     TextureBank& operator=(const TextureBank&) = delete;
 
     // 是否需要重建（首帧 / 运行期出现新贴图）。
-    bool requires_rebuild() const noexcept { return !texture_array_ready_ || images_dirty_; }
+    bool requires_rebuild() const noexcept { return !base_.ready || images_dirty_; }
 
-    // 重建 texture array。成功后更新 slice 映射与 white_slice；失败保持旧状态并返回 false。
+    // 重建 base / emissive 两个 array。成功后更新 slice 映射；失败保持旧状态并返回 false。
     bool rebuild(View& view);
 
     // 解析某 Geometry 的采样层号：无贴图走白层；集合外新贴图置 dirty（下帧重建），
     // 本帧先用白层兜底。值写入顶点数据用（float）。
-    float resolve_slice(Geometry& geometry);
+    float resolve_base_slice(Geometry& geometry);
+    float resolve_emissive_slice(Geometry& geometry);
 
-    // 当前 array 的 SRV（供 ScenePipeline::bind_texture）。
-    Diligent::ITextureView* srv() const noexcept { return texture_array_srv_; }
+    // 当前 base / emissive array 的 SRV（供 ScenePipeline::bind_texture）。
+    Diligent::ITextureView* srv() const noexcept { return base_.srv; }
+    Diligent::ITextureView* emissive_srv() const noexcept { return emissive_.srv; }
 
 private:
+    // 一个 texture array 及其 image→slice 映射。
+    struct Bank
+    {
+        Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
+        Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
+        std::map<const void*, Diligent::Uint32> slice_of_image;
+        Diligent::Uint32 white_slice = 0;
+        bool ready = false;
+    };
+
+    // 用给定贴图数据指针集合建 array（含末层全白兜底）。
+    bool rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank);
+
+    // 解析层号：无贴图 → 白层；未命中 → 置 dirty 并返回白层。
+    float resolve_slice(Bank& bank, const Image* image);
+
     Diligent::IRenderDevice* device_ = nullptr;
 
-    Diligent::RefCntAutoPtr<Diligent::ITexture> texture_array_;
-    Diligent::RefCntAutoPtr<Diligent::ITextureView> texture_array_srv_;
-    // image 像素数据指针 → array 层号。
-    std::map<const void*, Diligent::Uint32> slice_of_image_;
-    Diligent::Uint32 white_slice_ = 0;
-    bool texture_array_ready_ = false;
+    Bank base_;
+    Bank emissive_;
     bool images_dirty_ = true; // 首帧或新 image 出现时为 true，record() 重建 array
 };
 

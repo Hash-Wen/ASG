@@ -1,0 +1,590 @@
+// ModernPipeline 实现：现代端 PSO / 槽缓冲 / per-material SRB（见 modern_pipeline.h）。
+
+#include "modern_pipeline.h"
+
+#include <pls/io/logger.h>
+#include <pls/io/path.h>
+#include <pls/state/sampler.h>
+
+#include <algorithm>
+#include <cstring>
+#include <string>
+
+#include "sampler_util.h"
+#include "shader_contract.h"
+#include "shader_loader.h"
+#include "Graphics/GraphicsEngine/interface/Buffer.h"
+#include "Graphics/GraphicsEngine/interface/InputLayout.h"
+#include "Graphics/GraphicsEngine/interface/PipelineState.h"
+#include "Graphics/GraphicsEngine/interface/RenderDevice.h"
+#include "Graphics/GraphicsEngine/interface/Shader.h"
+#include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
+#include "Graphics/GraphicsEngine/interface/ShaderResourceVariable.h"
+#include "Graphics/GraphicsTools/interface/MapHelper.hpp"
+
+namespace pls
+{
+namespace backend
+{
+
+namespace
+{
+using namespace Diligent;
+
+// 打包槽内容（192B = 48 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
+// + slices(4，F.2b 起独立纹理后不再使用，保留以稳定槽布局) + params(4，F.4 收尾验证实例)。
+// 与 record.hlsl（VS 区）的 cbuffer DrawItem 逐字段对齐，不得漂移。
+void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_payload_size / sizeof(float)])
+{
+    for (float& value : payload)
+    {
+        value = 0.0f;
+    }
+    std::memcpy(payload, data.world.data(), 16 * sizeof(float));
+    std::memcpy(payload + 16, data.normal_matrix.data(), 16 * sizeof(float));
+    std::memcpy(payload + 32, data.base_color.value, 4 * sizeof(float));
+    std::memcpy(payload + 36, data.emissive.value, 4 * sizeof(float));
+    payload[40] = data.base_slice;
+    payload[41] = data.emissive_slice;
+    std::memcpy(payload + 44, data.shader_params.value, 4 * sizeof(float));
+}
+
+} // namespace
+
+ModernPipeline::ModernPipeline(Diligent::IRenderDevice* device, const RenderTargetDesc& target_desc,
+                               size_t num_srbs) :
+    device_(device),
+    target_desc_(target_desc),
+    num_srbs_(std::max<size_t>(num_srbs, 1))
+{
+}
+
+ModernPipeline::~ModernPipeline() = default;
+
+bool ModernPipeline::create()
+{
+    // 幂等保护：仅当关键资源都创建成功才直接返回；中途失败则释放全部重试（同 ScenePipeline）。
+    if (pso_[0] && pso_[1] && mvp_buffer_ && light_buffer_ && draw_item_blocks_.size() == num_srbs_)
+    {
+        return true;
+    }
+    pso_[0].Release();
+    pso_[1].Release();
+    vs_shader_.Release();
+    user_psos_.clear();
+    mvp_buffer_.Release();
+    light_buffer_.Release();
+    draw_item_blocks_.clear();
+    material_srbs_.clear();
+
+    // shader：**单文件双入口**（record.hlsl，P1 形态）——一份源用 `#pragma vertex` /
+    // `#pragma fragment` 标记入口，加载器按 pragma 切分为两份源（各自过契约校验，
+    // 使 VS 编译单元不含 PS 的资源声明）。见契约文档 §7 与 load_shader_program。
+    const ShaderProgramResult program =
+        load_shader_program(pls::Path("record.hlsl"), shader_contract::Platform::modern);
+    if (!program.ok || !program.has_vertex)
+    {
+        pls::error("[modern] load record.hlsl failed: {}",
+                   program.ok ? "内置 record.hlsl 必须提供 `#pragma vertex`" : program.error);
+        return false;
+    }
+    Diligent::ShaderCreateInfo vs_ci;
+    vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+    vs_ci.Desc.Name = "Modern VS";
+    vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
+    // 现代端用**独立采样器变量**（per-material 采样器由 SRB 绑定），不走 combined 约定。
+    vs_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    vs_ci.Source = program.vertex_source.c_str();
+    vs_ci.EntryPoint = program.vertex_entry.c_str();
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs;
+    device_->CreateShader(vs_ci, &vs);
+    if (!vs)
+    {
+        pls::error("[modern] CreateShader(VS) failed");
+        return false;
+    }
+
+    Diligent::ShaderCreateInfo ps_ci;
+    ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+    ps_ci.Desc.Name = "Modern PS";
+    ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
+    ps_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    ps_ci.Source = program.pixel_source.c_str();
+    ps_ci.EntryPoint = program.pixel_entry.c_str();
+    Diligent::RefCntAutoPtr<Diligent::IShader> ps;
+    device_->CreateShader(ps_ci, &ps);
+    if (!ps)
+    {
+        pls::error("[modern] CreateShader(PS) failed");
+        return false;
+    }
+
+    // 内置 VS shader 保存为成员：用户 PS（T2a）复用它创建 PSO（VS 由 PLS 固定提供）。
+    vs_shader_ = vs;
+
+    // 内置 PSO：**两份**——索引 0 = 单面（背面剔除）、1 = 双面（不剔除）。
+    // 剔除是 PSO 状态（`material.double_sided`），不能按 draw 改（GL 后端同 PSO 内改状态亦不重放）。
+    // 用户 PSO 走同一构造逻辑（见 create_pso / pso_for）。
+    pso_[0] = create_pso(vs, ps, /*double_sided=*/false, "Modern PSO (cull back)");
+    pso_[1] = create_pso(vs, ps, /*double_sided=*/true, "Modern PSO (double sided)");
+    if (!pso_[0] || !pso_[1])
+    {
+        return false;
+    }
+
+    // MVP uniform（16 floats，每帧 Map DISCARD）。
+    Diligent::BufferDesc mvp_bd;
+    mvp_bd.Name = "ModernMVP";
+    mvp_bd.Size = 16 * sizeof(float);
+    mvp_bd.Usage = Diligent::USAGE_DYNAMIC;
+    mvp_bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    mvp_bd.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    device_->CreateBuffer(mvp_bd, nullptr, &mvp_buffer_);
+    if (!mvp_buffer_)
+    {
+        return false;
+    }
+
+    // 灯参 uniform（20 floats，与 light_params.h 布局对齐）。
+    Diligent::BufferDesc light_bd;
+    light_bd.Name = "ModernLightParams";
+    light_bd.Size = 20 * sizeof(float);
+    light_bd.Usage = Diligent::USAGE_DYNAMIC;
+    light_bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    light_bd.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    device_->CreateBuffer(light_bd, nullptr, &light_buffer_);
+    if (!light_buffer_)
+    {
+        return false;
+    }
+
+    // 槽位通道：每录制路径先建**块 0**，其余块在录制前按本帧 draw 数按需补齐
+    // （见 ensure_slot_blocks；worker 线程不允许创建 GPU 资源）。
+    draw_item_blocks_.clear();
+    draw_item_blocks_.resize(num_srbs_);
+    slot_binding_memo_.clear();
+    slot_binding_memo_.resize(num_srbs_);
+    for (size_t i = 0; i < num_srbs_; ++i)
+    {
+        auto block = create_slot_block("ModernDrawItemSlots");
+        if (!block)
+        {
+            pls::error("[modern] CreateBuffer(DrawItem slot block 0) failed");
+            return false;
+        }
+        draw_item_blocks_[i].push_back(std::move(block));
+    }
+    return true;
+}
+
+Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Diligent::IShader* vs,
+                                                                            Diligent::IShader* ps,
+                                                                            bool double_sided,
+                                                                            const char* name)
+{
+    // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
+    // 现代端只有 4 个属性（pos/uv/color/normal）→ AUTO 得 stride=44、offset=0/12/20/32，
+    // 与 geometry_cache_modern 的打包一致（见 vertex_layout.h 的 k_modern_vertex_stride）。
+    const Diligent::LayoutElement layout_elements[] = {
+        Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+    };
+
+    // 资源变量（内置 PS 与用户 PS 共用同一套布局——变量名由契约保证一致，见 shader_contract.h）：
+    //   - SceneAttribs（MVP，VS，DYNAMIC）/ LightParams（PS，DYNAMIC）：帧粒度；
+    //   - DrawItem（per-draw 槽，**仅 VS**，DYNAMIC）：每 draw SetBufferOffset 指槽；
+    //   - g_base_tex / g_emissive_tex（独立纹理，PS，MUTABLE）+ g_base_sampler /
+    //     g_emissive_sampler（per-material 采样器，PS，MUTABLE）：由 per-material SRB 绑定。
+    const Diligent::ShaderResourceVariableDesc variables[] = {
+        {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        // v4 F.4（走甲）：DrawItem 改为**仅 VS 声明**——PS 所需的 per-draw 值
+        // （color / emissive）由 VS 经 PlsPSInput 传入（契约文档 §4.2）。
+        {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_sampler,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_sampler,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+    };
+
+    Diligent::GraphicsPipelineStateCreateInfo pso_ci;
+    pso_ci.PSODesc.Name = name;
+    pso_ci.PSODesc.ResourceLayout.Variables = variables;
+    pso_ci.PSODesc.ResourceLayout.NumVariables = sizeof(variables) / sizeof(variables[0]);
+    // 无 immutable sampler（采样器全部由 SRB 绑定，支持 per-material）。
+    pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = nullptr;
+    pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 0;
+    pso_ci.GraphicsPipeline.NumRenderTargets = 1;
+    pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
+    pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+    pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    // 剔除（v4 收官欠账）：double_sided → 不剔除；否则背面剔除（闭合实体省一半光栅化）。
+    // **FrontCounterClockwise 必须显式设置**：D3D 默认 False（顺时针为正面）、GL 默认逆时针为正面
+    // → 不设则两端"正面"定义相反。依据 glTF 2.0 规范「正面三角形的绕序为逆时针」取 True。
+    pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
+        double_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
+    pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
+    pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
+    // 反深度约定（near→1.0, far→0.0）：DepthFunc = GREATER，清深度 0.0（与 GL 路径一致）。
+    pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::True;
+    pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = Diligent::True;
+    pso_ci.GraphicsPipeline.DepthStencilDesc.DepthFunc = Diligent::COMPARISON_FUNC_GREATER;
+    pso_ci.GraphicsPipeline.InputLayout =
+        Diligent::InputLayoutDesc{layout_elements, sizeof(layout_elements) / sizeof(layout_elements[0])};
+    pso_ci.pVS = vs;
+    pso_ci.pPS = ps;
+
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
+    device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
+    if (!new_pso)
+    {
+        pls::error("[modern] CreateGraphicsPipelineState failed ({})", name);
+        return {};
+    }
+    return new_pso;
+}
+
+Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file, bool double_sided,
+                                                  bool create_if_missing)
+{
+    if (shader_file.empty())
+    {
+        return pso(double_sided); // 内置材质
+    }
+    const auto cache_key = std::make_pair(shader_file, double_sided);
+    if (const auto it = user_psos_.find(cache_key); it != user_psos_.end())
+    {
+        return it->second;
+    }
+    if (rejected_shaders_.count(shader_file) != 0)
+    {
+        return nullptr; // 已判定不合格：不再重复加载/报错（预热阶段会对每个 draw × 路径调用一次）
+    }
+    if (!create_if_missing)
+    {
+        // 录制期（worker 线程）只查缓存：缓存写入集中在主线程预热阶段。
+        return nullptr;
+    }
+    // 用户着色程序：**同一入口自动分轨**（契约文档 §1 / §7）——
+    //   文件给了 `#pragma vertex` → T2b（用户 VS + 用户 PS）；
+    //   否则 → T2a（复用内置 vs_shader_，只换 PS；含"无 pragma、整文件即 PS"的最简写法）。
+    const ShaderProgramResult program =
+        load_shader_program(pls::Path(shader_file), shader_contract::Platform::modern);
+    if (!program.ok)
+    {
+        rejected_shaders_.insert(shader_file);
+        pls::error("[modern] user shader '{}' rejected by contract check: {}", shader_file, program.error);
+        return nullptr;
+    }
+
+    Diligent::RefCntAutoPtr<Diligent::IShader> user_vs;
+    if (program.has_vertex)
+    {
+        Diligent::ShaderCreateInfo vs_ci;
+        vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+        vs_ci.Desc.Name = shader_file.c_str();
+        vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
+        vs_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+        vs_ci.Source = program.vertex_source.c_str();
+        vs_ci.EntryPoint = program.vertex_entry.c_str();
+        device_->CreateShader(vs_ci, &user_vs);
+        if (!user_vs)
+        {
+            pls::error("[modern] CreateShader(VS) failed for user shader '{}'", shader_file);
+            return nullptr;
+        }
+    }
+
+    Diligent::ShaderCreateInfo ps_ci;
+    ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+    ps_ci.Desc.Name = shader_file.c_str();
+    ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
+    ps_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    ps_ci.Source = program.pixel_source.c_str();
+    // 入口名：有 `#pragma fragment` 时取自 pragma，否则按契约约定为 "main"（§2.2）。
+    ps_ci.EntryPoint = program.pixel_entry.c_str();
+    Diligent::RefCntAutoPtr<Diligent::IShader> user_ps;
+    device_->CreateShader(ps_ci, &user_ps);
+    if (!user_ps)
+    {
+        pls::error("[modern] CreateShader(PS) failed for user shader '{}'", shader_file);
+        return nullptr;
+    }
+    // PSO 内部持有 VS/PS 引用 → 局部 shader 对象在此之后可安全释放。
+    auto user_pso = create_pso(program.has_vertex ? user_vs.RawPtr() : vs_shader_.RawPtr(), user_ps,
+                               double_sided, shader_file.c_str());
+    if (!user_pso)
+    {
+        return nullptr;
+    }
+    auto& stored = user_psos_[cache_key];
+    stored = std::move(user_pso);
+    // 分轨是对外可见行为（同一 `Material::shader` 字段承载 T1/T2a/T2b），故显式记录实际采用的轨道：
+    // 缺此日志时「轨道生效」与「契约拒绝后回退内置」在输出上都是 PASS，无法区分。
+    const char* track = program.is_t1 ? "T1：契约 ABI（内置 VS + PLS 包装 PS）"
+                                      : (program.has_vertex ? "T2b：用户 VS + 用户 PS"
+                                                            : "T2a：内置 VS + 用户 PS");
+    const std::string vs_entry =
+        program.has_vertex ? program.vertex_entry : std::string("<内置 vs_shader_>");
+    pls::info("[modern] user shader '{}' → {} (VS 入口 '{}', PS 入口 '{}', 剔除 '{}')", shader_file, track,
+              vs_entry, program.pixel_entry, double_sided ? "双面/不剔除" : "单面/背面剔除");
+    return stored;
+}
+
+Diligent::ISampler* ModernPipeline::sampler(const pls::Sampler* sampler_desc)
+{
+    if (sampler_desc == nullptr)
+    {
+        if (!default_sampler_)
+        {
+            const Diligent::SamplerDesc desc = default_sampler_desc();
+            device_->CreateSampler(desc, &default_sampler_);
+        }
+        return default_sampler_;
+    }
+    auto it = samplers_.find(sampler_desc);
+    if (it != samplers_.end())
+    {
+        return it->second;
+    }
+    Diligent::RefCntAutoPtr<Diligent::ISampler> created;
+    const Diligent::SamplerDesc desc = make_sampler_desc(sampler_desc);
+    device_->CreateSampler(desc, &created);
+    auto& stored = samplers_[sampler_desc];
+    stored = std::move(created);
+    return stored;
+}
+
+Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index,
+                                                              Diligent::IPipelineState* pso,
+                                                              Diligent::ITextureView* base_srv,
+                                                              Diligent::ITextureView* emissive_srv,
+                                                              Diligent::ISampler* sampler,
+                                                              bool create_if_missing)
+{
+    if (pso == nullptr || path_index >= num_srbs_ || base_srv == nullptr || emissive_srv == nullptr ||
+        sampler == nullptr)
+    {
+        return nullptr;
+    }
+    // key 含 pso：SRB 由 PSO 创建，不同 shader 的 PSO 不得共用同一 SRB（否则跨 PSO 错绑）。
+    const MaterialKey key{pso, base_srv, emissive_srv, sampler};
+    // 录制期（worker 线程）只查缓存，不插入 —— 缓存写入集中在主线程预热阶段（见 ModernPath）。
+    auto cached = material_srbs_.find(key);
+    if (cached == material_srbs_.end())
+    {
+        if (!create_if_missing)
+        {
+            pls::error("[modern] material SRB not prewarmed (path {}); draw skipped", path_index);
+            return nullptr;
+        }
+        cached = material_srbs_.emplace(key, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>{}).first;
+    }
+    auto& srb_list = cached->second;
+    if (srb_list.size() < num_srbs_)
+    {
+        srb_list.resize(num_srbs_);
+    }
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>& srb = srb_list[path_index];
+    if (!srb)
+    {
+        pso->CreateShaderResourceBinding(&srb, true);
+        if (!srb)
+        {
+            return nullptr;
+        }
+        auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
+        auto* light_var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
+        auto* draw_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item);
+        auto* base_tex_var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex);
+        auto* emissive_tex_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex);
+        auto* base_sampler_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_sampler);
+        auto* emissive_sampler_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_sampler);
+        // 核心变量必须存在（缺任一项说明 PSO/shader 不匹配，属真错误）。
+        if (mvp_var == nullptr || light_var == nullptr || draw_var == nullptr)
+        {
+            pls::error("[modern] material SRB core variable lookup failed ({} / {} / {})",
+                       shader_contract::k_scene_attribs, shader_contract::k_light_params,
+                       shader_contract::k_draw_item);
+            srb.Release();
+            return nullptr;
+        }
+        mvp_var->Set(mvp_buffer_);
+        light_var->Set(light_buffer_);
+        // DrawItem：绑定本路径的**单个槽范围**（之后每 draw 只 SetBufferOffset 叠槽偏移）。
+        draw_var->SetBufferRange(draw_item_blocks_[path_index][0], 0, k_draw_item_payload_size);
+        // 纹理 / 采样器：**容忍缺失**。契约要求用户 PS 声明这 4 个名字（校验器按名检查），
+        // 但 shader 里未实际使用的资源会被编译器剔除 → 反射中不存在 → GetVariableByName 返回 null。
+        // 此时跳过绑定即可（shader 也没用它，不影响输出）；一律判失败会让"声明但不用"的用户 shader
+        // 被静默跳过整批 draw。
+        if (base_tex_var != nullptr)
+        {
+            base_tex_var->Set(base_srv);
+        }
+        if (emissive_tex_var != nullptr)
+        {
+            emissive_tex_var->Set(emissive_srv);
+        }
+        if (base_sampler_var != nullptr)
+        {
+            base_sampler_var->Set(sampler);
+        }
+        if (emissive_sampler_var != nullptr)
+        {
+            emissive_sampler_var->Set(sampler);
+        }
+    }
+    return srb;
+}
+
+Diligent::RefCntAutoPtr<Diligent::IBuffer> ModernPipeline::create_slot_block(const char* name)
+{
+    // 单块 64KB = 每块槽数 × 槽大小 —— **D3D11 constant buffer 的硬上限**（不能更大，
+    // 所以槽位通道靠"多块"而非"更大的一块"扩容）。
+    // USAGE_DYNAMIC + CPU_ACCESS_WRITE：D3D11 下 UpdateSubresource 对已绑定为 CBV 的 buffer 不生效，
+    // 必须走 Map（见本文件顶部约束 ①）。
+    Diligent::BufferDesc block_desc;
+    block_desc.Name = name;
+    block_desc.Size = static_cast<Diligent::Uint64>(k_draw_item_slots_per_block) * k_draw_item_slot_size;
+    block_desc.Usage = Diligent::USAGE_DYNAMIC;
+    block_desc.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    block_desc.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> block;
+    device_->CreateBuffer(block_desc, nullptr, &block);
+    return block;
+}
+
+bool ModernPipeline::ensure_slot_blocks(size_t blocks)
+{
+    if (blocks < 1)
+    {
+        blocks = 1;
+    }
+    if (blocks > k_draw_item_max_blocks)
+    {
+        // 上限保护：调用方按 slot_capacity() 报错并截断 draw 数，这里只保证不越界。
+        blocks = k_draw_item_max_blocks;
+    }
+    if (draw_item_blocks_.size() != num_srbs_)
+    {
+        pls::error("[modern] ensure_slot_blocks called before create()");
+        return false;
+    }
+    for (size_t path = 0; path < num_srbs_; ++path)
+    {
+        auto& path_blocks = draw_item_blocks_[path];
+        while (path_blocks.size() < blocks)
+        {
+            auto block = create_slot_block("ModernDrawItemSlots");
+            if (!block)
+            {
+                pls::error("[modern] CreateBuffer(DrawItem slot block {}) failed (path {})", path_blocks.size(),
+                           path);
+                return false;
+            }
+            path_blocks.push_back(std::move(block));
+        }
+    }
+    return true;
+}
+
+void ModernPipeline::begin_frame_slot_binding()
+{
+    for (auto& memo : slot_binding_memo_)
+    {
+        memo.clear();
+    }
+}
+
+size_t ModernPipeline::write_slot_block(Diligent::IDeviceContext* ctx, size_t path_index, size_t block_index,
+                                        const std::vector<DrawItemData>& items)
+{
+    if (ctx == nullptr || path_index >= num_srbs_ || items.empty())
+    {
+        return 0;
+    }
+    if (block_index >= draw_item_blocks_[path_index].size())
+    {
+        pls::error("[modern] slot block {} not prepared (path {}) — call ensure_slot_blocks first",
+                   block_index, path_index);
+        return 0;
+    }
+    const size_t count = std::min<size_t>(items.size(), k_draw_item_slots_per_block);
+
+    // 本块在这一帧里唯一的一次 Map：写完 [0, count) 后 Unmap，必须早于任何引用该块的 Commit。
+    // ⚠️ 用 DISCARD 而非 NO_OVERWRITE：D3D11 deferred context 下 NO_OVERWRITE 的 Map 会失败；
+    // 每块每帧只写一次（块内容不会被后续 draw 复用），DISCARD 整块安全。
+    MapHelper<std::uint8_t> mapped(ctx, draw_item_blocks_[path_index][block_index], MAP_WRITE,
+                                   MAP_FLAG_DISCARD);
+    if (!mapped)
+    {
+        pls::error("[modern] DrawItem slot block Map failed (path {} block {})", path_index, block_index);
+        return 0;
+    }
+    auto* base = static_cast<std::uint8_t*>(mapped);
+    for (size_t slot = 0; slot < count; ++slot)
+    {
+        float payload[k_draw_item_payload_size / sizeof(float)] = {};
+        pack_draw_item(items[slot], payload);
+        std::memcpy(base + slot * k_draw_item_slot_size, payload, sizeof(payload));
+    }
+    return count;
+}
+
+void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb, size_t path_index,
+                                          size_t block_index, size_t slot)
+{
+    if (srb == nullptr || path_index >= num_srbs_ || slot >= k_draw_item_slots_per_block ||
+        slot_binding_memo_.size() != num_srbs_)
+    {
+        return;
+    }
+    if (block_index >= draw_item_blocks_[path_index].size())
+    {
+        return;
+    }
+    auto* draw_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item);
+    if (draw_var == nullptr)
+    {
+        return;
+    }
+    // 绑定刷新：动态缓冲每帧 Map(DISCARD) 会换新分配，变量绑定必须指向**本帧分配**，否则 DG 断言
+    // "Dynamic allocation ... is out-of-date / must be mapped before first use"。
+    // 但**无需逐 draw 重绑**：重复 Set/SetBufferRange 会让 DG 无法复用已提交的绑定（实测 CPU 约翻倍），
+    // 故按「本帧该 SRB 是否已绑过这个块」备忘，只在首次（或换块）时刷新。
+    auto& memo_map = slot_binding_memo_[path_index];
+    auto memo = memo_map.find(srb);
+    const bool already_bound = (memo != memo_map.end()) && (memo->second == block_index);
+    if (!already_bound)
+    {
+        if (memo != memo_map.end())
+        {
+            memo->second = block_index;
+        }
+        else
+        {
+            memo_map.emplace(srb, block_index);
+        }
+        // DrawItem 是 DYNAMIC 变量 → 允许逐 draw 改绑定，不需重建 SRB（下一次 Commit 生效）。
+        Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];
+        draw_var->Set(block);
+        draw_var->SetBufferRange(block, 0, k_draw_item_payload_size);
+    }
+    // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
+    draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));
+}
+
+} // namespace backend
+} // namespace pls

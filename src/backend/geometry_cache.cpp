@@ -57,8 +57,8 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
     return true;
 }
 
-Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float slice,
-                                                     const pls::mat4& world)
+Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
+                                                     float emissive_slice, const pls::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -72,6 +72,16 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     {
         image_key = img->data.get();
     }
+
+    // v4 F.2b：自发光贴图来源（决定 emissive slice 是否有效）+ 自发光系数（折入顶点）。
+    const void* emissive_image_key = nullptr;
+    const Image* emissive_img = emissive_image(geometry);
+    if (emissive_img != nullptr && emissive_img->data && emissive_img->data->data_available())
+    {
+        emissive_image_key = emissive_img->data.get();
+    }
+    const pls::vec4 emissive_value = emissive_factor(geometry);
+    const float emissive_rgb[3] = {emissive_value.x, emissive_value.y, emissive_value.z};
 
     // 分离数组来源（打包内容的输入决定者）。
     Data* uv = geometry.tex_coord_array.get();
@@ -91,21 +101,40 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
     // MT 变换结果不同，须独立缓冲。
     const pls::vec4 factor = base_color_factor(geometry);
     const float factor_rgb[3] = {factor.x, factor.y, factor.z};
-    std::array<float, 16> world_key{};
+    // 折入顶点的值一律以**位模式**入键（见 geometry_cache.h 注释：float 的 `<` 在 NaN 下非严格弱序）。
+    auto bits_of = [](float value) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    };
+    std::array<std::uint32_t, 16> world_key{};
     for (int c = 0; c < 4; ++c)
     {
         for (int r = 0; r < 4; ++r)
         {
-            world_key[static_cast<size_t>(c) * 4 + static_cast<size_t>(r)] = world.value[c][r];
+            world_key[static_cast<size_t>(c) * 4 + static_cast<size_t>(r)] = bits_of(world.value[c][r]);
         }
     }
+    const std::array<std::uint32_t, 3> factor_key{bits_of(factor_rgb[0]), bits_of(factor_rgb[1]),
+                                                  bits_of(factor_rgb[2])};
+    const pls::vec4 emissive_val = backend::emissive_factor(geometry);
+    const std::array<std::uint32_t, 3> emissive_key{bits_of(emissive_val.x), bits_of(emissive_val.y),
+                                                    bits_of(emissive_val.z)};
+    // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7），同一同按值入键。
+    const pls::vec4 params = backend::shader_params(geometry);
+    const std::array<std::uint32_t, 4> params_key{bits_of(params.value[0]), bits_of(params.value[1]),
+                                                  bits_of(params.value[2]), bits_of(params.value[3])};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
                                     nrm != nullptr ? nrm : nullptr,
                                     geometry.material.get(),
                                     image_key,
-                                    world_key}];
+                                    emissive_image_key,
+                                    world_key,
+                                    factor_key,
+                                    emissive_key,
+                                    params_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -184,7 +213,17 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float s
             out_normal[2] = n.z;
             // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
             //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
-            std::memcpy(dst + pls::k_slice_offset, &slice, sizeof(float));
+            std::memcpy(dst + pls::k_slice_offset, &base_slice, sizeof(float));
+            // v4 F.2b：自发光贴图 slice + 自发光系数（系数为逐几何常量，按顶点冗余表达，
+            // 与 GL 的 attribute 折入惯例一致）。
+            std::memcpy(dst + pls::k_emissive_slice_offset, &emissive_slice, sizeof(float));
+            auto* out_emissive = reinterpret_cast<float*>(dst + pls::k_emissive_offset);
+            out_emissive[0] = emissive_rgb[0];
+            out_emissive[1] = emissive_rgb[1];
+            out_emissive[2] = emissive_rgb[2];
+            // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7，float4）——GL 无 per-draw
+            // uniform 通道，故与 emissive 同路线（逐几何常量按顶点冗余）。
+            std::memcpy(dst + pls::k_params_offset, params.value, sizeof(params.value));
         }
 
         Diligent::BufferDesc bd;

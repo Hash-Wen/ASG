@@ -40,8 +40,18 @@ endif()
 # 选项
 # ---------------------------------------------------------------------------
 option(PLS_BUILD_EXAMPLES "Build example applications" ON)
+option(PLS_BUILD_TOOLS "Build verification/benchmark tools (scene_diff/mt_stress/...)" ON)
 option(PLS_BUILD_TESTS "Build unit tests" ON)
 option(PLS_BUILD_DATA_BRIDGE "Build pls_data_bridge (external data bridge, depends on assimp)" ON)
+
+# ---------------------------------------------------------------------------
+# CTest 开关（必须在**源码根**启用）
+# ---------------------------------------------------------------------------
+# include(CTest) 定义 BUILD_TESTING 选项，并在其为 ON 时于**本目录**调用 enable_testing()。
+# CMake 官方要求 enable_testing() 位于源码根（ctest 期望在构建根找到测试文件）；此前只有
+# tests/CMakeLists.txt 调用它，因该目录恰好是最后一个子目录才碰巧可用——而 tools/ 也要注册
+# 集成用例（scene_diff），故上提到此处。
+include(CTest)
 
 # ---------------------------------------------------------------------------
 # 核心库（单库 + 功能域划分：core / maths / nodes / io / backend）
@@ -57,10 +67,45 @@ if(PLS_BUILD_DATA_BRIDGE)
 endif()
 
 # ---------------------------------------------------------------------------
-# 示例程序
+# 共享 CMake 函数（examples/ 与 tools/ 共用）
+# ---------------------------------------------------------------------------
+# E.2 shader 外置：把 shader 契约资产拷到 target 运行目录 shaders/。运行期从
+# **exe 同目录** shaders/ 读取（见 src/backend/scene_pipeline.cpp resolve_shader_file），
+# 也可用环境变量 PLS_SHADER_PATH 覆盖：改 shader 文件无需重编 C++，重跑 exe 即生效。
+# 源目录经 PLS_SHADER_SOURCE_DIR 暴露（可覆盖）：将来 examples/ 或 tools/ 迁出为独立
+# 工程时，改由 pls 库分发（share/pls/shaders）并覆盖此变量即可，无需改下游 CMake。
+if(NOT DEFINED PLS_SHADER_SOURCE_DIR)
+    set(PLS_SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/resources/shaders"
+        CACHE PATH "shader 契约资产源目录（部署到各 target 运行目录的 shaders/）")
+endif()
+
+function(pls_deploy_shaders target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${PLS_SHADER_SOURCE_DIR}
+            $<TARGET_FILE_DIR:${target}>/shaders
+    )
+endfunction()
+
+# shader 契约资产随库安装（share/pls/shaders），供外部工程经 find_package(pls) 的
+# pls_SHADER_DIR 消费（见 cmake/pls-config.cmake.in）。这些文件是**库的契约产物**
+# （ABI 头 + PLS 包装源 + 用户样板），不随 examples 走。
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/resources/shaders/
+    DESTINATION share/pls/shaders
+)
+
+# ---------------------------------------------------------------------------
+# 示例程序（面向使用方演示 API 用法）
 # ---------------------------------------------------------------------------
 if(PLS_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+# ---------------------------------------------------------------------------
+# 验证 / 基准 / 排障工具（项目自身的质量保障资产；归属边界见 tools/CMakeLists.txt）
+# ---------------------------------------------------------------------------
+if(PLS_BUILD_TOOLS)
+    add_subdirectory(tools)
 endif()
 
 # ---------------------------------------------------------------------------

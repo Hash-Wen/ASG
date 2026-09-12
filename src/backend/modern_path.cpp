@@ -1,0 +1,478 @@
+// ModernPath 实现：per-draw uniform 槽 + 独立纹理 + per-material SRB（见 modern_path.h）。
+
+#include "modern_path.h"
+
+#include <pls/app/view.h>
+#include <pls/io/logger.h>
+#include <pls/nodes/geometry.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <utility>
+
+#include "material_util.h"
+#include "Graphics/GraphicsEngine/interface/CommandList.h"
+#include "Graphics/GraphicsEngine/interface/DeviceContext.h"
+#include "Graphics/GraphicsEngine/interface/RenderDevice.h"
+#include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
+#include "Graphics/GraphicsTools/interface/MapHelper.hpp"
+
+namespace pls
+{
+namespace backend
+{
+
+namespace
+{
+using namespace Diligent;
+
+// 清屏颜色（深蓝灰）——与 GlCompatPath 保持一致（跨端对拍的可比前提）。
+constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
+
+} // namespace
+
+ModernPath::ModernPath(const DgContext& dg_context) :
+    device_(dg_context.device),
+    target_desc_(dg_context.target_desc)
+{
+    bench_ = std::getenv("PLS_BENCH") != nullptr;
+    bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
+
+    if (dg_context.worker_contexts != nullptr)
+    {
+        worker_contexts_.reserve(dg_context.num_worker_contexts);
+        for (Uint32 i = 0; i < dg_context.num_worker_contexts; ++i)
+        {
+            worker_contexts_.emplace_back(dg_context.worker_contexts[i]);
+        }
+    }
+
+    const size_t srb_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
+    texture_cache_ = std::make_unique<TextureCache>(dg_context.device);
+    geometry_cache_ = std::make_unique<GeometryCacheModern>(dg_context.device);
+    pipeline_ = std::make_unique<ModernPipeline>(dg_context.device, dg_context.target_desc, srb_count);
+}
+
+ModernPath::~ModernPath() = default;
+
+void ModernPath::report_bench()
+{
+    if (!bench_ || bench_frames_ == 0)
+    {
+        return;
+    }
+    const double avg_ms = bench_ms_ / static_cast<double>(bench_frames_);
+    pls::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
+              bench_frames_);
+    bench_ms_ = 0.0;
+    bench_frames_ = 0;
+}
+
+bool ModernPath::create()
+{
+    if (initialized_)
+    {
+        return true;
+    }
+    initialized_ = pipeline_->create();
+    return initialized_;
+}
+
+void ModernPath::prepare_slot_data(const std::vector<DrawGeometry>& items, std::vector<DrawItemData>& out)
+{
+    out.resize(items.size());
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+        // 共享填充（双轨唯一实现，见 draw_item.h）：world / 法线逆转置 / 主色 / 自发光系数。
+        // 现代端用独立纹理，不需要 slice（TextureCache 直接按材质绑纹理）——slice 字段保持 0。
+        fill_draw_item(items[i], out[i]);
+        out[i].base_slice = 0.0f;
+        out[i].emissive_slice = 0.0f;
+    }
+}
+
+bool ModernPath::render_frame(View& view, const FrameInput& input)
+{
+    (void)view;
+    if (!create())
+    {
+        return false;
+    }
+
+    ITextureView* rtv = input.target.rtv;
+    if (rtv == nullptr || input.context == nullptr)
+    {
+        return false;
+    }
+    auto* dsv = input.target.dsv;
+    input.context->SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    input.context->ClearRenderTarget(rtv, k_clear_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (dsv != nullptr)
+    {
+        input.context->ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0f, 0,
+                                         RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    }
+
+    const Uint32 rt_width = input.target.width;
+    const Uint32 rt_height = input.target.height;
+    Viewport viewport;
+    viewport.TopLeftX = 0;
+    viewport.TopLeftY = 0;
+    viewport.Width = static_cast<float>(rt_width);
+    viewport.Height = static_cast<float>(rt_height);
+    viewport.MinDepth = 0.0f;
+    viewport.MaxDepth = 1.0f;
+    input.context->SetViewports(1, &viewport, rt_width, rt_height);
+
+    Rect scissor;
+    scissor.left = 0;
+    scissor.top = 0;
+    scissor.right = static_cast<Int32>(rt_width);
+    scissor.bottom = static_cast<Int32>(rt_height);
+    input.context->SetScissorRects(1, &scissor, rt_width, rt_height);
+
+    const std::vector<DrawGeometry>& items = *input.draw_items;
+
+    // 阶段 1：准备 per-draw 数据（CPU 侧，不碰 GPU 资源）。
+    std::vector<DrawItemData> slot_data;
+    prepare_slot_data(items, slot_data);
+
+    // 阶段 1a：槽位通道容量保护 + **主线程**按需补齐块（worker 线程不允许创建 GPU 资源）。
+    // 容量 = 每块槽数 × 最大块数（见 draw_item.h 槽位通道说明）；超出即截断并报错一次。
+    const size_t slot_capacity = ModernPipeline::slot_capacity();
+    size_t draw_count = slot_data.size();
+    if (draw_count > slot_capacity)
+    {
+        if (!slot_overflow_reported_)
+        {
+            pls::error("[modern] per-draw slot capacity exceeded ({} > {}): extra draws skipped "
+                       "(raise k_draw_item_max_blocks to lift the capacity)",
+                       slot_data.size(), slot_capacity);
+            slot_overflow_reported_ = true;
+        }
+        draw_count = slot_capacity;
+    }
+    const size_t blocks_needed = (draw_count + k_draw_item_slots_per_block - 1) / k_draw_item_slots_per_block;
+    if (!pipeline_->ensure_slot_blocks(blocks_needed))
+    {
+        return false;
+    }
+    // 槽块每帧都会被重新 Map（换新动态分配）→ 绑定刷新备忘按帧清空（主线程，早于任何 worker）。
+    pipeline_->begin_frame_slot_binding();
+
+    // 阶段 1b：**主线程预热**材质资源——独立纹理（TextureCache）与 per-material SRB 都要写缓存，
+    // 必须在任何 worker 线程启动前建齐（worker 录制期只查缓存，见 ModernPipeline::material_srb）。
+    {
+        const size_t path_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
+        for (size_t path = 0; path < path_count; ++path)
+        {
+            for (const auto& item : items)
+            {
+                if (item.geometry == nullptr)
+                {
+                    continue;
+                }
+                const Geometry& geometry = *item.geometry;
+                // 自定义 PS（T2a）：先确保其 PSO 已建（VS 复用内置 VS）；失败回退内置 PSO。
+                // 剔除模式（material.double_sided）同为 PSO 状态 → 两种变体都要预热。
+                const bool two_sided = double_sided(geometry);
+                Diligent::IPipelineState* pso =
+                    pipeline_->pso_for(shader_name(geometry), two_sided, true);
+                if (pso == nullptr)
+                {
+                    pso = pipeline_->pso(two_sided);
+                }
+                const pls::Sampler* sampler_desc =
+                    geometry.material ? geometry.material->sampler.get() : nullptr;
+                pipeline_->material_srb(path, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
+                                        texture_cache_->ensure_srv(emissive_image(geometry)),
+                                        pipeline_->sampler(sampler_desc), /*create_if_missing=*/true);
+            }
+        }
+    }
+
+    const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+
+    // 阶段 2：写槽（每路径一次 Map）+ 逐 draw 提交。
+    if (!worker_contexts_.empty())
+    {
+        record_parallel(view, input, slot_data, viewport, scissor);
+    }
+    else
+    {
+        // MVP 与灯参：DYNAMIC 缓冲需在录制 draw 的 ctx 上 Map（同 GlCompatPath 说明）。
+        {
+            MapHelper<float> mvp(input.context, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!mvp)
+            {
+                pls::error("[modern] MVP Map failed, MVP not updated this frame");
+            }
+            else
+            {
+                std::memcpy(mvp, input.view_proj.data(), 16 * sizeof(float));
+            }
+        }
+        {
+            MapHelper<float> light(input.context, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!light)
+            {
+                pls::error("[modern] LightParams Map failed, lights not updated this frame");
+            }
+            else
+            {
+                std::memcpy(light, input.light_params, 20 * sizeof(float));
+            }
+        }
+
+        // 外层先设一次内置 PSO：保证**每个录制单元**都有有效 PSO 状态。
+        // （实测：并行路径下 written==0 的 worker 若完全不设 PSO，其空 command list 提交会崩。）
+        input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
+        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
+        // 逐块：**先写该块**（必须早于引用它的任何 Commit，D3D11 deferred 约束 ③），再录该块的 draw。
+        for (size_t block = 0; block * k_draw_item_slots_per_block < draw_count; ++block)
+        {
+            const size_t first = block * k_draw_item_slots_per_block;
+            const size_t last = std::min(first + k_draw_item_slots_per_block, draw_count);
+            const std::vector<DrawItemData> block_items(
+                slot_data.begin() + static_cast<std::ptrdiff_t>(first),
+                slot_data.begin() + static_cast<std::ptrdiff_t>(last));
+            const size_t written = pipeline_->write_slot_block(input.context, 0, block, block_items);
+            for (size_t k = 0; k < written; ++k)
+            {
+                draw_item(input.context, 0, items[first + k], block, k, current_pso);
+            }
+            if (written < block_items.size())
+            {
+                break; // 写块失败（已报错）：停止后续块，避免引用未写入的槽
+            }
+        }
+    }
+
+    input.context->Flush();
+
+    if (bench_)
+    {
+        using ms_duration = std::chrono::duration<double, std::milli>;
+        bench_ms_ += ms_duration(std::chrono::steady_clock::now() - bench_t0).count();
+        ++bench_frames_;
+        if (bench_frames_ >= 30)
+        {
+            report_bench();
+        }
+    }
+    return true;
+}
+
+bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeometry& item, size_t block,
+                           size_t slot, Diligent::IPipelineState*& current_pso)
+{
+    if (ctx == nullptr || item.geometry == nullptr)
+    {
+        return false;
+    }
+    Geometry& geometry = *item.geometry;
+    if (!geometry.vertex_array || !geometry.vertex_array->data_available())
+    {
+        return true; // 无顶点则跳过
+    }
+    const auto vertex_count = geometry.vertex_array->value_count();
+
+    // 该材质的 SRB（独立纹理 + per-material 采样器 + MVP/灯参/本路径槽缓冲）。
+    // 无贴图几何用共享白纹理兜底；无 material 时用默认采样器。
+    // 仅查缓存（材质资源已在主线程预热阶段建齐）——worker 线程不写缓存。
+    // 自定义 PS（T2a）：PSO 已在主线程预热阶段建好；录制期只查缓存，未命中回退内置 PSO。
+    const bool two_sided = double_sided(geometry);
+    Diligent::IPipelineState* pso = pipeline_->pso_for(shader_name(geometry), two_sided, false);
+    if (pso == nullptr)
+    {
+        pso = pipeline_->pso(two_sided);
+    }
+    const pls::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
+    Diligent::IShaderResourceBinding* srb =
+        pipeline_->material_srb(path_index, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
+                                texture_cache_->ensure_srv(emissive_image(geometry)),
+                                pipeline_->sampler(sampler_desc), /*create_if_missing=*/false);
+    if (srb == nullptr)
+    {
+        return false;
+    }
+
+    // 切换 PSO：材质级 shader 变体。**仅在变化时**下发——无自定义 shader 时全程只设一次
+    // （与改动前行为一致），也避免在 deferred context 上每 draw 重复压入同一条命令。
+    if (pso != current_pso)
+    {
+        ctx->SetPipelineState(pso);
+        current_pso = pso;
+    }
+
+    // 指向本 draw 的槽（数据已由 write_slot_block 写好；跨块时会重绑槽缓冲）。
+    pipeline_->set_draw_item_offset(srb, path_index, block, slot);
+
+    // raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44；同一几何的多个实例共享）。
+    IBuffer* vertex_buffer = geometry_cache_->ensure_interleaved(geometry);
+    if (vertex_buffer == nullptr)
+    {
+        return false;
+    }
+
+    ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    IBuffer* vb = vertex_buffer;
+    const Uint64 vb_offset = 0;
+    ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                          SET_VERTEX_BUFFERS_FLAG_NONE);
+
+    if (geometry.indices && geometry.indices->data_available())
+    {
+        IBuffer* idx_buffer = geometry_cache_->ensure_index(geometry.indices.get());
+        if (idx_buffer == nullptr)
+        {
+            return false;
+        }
+        ctx->SetIndexBuffer(idx_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        DrawIndexedAttribs attribs;
+        attribs.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
+        attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
+        ctx->DrawIndexed(attribs);
+    }
+    else
+    {
+        DrawAttribs attribs;
+        attribs.NumVertices = static_cast<Uint32>(vertex_count);
+        ctx->Draw(attribs);
+    }
+    return true;
+}
+
+void ModernPath::record_parallel(View& view, const FrameInput& input,
+                                 const std::vector<DrawItemData>& slot_data, const Viewport& viewport,
+                                 const Rect& scissor)
+{
+    (void)view;
+    const std::vector<DrawGeometry>& draw_items = *input.draw_items;
+    const size_t num_workers = worker_contexts_.size();
+    if (num_workers == 0 || draw_items.empty())
+    {
+        return;
+    }
+    // 与 render_frame 的容量保护一致：只录制装得进槽位通道的那部分（超出已在 render_frame 报错）。
+    const size_t count = std::min(draw_items.size(), ModernPipeline::slot_capacity());
+
+    ITextureView* rtv = input.target.rtv;
+    ITextureView* dsv = input.target.dsv;
+    const Uint32 rt_width = input.target.width;
+    const Uint32 rt_height = input.target.height;
+
+    // 均分：前 rem 个 worker 各多领 1 个。
+    const size_t base = count / num_workers;
+    const size_t rem = count % num_workers;
+
+    std::vector<RefCntAutoPtr<ICommandList>> lists(num_workers);
+    std::vector<std::thread> threads;
+    threads.reserve(num_workers);
+
+    // worker 序列：Begin → MVP/灯参 Map → **本路径槽一次性写入**（必须先于 Commit）→
+    // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐 draw（材质 SRB + SetBufferOffset + Draw）→
+    // FinishCommandList。槽号取 worker 区间内相对序号（每路径一块槽缓冲）。
+    auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &draw_items, &slot_data,
+                         &lists, &input](IDeviceContext* worker_ctx, size_t w, size_t begin, size_t end) {
+        ITextureView* rt_view = rtv;
+        worker_ctx->Begin(0);
+        {
+            MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!mvp)
+            {
+                pls::error("[modern] worker {} MVP Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(mvp, input.view_proj.data(), 16 * sizeof(float));
+            }
+        }
+        {
+            MapHelper<float> light(worker_ctx, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!light)
+            {
+                pls::error("[modern] worker {} LightParams Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(light, input.light_params, 20 * sizeof(float));
+            }
+        }
+
+        // 写本 worker 的槽（子区间；槽号从 0 起），必须在 Commit 之前完成。
+        worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
+        worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
+        worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
+        // 外层先设一次内置 PSO（理由同单线程路径：每个 command list 都需有效 PSO 状态）。
+        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
+        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
+
+        // 逐块：**先写该块**再录该块的 draw（D3D11 deferred 约束 ③）。本 worker 的块序列独立，
+        // 槽号取「本 worker 区间内的局部序号」（每录制路径持有自己的块）。
+        const size_t local_count = end - begin;
+        for (size_t block = 0; block * k_draw_item_slots_per_block < local_count; ++block)
+        {
+            const size_t local_first = block * k_draw_item_slots_per_block;
+            const size_t local_last = std::min(local_first + k_draw_item_slots_per_block, local_count);
+            const size_t first = begin + local_first;
+            const size_t last = begin + local_last;
+            const std::vector<DrawItemData> block_items(
+                slot_data.begin() + static_cast<std::ptrdiff_t>(first),
+                slot_data.begin() + static_cast<std::ptrdiff_t>(last));
+            const size_t written = pipeline_->write_slot_block(worker_ctx, w, block, block_items);
+            for (size_t k = 0; k < written; ++k)
+            {
+                draw_item(worker_ctx, w, draw_items[first + k], block, k, current_pso);
+            }
+            if (written < block_items.size())
+            {
+                break; // 写块失败（已报错）：停止后续块
+            }
+        }
+        worker_ctx->FinishCommandList(&lists[w]);
+    };
+
+    if (num_workers == 1)
+    {
+        record_chunk(worker_contexts_[0].RawPtr(), 0, 0, count);
+    }
+    else
+    {
+        for (size_t w = 0; w < num_workers; ++w)
+        {
+            const size_t begin = w * base + std::min(w, rem);
+            const size_t end = begin + base + (w < rem ? 1 : 0);
+            threads.emplace_back([this, w, begin, end, &record_chunk]() {
+                record_chunk(worker_contexts_[w].RawPtr(), w, begin, end);
+            });
+        }
+        for (auto& t : threads)
+        {
+            t.join();
+        }
+    }
+
+    std::vector<ICommandList*> list_ptrs(num_workers);
+    for (size_t w = 0; w < num_workers; ++w)
+    {
+        list_ptrs[w] = lists[w];
+    }
+    input.context->ExecuteCommandLists(static_cast<Uint32>(num_workers), list_ptrs.data());
+
+    // 各 deferred context 也要 FinishFrame：它们各自 Map 了动态资源（MVP / 灯参 / 槽块），而这些
+    // 动态分配由**该 context 自己的帧计数**管理——只对 immediate context 调 FinishFrame 不会回收
+    // 它们的页，Vulkan 下实测多 worker 时逐帧把动态堆吃光（"Space in dynamic heap is exhausted"）。
+    // 时机：本 worker 的 command list 已被 immediate context 执行完毕（DG 对 deferred context 的要求）。
+    for (auto& worker_ctx : worker_contexts_)
+    {
+        worker_ctx->FinishFrame();
+    }
+}
+
+} // namespace backend
+} // namespace pls

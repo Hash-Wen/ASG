@@ -3,6 +3,8 @@
 #include <pls/io/input.h>
 #include <pls/io/output.h>
 
+#include <cstdint>
+#include <cstring>
 #include <utility>
 
 namespace pls
@@ -28,14 +30,31 @@ int compare_material_object(const ref_ptr<Object>& lhs, const ref_ptr<Object>& r
     return lhs->compare(*rhs);
 }
 
-// vec4 数值比较：分量逐一比较，首个不同分量决定序（含 NaN 时仍稳定按位序）。
+// IEEE-754 位模式 → **单调整数键**：升序与数值序一致，且对 NaN / ±0 给出稳定**全序**。
+//   符号位为 1（负数，含 -0）→ 整串取反；否则 → 只翻转符号位。
+// 为什么需要：`Material::compare` 是材质去重键（`std::map`/`std::set` 语义），必须构成**严格弱序**。
+std::uint32_t float_order_key(float value)
+{
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return (bits & 0x80000000u) != 0 ? ~bits : (bits | 0x80000000u);
+}
+
+// vec4 数值比较：分量逐一比较，首个不同分量决定序。
+// ⚠️ **不得**用「`lhs != rhs` + `<`」的组合：NaN 下 `a != a` 为真而 `a < a` 为假 → 返回 1 →
+// `compare(a, a) != 0`（**非自反**）→ 破坏严格弱序 → `std::map` 键行为未定义。
+// `shader_params` 是公共 API 字段，程序化写入 NaN 可达（`tools/scene_diff --params nan,...` 亦然）
+// → 2026-09-11 对抗审查 MED-001。故改走位模式全序；
+// 副作用（可接受）：`-0.0` 与 `+0.0` 视为不同值（最多多一次缓存未命中，不影响正确性）。
 int compare_vec4(const vec4& lhs, const vec4& rhs)
 {
     for (int i = 0; i < 4; ++i)
     {
-        if (lhs.value[i] != rhs.value[i])
+        const std::uint32_t a = float_order_key(lhs.value[i]);
+        const std::uint32_t b = float_order_key(rhs.value[i]);
+        if (a != b)
         {
-            return lhs.value[i] < rhs.value[i] ? -1 : 1;
+            return a < b ? -1 : 1;
         }
     }
     return 0;
@@ -47,7 +66,11 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       base_color_image(copyop(rhs.base_color_image)),
       sampler(copyop(rhs.sampler)),
       base_color_factor(rhs.base_color_factor),
-      double_sided(rhs.double_sided)
+      emissive_image(copyop(rhs.emissive_image)),
+      emissive_factor(rhs.emissive_factor),
+      double_sided(rhs.double_sided),
+      shader(rhs.shader),
+      shader_params(rhs.shader_params)
 {
 }
 
@@ -76,6 +99,12 @@ void Material::read(Input& input)
     input.read_value<float>("base_color_factor.g", base_color_factor.g);
     input.read_value<float>("base_color_factor.b", base_color_factor.b);
     input.read_value<float>("base_color_factor.a", base_color_factor.a);
+    // v4 F.2：emissive（贴图 + 系数），同 base_color 的写法。
+    emissive_image = input.read_object<Image>("emissive_image");
+    input.read_value<float>("emissive_factor.r", emissive_factor.r);
+    input.read_value<float>("emissive_factor.g", emissive_factor.g);
+    input.read_value<float>("emissive_factor.b", emissive_factor.b);
+    input.read_value<float>("emissive_factor.a", emissive_factor.a);
     input.read_value<bool>("double_sided", double_sided);
 }
 
@@ -89,6 +118,11 @@ void Material::write(Output& output) const
     output.write_value<float>("base_color_factor.g", base_color_factor.g);
     output.write_value<float>("base_color_factor.b", base_color_factor.b);
     output.write_value<float>("base_color_factor.a", base_color_factor.a);
+    output.write_object("emissive_image", emissive_image.get());
+    output.write_value<float>("emissive_factor.r", emissive_factor.r);
+    output.write_value<float>("emissive_factor.g", emissive_factor.g);
+    output.write_value<float>("emissive_factor.b", emissive_factor.b);
+    output.write_value<float>("emissive_factor.a", emissive_factor.a);
     output.write_value<bool>("double_sided", double_sided);
 }
 
@@ -113,9 +147,28 @@ int Material::compare(const Object& rhs) const
     {
         return r;
     }
+    if (int r = compare_material_object(emissive_image, other.emissive_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_vec4(emissive_factor, other.emissive_factor); r != 0)
+    {
+        return r;
+    }
     if (double_sided != other.double_sided)
     {
         return double_sided ? 1 : -1;
+    }
+    // v4 F.4b-2：自定义着色程序名参与比较（影响材质去重键，勿漏）。
+    if (shader != other.shader)
+    {
+        return shader < other.shader ? -1 : 1;
+    }
+    // v4 F.4 收尾（验证实例）：自定义参数参与比较——它折入顶点/槽，漏比会导致材质去重键
+    // 相同而参数不同 → 静默错渲染。
+    if (int r = compare_vec4(shader_params, other.shader_params); r != 0)
+    {
+        return r;
     }
     return 0;
 }

@@ -1,7 +1,9 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
+#include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
 #include <pls/export.h>
 #include <pls/nodes/node.h>
 
@@ -46,6 +48,10 @@ public:
 
     // 交换链尺寸变化（窗口 resize 时调用，转发到内部交换链）。
     void resize(int width, int height);
+
+    // 指定用户 shader（文件名，相对 shaders/）在当前渲染路径上的落地状态（v4 F.4 收尾）。
+    // 转发给内部 RenderPath；路径尚未创建时返回 NotRequested。
+    [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const;
 
 private:
     struct Impl;

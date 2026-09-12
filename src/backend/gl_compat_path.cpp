@@ -1,0 +1,485 @@
+// GlCompatPath 实现：attribute 折入 + 单 Texture2DArray + 单 SRB（见 gl_compat_path.h）。
+//
+// 本文件是把 RecordTraversal 原先的绘制实现（E3-s-b 回退路线）**整体搬入**的容器，
+// 除「成员化」与「帧输入来自 FrameInput」外，行为与搬运前逐行等价（对拍为回归网）。
+
+#include "gl_compat_path.h"
+
+#include <pls/app/view.h>
+#include <pls/io/logger.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <thread>
+#include <utility>
+
+#include "material_util.h"
+
+#include "Graphics/GraphicsEngine/interface/CommandList.h"
+#include "Graphics/GraphicsEngine/interface/DeviceContext.h"
+#include "Graphics/GraphicsEngine/interface/RenderDevice.h"
+#include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
+#include "Graphics/GraphicsTools/interface/MapHelper.hpp"
+
+namespace pls
+{
+namespace backend
+{
+
+namespace
+{
+using namespace Diligent;
+
+// 清屏颜色（深蓝灰）。
+constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
+
+} // namespace
+
+GlCompatPath::GlCompatPath(const DgContext& dg_context) :
+    device_(dg_context.device),
+    target_desc_(dg_context.target_desc)
+{
+    // [bench] PLS_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
+    bench_ = std::getenv("PLS_BENCH") != nullptr;
+    bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
+
+    // E.1c：从 DgContext 数组 addref 复制 worker deferred contexts（持有强引用，录制线程
+    // 生命周期内对象存活；本容器析构自动 Release，与 RenderEngine 侧的引用计数协作）。
+    if (dg_context.worker_contexts != nullptr)
+    {
+        worker_contexts_.reserve(dg_context.num_worker_contexts);
+        for (Uint32 i = 0; i < dg_context.num_worker_contexts; ++i)
+        {
+            worker_contexts_.emplace_back(dg_context.worker_contexts[i]);
+        }
+    }
+
+    // E3-s-a：ScenePipeline 的 SRB 数 = 每录制路径一个（单线程 1 + 每 worker 1）。
+    const size_t srb_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
+    texture_bank_ = std::make_unique<TextureBank>(dg_context.device);
+    geometry_cache_ = std::make_unique<GeometryCache>(dg_context.device);
+    pipeline_ = std::make_unique<ScenePipeline>(dg_context.device, dg_context.target_desc, srb_count);
+}
+
+GlCompatPath::~GlCompatPath() = default;
+
+void GlCompatPath::report_bench()
+{
+    if (!bench_ || bench_frames_ == 0)
+    {
+        return;
+    }
+    const double avg_ms = bench_ms_ / static_cast<double>(bench_frames_);
+    pls::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
+              bench_frames_);
+    bench_ms_ = 0.0;
+    bench_frames_ = 0;
+}
+
+void GlCompatPath::resolve_material_psos(const FrameInput& input)
+{
+    if (input.draw_items == nullptr)
+    {
+        return;
+    }
+    for (const auto& item : *input.draw_items)
+    {
+        if (item.geometry == nullptr)
+        {
+            continue;
+        }
+        const std::string& name = shader_name(*item.geometry);
+        if (name.empty())
+        {
+            t1_psos_.erase(item.geometry); // 内置材质
+            continue;
+        }
+        const bool two_sided = double_sided(*item.geometry);
+        // 已解析且 shader 名与**剔除模式**都未变 → 直接复用（避免每帧重复加载/建 PSO）
+        if (const auto it = t1_psos_.find(item.geometry);
+            it != t1_psos_.end() && it->second.shader == name && it->second.pso != nullptr &&
+            it->second.double_sided == two_sided)
+        {
+            continue;
+        }
+        Diligent::IPipelineState* pso = pipeline_->t1_pso_for(name, two_sided, /*create_if_missing=*/true);
+        if (pso != nullptr)
+        {
+            t1_psos_[item.geometry] = {name, two_sided, pso};
+            continue;
+        }
+        t1_psos_.erase(item.geometry);
+        // 非 T1（T2 a/b，或 T1 但契约被拒）→ **显式拒绝**并回退内置着色，按名各告警一次。
+        if (warned_shaders_.insert(name).second)
+        {
+            pls::error("[gl] custom shader '{}' is NOT usable on the OpenGL backend "
+                       "(T2 a/b covers VK/D3D11/D3D12 only; T1 requires `#include \"pls_abi.hlsli\"`) — "
+                       "falling back to the built-in shader for this material",
+                       name);
+        }
+    }
+}
+
+Diligent::IPipelineState* GlCompatPath::t1_pso_of(const DrawGeometry& item) const
+{
+    if (item.geometry == nullptr)
+    {
+        return nullptr;
+    }
+    const auto it = t1_psos_.find(item.geometry);
+    if (it == t1_psos_.end() || it->second.pso == nullptr)
+    {
+        return nullptr;
+    }
+    // 材质运行期被换过（shader 名或**剔除模式**不一致）→ 视为未命中，本帧由主线程预热重新解析。
+    const MaterialPso& entry = it->second;
+    if (entry.shader != shader_name(*item.geometry) || entry.double_sided != double_sided(*item.geometry))
+    {
+        return nullptr;
+    }
+    return entry.pso;
+}
+
+bool GlCompatPath::create()
+{
+    // 首帧惰性初始化 PSO/MVP（ScenePipeline；首个带 view 的帧执行）。
+    if (initialized_)
+    {
+        return true;
+    }
+    initialized_ = pipeline_->create();
+    return initialized_;
+}
+
+bool GlCompatPath::render_frame(View& view, const FrameInput& input)
+{
+    if (!create())
+    {
+        return false;
+    }
+
+    // 材质着色程序解析（主线程）：T1 轨取/建独立 PSO；T2 a/b 显式拒绝并回退内置（按名告警一次）。
+    resolve_material_psos(input);
+
+    // Texture array 首帧构建；运行期出现新贴图（TextureBank::resolve_slice 置 dirty）时
+    // 重建。重建成功后：ScenePipeline 重建单 SRB（绑新 array SRV），GeometryCache 失效
+    // 顶点缓冲（打包内容含 slice 层号，层序变化须重打）。两阶段依赖：PSO/MVP 就绪 →
+    // array 重建（ScenePipeline::bind_texture 需 pso/mvp 已存在）。
+    if (texture_bank_->requires_rebuild())
+    {
+        if (!texture_bank_->rebuild(view))
+        {
+            return false;
+        }
+        if (!pipeline_->bind_texture(texture_bank_->srv(), texture_bank_->emissive_srv()))
+        {
+            return false;
+        }
+        geometry_cache_->invalidate_vertex_buffers();
+    }
+
+    // 设置渲染目标并清屏（目标由编排器解析：窗口 = 交换链 back buffer；离屏 = 离屏纹理）。
+    // 绑定 dsv 并清深度（反深度约定：清除深度用 0.0 即最远，片段深度 1.0 以 GREATER 覆盖）。
+    ITextureView* rtv = input.target.rtv;
+    if (rtv == nullptr || input.context == nullptr)
+    {
+        return false;
+    }
+    auto* dsv = input.target.dsv;
+    input.context->SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    input.context->ClearRenderTarget(rtv, k_clear_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    if (dsv != nullptr)
+    {
+        input.context->ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0f, 0,
+                                         RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    }
+
+    // 设置全屏视口与裁剪矩形（Diligent 统一 DirectX 左上角约定）。
+    const Uint32 rt_width = input.target.width;
+    const Uint32 rt_height = input.target.height;
+    Viewport viewport;
+    viewport.TopLeftX = 0;
+    viewport.TopLeftY = 0;
+    viewport.Width = static_cast<float>(rt_width);
+    viewport.Height = static_cast<float>(rt_height);
+    viewport.MinDepth = 0.0f;
+    viewport.MaxDepth = 1.0f;
+    input.context->SetViewports(1, &viewport, rt_width, rt_height);
+
+    Rect scissor;
+    scissor.left = 0;
+    scissor.top = 0;
+    scissor.right = static_cast<Int32>(rt_width);
+    scissor.bottom = static_cast<Int32>(rt_height);
+    input.context->SetScissorRects(1, &scissor, rt_width, rt_height);
+
+    // [bench] 渲染提交主体计时起点（SetRenderTargets/清除已完成；不含 vsync/Present）。
+    const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+
+    // 帧粒度 MVP 缓冲是 DYNAMIC：DG 在 deferred context 录制 draw 时要求该 buffer
+    // **在录制 draw 的那个 context 上**已被 Map（否则 Vulkan 报 DvpVerifyDynamicAllocation），
+    // 故并行路径由各 worker 自行 Map、单线程路径在此 Map。
+    if (!worker_contexts_.empty())
+    {
+        record_parallel(view, input, viewport, scissor);
+    }
+    else
+    {
+        // 单线程 immediate 路径：MVP 在本 ctx 上 Map+写。
+        {
+            MapHelper<float> mvp(input.context, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!mvp)
+            {
+                // Map 失败（GL/D3D12 等若 buffer 状态异常可能返回 null）不早退：本帧 MVP
+                // 内容可能未更新但保留主循环，仅记录日志，避免一张坏帧直接退出流程。
+                pls::error("[record] MVP Map failed, MVP not updated this frame");
+            }
+            else
+            {
+                std::memcpy(mvp, input.view_proj.data(), 16 * sizeof(float));
+            }
+        }
+        // E.4 灯参：与 MVP 同机制，在 immediate ctx 上 Map DISCARD（帧粒度，GL 安全）。
+        {
+            MapHelper<float> light(input.context, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!light)
+            {
+                pls::error("[record] LightParams Map failed, lights not updated this frame");
+            }
+            else
+            {
+                std::memcpy(light, input.light_params, 20 * sizeof(float));
+            }
+        }
+        // 绑定管线。着色器资源（SRB[0]：array SRV + MVP + LightParams buffer）在
+        // draw_geometry 内每 draw 重复 Commit 该 SRB；MVP/灯 buffer 指针已固定，内容本帧
+        // 刚 Map 更新。
+        input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
+        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
+
+        // 单线程提交：immediate context，用 SRB 索引 0，遍历 draw_items（含世界矩阵）。
+        // 材质为 T1 轨时切到其独立 PSO（同一 SRB 可共用：资源布局一致），内置材质切回。
+        Diligent::IShaderResourceBinding* srb0 = pipeline_->srb();
+        for (const auto& draw_item : *input.draw_items)
+        {
+            Diligent::IPipelineState* want = t1_pso_of(draw_item);
+            if (want == nullptr)
+            {
+                // 内置材质（或无 T1）：按该材质的**剔除模式**取内置 PSO 变体（double_sided 是 PSO 状态）。
+                const bool two_sided = draw_item.geometry ? double_sided(*draw_item.geometry) : true;
+                want = pipeline_->pso(two_sided);
+            }
+            if (want != current_pso)
+            {
+                input.context->SetPipelineState(want);
+                current_pso = want;
+            }
+            draw_geometry(input.context, srb0, draw_item);
+        }
+    }
+
+    input.context->Flush();
+
+    // [bench] 累计渲染提交耗时；满 30 帧上报一次（多窗口主循环约 15~20 fps → 约 2 秒）。
+    if (bench_)
+    {
+        using ms_duration = std::chrono::duration<double, std::milli>;
+        bench_ms_ += ms_duration(std::chrono::steady_clock::now() - bench_t0).count();
+        ++bench_frames_;
+        if (bench_frames_ >= 30)
+        {
+            report_bench();
+        }
+    }
+    return true;
+}
+
+bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
+                                 const DrawGeometry& draw_item)
+{
+    if (ctx == nullptr || srb == nullptr || draw_item.geometry == nullptr)
+    {
+        return false;
+    }
+    Geometry& geometry = *draw_item.geometry;
+    if (!geometry.vertex_array || !geometry.vertex_array->data_available())
+    {
+        return true; // 无顶点则跳过
+    }
+    const auto vertex_count = geometry.vertex_array->value_count();
+
+    // slice 层号来自 TextureBank（无贴图走白层，新贴图置 dirty 下帧重建）；v4 F.2b 起
+    // 主色与自发光各一个 array、各一个 slice，均折进顶点。
+    const float base_slice = texture_bank_->resolve_base_slice(geometry);
+    const float emissive_slice = texture_bank_->resolve_emissive_slice(geometry);
+
+    // interleaved 顶点缓冲（pos+uv+color+normal+base_slice+emissive_slice+emissive 单 buffer）：
+    // 世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
+    IBuffer* vertex_buffer =
+        geometry_cache_->ensure_interleaved(geometry, base_slice, emissive_slice, draw_item.world);
+    if (vertex_buffer == nullptr)
+    {
+        return false;
+    }
+
+    // 本录制路径的 SRB（ScenePipeline：array SRV + MVP）。
+    ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
+    IBuffer* vb = vertex_buffer;
+    const Uint64 vb_offset = 0;
+    ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                          SET_VERTEX_BUFFERS_FLAG_NONE);
+
+    // 索引缓冲：有索引走 DrawIndexed，否则 Draw。
+    if (geometry.indices && geometry.indices->data_available())
+    {
+        IBuffer* idx_buffer = geometry_cache_->ensure_index(geometry.indices.get());
+        if (idx_buffer == nullptr)
+        {
+            return false;
+        }
+        ctx->SetIndexBuffer(idx_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        DrawIndexedAttribs attribs;
+        // 索引类型按实际索引元素宽度设置：UShortArray（uint16）→ VT_UINT16，
+        // UIntArray（uint32）→ VT_UINT32（assimp 加载的索引是 uint32）。
+        attribs.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
+        attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
+        ctx->DrawIndexed(attribs);
+    }
+    else
+    {
+        DrawAttribs attribs;
+        attribs.NumVertices = static_cast<Uint32>(vertex_count);
+        ctx->Draw(attribs);
+    }
+    return true;
+}
+
+void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Viewport& viewport,
+                                   const Rect& scissor)
+{
+    const std::vector<DrawGeometry>& draw_items = *input.draw_items;
+    const size_t num_workers = worker_contexts_.size();
+    if (num_workers == 0 || draw_items.empty())
+    {
+        return;
+    }
+    const size_t count = draw_items.size();
+
+    ITextureView* rtv = input.target.rtv;
+    ITextureView* dsv = input.target.dsv;
+    const Uint32 rt_width = input.target.width;
+    const Uint32 rt_height = input.target.height;
+
+    // 主线程预热顶点/索引 IMMUTABLE 缓存（并行段 worker 仅只读缓存；dynamic 数据变动会触发
+    // 重建，多线程路径暂不处理）。世界矩阵一并传入烘焙。
+    for (size_t i = 0; i < count; ++i)
+    {
+        Geometry* geometry = draw_items[i].geometry;
+        geometry_cache_->ensure_interleaved(*geometry, texture_bank_->resolve_base_slice(*geometry),
+                                            texture_bank_->resolve_emissive_slice(*geometry),
+                                            draw_items[i].world);
+        if (geometry->indices && geometry->indices->data_available())
+        {
+            geometry_cache_->ensure_index(geometry->indices.get());
+        }
+    }
+    // 均分：前 rem 个 worker 各多领 1 个。
+    const size_t base = count / num_workers;
+    const size_t rem = count % num_workers;
+
+    std::vector<RefCntAutoPtr<ICommandList>> lists(num_workers);
+    std::vector<std::thread> threads;
+    threads.reserve(num_workers);
+
+    // worker 录制的单一实现：在给定 deferred context 上录制 [begin,end) 几何子集。
+    // 序列：Begin → MVP Map（必须在录制 draw 的 context 上 Map）→ LightParams Map →
+    // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐几何 draw → FinishCommandList。
+    auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &draw_items, &lists,
+                         &input](IDeviceContext* worker_ctx, size_t w, size_t begin, size_t end) {
+        // SetRenderTargets 第 2 参按 DG 声明是 ITextureView*[]，需非 const 局部指针。
+        ITextureView* rt_view = rtv;
+        worker_ctx->Begin(0);
+        {
+            MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!mvp)
+            {
+                pls::error("[record] worker {} MVP Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(mvp, input.view_proj.data(), 16 * sizeof(float));
+            }
+        }
+        {
+            MapHelper<float> light(worker_ctx, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
+            if (!light)
+            {
+                pls::error("[record] worker {} LightParams Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(light, input.light_params, 20 * sizeof(float));
+            }
+        }
+        worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
+        worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
+        worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
+        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
+        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
+        // E3-s-a：worker w 用第 w 个 SRB（变量状态不与其他录制路径共享）。
+        Diligent::IShaderResourceBinding* worker_srb = pipeline_->srb(w);
+        for (size_t i = begin; i < end; ++i)
+        {
+            // T1 材质切其独立 PSO（缓存由主线程预热填充，worker 只读）。
+            Diligent::IPipelineState* want = t1_pso_of(draw_items[i]);
+            if (want == nullptr)
+            {
+                const bool two_sided =
+                    draw_items[i].geometry ? double_sided(*draw_items[i].geometry) : true;
+                want = pipeline_->pso(two_sided);
+            }
+            if (want != current_pso)
+            {
+                worker_ctx->SetPipelineState(want);
+                current_pso = want;
+            }
+            draw_geometry(worker_ctx, worker_srb, draw_items[i]);
+        }
+        worker_ctx->FinishCommandList(&lists[w]);
+    };
+
+    if (num_workers == 1)
+    {
+        // 单 worker：主线内联执行同一 deferred 序列（免去 spawn/join 开销）。
+        record_chunk(worker_contexts_[0].RawPtr(), 0, 0, count);
+    }
+    else
+    {
+        for (size_t w = 0; w < num_workers; ++w)
+        {
+            const size_t begin = w * base + std::min(w, rem);
+            const size_t end = begin + base + (w < rem ? 1 : 0);
+            threads.emplace_back([this, w, begin, end, &record_chunk]() {
+                record_chunk(worker_contexts_[w].RawPtr(), w, begin, end);
+            });
+        }
+        for (auto& t : threads)
+        {
+            t.join();
+        }
+    }
+    // 主线程统一提交（无显式 Flush：ExecuteCommandLists 即提交；调用方后续 Flush/Present）。
+    std::vector<ICommandList*> list_ptrs(num_workers);
+    for (size_t w = 0; w < num_workers; ++w)
+    {
+        list_ptrs[w] = lists[w];
+    }
+    input.context->ExecuteCommandLists(static_cast<Uint32>(num_workers), list_ptrs.data());
+}
+
+} // namespace backend
+} // namespace pls

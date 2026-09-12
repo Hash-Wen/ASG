@@ -1,0 +1,120 @@
+#pragma once
+
+// GL 兼容路径（v4 F.2 分叉后的「第二实现」）：attribute 折入 + 单 Texture2DArray + 单 SRB。
+//
+// 本类是把 E3-s-b 回退路线（DG GL 不按 draw 重放任何 per-draw 变化，见
+// docs/troubleshooting/gl_backend.md §8.3/§8.5）**整体搬入**的容器，行为与搬运前一致：
+// 世界矩阵/材质主色/slice 全部折进顶点属性，纹理打包单 Texture2DArray，draw 间零绑定切换。
+//
+// 现代端走 ModernPath（per-draw uniform 槽 + 独立纹理）；两条路径共用共享层
+// （collect_draw_items / fill_draw_item / pack_light_params），只在这里分道（roadmap_v4 MD1）。
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "Common/interface/RefCntAutoPtr.hpp"
+#include "dg_context.h"
+#include "geometry_cache.h"
+#include "render_path.h"
+#include "scene_pipeline.h"
+#include "texture_array.h"
+
+namespace pls
+{
+class Geometry;
+} // namespace pls
+
+namespace Diligent
+{
+struct IDeviceContext;
+struct IPipelineState;
+struct IRenderDevice;
+struct IShaderResourceBinding;
+struct Rect;
+struct Viewport;
+} // namespace Diligent
+
+namespace pls
+{
+namespace backend
+{
+
+class GlCompatPath final : public RenderPath
+{
+public:
+    // dg_context：构造期交接（device/worker contexts 观察指针；device 生命周期归 RenderEngine）。
+    explicit GlCompatPath(const DgContext& dg_context);
+    ~GlCompatPath() override;
+
+    bool create() override;
+    bool render_frame(View& view, const FrameInput& input) override;
+    void report_bench() override;
+
+    // 转发到本路径的管线（ScenePipeline 持 t1_psos_ / rejected_shaders_）。
+    [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const override
+    {
+        return pipeline_ ? pipeline_->user_shader_state(shader_file) : UserShaderState::NotRequested;
+    }
+
+private:
+    // 单 draw：打包 interleaved 顶点缓冲（含世界矩阵烘焙）+ Commit SRB + DrawIndexed/Draw。
+    bool draw_geometry(Diligent::IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
+                       const DrawGeometry& item);
+
+    // 并行录制：各 worker 在 deferred context 上录制一个子集，主线程统一提交。
+    void record_parallel(View& view, const FrameInput& input, const Diligent::Viewport& viewport,
+                         const Diligent::Rect& scissor);
+
+    // 材质着色程序解析（**主线程**，每帧录制前）：
+    //   - `Material::shader` 为空 → 内置着色（走全局 PSO）；
+    //   - 文件为 **T1 轨**（用户源 include 了 `pls_abi.hlsli`）→ 取/建独立 PSO（见 ScenePipeline::t1_pso_for）；
+    //   - 其它（**T2 a/b**）→ GL **显式拒绝**：按 shader 名各告警一次并回退内置（T2 只覆盖 VK/D3D11/D3D12）。
+    // 缓存记录 (shader 名, PSO)：材质运行期被换过时会重新解析。
+    void resolve_material_psos(const FrameInput& input);
+
+    // 该 draw 应使用的 T1 PSO；无（内置材质 / 被拒 / 名字已变）→ nullptr（调用方回退内置 PSO）。
+    // worker 线程只读调用（缓存由主线程预热填充）。
+    Diligent::IPipelineState* t1_pso_of(const DrawGeometry& item) const;
+
+    Diligent::IRenderDevice* device_ = nullptr;
+    // 渲染目标格式（PSO 的 RTV/DSV 格式来源，F.1 起与交换链解耦）。
+    RenderTargetDesc target_desc_{};
+
+    // worker 并行录制用的 deferred contexts（构造期 addref 保存，生命周期归本类）。
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts_;
+
+    // backend 私有组件（生命周期随本类）。
+    std::unique_ptr<TextureBank> texture_bank_;
+    std::unique_ptr<GeometryCache> geometry_cache_;
+    std::unique_ptr<ScenePipeline> pipeline_;
+
+    bool initialized_ = false;
+
+    // 已告警过的自定义 shader 名（避免每帧刷屏）。
+    std::set<std::string> warned_shaders_;
+
+    // per-geometry 的材质 PSO 条目（T1 用户 shader 或内置变体）。
+    struct MaterialPso
+    {
+        std::string shader;             // 该几何当时的 `Material::shader`（空 = 内置）
+        bool double_sided = true;       // 该几何当时的剔除模式（PSO 状态，见 material_util.h）
+        Diligent::IPipelineState* pso = nullptr;
+    };
+    // per-geometry 的材质 PSO：key = 几何（主线程预热填充，worker 只读）。
+    // 存 shader 名与 double_sided 是为了在材质运行期被改过时**正确失效**（两者都是 PSO 状态维度）。
+    std::map<const pls::Geometry*, MaterialPso> t1_psos_;
+
+    // [bench] PLS_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
+    bool bench_ = false;
+    std::string bench_label_;
+    double bench_ms_ = 0.0;
+    std::uint32_t bench_frames_ = 0;
+};
+
+} // namespace backend
+} // namespace pls

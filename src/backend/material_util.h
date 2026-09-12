@@ -34,5 +34,49 @@ inline pls::vec4 base_color_factor(const Geometry& geometry)
     return geometry.material ? geometry.material->base_color_factor : pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
+// 返回某几何的自发光贴图（v4 F.2）：仅 material 显式挂载时有值，无则 nullptr。
+inline const Image* emissive_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->emissive_image.get() : nullptr;
+}
+
+// 返回某几何的自发光系数（v4 F.2）：无 material 时为黑 0（不自发光，保持既有画面）。
+inline pls::vec4 emissive_factor(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->emissive_factor : pls::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+}
+
+// 返回某几何的用户自定义 shader 参数（v4 F.4 收尾验证实例）：无 material 时为恒等 (1,1,1,1)。
+// 消费：现代端写进 per-draw 槽、GL 端折进顶点（见 draw_item.h / geometry_cache.cpp）——
+// 两条路径共用本函数，勿各写一份解析（双轨漂移）。
+inline pls::vec4 shader_params(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->shader_params : pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+}
+
+// 返回某几何是否**双面渲染**（v4 收官欠账；承接 glTF `material.doubleSided`）。
+//   - 无 material（旧隐式材质 / 纯几何）→ **true（双面）**：保持既有行为（此前 CullMode 恒为 NONE），
+//     避免"无材质几何突然消失"；这是**安全默认**，不是 glTF 语义（glTF 的默认在 material 里）；
+//   - 有 material → 取字段（默认 false，与 glTF 规范默认一致）。
+// ⚠️ 消费方式 = **PSO 状态**（`RasterizerDesc.CullMode`），**不是** per-draw 数据 —— 两条路径各按
+//    (shader, double_sided) 缓存两份 PSO，见 modern_pipeline / scene_pipeline。两条路径共用本函数，
+//    勿各写一份解析（双轨漂移）。
+inline bool double_sided(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->double_sided : true;
+}
+
+// 返回某几何指定的自定义着色程序文件名（v4 F.4b-2，T2a）：**空串 = 使用 PLS 内置材质**。
+// 消费方（ModernPath）按该名加载用户 PS 并建立独立 PSO/SRB；GL 端不支持（GlCompatPath 显式拒绝）。
+inline const std::string& shader_name(const Geometry& geometry)
+{
+    static const std::string empty;
+    if (geometry.material && !geometry.material->shader.empty())
+    {
+        return geometry.material->shader;
+    }
+    return empty;
+}
+
 } // namespace backend
 } // namespace pls

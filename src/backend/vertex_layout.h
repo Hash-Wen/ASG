@@ -14,11 +14,26 @@
 namespace pls
 {
 
-inline constexpr std::uint32_t k_vertex_stride = 48; // 12(pos) + 8(uv) + 12(color) + 12(normal) + 4(slice)
+inline constexpr std::uint32_t k_vertex_stride = 80; // 12(pos)+8(uv)+12(color)+12(normal)+4(slice)+4(emissive_slice)+12(emissive)+16(params)
 inline constexpr std::uint32_t k_pos_offset = 0;
 inline constexpr std::uint32_t k_uv_offset = 12;
 inline constexpr std::uint32_t k_color_offset = 20;
 inline constexpr std::uint32_t k_normal_offset = 32;
 inline constexpr std::uint32_t k_slice_offset = 44;
+// v4 F.2b：emissive 走同一套折入路线（DG GL 无 per-draw 重放）——自发光贴图的 slice 与
+// 自发光系数都折进顶点（系数为逐几何常量，按顶点冗余表达，与 GL 的 attribute 惯例一致）。
+inline constexpr std::uint32_t k_emissive_slice_offset = 48;
+inline constexpr std::uint32_t k_emissive_offset = 52;
+// v4 F.4 收尾（验证实例）：自定义参数同样折进顶点（ATTRIB7，float4）——
+// 代价 = **+16B/顶点**（stride 64 → 80），这正是 R4 要实测的数字。
+inline constexpr std::uint32_t k_params_offset = 64;
+
+// ---------------------------------------------------------------------------
+// 现代端布局（v4 F.2a）：pos + uv + color + normal，stride 44。
+// 世界矩阵、材质主色、纹理 slice **不折入顶点**，改走 per-draw uniform 槽（见 draw_item.h）
+// —— 顶点缓冲可跨实例共享（缓存键不含矩阵值），材质/变换变化不再触发顶点重打。
+// offset 与上面一致（0/12/20/32），仅无 slice 字段、stride 更小。
+// ---------------------------------------------------------------------------
+inline constexpr std::uint32_t k_modern_vertex_stride = 44; // 12(pos) + 8(uv) + 12(color) + 12(normal)
 
 } // namespace pls

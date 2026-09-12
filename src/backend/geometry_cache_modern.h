@@ -1,0 +1,70 @@
+#pragma once
+
+// backend 私有组件（v4 F.2a 现代端）：raw interleaved 顶点/索引缓冲打包与缓存。
+//
+// 与 GeometryCache（GL 兼容路径）相对：现代端顶点只含 pos + uv + color + normal（stride 44），
+// **不烘焙世界矩阵、不折材质主色、不含 slice** —— 这三者走 per-draw uniform 槽（draw_item.h）。
+// 由此缓存键不含矩阵值/材质/纹理：同一几何的多个实例共享同一顶点缓冲，材质参数或变换变化
+// 不再触发顶点重打（结构红利，F.3 的容量与吞吐扩展的基础）。
+//
+// 顶点数据视为静态（DataVariance::StaticData）：首次创建后复用（索引按 modified 计数重建）。
+
+#include <cstdint>
+#include <map>
+#include <tuple>
+
+#include "Common/interface/RefCntAutoPtr.hpp"
+#include "Graphics/GraphicsEngine/interface/Buffer.h"
+#include "Graphics/GraphicsEngine/interface/RenderDevice.h"
+
+namespace pls
+{
+
+class Data;
+class Geometry;
+
+namespace backend
+{
+
+class GeometryCacheModern
+{
+public:
+    // device：DG 渲染设备观察指针（生命周期归 RenderEngine）。
+    explicit GeometryCacheModern(Diligent::IRenderDevice* device);
+    ~GeometryCacheModern();
+    GeometryCacheModern(const GeometryCacheModern&) = delete;
+    GeometryCacheModern& operator=(const GeometryCacheModern&) = delete;
+
+    // 打包并返回 geometry 的 raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44）。
+    // 无顶点数据 / 创建失败返回 nullptr（调用方跳过该 draw）。
+    Diligent::IBuffer* ensure_interleaved(Geometry& geometry);
+
+    // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
+    Diligent::IBuffer* ensure_index(const Data* indices);
+
+private:
+    // 按数据指针缓存一个 DG 缓冲 + 容量 + 修改计数（数据未变时复用）。
+    struct CachedBuffer
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+        Diligent::Uint64 capacity = 0;
+        std::uint32_t modified = ~0u;
+    };
+
+    // 确保 DG 缓冲与数据匹配（IMMUTABLE；Data::get_modified_count 判断变化）。
+    bool ensure_cached_buffer(const char* name, const Data* data, CachedBuffer& cached,
+                              Diligent::BIND_FLAGS bind_flags);
+
+    Diligent::IRenderDevice* device_ = nullptr;
+
+    // 顶点缓存键：pos/uv/color/normal 四个数据指针。**不含**世界矩阵/材质/纹理 slice
+    // —— 这些走 per-draw uniform 槽，故同几何多实例可共享顶点缓冲。
+    using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*>;
+    std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
+
+    // 按数据指针缓存各几何的索引缓冲（有索引时）。
+    std::map<const void*, CachedBuffer> index_buffers_;
+};
+
+} // namespace backend
+} // namespace pls
