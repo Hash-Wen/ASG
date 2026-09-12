@@ -1,7 +1,8 @@
 # PLS 架构设计
 
 > 本文档描述 PLS 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
-> 目录结构、编码规范、构建约定详见 `AGENTS.md`；当前阶段的实现规划见 `docs/planning/roadmap_v4.md`。
+> 目录结构、编码规范、构建约定详见 `AGENTS.md`；实现规划见 `docs/planning/roadmap_v4.md`
+> （**v4 已收官 2026-09-12**；下一里程碑 = 四库拆分 **D80**，未排期）。
 
 ---
 
@@ -184,6 +185,34 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
   - **DiligentFX** 全部暂缓：`PostProcess`（Bloom/TAA/AA）、`Hydrogent`（光照）、`Radient`（IBL 预滤波）等到「画面质量/光照」里程碑按需摘取；FX 依赖 Tools 的 TextureLoader（如环境图加载），引入顺序天然在 Tools 之后。
 - **理由**：遵守「优先成熟库 + 不重复造轮子」但克制依赖面（AGENTS.md §1 第 5/6 条）；多窗口、多线程录制等当前缺失能力都在 Core/应用层，不需要 FX/Tools。
 - **状态**：已采纳（2026-09-07 补充留档）。
+
+### ADR-011：后端策略分叉——现代端一等、GL 一等复刻（共享语义 / 分叉提交）
+
+- **背景**：DG 的 OpenGL 后端是 legacy 模拟后端，实测同一 PSO 连续 draw 间的**任何** per-draw 变化都不重放
+  （换 SRB/纹理、per-draw uniform 三种机制、inline constants 均失效；master 仍复现、官方无修复预期，见
+  `docs/troubleshooting/gl_backend.md` §8.3 / §8.5）。v3 期间为保 GL 画面一致，PLS 被迫把世界矩阵、
+  材质参数、纹理 slice **全部折进顶点属性**（E3-s-b 回退）——架构被 legacy 后端反向塑造。
+- **决策**：**一套渲染语义、两套提交策略**。
+  - **共享层（单一实现，不分叉）**：场景遍历与收集（`collect_draw_items`）、材质纯数据语义
+    （`state/material.h`）、光照语义（`light_params.h`）、per-draw 内容的**填充逻辑**（`draw_item.h`）；
+  - **分叉层（按后端切）**：per-draw 数据如何抵达 shader（现代端 uniform 槽位通道 vs GL 折顶点）、
+    纹理组织（独立 mip 纹理 vs 单 `Texture2DArray` + slice）、PSO/SRB 绑定；
+  - **现代端（VK / D3D11 / D3D12）为一等公民**：标准 descriptor + per-draw uniform 槽 + 独立 mip 纹理 +
+    per-material SRB；**不接受 GL 的能力边界否决现代端架构**；
+  - **GL 为一等复刻实现（非 dev-only）**：`-m gl/vk/d3d11/d3d12` 运行期自动切换，不做构建期排除，
+    作为**验收对象**参与对拍；GL 端允许走扭曲路径（折入 / 转发 / 包装）复刻同一视觉效果；
+  - **验收为双轨**：现代三端共享同一提交路径 → **同源档**（超限像素占比必须为 0）；GL 为独立复刻 →
+    与 **VK（基准）** 走**跨实现档**（超限像素占比 ≤ 2%，实测校准）。
+- **理由**：把「能否在 legacy 后端表达」从**架构约束**降级为**后端实现细节**——现代端恢复结构健康与性能
+  空间（槽位通道、独立 mip、per-material SRB），GL 保留可运行与可验收，但不再反向塑造架构。
+- **后果（须接受的代价）**：
+  (a) 分叉层每个能力要写两遍（现代 + GL），靠"共享层单一实现 + 双轨对拍"防止漂移；
+  (b) GL 能力上限更低（无 mip、`DILIGENT_MAX_LAYOUT_ELEMENTS = 16`、per-draw 容量受折入通道约束），
+  跨端对拍**必须分档**、不能逐像素严格；
+  (c) 外部 shader 接入必须分轨——T2（a/b）仅覆盖现代三端，**只有 T1 契约轨能四端通用**
+  （见 `reference/shader_contract.md` §1 与 `planning/t1_contract_abi.md`）。
+- **状态**：已采纳（2026-09-11）。口径见 `docs/planning/roadmap_v4.md` §3 MD1/MD3/MD5/MD6；
+  落地为里程碑 F.0~F.4（状态见 `CHANGELOG.md` 与 roadmap 状态列）。
 
 ---
 

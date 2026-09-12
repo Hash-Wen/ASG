@@ -11,7 +11,7 @@
 - **语义**：开启每帧「渲染提交主体」CPU 耗时统计（`[record-bench]` 行，按后端标注），
   累计满 30 帧或退出前输出一次均值。
 - **设置方式**：设置即开启（值为空/任意非空均可），如 `set PLS_BENCH=1`。
-- **消费方**：`src/backend/record_traversal.cpp`（`RecordTraversal` 构造）。
+- **消费方**：`src/backend/modern_path.cpp` / `src/backend/gl_compat_path.cpp`（渲染路径构造时读一次并缓存）。
 - **用法示例**：`mt_stress --count 1500 -m vk --threads 4` 前 `set PLS_BENCH=1`。
 
 ## PLS_DG_INFO
@@ -27,8 +27,11 @@
 - **语义**：shader 外置资源（E.2）的搜索根目录**覆盖项**。非空时优先按
   `<PLS_SHADER_PATH>/shaders/<file>` 查找（缺省解析链见下）。
 - **默认解析链**（未设置时）：exe 同目录 `shaders/` → 当前工作目录 `shaders/`。
-- **消费方**：`src/backend/scene_pipeline.cpp`（`resolve_shader_file`）。
+- **消费方**：`src/backend/shader_loader.cpp`（`resolve_shader_file`；F.2 起由 `scene_pipeline.cpp` 移出共用）。
 - **用法示例**：`set PLS_SHADER_PATH=D:\my_resources` 后运行各 example。
+- **免重建迭代 shader**：资源默认由构建期 `copy_directory` 部署到 exe 目录，**改了 `resources/shaders/*`
+  不重新构建不会生效**。调 shader 时设 `set PLS_SHADER_PATH=<repo>\resources` 即直接读源码树
+  （已验证：读源码树时渲染结果与部署副本逐位一致），省去每轮重建。
 
 ---
 

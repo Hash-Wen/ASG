@@ -7,6 +7,11 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 平台（D3D11/D3D12/OpenGL/Vulkan/Metal）。
 
 > 项目已完成里程碑 A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）。进展详见 [CHANGELOG.md](CHANGELOG.md)，当前路线图见 [docs/planning/roadmap_v4.md](docs/planning/roadmap_v4.md)。
+>
+> **v4「GL 与现代化的分离」已收官（2026-09-12，里程碑 F 全部完成）**：GL 不再约束现代端架构——分叉为
+> 两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；`GlCompatPath`
+> attribute 折入 + Texture2DArray），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
+> 下一里程碑 = 四库拆分（`pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`），**未排期**。
 
 ## 目录结构
 

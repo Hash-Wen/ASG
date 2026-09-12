@@ -34,22 +34,25 @@ docs/
 ├── standards/              # ① 约束
 │   └── cpp_project_standard.md
 ├── decisions/              # ② 决策
-│   ├── architecture.md     #   分层架构 + ADR-001~010
+│   ├── architecture.md     #   分层架构 + ADR-001~011
 │   ├── backlog.md          #   未决决策 / 方向性想法
-│   └── decisions.md        #   项目级决策总账（D1~D73 + 待定 P1~P7）
+│   └── decisions.md        #   项目级决策总账（D1~D84 + 待定 P1~P7）
 ├── planning/               # ③ 规划状态
-│   ├── roadmap_v4.md       #   现行
+│   ├── roadmap_v4.md       #   已收官（2026-09-12）
+│   ├── t1_contract_abi.md  #   T1（pls_*() ABI）设计草案，待拍板
 │   └── archive/
 │       ├── roadmap.md      #   v1
 │       ├── roadmap_v2.md   #   v2
 │       └── roadmap_v3.md   #   v3
 ├── reference/              # ④ 事实参考
 │   ├── env_variables.md
+│   ├── shader_contract.md  #   外部 shader 接入契约（方案甲）
 │   └── vsg_migration/      #   VSG→PLS 差异档案（冻结）
 ├── troubleshooting/        # ⑤ 排障
 │   └── gl_backend.md
 ├── verification/           # ⑥ 验证
-│   └── README.md
+│   ├── README.md
+│   └── dg_resource_arrays.md
 └── audit/                  # ⑦ 审计（活的工作区，实施后回填）
     └── core/               #   core 域 ↔ VSG 逐项对照审计
 ```
@@ -77,15 +80,16 @@ docs/
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `architecture.md` | 现行（追加） | 分层架构 + ADR-001~010 |
+| `architecture.md` | 现行（追加） | 分层架构 + ADR-001~011 |
 | `backlog.md` | 现行 | 方向性想法 + 归档移交项（未排期） |
-| `decisions.md` | 现行（追加） | **项目级决策总账**（D1~D73 + 待定 P1~P7，附与权威文档的交叉索引）；编号独立于各里程碑内部的局部编号 |
+| `decisions.md` | 现行（追加） | **项目级决策总账**（D1~D84 + 待定 P1~P7，附与权威文档的交叉索引）；编号独立于各里程碑内部的局部编号 |
 
 ### `planning/` ③ 规划状态
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `roadmap_v4.md` | **现行** | GL 与现代化的分离（后端策略分叉） |
+| `roadmap_v4.md` | **已收官**（2026-09-12） | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成；下一里程碑 = 四库拆分（`decisions.md` **D80**，未排期） |
+| `t1_contract_abi.md` | 现行（待拍板） | **T1 契约轨（`pls_*()` ABI）设计草案**：一份 HLSL 跑四端（含 GL）的唯一剩余路径；含 ABI 表面、GL 实现要点、校验规则、分阶段、决策表与前置验证项。落定后并入 `reference/shader_contract.md` |
 | `archive/roadmap.md` | 归档 | v1：里程碑 A（最小可用 Viewer + 多后端） |
 | `archive/roadmap_v2.md` | 归档 | v2：架构纠正 + 里程碑 B/C/D + 完整 core |
 | `archive/roadmap_v3.md` | 归档 | v3：里程碑 E 渲染演进 + ST 场景变换 |
@@ -95,19 +99,21 @@ docs/
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `env_variables.md` | 现行 | 运行期环境变量登记 |
+| `shader_contract.md` | **现行** | **外部 shader 接入契约**（方案甲：PLS 约定名）：硬/软约束、顶点语义 `ATTRIB<N>`、四条接入轨（T0/T1/T2a/T2b）、入口点拆分、命名对照表。实现状态见 `CHANGELOG.md` |
 | `vsg_migration/` | **归档（冻结）** | VSG→PLS 迁移**差异档案**：只记录差异 / 裁剪决策，**不维护当前实现状态**（状态权威在 `CHANGELOG.md`） |
 
 ### `troubleshooting/` ⑤ 排障
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `gl_backend.md` | 现行（追加） | GL/DG 后端能力边界与踩坑（含原 `debug_black_screen.md` 归档于 §9） |
+| `gl_backend.md` | 现行（追加） | GL/DG 后端能力边界与踩坑（**原 `debug_black_screen.md` 已并入本文件 §9**——该文件本身已不存在，勿当成失效链接） |
 
 ### `verification/` ⑥ 验证
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `README.md` | 现行 | 验证证据登记（性能基线 / 对拍基准的存放位置与结论） |
+| `dg_resource_arrays.md` | 现行 | **DG 资源数组 / descriptor indexing 支持度实测**（四后端 × 5 量级 + 失败原因原文；对应 5 条 `gpu_dgarrays_*` 断言） |
 
 ### `audit/` ⑦ 审计
 
@@ -124,7 +130,7 @@ docs/
 | `roadmap.md` | 里程碑 A（最小可用 Viewer + 多后端渲染） | 2026-08-30 |
 | `roadmap_v2.md` | 架构纠正 + 里程碑 B/C/D + 完整 core | 2026-09-07 |
 | `roadmap_v3.md` | 里程碑 E（多线程录制 / HLSL 外置 / 材质 / 光照）+ ST 场景变换 | 2026-09-10 |
-| `roadmap_v4.md` | **现行**：GL 与现代化的分离（后端策略分叉） | — |
+| `roadmap_v4.md` | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成，**已收官** | 2026-09-12 |
 
 ---
 

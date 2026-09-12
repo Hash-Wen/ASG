@@ -4,12 +4,13 @@
 > （856 条 user_query，2026-07-21 ~ 2026-09-10）。
 > **归纳口径**：仅收录**用户本人明确做出 / 拍板**的决策，AI 建议不计入；括号内为原始发言时间。
 >
-> **编号体系**：`D1~D73` 为**项目级决策**（以本文件为唯一编号源）；`P1~P7` 为待定事项。
+> **编号体系**：`D1~D82` 为**项目级决策**（以本文件为唯一编号源）；`P1~P7` 为待定事项。
 > ⚠️ 与各里程碑内部的**局部编号无关**（如 `planning/archive/roadmap_v3.md` §3 的 `D1~D8`），
 > 两者独立编号，引用时须注明来源，勿混引。
 >
 > **与权威文档的关系**：本文件是决策的**索引与快照**（回答"为什么这样定"），不替代——
-> `architecture.md`（架构 ADR 详述）、`planning/roadmap_v4.md`（当前规划）、`decisions/backlog.md`
+> `architecture.md`（架构 ADR 详述）、`planning/roadmap_v4.md`（**v4 已收官 2026-09-12**；下一里程碑 =
+> 四库拆分 **D80**，未排期）、`decisions/backlog.md`
 > （未决想法）、`CHANGELOG.md`（交付事实）、`troubleshooting/gl_backend.md`（后端能力边界）。
 > **决策的当前状态以代码与 CHANGELOG 为准**；本表对已演进 / 被推翻的条目加「现状」标注。
 
@@ -67,6 +68,12 @@
 | D18 | 导出宏统一为 **`PLS_API`**（放 `include/pls/export.h`） | 08-28 | 收敛为单一宏，放弃每库一个宏 |
 | D19 | AI 临时产物统一放 **`.ai_scratch`** 目录并 gitignore | 09-01 | 避免污染工程 → `AGENTS.md` §7.8 |
 | D20 | `tests/` 按模块+文件分离组织，用 tag 标注（模块/文件/序号/类别） | 09-03 | 支持跑整组、单模块、单文件 → `tests/README.md` |
+| D79 | **验证工具独立为 `tools/`**：`scene_diff` / `mt_stress` / `material_diff` / `gl_minimal` 从 `examples/` 迁出；`examples/` 定位为**纯演示**且**将来独立成工程**；工具随库留在本仓 | 09-11 | 示例要外放、而门禁工具须随库（且依赖 `pls_data_bridge` + shader 契约资产，外放即失守）；目录划分对齐 VSG——库仓只含 `include`/`src`，示例与集成程序在独立仓 `vsgExamples` 的 `examples/` + `tests/` → `planning/roadmap_v4.md` MD4 现状、`tools/CMakeLists.txt` |
+| D80 | **项目结构演进为「四库 + 总集」**：`pls`（总集，最外层）以 **FetchContent** 链接 `pls_scenegraph`（场景图/库本体）+ `pls_examples`（示例）+ `pls_data_bridge`（数据桥）；四个库在 GitHub 建库开源 | 09-11 | 从"单仓多目录"走向"多仓 + 总集"，对齐开源分发形态；实施 = **已定为「下一里程碑」**（2026-09-11 决定；v4 已随 F 系列收官而结束），**本期不做实现**。**取代**"examples 单独迁出"的早期设想；`tools/` 归属待定 → `decisions/backlog.md` 2026-09-11 条 |
+| D81 | **GPU 集成回归纳入 CTest 门禁**（`label=gpu`）：`scene_diff` 的 15 条用例（T1/T2 正例 + 2 条契约负例 + GL 拒 T2 用 `WILL_FAIL` + 4 场景 × `--threads 0/4` 回归）注册在 `tools/CMakeLists.txt`；**今后新增的 GPU 验证应一并注册进该组** | 09-11 | 单元（`ctest -LE gpu`，毫秒级）与集成（`-L gpu`，≈34s）分家，全量 18/18；前置判据 = 用户 shader 落地三态 `UserShaderState`——**无判据时注册只会得到"永远绿的空测试"**（先做判据后注册）→ `CHANGELOG.md` v4 F.4 收尾节 |
+| D82 | **T1-P4 收敛（经对抗审查后）**：① **扩展 B（额外纹理）不做**；② **ABI core 冻结**，扩展能力走 **T2「自声明」轨**（= `planning/t1_contract_abi.md` §8 R4 的既定退路）；③ 仅落地 §3「自定义 uniform」，且定位为**验证实例、非需求驱动** | 09-11 | 对抗审查（攻击→辩护→裁决）判 4 条 HIGH：额外纹理与 F.2b「独立纹理 + per-material SRB」是**输出契约类型差异**（`texture_cache.h:41` 返回单 `ITextureView*`），**不存在"array 并存"形态**；整体 array 化 = 回退 F.2b（**MD1 架构红线**）；T1 承诺「同一份用户源四端通用」属**不可违反级**不变量 2；§6「舒适上限」无实测。试算结论：扩展成本**高度不对称**（modern 近零 / GL 每 per-draw 值 +16B 顶点）→ `planning/t1_contract_abi.md` §6/§8、`CHANGELOG.md` |
+| D83 | **`shader 热重载`正式关闭**（评估判定**当前无用**，保留触发条件） | 09-11 | 改 shader 后重跑一条 `scene_diff` 只需数秒；而热重载要付"监听文件 + 重走 `load_shader`（含 `#include` 展开与契约校验）+ 重建 PSO/SRB + 四端 PSO 缓存失效"的代价，收益与成本不成比例，且它一直是 dev-experience 功能、非库能力。**触发条件**：出现"改 shader 必须即时可见、且重启/重跑不可接受"的真实场景（如运行时调试器 / 编辑器集成）再启用。至此 **F 系列全部完成** → `planning/roadmap_v4.md` §4 2.2 ③ |
+| D84 | **工作方式收敛三条**：① **审查门槛化**——三方对抗审查只在「契约层 / 分叉层 / 并发 / 内存」这类**不可逆**改动上动用，文案与目录调整不审；② **记录篇幅收敛**——`CHANGELOG.md` 每步 ≤ 30 行，细节挪 `docs/`；③ **断言优先于叙述**——能用"将来会主动报警的断言"表达的结论，不要只写成文字 | 09-11 | 来源：2026-09-11 F 系列收官复盘（当日 16 条目、`CHANGELOG.md` 单段 120+ 行、审查 10 条发现中 **4 条是文档措辞**）。判据：**慎用审查 ≠ 不用审查**——本项目审查系**外援**（作者自陈能力边界），故**开关必须可控**：门槛内用它是**买保险**，门槛外用它是**买安慰**。③ 的样板 = `gpu_dgarrays_*`（一段结论 → 5 条会主动报警的断言）→ `AGENTS.md` §9「工作方式收敛」 |
 
 ---
 
@@ -121,6 +128,7 @@
 | D51 | OpenGL 走**独立渲染路径**（现代端 per-draw uniform + 槽位通道；GL 折入顶点 attribute） | 09-09 | "两条路径共享槽位填充逻辑，分叉只在数据如何抵达 shader" → v4 |
 | D52 | **否决** AI 提出的"运行时纹理图集 / CPU 合成"降级方案 | 09-06 | 改为继续查根因（"拒绝治标"）→ `troubleshooting/gl_backend.md` §8.4 |
 | D53 | 多线程：**deferred context 分块录制**，GL 明确不支持并警告忽略 | 09-07 | 实测 GL 反而最快（因其单线程直录）→ 已落地（CHANGELOG 里程碑 E） |
+| D78 | 外源 shader 接入**分轨**：T1 契约轨（四端）/ T2 轨（仅 VK/D3D11/D3D12）；T2a 首期以**材质级** `Material::shader`（文件名，相对 `shaders/`）落地，GL 端**显式拒绝**并回退内置 | 09-11 | 用户 PS 在 GL 端无法直接复用（`g_base_tex` vs `g_tex` + 顶点 slice）；分轨边界见 `reference/shader_contract.md` §1/§8 → 已落地（CHANGELOG v4 F.4b-2） |
 
 ---
 

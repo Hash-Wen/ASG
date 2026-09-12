@@ -235,7 +235,7 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
 - E3-s-b（slice 上移 per-draw uniform）**整体回退**（2026-09-09，未提交，保留 E3-s-a
   多 SRB）；slice 继续走顶点属性；
 - E.3 材质参数（`base_color_factor`）按 attribute 路线折进每顶点 color 打包
-  （`geometry_cache` / `material_util`），`examples/material_diff` 四后端一致验收。
+  （`geometry_cache` / `material_util`），`tools/material_diff` 四后端一致验收。
 
 ---
 
@@ -264,3 +264,150 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
 - native GLSL 源不能写 `#version`——属已废弃的 GLSL 路线约定，现统一 HLSL。
 - GL `g_tex` 临时移除、y 翻转方向未定论——均为当时诊断中间态，结论已随 NDC 翻转适配与
   texture array 路线落定。
+
+### 8.6 离屏渲染与读回（v4 F.1 对拍基建，2026-09-11 落地）
+
+`RenderEngine::initialize_offscreen` + `render_to_image`（四端离屏出 `pls::Image`）落地时确认的
+GL 侧事实（其余三端无额外约束）：
+
+1. **GL 仍需真实窗口**：DG 的 OpenGL 后端没有「无窗口创建设备/上下文」API
+   （只有 `CreateDeviceAndSwapChainGL` / `AttachToActiveGLContext`），`EngineGLCreateInfo.Window`
+   必须给 HWND（Win32 走 `GetDC(hWnd)`）。→ 离屏对拍在 GL 端用**隐藏 GLFW 窗口**提供 HWND，
+   DG 自己建 GL context（与 `pls::Window` 同一做法）。
+2. **只能映射 `USAGE_STAGING` 纹理**：`DeviceContextGLImpl::MapTextureSubresource` 对非 staging
+   纹理直接 `LOG_ERROR "Only staging textures can be mapped in OpenGL"`。→ 读回统一走
+   `CopyTexture(color → staging)` + Map，而不是直接映射渲染目标纹理（VK/D3D 本可直映，但为
+   四端一致统一走 staging）。
+3. **`CopyTexture` 的 GL 实现其 Y 轴是反的**：GL 的 `glReadPixels` 原点在左下（GL 约定），
+   DG 的 `CopyTexture(default→staging)` 直接以该行序填充 staging，而 D3D/VK 的行 0 是图像顶部。
+   → **读回时必须按后端翻转行序**（`render_engine.cpp` 仅对 OpenGL 翻转）。不翻转时 GL 出图
+   与其它端**垂直镜像**；症状极具迷惑性：整图均值完全相同、却有 ~18% 像素超限、max≈186
+   （镜像不改变像素集合，只重排，故均值不变）。窗口显示路径不受影响（DG 的 viewport 适配处理）。
+4. **staging Map 需要显式同步**：VK/D3D12 下 DG 不会在 Map staging 时等 GPU
+   （官方警告 "backend never waits for GPU when mapping staging textures for reading"）→ 拷贝后
+   `EnqueueSignal(fence)` + `Flush` + `fence->Wait(value)`；`FENCE_TYPE_GENERAL` 在 **D3D11/GL
+   创建会失败**（`Failed to create Fence`），故只在这两个后端创建 fence，D3D11/GL 的 Map 本身同步。
+5. 离屏颜色格式仍用 `TEX_FORMAT_RGBA8_UNORM_SRGB`（与窗口交换链一致），GL 的读回字节与
+   VK/D3D 一致（无额外的 sRGB 编解码差异）；PSO 的 RTV/DSV 格式改由 `RenderTargetDesc` 传入，
+   不再直接依赖交换链。
+
+### 8.7 分叉后的现代端约束（v4 F.2a，2026-09-11 落地）
+
+F.2 把「每 draw 可变状态如何送达 shader」按后端切开（`RenderPath`：默认现代端 per-draw uniform
+槽，GL 走 attribute 折入）。现代端落地过程中实测确认的 5 条硬约束（**均为静默失败或断言，勿改回**）：
+
+1. **D3D11：不能用 `USAGE_DEFAULT` + `UpdateBuffer` 写已绑定为 CBV 的槽缓冲**。
+   `UpdateSubresource` 对「已绑定为 CBV」的 buffer 不生效 → 槽内容保持 0 → world 矩阵全零 →
+   顶点退化 → **画面只剩背景色且无报错**。改用 `USAGE_DYNAMIC` + `Map` 写入。
+2. **D3D11 deferred context：`Map` 只接受 `MAP_FLAG_DISCARD`**。`MAP_FLAG_NO_OVERWRITE` 会直接
+   失败（DG 断言 `Failed to map buffer '…'`）。因此不共享槽缓冲，而是**每录制路径一块**（与 SRB
+   索引一一对应），DISCARD 整块即安全（未写入的尾部槽不会被任何 draw 引用）。
+3. **D3D11 deferred context：不能在「已 Commit（绑定为 CBV）之后」再 Map 同一块槽缓冲**。
+   故槽写入必须先于任何 `CommitShaderResources`：`ModernPath` 采用两阶段——
+   ① CPU 准备槽数据（`fill_draw_item` + slice）；② 每路径一次 Map 写完区间内所有槽 →
+   逐 draw 只 `SetBufferOffset` + Commit + Draw。
+4. **`SetBufferOffset` 必须配合 `SetBufferRange`，不能 `Set(整块 buffer)` 后叠加偏移**。
+   DG 的 `VerifyDynamicBufferOffset` 要求 `base + range + dynamic_offset ≤ buffer size`；
+   绑整块（64KB）后再加偏移必然越界断言。正确写法：`SetBufferRange(buffer, 0, payload_size)`
+   + 每 draw `SetBufferOffset(slot * slot_size)`。
+5. **shader 不能用条件编译做双变体**。DG 的 HLSL→GLSL 转换对「含 `#ifdef` 的双 `main` 源」
+   不稳定——实测 GL 报 `error C7527: OpenGL requires main to take no parameters` 与结构体成员
+   错配。改为**一变体一文件**：现代端曾为 `record_vs.hlsl`/`record_ps.hlsl`（读槽），
+   GL 端为 `record_vs_gl.hlsl`/`record_ps_gl.hlsl`（读顶点属性），语义靠两文件同步维护。
+   **F.4b 起现代端已合并为单文件双入口 `record.hlsl`**（`#pragma vertex`/`#pragma fragment`，
+   由 PLS 加载器切分下发）——即该缺陷的最终解法是"把切分责任从 DG 转译器移到 PLS 一侧"，
+   而不是依赖转译器的条件编译能力。
+6. **GL 端不支持自定义着色程序**（v4 F.4b-2）：T2a 自定义 PS 只覆盖 VK/D3D11/D3D12——
+   用户 PS 写的是 `g_base_tex.Sample(g_base_sampler, uv)`，而 GL 端是 `g_tex`（`Texture2DArray`）
+   + 顶点折入的 slice，二者无法直接互换。`GlCompatPath::reject_custom_shaders` 对带
+   `Material::shader` 的几何**按名告警一次**并回退内置着色——**显式拒绝**而非"碰巧没实现"
+   （否则将来有人补上加载路径，会踩到"GL 报 `缺少契约资源名 g_tex`"这种不可理解的失败）。
+   要让同一份用户 shader 在 GL 端生效，需走 **T1 契约轨**（`pls_*()` 函数 ABI，未实现）。
+   注：`ShaderCreateInfo.Macros` 传宏本身可用（宏生效）——问题是**同一文件内两份 main/结构体**。
+
+**验收**（`scene_diff` 三场景四端，`--threads 0` 与 `--threads 4`）：现代三端逐通道 max=0；
+GL↔VK max ≤5（transform 场景的旋转矩阵在 CPU 折入 vs GPU uniform 两条路径上的浮点差），
+全部落在同源档 ≤3 / 跨实现档 ≤8 内。
+
+### 8.8 分叉后的现代端纹理与材质绑定（v4 F.2b，2026-09-11 落地）
+
+F.2b 把现代端的纹理组织与绑定切到标准形态（独立纹理 + per-material SRB），GL 侧继续走
+双 Texture2DArray + 顶点折入。本节记实测约束与跨实现容差的最终校准。
+
+1. **GL 顶点布局扩展必须同步 PSO 的 InputLayout**：F.2b 给 GL 顶点加了 `emissive_slice`(ATTRIB5)
+   与 `emissive 系数`(ATTRIB6)，stride 48→64。只改打包、忘改 `ScenePipeline` 的 LayoutElement 时，
+   属性错位导致 GL 画面大面积错乱（实测 toycar 99.5% 像素不同、max=255）。两处必须同步
+   （`vertex_layout.h` 有注释提醒）。
+2. **per-material SRB / 纹理缓存不能在 worker 线程写**：DG 的 `CreateShaderResourceBinding` 与
+   纹理创建都不是线程安全的缓存操作；worker 录制期用 `map::operator[]` 插入会竞态（实测
+   `--threads 4` 直接无输出/崩溃）。做法：**主线程预热**（`create_if_missing=true`）建齐所有
+   (材质 × 录制路径) 的 SRB 与纹理，worker 只查缓存（`false`，未命中报错跳过该 draw）。
+3. **DG 过滤枚举名**：`FILTER_TYPE_NEAREST` 不存在——对应值是 `FILTER_TYPE_POINT`
+   （`pls::Filter::Nearest` 映射它）。
+4. **emissive 两端形态差异**（同一语义、两套送达）：
+   - 现代端：`g_base_tex`/`g_emissive_tex` 独立纹理（含 CPU box-filter mip）+ `g_base_sampler`/
+     `g_emissive_sampler`（per-material，`UseCombinedTextureSamplers = False`），系数走 DrawItem 槽；
+   - GL 端：两个 `Texture2DArray`（base / emissive，各含白层）+ 顶点 `emissive_slice` 与
+     `emissive` 系数折入（stride 64），采样器仍是 PSO 内烘焙的 immutable linear。
+   GL 端**无 mip**（小图放大），该差异计入跨实现档。
+5. **跨实现容差最终校准**：GL↔VK 的差异集中在几何**边缘像素**（两条路径浮点顺序不同 → 边缘落在
+   不同三角形覆盖，单像素差可达 255），占比 0.63%~1.46%、视觉无感 → 判定改为
+   「**超限像素占比 ≤ 2%**」（`scene_diff --gl-over`）。同源档（VK/D3D11/D3D12）保持逐像素严格
+   （超限占比必须为 0，实测 max=0）。
+
+### 8.9 槽位通道与帧生命周期（v4 F.3，2026-09-11 落地）
+
+F.3 把现代端 per-draw 数据从「每路径一块 64KB 槽缓冲（上限 256 draw）」升级为**槽位通道**：每路径
+一组 64KB 块，块数按帧的 draw 数**按需增长**。落地时实测确认 4 条约束（**均为断言或静默失效，勿改回**）：
+
+1. **单块不可能大于 64KB**（D3D11 constant buffer 硬上限 `D3D11_REQ_CONSTANT_BUFFER_ELEMENT_COUNT`）
+   → 容量只能靠"多块"而非"更大的一块"。帧内第 i 个 draw（**路径局部**序号）落在 块 `i/256`、
+   槽 `i%256`；容量 = `k_draw_item_slots_per_block (256) × k_draw_item_max_blocks (64) = 16384` draw/路径。
+2. **每帧 `Map(DISCARD)` 之后，SRB 里的变量绑定必须刷新**：动态缓冲的分配按帧管理，`FinishFrame`
+   之后上一帧的分配即失效；绑定仍指向旧分配时 DG 断言
+   `Dynamic allocation of dynamic buffer ... in frame N is out-of-date. Note: contents of all dynamic
+   resources is discarded at the end of every frame. A buffer must be mapped before its first use in
+   any frame.`
+   ⚠️ **但不要逐 draw 重绑**：重复 `Set` + `SetBufferRange` 会让 DG 无法复用已提交的绑定——实测同场景
+   （1600 draw）CPU 提交从 **17.3ms → 33.2ms（约翻倍）**。做法：按「本帧该 SRB 是否已绑过这个块」
+   备忘（`slot_binding_memo_`，**每录制路径一份**——worker 并发录制时各写各的，避免同一个 map 竞态），
+   只在首次 / 换块时刷新，块内仍只 `SetBufferOffset`。
+3. **离屏路径必须显式 `FinishFrame`，且每个 deferred context 各调一次**：DG 的动态内存是在"帧结束"
+   回收的，窗口路径由 `Present` 内部触发；离屏（`RenderEngine::render_to_image`）不 Present → 不调用
+   则动态堆只增不减。且 **deferred context 各自的动态分配由各自的帧计数管理**——只对 immediate
+   context 调用时，Vulkan 多 worker 下实测逐帧吃光堆（`Space in dynamic heap is exhausted`，
+   `--threads 4` 必现）。时机：本帧全部命令（含 deferred 提交的 command list）已
+   `ExecuteCommandLists` + `Flush` + fence 等待**之后**。
+4. **VK 动态堆尺寸要跟上 F.3 的容量**：单帧槽数据上限 4MB（64 块 × 64KB），DG 默认
+   `DynamicHeapSize = 8MB` 在「2 帧在途 + 上传」下余量偏紧 → `render_engine` 显式设为其 2 倍 + 4MB
+   余量（下限保持 8MB）。`EngineD3D12CreateInfo` **没有**该成员（D3D12 动态内存下一帧即回收），
+   故只对 Vulkan 设置。
+
+> **仍存在的边界**：容量仍是**硬上限**（16384 draw/路径），超出即报错并截断；未做"帧内分批提交
+> （Finish/Execute 后复用块）"的无界方案。GL 端不参与槽位通道（仍走顶点折入）。
+
+### 8.10 GL 后端**不应用 PSO 的光栅状态（剔除）**（v4 收官补齐时实测，2026-09-12）
+
+**现象**：v4 收官补齐 `Material::double_sided` 时，对 GL 端做与 VK 同样的**反证**——把 GL 路径
+**两份**内置 PSO 的 `CullMode` **无条件**设为 `CULL_MODE_FRONT`（剔除正面）后重建，
+`scene_diff --scene materials --backends gl` 的输出与基线**逐位相同**
+（`mean rgb = (90.69, 106.49, 142.18) content = 13.78%`）；而**同一反证在 VK 上立即改变画面**
+（89.83 vs 90.69）。
+
+**结论（实测）**：**DG 的 GL 后端不响应 PSO 里的 `RasterizerDesc.CullMode`** —— `CULL_MODE_BACK`
+与 `CULL_MODE_FRONT` 都得到与"完全不剔除"相同的画面。故在 GL 端：
+
+- `Material::double_sided` 的 PSO 变体**会照常创建**（缓存/`UserShaderState` 逻辑不变），但**无视觉效果**；
+- GL 端行为等价于**始终双面渲染**（与 v4 之前完全一致 → **零回归**，但也**拿不到剔除收益**）；
+- ⚠️ **不是"OpenGL 不支持剔除"**（`glCullFace` 原生支持）——是 **DG 的 GL 后端没有把它映射下去**，
+  与 §8.3 / §8.5 同属"legacy 模拟后端能力不完整"这一类。
+- **旁证（同源疑点）**：GL 端 `--scene t1` 的「builtin vs T1 = max 0」**不能证明 T1 PSO 真被使用**
+  ——T1 是内置效果的逐位复刻，若切 PSO 在 GL 上静默失效，两者画面**也**会相同。即该判据在 GL 侧
+  **无判别力**（仍需一个"用户 shader 明显改变画面"的 GL 用例才能验证切 PSO 的有效性）。
+
+**待澄清（未做）**：无法从外部区分"完全忽略 `CullMode`"与"仅在 `CULL_MODE_FRONT` 上失效"——
+但既然本次实现里 `false → CULL_MODE_BACK` 亦得到不剔除的画面，"忽略"是最简一致解释。
+
+**对能力边界清单的含义**：GL 端再添一条 —— **面剔除（含逐材质单/双面）在 GL 端不生效**。若将来
+GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按 `double_sided` 生成两套几何 / 翻转背面
+法线），**不能依赖管线状态**。

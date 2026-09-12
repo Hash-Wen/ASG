@@ -37,7 +37,7 @@ PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**下一步 = v4「GL 与现代化的分离」**（后端策略分叉：现代端恢复 per-draw uniform/descriptor + 独立 mip 纹理，GL 保留 attribute + array 路线复刻但不否决架构），规划见 **`docs/planning/roadmap_v4.md`**。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`pls` 总集 / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
@@ -50,11 +50,12 @@ pls_project/
 ├── vcpkg.json              # vcpkg manifest 依赖清单
 ├── .clang-format           # 代码格式化配置（c++20）
 ├── AGENTS.md               # 本文件（AI 入口）
+├── cmake/                  # 共享 CMake 模块（pls 包配置模板 pls-config.cmake.in）
 ├── docs/                   # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
 │   ├── README.md           #   文档地图（分类入口，文档增删须回来更新）
 │   ├── standards/          #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
 │   ├── decisions/          #   ② 决策：architecture.md（架构 + ADR）、backlog.md（未决）
-│   ├── planning/           #   ③ 规划：roadmap_v4.md（现行）+ archive/（v1~v3 已归档）
+│   ├── planning/           #   ③ 规划：roadmap_v4.md（已收官 2026-09-12）+ archive/（v1~v3 已归档）
 │   ├── reference/          #   ④ 事实：env_variables.md、vsg_migration/（VSG 差异档案，冻结）
 │   ├── troubleshooting/    #   ⑤ 排障：gl_backend.md（GL/DG 后端能力边界与踩坑）
 │   ├── verification/       #   ⑥ 验证：性能基线 / 对拍基准登记
@@ -78,7 +79,8 @@ pls_project/
 │   ├── io/
 │   ├── app/
 │   └── backend/
-├── examples/               # 示例程序
+├── examples/               # 示例程序（面向使用方演示 API 用法；**将来独立成工程**，对齐 VSG 的 vsgExamples）
+├── tools/                  # 验证 / 基准 / 排障工具（scene_diff / mt_stress / material_diff / gl_minimal）——**随库走**，不随 examples 迁出（归属边界见 tools/CMakeLists.txt）
 ├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → pls 纯数据，assimp + stb）
 └── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
 ```
@@ -107,7 +109,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
-- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples 平级，当前同仓库不分离）。
+- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
 
 ---
 
@@ -119,7 +121,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
   - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），PLS 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
 - **新增依赖原则**：优先 vcpkg manifest。
-- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
+- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 
@@ -180,7 +182,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 ## 7. 工作约定（针对 AI 助手）
 
 1. **大任务先拆解，后动手**：承接大任务（跨文件、跨域、多步骤的里程碑任务）时，先完成拆解再开写，不直接动手：
-   - **评估整体任务**：通读相关文档（`AGENTS.md`、当前路线图 `docs/planning/roadmap_v4.md`、涉及域的架构说明），明确任务范围、目标与验收标准；
+   - **评估整体任务**：通读相关文档（`AGENTS.md`、路线图 `docs/planning/roadmap_v4.md`（**v4 已收官 2026-09-12**；下一里程碑 = 四库拆分 **D80**，未排期）、涉及域的架构说明），明确任务范围、目标与验收标准；
    - **对齐里程碑**：确认任务归属当前哪个里程碑/步骤（如 B1~B5 / C1~C5 / D1~D5），只做该步，不越界抢跑后续里程碑；
    - **确认整体技术路线**：关键技术决策先与用户对齐（见第 2 条「先确认，后动手」），优先参考 VSG 已验证模式，不临时发明新方案；
    - **拆解任务**：把任务拆成可独立验证的子任务，标清依赖关系（对应路线图「依赖」列）；
@@ -223,9 +225,18 @@ cmake --preset default
 cmake --build --preset default
 
 # 测试（组织/tag/命名规范见 tests/README.md）
-ctest --preset default                    # 全部注册组（pls_all + pls_core）
+ctest --preset default                    # 全部（单元组 3 条 + GPU 集成组 gpu 15 条 = 18，≈37s）
 ctest --preset default -R pls_core        # 只跑 core 域组
+ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
 pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
+
+# 安装（产出可分发的库包：include/ + lib/ + bin/ + share/pls/shaders）
+cmake --install .build --config Debug      # → <prefix>/（默认 .install，见 CMakePresets）
+
+# 外部工程消费（以 install 产物为唯一依赖，不需要源码树）
+#   find_package(pls CONFIG REQUIRED) → pls::pls / pls_SHADER_DIR / pls_RUNTIME_DIR
+#   配置：-DCMAKE_PREFIX_PATH=<prefix>；消费方须自带 /utf-8 并拷贝运行期 DLL
+#   （完整前置清单见 docs/decisions/backlog.md「examples 独立成工程」）
 
 # 代码格式化（clang-format）
 clang-format -i <file>
@@ -242,9 +253,9 @@ clang-format -i <file>
 | 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
 | 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
-| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D73 + P 待定） | 决策落定 / 状态演进时 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D84 + P 待定） | 决策落定 / 状态演进时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
-| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v4.md`（现行） | 每步完成 |
+| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**；下一里程碑 = 四库拆分 `decisions.md` D80，未见现） | 每步完成 |
 | 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |
 | 未决方向 / 想法 | `docs/decisions/backlog.md` | 有想法即记档 |
 | 运行期开关 | `docs/reference/env_variables.md` | 新增 / 删除开关时 |
@@ -270,3 +281,14 @@ clang-format -i <file>
 - 需长期引用的验证数据（性能基线、对拍结果）**写进正文**（`CHANGELOG.md` / roadmap 表格）或
   `docs/verification/`，**不得只放 `.ai_scratch/` 并引用**——该目录为临时产物、不入库、随时可清；
 - 过程产物（原始日志、中间输出、排查痕迹）放 `.ai_scratch/`，可随时删除。
+
+**工作方式收敛（2026-09-11 复盘定；见 `docs/decisions/decisions.md` **D84**）**：
+
+1. **审查门槛化**——三方对抗审查（`graphics-adversarial-review`）只在**契约层 / 分叉层 / 并发 / 内存**
+   这类**不可逆**改动上动用；文案措辞、目录调整、状态行回写**不审**（复盘依据：当日 10 条审查发现里
+   4 条是文档措辞，投入产出比差）。审查是**外援**（作者自陈能力边界）→ **慎用 ≠ 不用**，关键在
+   **门槛可控**：门槛内用它是**买保险**，门槛外用它是**买安慰**。
+2. **记录篇幅收敛**——`CHANGELOG.md` 每步 **≤ 30 行**；实现细节、推演过程、审查记录挪 `docs/`
+   （那里本来就有位置）。当"记录"本身需要维护时，它已从资产变成负债。
+3. **断言优先于叙述**——能用"将来会**主动报警**的断言"表达的结论，不要只写成文字：**文字会烂，
+   断言不会**。样板：`gpu_dgarrays_*`（把一段能力结论固化成 5 条 CTest 断言）。
