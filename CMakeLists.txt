@@ -54,6 +54,20 @@ option(PLS_BUILD_DATA_BRIDGE "Build pls_data_bridge (external data bridge, depen
 include(CTest)
 
 # ---------------------------------------------------------------------------
+# 文档断言：CHANGELOG 篇幅上限（AGENTS.md §9 / decisions.md D84：每步 <= 30 行）
+# ---------------------------------------------------------------------------
+# 纯文本检查（不依赖任何构建产物）→ 注册在此处，而不是 tests/（Catch2 单测）或 tools/（GPU 集成）。
+# 对应 D84 第 3 条「断言优先于叙述」：篇幅上限不再只是文档约定，超标会让 ctest 失败。
+if(BUILD_TESTING)
+    add_test(NAME doc_changelog_length
+             COMMAND ${CMAKE_COMMAND}
+                     -DCHANGELOG=${CMAKE_CURRENT_SOURCE_DIR}/CHANGELOG.md
+                     -DMAX_STEP_LINES=30
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_changelog.cmake)
+    set_tests_properties(doc_changelog_length PROPERTIES LABELS doc TIMEOUT 60)
+endif()
+
+# ---------------------------------------------------------------------------
 # 核心库（单库 + 功能域划分：core / maths / nodes / io / backend）
 # ---------------------------------------------------------------------------
 add_subdirectory(src)
