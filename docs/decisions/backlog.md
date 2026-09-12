@@ -232,7 +232,7 @@ D3D11「提交后 DISCARD 同一块」。
 
 1. 额外纹理若走「单 array + 槽内 slice」，与现代端 `TextureCache` 的**输出契约类型**不相容
    （`texture_cache.h:41` 的 `ensure_srv` 返回**单个** `ITextureView*`）→ **不存在"并存"形态**；
-2. 整体 array 化 = **回退 F.2b**（`CHANGELOG.md:536`「不再走 array + slice」、`roadmap_v4.md` MD2）
+2. 整体 array 化 = **回退 F.2b**（`CHANGELOG.md`「v4 F.2b」节「贴图由 TextureCache 直接按材质绑定，不再走 array + slice」、`roadmap_v4.md` MD2）
    → **MD1 架构红线**级改动，须显式授权；
 3. T1 承诺「同一份用户源四端通用」是**不可违反级**不变量 2（`t1_contract_abi.md:31`）
    → 任何仅现代端的扩展都会降级它；
@@ -298,6 +298,13 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    ④ **无指针捕获** → 拖出窗口即中断；
    ⑤ 旋转靠 lookAt **重正交化**而非四元数累加 → roll/up 漂移。
    手感常量写死在 `trackball.h:111-119`（**应外露**——手感是消费者偏好）。
+   ⚠️ **里程碑 B 已修的三条根因（改这块前先读，勿重犯）**：① **旋转漂移**——`rotate_view` 旋转后未
+   重新正交化 `up`，float 精度下累积误差致失正交、相机逐渐翻转 → 旋转后按
+   `forward=normalize(center-eye); side=normalize(cross(forward,up)); up=normalize(cross(side,forward))`
+   重建；② **"转久了就乱"**——根因是**坐标系不匹配**（非万向节锁）：`tball` 返回的旋转轴是相机
+   NDC/屏幕空间轴，直接在世界空间绕该轴转 eye-center 即错配 → 改为相机局部空间旋转
+   （`inverse(lookAt)` 包裹，对齐 VSG 原版 `rotate()`）；③ **左键反向**——`cross(a,b)` 参数顺序反 →
+   改 `cross(b,a)`。
 
 **P1 基座缺口（不做就不是基座）**
 

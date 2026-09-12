@@ -411,3 +411,72 @@ F.3 把现代端 per-draw 数据从「每路径一块 64KB 槽缓冲（上限 25
 **对能力边界清单的含义**：GL 端再添一条 —— **面剔除（含逐材质单/双面）在 GL 端不生效**。若将来
 GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按 `double_sided` 生成两套几何 / 翻转背面
 法线），**不能依赖管线状态**。
+
+### 8.11 跨后端通用约束与踩坑（历史归档，2026-09-12 自 `CHANGELOG.md` 搬入）
+
+> 本节点为 CHANGELOG 精简（D84「每步 ≤30 行」）的搬迁落点：收录**别处没有**的踩坑根因。
+> 已在 §8.3 / §8.5 / §8.6 / §8.7 / §8.8 / §8.9 记录的内容**不在此重复**（如 D3D11 槽缓冲
+> `USAGE_DYNAMIC`、`MAP_FLAG_DISCARD`、`SetBufferOffset` 须配 `SetBufferRange`、动态缓冲绑定时效、
+> `FinishFrame`、GL 离屏读回行序等）。
+
+**生命周期与内存**
+
+1. **worker contexts 指针悬垂**（里程碑 E，`0xDD`/`0xCD` 填充值）：`RenderEngine::initialize` 把
+   `dg_context.worker_contexts` 指向 `if` 块内**局部 vector** 的 `raw.data()`，而
+   `make_unique<RecordTraversal>` 在块外调用 → traversal 读到已释放/被复用的内存，deferred
+   `Begin`/`AddRef` 处 AV。修：`raw` 声明**移出块**，生命周期覆盖构造调用。
+2. **DYNAMIC 缓冲必须在"录制该 draw 的那个 context"上 Map**（DG Vulkan
+   `DvpVerifyDynamicAllocation` 校验）：deferred 路径下把 MVP Map 移入各 worker 的 deferred context
+   完成；单线程路径保留 immediate context 上 Map。
+3. **窗口启动白闪**：窗口创建即 `glfwShowWindow`，首帧渲染前暴露空窗口 → 改为**隐藏创建**，首次
+   `render_frame` Present 完成后再显示。
+
+**并发**
+
+4. **缓存并发写**（F.2b）：worker 录制期若往 per-material SRB / 纹理缓存插入（`map::operator[]`）
+   会竞态（实测 `--threads 4` 无输出/崩溃）→ 改**主线程预热**（`create_if_missing=true`），worker
+   只查（`false`，未命中报错跳过）。
+5. **空子区间的 worker 不能完全不设 PSO**（F.4b-2）：改为"仅 PSO 变化时切换"后，空子区间 worker
+   一次都不设 PSO → 其**空 command list 提交时进程崩溃**（`0xC0000005`；toycar + `--threads 4`
+   必现，materials 因每 worker 都有 draw 而不触发）。修：**外层先设一次内置 PSO**。
+
+**资源绑定与反射**
+
+6. **「声明但未使用」的资源会被编译器剔除**（F.4b-2）→ `GetVariableByName` 返回 null；若一律判失败
+   → SRB 创建失败 → 整批 draw **静默跳过**（当时三端都是空画面，却因"三端一致"而对拍**假 PASS**）。
+   修：核心变量（`SceneAttribs` / `LightParams` / `DrawItem`）严格，**纹理/采样器容忍缺失**（跳过绑定）。
+7. **`g_tex` 的 `MUTABLE` 不能在同一 SRB 上重复绑非空资源**（里程碑 D）→ 改 `DYNAMIC`。
+8. **DG 过滤枚举名**（F.2b）：`FILTER_TYPE_NEAREST` **不存在**，对应值是 `FILTER_TYPE_POINT`。
+
+**顶点布局 / 打包 / 上传**
+
+9. **纹理上传的 `Stride` 是 row pitch**（里程碑 C）：DG 期望 `width × value_size`，不是元素 stride；
+   写错在 Vulkan 断言 `stride is too small`。
+10. **枚举数值不对齐禁止强转**（里程碑 C）：`pls::Filter`/`AddressMode` 与 DG
+    `FILTER_TYPE`/`TEXTURE_ADDRESS_MODE` 数值不同（0 起 vs 1 起）→ 必须 switch 显式映射。
+11. **索引类型不能写死**（里程碑 D）：`DrawIndexed` 写死 `VT_UINT16` 而桥层用 `UIntArray`（uint32）
+    → 顶点乱连；按 `indices->value_size()` 动态选型。
+12. **兜底缓冲不能定额**（里程碑 D）：固定 256 顶点兜底缓冲遇真实模型（几千顶点）即 assert → 按需创建。
+13. **GL 顶点布局扩展必须同步改 InputLayout**（F.2b）：打包 stride 48→64 后忘改 PSO 的 LayoutElement
+    → 属性错位 → GL 画面大面积错乱（toycar **99.5%** 像素不同）。两处必须同步（见 `vertex_layout.h` 注释）。
+14. **obj 的 V 方向**（里程碑 D）：obj 与 DirectX 的 V 约定相反 → import flags 加 `aiProcess_FlipUVs`。
+
+**shader 契约与轨道判定**
+
+15. **GL 的 PSO 模板要求契约常量数组 `static`**（F.4b-4）：T1 复用 `create()` 装配的
+    `GraphicsPipelineStateCreateInfo`（只换 `pPS`），该结构体内是**指向**布局/资源变量/sampler 数组的
+    **指针** → 若数组是普通局部变量，`create()` 返回后悬垂。改 `static`（3 处）后才可安全复用。
+16. **`UseCombinedTextureSamplers` 两端相反**（F.4b-4）：GL 必须 `True`、现代端必须 `False`
+    （见 §3.6）——两条落地路径分别照此设置，勿张冠李戴。
+17. **轨道判据必须在 `#include` 展开前做**（F.4b-4）：展开后 ABI 头内容混入用户源，`forbidden` 检查
+    会把**合法输入误判为违约**（第 2 轮对抗审查的 HIGH，见 `planning/t1_contract_abi.md` §10）。
+18. **改 shader 不重建 → A/B 假阴性**（F.4b-3）：运行期从 **exe 目录**的 `shaders/` 加载（`resources/shaders`
+    由 POST_BUILD `copy_directory` 部署），改源文件不重建则部署副本未更新 → 首次 A/B 得到"哈希完全相同"
+    的假象。做法：**重建**，或设 `PLS_SHADER_PATH=<repo>/resources` 直接读源码树。
+19. **"渲染成功 / PASS" 不能证明轨道生效**（F.4b-3）：契约拒绝后是**回退内置**（不是报错退出），两种
+    情况下都"正常出图"→ 必须靠轨道日志 / `UserShaderState` 三态区分（T2a 同理）。
+
+**工具与平台**
+
+20. **`NOMINMAX`**（F.1）：工具/示例引入 GLFW（→ `windows.h`）带来的 min/max 宏会破坏
+    `std::min/std::max`，须在**文件最前**定义（库内已全局定义，工具/示例需自行定义）。

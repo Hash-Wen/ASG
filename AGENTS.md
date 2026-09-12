@@ -269,7 +269,7 @@ clang-format -i <file>
 1. `docs/decisions/decisions.md`：本周期**新拍板的决策**登记为 D 条；待定项（P）状态更新；被推翻 /
    演进的旧条目加「现状」标注（不改原文）；
 2. 当前 roadmap：状态列 ✅ + 验收结果；
-3. `CHANGELOG.md`：实现内容 + 踩坑 + 验收数据（**性能 / 回归数据写在正文表格中**）；
+3. `CHANGELOG.md`（**每步 ≤30 行**，D84）：变更要点 + 验收一行结论 + 指向权威文档的链接；**性能 / 回归等数据表写进 `docs/verification/`**（踩坑归 `troubleshooting/gl_backend.md`）；
 4. `docs/reference/env_variables.md`：新增 / 移除的环境变量；
 5. `docs/troubleshooting/gl_backend.md`：新的后端能力边界结论；
 6. `docs/verification/README.md`：新增验证证据登记；
