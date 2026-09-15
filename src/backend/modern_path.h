@@ -18,6 +18,7 @@
 #include "dg_context.h"
 #include "draw_item.h"
 #include "geometry_cache_modern.h"
+#include "ibl_cache.h"
 #include "modern_pipeline.h"
 #include "render_path.h"
 #include "texture_cache.h"
@@ -28,6 +29,7 @@ struct IDeviceContext;
 struct IPipelineState;
 struct IRenderDevice;
 struct IShaderResourceBinding;
+struct ISampler;
 struct Rect;
 struct Viewport;
 } // namespace Diligent
@@ -72,6 +74,9 @@ private:
 
     Diligent::IRenderDevice* device_ = nullptr;
     RenderTargetDesc target_desc_{};
+    // IBL（v5 G3）：烘焙三张图用的**主上下文**（观察指针；烘焙是一次性主线程操作，
+    // 不参与每帧录制，故与 worker_contexts_ 分开）。
+    Diligent::IDeviceContext* context_ = nullptr;
 
     // worker 并行录制用的 deferred contexts（构造期 addref 保存）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts_;
@@ -80,6 +85,15 @@ private:
     std::unique_ptr<TextureCache> texture_cache_;
     std::unique_ptr<GeometryCacheModern> geometry_cache_;
     std::unique_ptr<ModernPipeline> pipeline_;
+
+    // IBL（v5 G3）：三张全局预计算图（irradiance / prefiltered / BRDF LUT）。**帧级一次绑定**
+    // ——它们不随材质/draw 变化，故与现代端 per-material SRB 只是"每个 SRB 多绑同样的指针"。
+    std::unique_ptr<IblCache> ibl_cache_;
+    // IBL 专用采样器（linear + clamp + 三线性 mip，= 管线的默认采样器）。**主线程 create() 里取**
+    // 并存指针：录制期直接复用，避免在 worker 上触发采样器缓存的首次写入（见 sampler() 缓存语义）。
+    // 不能复用材质采样器：材质可能是 repeat，而 cube/LUT 必须 clamp（否则环境边缘出现接缝）。
+    // 生命周期归 pipeline_ 的采样器缓存。
+    Diligent::ISampler* ibl_sampler_ = nullptr;
 
     bool initialized_ = false;
     bool slot_overflow_reported_ = false;

@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "material_util.h"
+#include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
 #include "Graphics/GraphicsEngine/interface/CommandList.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
@@ -36,7 +37,8 @@ constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 
 ModernPath::ModernPath(const DgContext& dg_context) :
     device_(dg_context.device),
-    target_desc_(dg_context.target_desc)
+    target_desc_(dg_context.target_desc),
+    context_(dg_context.context)
 {
     bench_ = std::getenv("PLS_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -54,6 +56,7 @@ ModernPath::ModernPath(const DgContext& dg_context) :
     texture_cache_ = std::make_unique<TextureCache>(dg_context.device);
     geometry_cache_ = std::make_unique<GeometryCacheModern>(dg_context.device);
     pipeline_ = std::make_unique<ModernPipeline>(dg_context.device, dg_context.target_desc, srb_count);
+    ibl_cache_ = std::make_unique<IblCache>(device_, context_);
 }
 
 ModernPath::~ModernPath() = default;
@@ -78,7 +81,18 @@ bool ModernPath::create()
         return true;
     }
     initialized_ = pipeline_->create();
-    return initialized_;
+    if (!initialized_)
+    {
+        return false;
+    }
+
+    // IBL 采样器：管线默认采样器即 linear + clamp + 三线性 mip（sampler_util.h），正是 cube/LUT
+    // 所需。**在主线程这里取一次**并存指针：录制期（含 worker）直接复用，不碰采样器缓存。
+    ibl_sampler_ = pipeline_->sampler(nullptr);
+
+    // 注意：IBL 烘焙**不在这里**做 —— 环境图挂在 `AmbientLight` 上，只有 `render_frame` 拿得到
+    // view（见那里的 `bake_if_changed` 调用）。
+    return true;
 }
 
 void ModernPath::prepare_slot_data(const std::vector<DrawGeometry>& items, std::vector<DrawItemData>& out)
@@ -96,10 +110,38 @@ void ModernPath::prepare_slot_data(const std::vector<DrawGeometry>& items, std::
 
 bool ModernPath::render_frame(View& view, const FrameInput& input)
 {
-    (void)view;
     if (!create())
     {
         return false;
+    }
+
+    // IBL 环境来源（v5 G3）：环境图挂在 `AmbientLight` 上（`state/light.h`）⇒ 只能在**有 view 时**取。
+    // `bake_if_changed` 内建变更检测：同一张图只做一次指针比较（每帧调用零成本），**只有换图才重烘**。
+    {
+        std::vector<LightInstance> ibl_lights;
+        collect_lights(view, ibl_lights);
+        const pls::Image* env = environment_image(ibl_lights);
+        const auto ibl_t0 = std::chrono::steady_clock::now();
+        switch (ibl_cache_->bake_if_changed(env))
+        {
+            case IblCache::BakeResult::Baked:
+            {
+                const double ibl_ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ibl_t0)
+                        .count();
+                pls::info("[ibl][{}] baked from {} ({} mips) in {:.1f} ms", bench_label_,
+                          env != nullptr ? "HDR environment image" : "procedural sky",
+                          ibl_cache_->prefiltered_mip_count(), ibl_ms);
+                break;
+            }
+            case IblCache::BakeResult::Failed:
+                // 失败不阻断渲染：三张图退化为 1×1 黑 ⇒ 环境项贡献 0、只剩直接光（画面可见地变暗）。
+                pls::warn("[ibl][{}] bake failed: {} — environment term is black", bench_label_,
+                          ibl_cache_->last_error());
+                break;
+            case IblCache::BakeResult::Unchanged:
+                break;
+        }
     }
 
     ITextureView* rtv = input.target.rtv;
@@ -126,6 +168,13 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     viewport.MinDepth = 0.0f;
     viewport.MaxDepth = 1.0f;
     input.context->SetViewports(1, &viewport, rt_width, rt_height);
+
+    // v5 G3：**天空盒背景** —— 清屏之后、任何物体之前（该 PSO **关深度测试**，不做深度比较）。
+    // 它替换掉"一块纯色背景"：无 `--env` 时同样有（那片程序生成的渐变天空）。
+    // ⚠️ 必须在 SetViewports 之后（全屏三角形由 NDC 经视口映射到屏幕）。
+    // ⚠️ `view_proj` 是**帧粒度**的 projection × view（`FrameInput` 已算好）——内部求逆写 SkyParams，
+    //    背景因此跟随相机。
+    pipeline_->draw_sky(input.context, input.view_proj, ibl_cache_->environment_srv());
 
     Rect scissor;
     scissor.left = 0;
@@ -189,7 +238,10 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                     geometry.material ? geometry.material->sampler.get() : nullptr;
                 pipeline_->material_srb(path, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
                                         texture_cache_->ensure_srv(emissive_image(geometry)),
-                                        pipeline_->sampler(sampler_desc), /*create_if_missing=*/true);
+                                        texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
+                                        ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
+                                        ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
+                                        ibl_sampler_, /*create_if_missing=*/true);
             }
         }
     }
@@ -223,7 +275,20 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             }
             else
             {
-                std::memcpy(light, input.light_params, 20 * sizeof(float));
+                std::memcpy(light, input.light_params, sizeof(input.light_params));
+            }
+        }
+        {
+            // 多光源数组（v5 G2 收尾）：与 LightParams 同机制（DYNAMIC + 每帧每录制 ctx Map）。
+            MapHelper<float> lights(input.context, pipeline_->light_array_buffer(), MAP_WRITE,
+                                    MAP_FLAG_DISCARD);
+            if (!lights)
+            {
+                pls::error("[modern] LightArray Map failed, multi-light not updated this frame");
+            }
+            else
+            {
+                std::memcpy(lights, input.light_array, sizeof(input.light_array));
             }
         }
 
@@ -294,7 +359,10 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     Diligent::IShaderResourceBinding* srb =
         pipeline_->material_srb(path_index, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
                                 texture_cache_->ensure_srv(emissive_image(geometry)),
-                                pipeline_->sampler(sampler_desc), /*create_if_missing=*/false);
+                                texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
+                                ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
+                                ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc), ibl_sampler_,
+                                /*create_if_missing=*/false);
     if (srb == nullptr)
     {
         return false;
@@ -400,7 +468,20 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             }
             else
             {
-                std::memcpy(light, input.light_params, 20 * sizeof(float));
+                std::memcpy(light, input.light_params, sizeof(input.light_params));
+            }
+        }
+        {
+            // 多光源数组：每个 worker 的 deferred ctx 各自上传一份（同 LightParams 的理由）。
+            MapHelper<float> lights(worker_ctx, pipeline_->light_array_buffer(), MAP_WRITE,
+                                    MAP_FLAG_DISCARD);
+            if (!lights)
+            {
+                pls::error("[modern] worker {} LightArray Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(lights, input.light_array, sizeof(input.light_array));
             }
         }
 

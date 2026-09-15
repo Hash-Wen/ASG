@@ -10,9 +10,12 @@
 
 #include <pls/app/view.h>
 #include <pls/core/data.h>
+#include <pls/io/logger.h>
 #include <pls/nodes/geometry.h>
 
 #include "scene_collect.h"
+// v5 G3 续（2026-09-15）：与现代化端**共用同一套** box filter / mip 链构建（见该文件头注释）。
+#include "mipmap_util.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
 namespace pls
@@ -77,7 +80,8 @@ TextureBank::TextureBank(Diligent::IRenderDevice* device) : device_(device) {}
 
 TextureBank::~TextureBank() = default;
 
-bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank)
+bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank,
+                               bool srgb)
 {
     // 目标尺寸：所有贴图最大宽高，再向上对齐到 2 的幂（仅全白层时退回 1×1）。
     uint32_t target_w = 1;
@@ -102,6 +106,27 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
     const Diligent::Uint32 num_images = static_cast<Diligent::Uint32>(keys.size());
     const Diligent::Uint32 num_layers = num_images + 1; // +1 全白兜底层
     const size_t layer_bytes = static_cast<size_t>(target_w) * target_h * 4;
+    const Diligent::Uint32 mip_count = backend::mip_level_count(target_w, target_h);
+
+    // 运行确认日志（重建很罕见 ⇒ 不是每帧日志）：打印 array 实际尺寸 / 层数 / mip 数 **与每个源图尺寸**。
+    // 为什么连源图尺寸一起打：array 要求所有层同尺寸 ⇒ 小于目标尺寸的源图会被**放大**重采样，
+    // 而现代化端用**原生尺寸**纹理 ⇒ 高细节小图（如 512² 的脸部贴图落在 1024² array 里）在 GL 端
+    // 会被模糊掉。这是**静默**偏差（不报错、只在画面/对拍上体现），必须能从日志里核出来。
+    {
+        std::string sources;
+        for (Diligent::Uint32 i = 0; i < num_images; ++i)
+        {
+            const auto* pixel = static_cast<const pls::Data*>(keys[i]);
+            if (i != 0)
+            {
+                sources += ", ";
+            }
+            sources += std::to_string(pixel->width()) + "x" + std::to_string(pixel->height());
+        }
+        pls::info("[gl] array '{}' ({}): {} image(s) [{}] -> {}x{} x {} layers, {} mips", name,
+                  srgb ? "sRGB" : "linear", num_images, sources, target_w, target_h, num_layers,
+                  mip_count);
+    }
 
     // 为每个 slice 准备初始数据（先全白填充，再对真实贴图缩放覆盖）。
     std::vector<std::vector<std::uint8_t>> slices(num_layers, std::vector<std::uint8_t>(layer_bytes, 255));
@@ -112,25 +137,52 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
                               pixel->height(), slices[i].data(), target_w, target_h);
     }
 
+    // v5 G3 续（2026-09-15）：为每个 slice 生成**完整 mip 链** —— 修掉「GL 端贴图无 mip 链」
+    //（`backlog.md` 2026-09-14：高细节贴图缩小采样时 GL 取全分辨率内容 ⇒ 与现代化端明显不同、
+    //  且 GL 画面本身闪烁/噪点）。过滤算法与现代化端**同一份实现**（`mipmap_util.h`）⇒ 不会引入
+    //  "两套 mip 算法不一致"的新差异。
+    // 上传顺序遵 DG 约定：**slice 主序、mip 次序**（子资源下标 = `slice * MipLevels + mip`），
+    // 依据 = GraphicsEngineOpenGL 的 `Texture2DArray_GL/TextureCubeArray_GL` 与 WebGPU 实现的取址方式。
+    std::vector<std::vector<std::uint8_t>> mips;
+    mips.reserve(static_cast<size_t>(num_layers) * mip_count);
+    for (Diligent::Uint32 i = 0; i < num_layers; ++i)
+    {
+        std::vector<std::vector<std::uint8_t>> chain =
+            backend::build_mip_chain_rgba8(slices[i].data(), target_w, target_h);
+        for (auto& level : chain)
+        {
+            mips.push_back(std::move(level));
+        }
+    }
+
     Diligent::TextureDesc td;
     td.Name = name;
     td.Type = Diligent::RESOURCE_DIM_TEX_2D_ARRAY;
     td.Width = target_w;
     td.Height = target_h;
     td.ArraySize = num_layers;
-    td.MipLevels = 1; // 无 mip 约定（sampler mipmap 强制组合会采样未初始化 level）
-    td.Format = Diligent::TEX_FORMAT_RGBA8_UNORM_SRGB;
+    td.MipLevels = mip_count;
+    // 颜色贴图（base / emissive）标 sRGB → 采样自动 decode 到线性；MR 是**数据** →
+    // UNORM（不 decode，否则 roughness/metallic 被提亮）。
+    td.Format = srgb ? Diligent::TEX_FORMAT_RGBA8_UNORM_SRGB : Diligent::TEX_FORMAT_RGBA8_UNORM;
     td.BindFlags = Diligent::BIND_SHADER_RESOURCE;
     td.Usage = Diligent::USAGE_DEFAULT;
 
-    std::vector<Diligent::TextureSubResData> sub_res(num_layers);
+    std::vector<Diligent::TextureSubResData> sub_res(mips.size());
     for (Diligent::Uint32 i = 0; i < num_layers; ++i)
     {
-        sub_res[i].pData = slices[i].data();
-        sub_res[i].Stride = static_cast<Diligent::Uint64>(target_w) * 4; // row pitch = w × 4B
+        Diligent::Uint32 level_w = target_w;
+        for (Diligent::Uint32 mip = 0; mip < mip_count; ++mip)
+        {
+            const size_t index = static_cast<size_t>(i) * mip_count + mip;
+            sub_res[index].pData = mips[index].data();
+            // row pitch = **该级**宽 × 4B（逐级减半；写死 level 0 的宽会让 mip 行错位）。
+            sub_res[index].Stride = static_cast<Diligent::Uint64>(level_w) * 4;
+            level_w = std::max<Diligent::Uint32>(1, level_w / 2);
+        }
     }
     Diligent::TextureData tex_data;
-    tex_data.NumSubresources = num_layers;
+    tex_data.NumSubresources = static_cast<Diligent::Uint32>(mips.size()); // = MipLevels × ArraySize
     tex_data.pSubResources = sub_res.data();
 
     Diligent::RefCntAutoPtr<Diligent::ITexture> new_array;
@@ -166,12 +218,19 @@ bool TextureBank::rebuild(View& view)
     std::sort(base_keys.begin(), base_keys.end());
     std::vector<const void*> emissive_keys = collect_emissive_keys(view);
     std::sort(emissive_keys.begin(), emissive_keys.end());
+    std::vector<const void*> mr_keys = collect_mr_keys(view);
+    std::sort(mr_keys.begin(), mr_keys.end());
 
-    if (!rebuild_bank("SceneTextureArray", base_keys, base_))
+    if (!rebuild_bank("SceneTextureArray", base_keys, base_, /*srgb=*/true))
     {
         return false;
     }
-    if (!rebuild_bank("SceneEmissiveTextureArray", emissive_keys, emissive_))
+    if (!rebuild_bank("SceneEmissiveTextureArray", emissive_keys, emissive_, /*srgb=*/true))
+    {
+        return false;
+    }
+    // MR array 是**线性**（UNORM）——与上面两个 sRGB array 的关键差异。
+    if (!rebuild_bank("SceneMrTextureArray", mr_keys, mr_, /*srgb=*/false))
     {
         return false;
     }
@@ -203,6 +262,11 @@ float TextureBank::resolve_base_slice(Geometry& geometry)
 float TextureBank::resolve_emissive_slice(Geometry& geometry)
 {
     return resolve_slice(emissive_, emissive_image(geometry));
+}
+
+float TextureBank::resolve_mr_slice(Geometry& geometry)
+{
+    return resolve_slice(mr_, metallic_roughness_image(geometry));
 }
 
 } // namespace backend

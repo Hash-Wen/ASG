@@ -6,8 +6,8 @@
 //   StateGroup/状态栈，obj/glTF 材质均 per-mesh）。纯数据对象，资源/绑定在
 //   backend 域按需消费。
 // 裁剪项：vsg 的 Material 层级（PBRMaterial/PhysicalMaterial…）、Vulkan 资源字段
-// 一律不引入；当前承载 diffuse（base_color）+ emissive 语义（v4 F.2 起）与通用着色
-// 参数槽。metallic/rough 等为 glTF/PBR 预留给位，本期不消费。
+// 一律不引入；当前承载 diffuse（base_color）/ emissive（v4 F.2）/**PBR metallicRoughness
+// （v5 G2）** 语义与通用着色参数槽。PBR 参数走 glTF 2.0 `pbrMetallicRoughness` 约定。
 // ---------------------------------------------------------------------------
 
 #include <pls/core/copy_op.h>
@@ -34,6 +34,25 @@ public:
     ref_ptr<Image> emissive_image;
     // 自发光系数（rgb 为辐照；a 保留为 1）。默认 0 = 不自发光（不改变既有画面）。
     vec4 emissive_factor{0.0f, 0.0f, 0.0f, 1.0f};
+    // ---- PBR（v5 G2：glTF `pbrMetallicRoughness`）----------------------------
+    // 金属度系数（glTF `metallicFactor`）。0 = 全电介质，1 = 完全金属。
+    //
+    // **默认 0.0（电介质）**—— 这个默认值服务的是「**该资产完全没有 PBR 信息**」这种情形
+    //（OBJ / PLY / 早期 FBX：只有 Kd/Ks/Ns，没有金属度概念）⇒ 只能当电介质，**1.0 会让整模型变金属**。
+    //
+    // ⚠️ 别把它和「glTF 规范里 `metallicFactor` 缺省 1.0」混为一谈（v5 G3 踩过）：
+    //    - glTF **文件内缺该字段** → 由**数据桥**保证按规范取 1.0（assimp 对 glTF 会提供该键，
+    //      桥"取到才覆盖"）——**不是靠本类的构造默认值**；
+    //    - 本类默认值只对"桥取不到键"的资产生效 ⇒ 那些资产必须是 0.0。
+    //    实测证据：曾把默认改成 1.0 → **ToyCar（glTF）画面逐字节不变**（说明 glTF 不吃默认值），
+    //    但 **OBJ 人物模型整体变成金属**（皮肤像抛光金属，用户实测报到）⇒ 已回退为 0.0。
+    // glTF 文件**显式给出** factor 时一律以文件值为准（数据桥"取到才覆盖"）。
+    float metallic_factor = 0.0f;
+    // 粗糙度系数（glTF `roughnessFactor`，规范默认 1.0 = 完全粗糙）。与 glTF 一致，不偏离。
+    float roughness_factor = 1.0f;
+    // 金属度-粗糙度贴图（glTF `metallicRoughnessTexture`）：**G = roughness，B = metallic**，
+    // 与上面两个 factor **相乘**。空 = 无贴图（仅用 factor）。
+    ref_ptr<Image> metallic_roughness_image;
     // 用户自定义 shader 参数（v4 F.4 收尾的**验证实例**，见 `shader_contract.md` §13）：
     // 经 per-draw 槽（现代端）或顶点折入（GL）送达用户 shader 的 `PlsFragmentIn::params`。
     // 默认 (1,1,1,1) = 恒等，**不改变任何既有画面**；仅 `shader` 非空时才有消费者。

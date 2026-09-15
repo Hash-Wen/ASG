@@ -2,13 +2,17 @@
 
 // backend 私有组件：场景贴图打包为 Texture2DArray + slice 映射（GL 兼容路径专用）。
 //
-// v4 F.2b 起维护**两个** array：主色（base_color）与自发光（emissive）。GL 后端不按 draw
-// 重放绑定，故所有贴图打包进 array、用顶点 slice 选择，单 SRB 零切换；
-// 现代端不走本组件（用 TextureCache 的独立纹理 + per-material SRB）。
+// v4 F.2b 起维护**两个** array：主色（base_color）与自发光（emissive）；v5 G2 收尾加**第三个**
+// MR（metallicRoughness）。GL 后端不按 draw 重放绑定，故所有贴图打包进 array、用顶点 slice 选择，
+// 单 SRB 零切换；现代端不走本组件（用 TextureCache 的独立纹理 + per-material SRB）。
+//
+// ⚠️ 三个 array 的**像素格式不同**：base/emissive 是颜色 → `RGBA8_UNORM_SRGB`；
+//    MR 是数据（roughness/metallic）→ `RGBA8_UNORM`（按 sRGB 采会误解码 → 取值错误）。
 //
 // 职责：
 //   - 收集场景贴图（RGBA8、无 mip），按最大宽高（2 的幂对齐）建 TEX_2D_ARRAY，末层全白兜底；
-//   - 维护 image 像素数据指针 → array 层号映射（resolve_base_slice / resolve_emissive_slice）；
+//   - 维护 image 像素数据指针 → array 层号映射（resolve_base_slice / resolve_emissive_slice /
+//     resolve_mr_slice）；
 //   - 运行期出现集合外新贴图 → 置 dirty，由 record() 触发下帧 rebuild。
 //
 // 与 ScenePipeline / GeometryCache 解耦：本组件只产出纹理资源与层序状态，不做 shader 绑定、
@@ -45,17 +49,19 @@ public:
     // 是否需要重建（首帧 / 运行期出现新贴图）。
     bool requires_rebuild() const noexcept { return !base_.ready || images_dirty_; }
 
-    // 重建 base / emissive 两个 array。成功后更新 slice 映射；失败保持旧状态并返回 false。
+    // 重建 base / emissive / mr 三个 array。成功后更新 slice 映射；失败保持旧状态并返回 false。
     bool rebuild(View& view);
 
     // 解析某 Geometry 的采样层号：无贴图走白层；集合外新贴图置 dirty（下帧重建），
     // 本帧先用白层兜底。值写入顶点数据用（float）。
     float resolve_base_slice(Geometry& geometry);
     float resolve_emissive_slice(Geometry& geometry);
+    float resolve_mr_slice(Geometry& geometry);
 
-    // 当前 base / emissive array 的 SRV（供 ScenePipeline::bind_texture）。
+    // 当前 base / emissive / mr array 的 SRV（供 ScenePipeline::bind_texture）。
     Diligent::ITextureView* srv() const noexcept { return base_.srv; }
     Diligent::ITextureView* emissive_srv() const noexcept { return emissive_.srv; }
+    Diligent::ITextureView* mr_srv() const noexcept { return mr_.srv; }
 
 private:
     // 一个 texture array 及其 image→slice 映射。
@@ -68,8 +74,8 @@ private:
         bool ready = false;
     };
 
-    // 用给定贴图数据指针集合建 array（含末层全白兜底）。
-    bool rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank);
+    // 用给定贴图数据指针集合建 array（含末层全白兜底）。srgb 决定像素格式（颜色贴图 true / MR false）。
+    bool rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank, bool srgb);
 
     // 解析层号：无贴图 → 白层；未命中 → 置 dirty 并返回白层。
     float resolve_slice(Bank& bank, const Image* image);
@@ -78,6 +84,7 @@ private:
 
     Bank base_;
     Bank emissive_;
+    Bank mr_;
     bool images_dirty_ = true; // 首帧或新 image 出现时为 true，record() 重建 array
 };
 

@@ -605,7 +605,14 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     }
 
     // 渲染到离屏目标（record 内部：清屏 + 绘制 + Flush；不 Present）。
-    impl_->traversal->record(view);
+    // ⚠️ 必须判返回值：record 返回 false（空 view / 拿不到渲染目标）时**这一帧没画**，下面读回的
+    // 是**未初始化**的离屏纹理 ⇒ 直接返回空图（调用方按"渲染失败"处理），而不是把垃圾像素当结果
+    // 交给对拍 —— 否则会变成"假 PASS / 假 FAIL"（对拍最怕的静默错误）。
+    if (!impl_->traversal->record(view))
+    {
+        pls::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
+        return {};
+    }
     if (!impl_->offscreen_color || !impl_->offscreen_staging)
     {
         return {};
@@ -676,24 +683,27 @@ bool RenderEngine::is_offscreen() const noexcept
     return impl_->offscreen;
 }
 
-void RenderEngine::render_frame(const ref_ptr<View>& view)
+bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
     {
-        return;
+        return false;
     }
 
     // 场景为空（view == nullptr）时 RecordTraversal::record 直接返回，不做任何 GL 动作
     //（不初始化/清屏/Flush），见 record_traversal.cpp 注释。首个带 view 的帧才完成惰性初始化。
-    impl_->traversal->record(view);
+    const bool recorded = impl_->traversal->record(view);
 
-    // traversal 记录后交换链 backbuffer 已渲染完成，此处直接 Present。
+    // ⚠️ Present 与"是否画了内容"**解耦**：即使本帧无内容也照常 Present —— 跳过 Present 会改变
+    // 交换链状态机（2026-09 的 GL 修复正是**删掉**了 set_skip_next_present 那条路），不能为了
+    // "别显示空帧"在这里省掉 Present。调用方按返回值决定"要不要显示窗口"。
     // RenderEngine 持有 swap_chain 强引用（DgContext 内部持有）。
     ISwapChain* sc = impl_->swap_chain.RawPtr();
     if (sc != nullptr)
     {
         sc->Present(impl_->sync_interval);
     }
+    return recorded;
 }
 
 void RenderEngine::resize(int width, int height)

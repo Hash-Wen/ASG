@@ -13,10 +13,13 @@
 // 与 GeometryCache 解耦：顶点打包在 GeometryCache（共享 vertex_layout.h 常量）。
 
 #include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
+#include <pls/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
+#include <pls/state/sampler.h>         // pls::AddressMode（v5 G3 收尾：PSO 的寻址模式变体维度）
 
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -39,6 +42,21 @@ namespace pls
 namespace backend
 {
 
+// GL 的 PSO 变体维度之二：**材质阵列采样器的寻址模式**。
+// 索引顺序只在本头文件内约定（**勿与 pls 枚举值混淆**：pls 里 Repeat=0 / Mirror=1 / Clamp=2）；
+// IBL 三张图不参与本维度（cube/LUT 恒 clamp，见 scene_pipeline.cpp 的采样器表）。
+inline constexpr unsigned k_pso_address_variants = 3;
+inline unsigned pso_address_variant(pls::AddressMode mode) noexcept
+{
+    switch (mode)
+    {
+        case pls::AddressMode::ClampToEdge: return 0;
+        case pls::AddressMode::Repeat: return 1;
+        case pls::AddressMode::MirrorRepeat: return 2;
+    }
+    return 0;
+}
+
 class ScenePipeline
 {
 public:
@@ -55,15 +73,36 @@ public:
     // 惰性建 PSO + MVP 缓冲（幂等；中途失败释放全部关键资源以便重试）。
     bool create();
 
-    // texture array 就绪后为全部 SRB 重建绑定（base / emissive 两个 array SRV + MVP buffer）。
+    // texture array 就绪后为全部 SRB 重建绑定（base / emissive / mr 三个 array SRV + MVP buffer
+    // + IBL 三张全局图）。
     // v4 F.2b：emissive array 为空时用 base 兜底（无自发光几何的 slice 指向白层，不影响画面）。
-    bool bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv);
+    // v5 G2 收尾：mr array 同理——无 MR 贴图的几何其 slice 指向白层（采样 (1,1) → 零扰动）。
+    //
+    // v5 G3（IBL）：三张图**不是 array、不折顶点**——它们是独立的 `TextureCube`/`Texture2D`，
+    // 全局唯一、整帧不变。GL 端的约束是"不能 per-draw 换纹理"，而这组资源根本不需要 per-draw
+    // 切换 ⇒ 挂在**帧级 SRB**（本函数）上即可，与三个 array 同一条路径、同样安全。
+    // 采样器走 PSO 的 immutable 表（DG 按 `<纹理名>_sampler` 自动关联），故不在本函数绑定。
+    bool bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
+                      Diligent::ITextureView* mr_srv, Diligent::ITextureView* ibl_irradiance_srv,
+                      Diligent::ITextureView* ibl_prefiltered_srv, Diligent::ITextureView* ibl_brdf_srv);
 
-    // 内置 PSO：按**是否双面**取（`double_sided` 是 **PSO 状态**而非顶点/槽数据，见 material_util.h）。
-    // 索引 0 = 单面（背面剔除）/ 1 = 双面（不剔除）。
-    Diligent::IPipelineState* pso(bool double_sided) const noexcept
+    // ---------------------------------------------------------------------
+    // v5 G3：**天空盒背景**（全屏三角形，单独一遍）—— 与 `ModernPipeline::draw_sky` 同语义，
+    // 差异只在 GL 的送达方式：combined sampler + **immutable sampler 烘焙进 PSO**
+    //（挂在 `g_sky_tex` 上，DG 按 `<纹理名>_sampler` 自动关联）⇒ SRB 里只绑 `SkyParams` + 源图。
+    //
+    // 调用时机：**清屏之后、任何物体之前**（关深度测试，不做深度比较 ⇒ 无跨端差异源）。
+    // 为什么它不碰「DG GL 不按 draw 重放状态」那条约束（gl_backend.md §8.3/§8.5）：整帧只有这
+    // 一遍，且它自带完整状态集（SetPipelineState → Commit → Draw），前后不存在"同 PSO 内换状态"。
+    void draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+                  Diligent::ITextureView* sky_srv);
+
+    // 内置 PSO：按 **(是否双面 × 阵列寻址模式)** 取——两者都是**材质级常量**且**都只能落在 PSO
+    // 状态里**（DG GL 不按 draw 重放状态）⇒ 与 `double_sided` 同一套路（见 material_util.h）。
+    // 索引：剔除 [0]=单面（背面剔除）/[1]=双面（不剔除）；寻址由 pso_address_variant() 给（0..2）。
+    Diligent::IPipelineState* pso(bool double_sided, pls::AddressMode address) const noexcept
     {
-        return pso_[double_sided ? 1u : 0u];
+        return pso_[double_sided ? 1u : 0u][pso_address_variant(address)];
     }
 
     // T1 契约轨（`pls_*()` ABI，docs/planning/t1_contract_abi.md）：按 shader 文件名为材质取独立 PSO
@@ -71,14 +110,14 @@ public:
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
     // ⚠️ 创建 GPU 资源 → 必须**主线程**调用（worker 录制期传 create_if_missing=false 只查缓存）。
     Diligent::IPipelineState* t1_pso_for(const std::string& shader_file, bool double_sided,
-                                         bool create_if_missing);
+                                         pls::AddressMode address, bool create_if_missing);
     // 指定用户 shader（文件名，相对 shaders/）在本管线的落地状态（v4 F.4 收尾）。
     // T1 轨：成功建 PSO → t1_psos_；被契约校验拒绝（含非 T1 的 T2 文件）→ rejected_shaders_。
     [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const
     {
         for (const auto& entry : t1_psos_)
         {
-            if (entry.first.first == shader_file)
+            if (std::get<0>(entry.first) == shader_file)
             {
                 return UserShaderState::Active;
             }
@@ -90,12 +129,16 @@ public:
         return UserShaderState::NotRequested;
     }
 
-    // 指定索引的 SRB（越界返回 nullptr；no-arg 重载取索引 0 = 单线程路径）。
-    Diligent::IShaderResourceBinding* srb(size_t index) const noexcept;
-    Diligent::IShaderResourceBinding* srb() const noexcept { return srb(0); }
+    // 取「录制路径 × 阵列寻址变体」对应的 SRB（越界返回 nullptr；index 0 = 单线程路径）。
+    // ⚠️ 必须与本次 draw 所用 PSO **同寻址变体**：immutable sampler 的描述是 DG **资源签名**的
+    // 组成部分，变体之间签名不同 ⇒ 拿别的变体的 SRB 去 draw 会触发 DG 的 SRB 兼容性断言
+    //（2026-09-15 实测）。展平规则：path_index * k_pso_address_variants + pso_address_variant(address)。
+    Diligent::IShaderResourceBinding* srb(size_t path_index, pls::AddressMode address) const noexcept;
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     // E.4 灯光参数 uniform（DYNAMIC，每帧每录制 ctx Map 一次；帧粒度，GL 安全）。
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
+    // v5 G2 收尾：多光源数组（布局见 light_array.h；同 DYNAMIC + 每帧 Map）。
+    Diligent::IBuffer* light_array_buffer() const noexcept { return light_array_buffer_; }
     size_t srb_count() const noexcept { return srbs_.size(); }
 
 private:
@@ -103,22 +146,34 @@ private:
     RenderTargetDesc target_desc_{};
     size_t num_srbs_ = 1;
 
-    // 内置 PSO：索引 0 = 单面（背面剔除），1 = 双面（不剔除）。
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2];
+    // 内置 PSO：[剔除 2] × [阵列寻址 k_pso_address_variants]（见 pso()）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][k_pso_address_variants];
     // 内置 VS：T1 材质的 PSO 复用它（VS 由 PLS 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // PSO 创建模板：create() 装配一次（布局/资源变量/immutable sampler 都是契约常量，
     // 指向 create() 内的 **static** 数组 → 生命周期安全），T1 只替换 pPS。
-    Diligent::GraphicsPipelineStateCreateInfo pso_template_{};
+    // **按寻址模式各一份**：immutable sampler 表随寻址模式变（其余字段相同）。
+    Diligent::GraphicsPipelineStateCreateInfo pso_template_[k_pso_address_variants]{};
     bool has_pso_template_ = false;
-    // T1 材质 PSO 缓存（key = (**shader 文件名**, 是否双面)）与"已拒绝"备忘（避免重复报错刷屏）。
-    std::map<std::pair<std::string, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> t1_psos_;
+    // T1 材质 PSO 缓存（key = (**shader 文件名**, 是否双面, 阵列寻址模式)）与"已拒绝"备忘
+    //（避免重复报错刷屏）。三个维度都是 PSO 状态 ⇒ 任一变化都必须另建 PSO。
+    std::map<std::tuple<std::string, bool, pls::AddressMode>,
+             Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
+        t1_psos_;
     std::set<std::string> rejected_shaders_;
     // 每录制路径一个 SRB（索引 0 = 单线程/immediate；其余对应 worker deferred）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> srbs_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
     // E.4 灯光参数 uniform（cbuffer LightParams，20 floats = 80B）。
     Diligent::RefCntAutoPtr<Diligent::IBuffer> light_buffer_;
+    // v5 G2 收尾：多光源数组（cbuffer LightArray，见 backend/light_array.h）。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> light_array_buffer_;
+
+    // v5 G3：天空盒背景（懒建于 draw_sky 首帧；与材质 SRB 无关 —— 整帧只有这一遍）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> sky_pso_;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> sky_srb_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> sky_params_buffer_;
+    bool sky_unavailable_ = false; // 建失败 → 只报一次，之后静默跳过（不每帧刷屏）
 };
 
 } // namespace backend

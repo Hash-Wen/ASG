@@ -18,12 +18,20 @@
 #include <pls/maths/vec3.h>
 #include <pls/state/light.h>
 
+#include "scene_collect.h"
+
 namespace pls
 {
 namespace backend
 {
 
-inline void pack_light_params(const View& view, float (&out)[20])
+// 打包**单灯参**（`LightParams`，20 floats）。注意这是 **ABI 冻结面**：字段名/偏移不可动
+//（`pls_light()` 与 T1 用户源按名读；D82/D86）。语义 = "环境光 + **第一盏**平行光"，
+// 多灯走 `pack_light_array`。
+// v5 G2 收尾：入参改为**收集结果**（灯节点 + 世界变换），平移/旋转语义见 state/light.h。
+// `view` 仍需要（取相机世界位置填 `g_view_pos`）。
+inline void pack_light_params(const View& view, const std::vector<LightInstance>& lights,
+                              float (&out)[20])
 {
     for (int i = 0; i < 20; ++i)
     {
@@ -36,8 +44,9 @@ inline void pack_light_params(const View& view, float (&out)[20])
 
     bool has_ambient = false;
     bool has_directional = false;
-    for (const auto& light : view.lights())
+    for (const auto& instance : lights)
     {
+        const Light* light = instance.light;
         if (!light)
         {
             continue;
@@ -56,7 +65,8 @@ inline void pack_light_params(const View& view, float (&out)[20])
             out[4] = irradiance[0];
             out[5] = irradiance[1];
             out[6] = irradiance[2];
-            pls::vec3 direction = directional->direction;
+            // 方向随祖先链变换（局部 → 世界）；单位矩阵时该结果与局部值逐位相同。
+            pls::vec3 direction = light_world_direction(directional->direction, instance.world);
             if (pls::dot(direction, direction) > 1e-6f)
             {
                 direction = pls::normalize(direction);

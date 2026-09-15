@@ -2,7 +2,6 @@
 
 #include "texture_cache.h"
 
-#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -11,6 +10,10 @@
 #include <pls/io/logger.h>
 #include <pls/maths/vec4.h>
 #include <pls/state/image.h>
+
+// v5 G3 续（2026-09-15）：box filter 与 mip 链构建抽到 `mipmap_util.h` —— 与 GL 端 texture array
+// **共用同一套实现**（避免"两套 mip 算法悄悄不一致"换成新的跨端差异；见该文件头注释）。
+#include "mipmap_util.h"
 
 namespace pls
 {
@@ -21,39 +24,13 @@ namespace
 {
 using namespace Diligent;
 
-// RGBA8 单级 box filter 降采样（2×2 平均；奇数尺寸用 clamp 采样边界，最小 1×1）。
-void box_filter_rgba8(const std::uint8_t* src, std::uint32_t sw, std::uint32_t sh, std::uint8_t* dst,
-                      std::uint32_t dw, std::uint32_t dh)
-{
-    for (std::uint32_t y = 0; y < dh; ++y)
-    {
-        const std::uint32_t y0 = std::min(y * 2, sh - 1);
-        const std::uint32_t y1 = std::min(y * 2 + 1, sh - 1);
-        for (std::uint32_t x = 0; x < dw; ++x)
-        {
-            const std::uint32_t x0 = std::min(x * 2, sw - 1);
-            const std::uint32_t x1 = std::min(x * 2 + 1, sw - 1);
-            const std::uint8_t* p00 = src + (static_cast<size_t>(y0) * sw + x0) * 4;
-            const std::uint8_t* p01 = src + (static_cast<size_t>(y0) * sw + x1) * 4;
-            const std::uint8_t* p10 = src + (static_cast<size_t>(y1) * sw + x0) * 4;
-            const std::uint8_t* p11 = src + (static_cast<size_t>(y1) * sw + x1) * 4;
-            std::uint8_t* o = dst + (static_cast<size_t>(y) * dw + x) * 4;
-            for (int c = 0; c < 4; ++c)
-            {
-                const int sum = p00[c] + p01[c] + p10[c] + p11[c];
-                o[c] = static_cast<std::uint8_t>((sum + 2) / 4);
-            }
-        }
-    }
-}
-
 } // namespace
 
 TextureCache::TextureCache(Diligent::IRenderDevice* device) : device_(device) {}
 
 TextureCache::~TextureCache() = default;
 
-bool TextureCache::create_texture(const pls::Image& image, Cached& out)
+bool TextureCache::create_texture(const pls::Image& image, Cached& out, bool srgb)
 {
     const auto* pixels = dynamic_cast<const pls::Array2D<pls::ubvec4>*>(image.data.get());
     if (pixels == nullptr)
@@ -67,22 +44,9 @@ bool TextureCache::create_texture(const pls::Image& image, Cached& out)
         return false;
     }
 
-    // 逐级 box filter 生成 mip 链（level 0 = 原图；直到 1×1）。
-    std::vector<std::vector<std::uint8_t>> levels;
-    levels.emplace_back(static_cast<size_t>(width) * height * 4);
-    std::memcpy(levels[0].data(), pixels->data(), levels[0].size());
-    std::uint32_t level_w = width;
-    std::uint32_t level_h = height;
-    while (level_w > 1 || level_h > 1)
-    {
-        const std::uint32_t next_w = std::max<std::uint32_t>(1, level_w / 2);
-        const std::uint32_t next_h = std::max<std::uint32_t>(1, level_h / 2);
-        levels.emplace_back(static_cast<size_t>(next_w) * next_h * 4);
-        box_filter_rgba8(levels[levels.size() - 2].data(), level_w, level_h, levels.back().data(),
-                         next_w, next_h);
-        level_w = next_w;
-        level_h = next_h;
-    }
+    // 逐级 box filter 生成 mip 链（level 0 = 原图；直到 1×1）。**单点实现**见 `mipmap_util.h`。
+    const std::vector<std::vector<std::uint8_t>> levels =
+        build_mip_chain_rgba8(reinterpret_cast<const std::uint8_t*>(pixels->data()), width, height);
 
     TextureDesc td;
     td.Name = "IndependentTexture";
@@ -90,8 +54,9 @@ bool TextureCache::create_texture(const pls::Image& image, Cached& out)
     td.Width = width;
     td.Height = height;
     td.MipLevels = static_cast<Uint32>(levels.size());
-    // 与 GL 路径的 texture array 一致标 sRGB：采样时自动 decode → 输出还原正确。
-    td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+    // 颜色贴图标 sRGB（与 GL 路径的 texture array 一致：采样自动 decode）；MR 贴图走线性
+    // （UNORM）——它是数据不是颜色，sRGB 解码会把 G/B 提亮。
+    td.Format = srgb ? TEX_FORMAT_RGBA8_UNORM_SRGB : TEX_FORMAT_RGBA8_UNORM;
     td.BindFlags = BIND_SHADER_RESOURCE;
     td.Usage = USAGE_DEFAULT;
 
@@ -118,17 +83,29 @@ bool TextureCache::create_texture(const pls::Image& image, Cached& out)
 
 Diligent::ITextureView* TextureCache::white_srv()
 {
-    if (!white_.srv)
+    return white_srv_impl(/*linear=*/false);
+}
+
+Diligent::ITextureView* TextureCache::white_srv_linear()
+{
+    return white_srv_impl(/*linear=*/true);
+}
+
+Diligent::ITextureView* TextureCache::white_srv_impl(bool linear)
+{
+    Cached& slot = linear ? white_linear_ : white_;
+    if (!slot.srv)
     {
-        // 1×1 白（sRGB）：无贴图几何的兜底（采样值 = 1.0，不改变颜色）。
+        // 1×1 白：无贴图几何的兜底（采样值 = 1.0，不改变颜色）。
+        // UNORM 与 sRGB 下 255 都解码为 **1.0f（精确）** → 无 MR 贴图时 factor × 1.0f 零扰动。
         const std::uint8_t white_pixel[4] = {255, 255, 255, 255};
         TextureDesc td;
-        td.Name = "WhiteTexture";
+        td.Name = linear ? "WhiteTextureLinear" : "WhiteTexture";
         td.Type = RESOURCE_DIM_TEX_2D;
         td.Width = 1;
         td.Height = 1;
         td.MipLevels = 1;
-        td.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+        td.Format = linear ? TEX_FORMAT_RGBA8_UNORM : TEX_FORMAT_RGBA8_UNORM_SRGB;
         td.BindFlags = BIND_SHADER_RESOURCE;
         td.Usage = USAGE_DEFAULT;
         TextureSubResData sub_res;
@@ -137,35 +114,46 @@ Diligent::ITextureView* TextureCache::white_srv()
         TextureData tex_data;
         tex_data.NumSubresources = 1;
         tex_data.pSubResources = &sub_res;
-        device_->CreateTexture(td, &tex_data, &white_.texture);
-        if (white_.texture)
+        device_->CreateTexture(td, &tex_data, &slot.texture);
+        if (slot.texture)
         {
-            white_.srv = white_.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+            slot.srv = slot.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
         }
     }
-    return white_.srv;
+    return slot.srv;
 }
 
 Diligent::ITextureView* TextureCache::ensure_srv(const pls::Image* image)
 {
+    return ensure_srv_impl(image, /*linear=*/false);
+}
+
+Diligent::ITextureView* TextureCache::ensure_srv_linear(const pls::Image* image)
+{
+    return ensure_srv_impl(image, /*linear=*/true);
+}
+
+Diligent::ITextureView* TextureCache::ensure_srv_impl(const pls::Image* image, bool linear)
+{
     if (image == nullptr || !image->data || !image->data->data_available())
     {
-        return white_srv();
+        return white_srv_impl(linear);
     }
-    auto it = cache_.find(image);
-    if (it != cache_.end())
+    auto& cache = linear ? cache_linear_ : cache_;
+    auto it = cache.find(image);
+    if (it != cache.end())
     {
         return it->second.srv;
     }
     Cached created;
-    if (!create_texture(*image, created))
+    if (!create_texture(*image, created, /*srgb=*/!linear))
     {
         pls::warn("[modern] failed to create independent texture ({}x{}); using white fallback",
                   image->width(), image->height());
-        cache_[image] = Cached{}; // 记空，避免每帧重试
-        return white_srv();
+        cache[image] = Cached{}; // 记空，避免每帧重试
+        return white_srv_impl(linear);
     }
-    auto& stored = cache_[image];
+    auto& stored = cache[image];
     stored = std::move(created);
     return stored.srv;
 }

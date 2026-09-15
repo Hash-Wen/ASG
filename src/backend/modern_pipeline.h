@@ -6,8 +6,8 @@
 //   - InputLayout 4 元素（pos/uv/color/normal，stride 44，无 slice 属性）；
 //   - 资源变量：SceneAttribs(MVP, VS) + LightParams(PS) + DrawItem(per-draw 槽, **仅 VS**；
 //     v4 F.4 走甲后 PS 不再声明，值经 PlsPSInput 传入) 三个 DYNAMIC，
-//     以及 g_base_tex / g_emissive_tex（独立纹理，PS, MUTABLE）与 g_base_sampler /
-//     g_emissive_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
+//     以及 g_base_tex / g_emissive_tex / g_mr_tex（独立纹理，PS, MUTABLE）与 g_base_sampler /
+//     g_emissive_sampler / g_mr_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
 //   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组 **64KB 块**（每块 256 槽 × 256B，64KB 是
 //     D3D11 constant buffer 硬上限），块数按需增长（上限 k_draw_item_max_blocks）；写块在该块被任何
 //     Commit 引用**之前**一次性 Map(DISCARD) 完成，随后每 draw 只 SetBufferOffset（跨块时重绑缓冲）；
@@ -25,6 +25,7 @@
 //   ③ 不能在「已 Commit」之后再 Map 同一块槽缓冲 → 槽写入必须先于任何 Commit（两阶段）。
 
 #include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
+#include <pls/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
 
 #include <cstddef>
 #include <set>
@@ -41,6 +42,7 @@
 namespace Diligent
 {
 struct IBuffer;
+struct ITextureView;
 struct IDeviceContext;
 struct IPipelineState;
 struct IRenderDevice;
@@ -81,6 +83,8 @@ public:
     }
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
+    // 多光源数组缓冲（v5 G2 收尾；布局见 backend/light_array.h）。
+    Diligent::IBuffer* light_array_buffer() const noexcept { return light_array_buffer_; }
     size_t path_count() const noexcept { return num_srbs_; }
 
     // 槽位通道容量（= 每块槽数 × 最大块数，见 draw_item.h）。
@@ -108,15 +112,41 @@ public:
     Diligent::IPipelineState* pso_for(const std::string& shader_file, bool double_sided,
                                       bool create_if_missing);
 
+    // ---------------------------------------------------------------------
+    // v5 G3：**天空盒背景**（全屏三角形，单独一遍）
+    // ---------------------------------------------------------------------
+    // 调用时机：**清屏之后、任何物体 draw 之前**（本 PSO **关深度测试**，不做深度比较 ⇒
+    // 不需要任何特殊深度约定、也不参与反深度规则，两端口径天然一致）。
+    //
+    // sky_srv：环境**源图** SRV（`IblCache::environment_srv()`；等距柱状 HDR，整帧不变）。
+    // view_proj：帧的 projection × view（各 Path 手里的 `FrameInput::view_proj`）——内部求逆后
+    //            写进 `SkyParams`（布局真源 `backend/sky_params.h`）。**背景必须跟随相机**，
+    //            所以每帧都要重写这个逆矩阵（64 字节，与 MVP 同级的开销）。
+    //
+    // 幂等：shader / PSO / SRB / SkyParams buffer 懒建一次；失败只报错并**静默跳过**（不阻断渲染）。
+    void draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+                  Diligent::ITextureView* sky_srv);
+
     // 取得某材质组合的 SRB（path_index 决定绑哪块槽缓冲）。
     // **pso 决定 SRB 归属**：DG 的 SRB 由 PSO 创建，缓存键含 pso——否则不同 shader 会复用
     // 同一 SRB（跨 PSO 错绑，见 F.4b-2 审查结论）。
-    // 创建时绑定：SceneAttribs/LightParams/DrawItem(本路径槽 buffer) + base/emissive 纹理 + 采样器。
+    // 创建时绑定：SceneAttribs/LightParams/DrawItem(本路径槽 buffer) + base/emissive/mr 纹理 + 采样器
+    // + IBL 三张全局图（v5 G3）。
     // create_if_missing 语义同 pso_for。
+    //
+    // IBL 说明：三张图**不进 SRB 缓存键**——它们全局唯一、整帧不变（不随材质变化），加进键只会
+    // 平白放大缓存。绑定时机：首帧烘焙后、任何材质 SRB 创建之前，故不存在"缓存命中但绑定过期"。
+    // ibl_sampler 与 sampler 分开：材质采样器可能是 repeat，而 cube/LUT 必须 clamp（否则环境
+    // 边缘出现接缝）。
     Diligent::IShaderResourceBinding* material_srb(size_t path_index, Diligent::IPipelineState* pso,
                                                    Diligent::ITextureView* base_srv,
                                                    Diligent::ITextureView* emissive_srv,
+                                                   Diligent::ITextureView* mr_srv,
+                                                   Diligent::ITextureView* ibl_irradiance_srv,
+                                                   Diligent::ITextureView* ibl_prefiltered_srv,
+                                                   Diligent::ITextureView* ibl_brdf_srv,
                                                    Diligent::ISampler* sampler,
+                                                   Diligent::ISampler* ibl_sampler,
                                                    bool create_if_missing);
 
     // 写入**一块**槽（≤ k_draw_item_slots_per_block 项）：Map(DISCARD) 该块 → 写 [0, count) → Unmap。
@@ -174,6 +204,15 @@ private:
     std::set<std::string> rejected_shaders_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> light_buffer_;
+    // 多光源数组（v5 G2 收尾；与 light_buffer_ 并列，见 light_array.h）。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> light_array_buffer_;
+
+    // v5 G3：天空盒背景的独立一套（懒建于 draw_sky 首帧）——它**不参与**材质 SRB 的缓存键，
+    // 因为整帧只有这一遍、且与材质无关。见 draw_sky 的注释。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> sky_pso_;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> sky_srb_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> sky_params_buffer_;
+    bool sky_unavailable_ = false; // 建失败 → 只报一次，之后静默跳过（不每帧刷屏）
     // 槽位通道：per 录制路径 → per 块（每块 64KB；块 0 在 create 时建，其余按需补）。
     std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>>> draw_item_blocks_;
 
@@ -185,9 +224,9 @@ private:
     std::vector<std::map<const void*, size_t>> slot_binding_memo_;
     Diligent::RefCntAutoPtr<Diligent::ISampler> default_sampler_;
 
-    // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, sampler)，值是**每路径一个** SRB。
+    // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, mr SRV, sampler)，值是**每路径一个** SRB。
     // PSO 进键是必须的：SRB 由 PSO 创建，缺该维度会让不同 shader 复用同一 SRB（跨 PSO 错绑）。
-    using MaterialKey = std::tuple<const void*, const void*, const void*, const void*>;
+    using MaterialKey = std::tuple<const void*, const void*, const void*, const void*, const void*>;
     std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
 };
 

@@ -29,6 +29,8 @@ struct VSInput
     float  emissive_slice : ATTRIB5; // 自发光 texture array slice index（v4 F.2b）
     float3 emissive       : ATTRIB6; // 自发光系数（v4 F.2b；逐几何常量折入）
     float4 params         : ATTRIB7; // 自定义参数（v4 F.4 收尾验证实例；逐几何常量折入）
+    float2 mr             : ATTRIB8; // PBR metallic/roughness（v5 G2；逐几何常量折入）
+    float  mr_slice       : ATTRIB9; // MR 贴图 texture array slice index（v5 G2 收尾）
 };
 
 PlsPSInput main(in VSInput vs_input)
@@ -43,5 +45,7 @@ PlsPSInput main(in VSInput vs_input)
     ps_output.emissive_slice = vs_input.emissive_slice;
     ps_output.emissive       = vs_input.emissive;
     ps_output.params         = vs_input.params;
+    ps_output.mr             = vs_input.mr;
+    ps_output.mr_slice       = vs_input.mr_slice;
     return ps_output;
 }

@@ -23,6 +23,7 @@
 #include <pls/maths/mat4.h>
 
 #include "dg_context.h"
+#include "light_array.h"
 #include "scene_collect.h"
 
 namespace Diligent
@@ -49,8 +50,12 @@ struct FrameInput
     const std::vector<DrawGeometry>* draw_items = nullptr;
     // 帧粒度 MVP（projection × view，列主序）。
     pls::mat4 view_proj{};
-    // 帧粒度灯参（见 light_params.h 的布局说明）。
+    // 帧粒度灯参（见 light_params.h 的布局说明）。⚠️ **ABI 冻结面**（`pls_light()` 与 T1 用户源
+    // 按名读那 5 个 float4）——不得追加字段或改偏移（D82 / D86）。
     float light_params[20] = {};
+    // 帧粒度**多光源数组**（见 light_array.h 的布局说明；与 shader 的 `LightArray` cbuffer 对齐）。
+    // 与 light_params **并列**（后者冻结、前者承载点/聚光与多盏灯）。
+    float light_array[k_light_array_floats] = {};
 };
 
 // 渲染路径（提交策略）。生命周期归 RecordTraversal（unique_ptr）。

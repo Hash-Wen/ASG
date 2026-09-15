@@ -30,7 +30,10 @@ namespace shader_contract
 
 // 帧粒度 uniform
 inline constexpr const char* k_scene_attribs = "SceneAttribs"; // VS：MVP
-inline constexpr const char* k_light_params = "LightParams";   // PS：灯参（20 floats）
+inline constexpr const char* k_light_params = "LightParams";   // PS：灯参（20 floats；**ABI 冻结面**）
+// PS：**多光源数组**（v5 G2 收尾；布局见 backend/light_array.h）。与 LightParams **并列**，不替代
+// 它——LightParams 是 ABI 冻结面（`pls_light()` / T1 源按名读），多灯数组是新面（`pls_pbr` 消费）。
+inline constexpr const char* k_light_array = "LightArray";
 
 // per-draw 数据源（走甲后**仅 VS 声明**：PS 所需的 per-draw 值经 PlsPSInput 传入）
 inline constexpr const char* k_draw_item = "DrawItem";
@@ -38,12 +41,60 @@ inline constexpr const char* k_draw_item = "DrawItem";
 // 现代端（VK / D3D11 / D3D12）：独立纹理 + per-material 采样器
 inline constexpr const char* k_base_tex = "g_base_tex";
 inline constexpr const char* k_emissive_tex = "g_emissive_tex";
+// v5 G2 收尾：金属度-粗糙度贴图（glTF `metallicRoughnessTexture`；**G = roughness，B = metallic**）。
+// ⚠️ 该贴图是**线性数据**（非颜色），两端都不能按 sRGB 采：
+//    现代端用 `RGBA8_UNORM`（TextureCache::ensure_srv_linear），GL 端用独立 UNORM array
+//    （TextureBank 的第三个 bank）——故不能与 base/emissive 的 sRGB array 合并。
+inline constexpr const char* k_mr_tex = "g_mr_tex";
 inline constexpr const char* k_base_sampler = "g_base_sampler";
 inline constexpr const char* k_emissive_sampler = "g_emissive_sampler";
+inline constexpr const char* k_mr_sampler = "g_mr_sampler";
 
 // GL 端：Texture2DArray + immutable sampler（主色 array 名为 g_tex；自发光 array 复用
-// k_emissive_tex 同名，但类型为 Texture2DArray）。
+// k_emissive_tex 同名，但类型为 Texture2DArray；MR array 复用 k_mr_tex 同名，类型 Texture2DArray）。
 inline constexpr const char* k_gl_base_tex_array = "g_tex";
+
+// ---------------------------------------------------------------------------
+// v5 G3：IBL 三张全局预计算图（环境光照；D89）
+//
+// 它们是**全局唯一**的资源（整帧不随材质/draw 变化）：
+//   - 现代端：塞进 per-material SRB（同 LightParams 的做法），只是"每个 SRB 多绑同样的指针"；
+//   - GL 端：挂在**帧级 SRB** 上（与 g_tex/g_emissive_tex/g_mr_tex 同一条
+//     `ScenePipeline::bind_texture` 路径）→ 避开「DG GL 后端不按 draw 重放状态」
+//     （troubleshooting/gl_backend.md §8.3/§8.5），也**不需要折进顶点 attribute**。
+//
+// **类型两端一致**：cube 无法进 Texture2DArray，故 GL 端这三张也用独立 `TextureCube`/
+// `Texture2D`（GL 支持独立绑纹理，只是**不能 per-draw 换**；本组资源整帧不变，正好满足）。
+//
+// §13.2 判据（D86 澄清）：**只由 PLS 声明**（用户源经 ABI 头间接获得）⇒ 允许，不踩
+// 「用户自声明第 N 张贴图」红线。
+//
+// 采样器名遵循 DG 的 `<纹理名>_sampler` 约定（GL 端 DG 按纹理名自动关联进 combined sampler）。
+inline constexpr const char* k_ibl_irradiance = "g_ibl_irradiance";       // TextureCube：漫反射辐照度
+inline constexpr const char* k_ibl_prefiltered = "g_ibl_prefiltered";     // TextureCube：镜面预过滤（mip=roughness）
+inline constexpr const char* k_ibl_brdf = "g_ibl_brdf";                   // Texture2D：split-sum 的 DFG 项
+inline constexpr const char* k_ibl_irradiance_sampler = "g_ibl_irradiance_sampler";
+inline constexpr const char* k_ibl_prefiltered_sampler = "g_ibl_prefiltered_sampler";
+inline constexpr const char* k_ibl_brdf_sampler = "g_ibl_brdf_sampler";
+
+// ---------------------------------------------------------------------------
+// v5 G3：**天空盒背景**（`resources/shaders/sky.hlsl`，全屏三角形单独一遍）
+//
+// 与上面 IBL 三张图的区别（**别混**）：
+//   - `g_ibl_*` = 烘焙**产物**，给**物体着色**用（irradiance/prefiltered/BRDF LUT）；
+//   - `g_sky_tex` = 环境**源图**（等距柱状 HDR），给**背景**用。
+// 两者同源于 `IblCache`（一个组件、两处用途）⇒ 语义上"背景看到的"与"物体反射到的"必然一致。
+//
+// `SkyParams`：逆(视图×投影)，**只给背景 PSO 用**。为什么另开 cbuffer 而不扩 `SceneAttribs`：
+// 同 `LightArray` 的先例——冻结面不扩，需要新数据就另开（扩既有面会波及 T2 用户 VS 的声明）。
+// 布局真源待建：`backend/sky_params.h`（与 light_params.h / light_array.h 同构）。
+//
+// ⚠️ 绘制约定（**两端必须一致**）：清屏后、物体前，**关闭深度测试**（不需要任何特殊深度约定，
+//    也不参与反深度比较）⇒ 这是最不容易产生跨端差异的画法。验证判据不是"看起来对"，而是
+//    **背景里的方位与金属上反射的方位一致**（`sky.hlsl` 头注释里记了两个"能借结构不能借约定"的坑）。
+inline constexpr const char* k_sky_params = "SkyParams";
+inline constexpr const char* k_sky_tex = "g_sky_tex";
+inline constexpr const char* k_sky_sampler = "g_sky_sampler";
 
 // ---------------------------------------------------------------------------
 // 顶点输入（硬约束）
@@ -53,7 +104,7 @@ inline constexpr const char* k_gl_base_tex_array = "g_tex";
 inline constexpr const char* k_attrib_semantic_prefix = "ATTRIB";
 
 inline constexpr std::size_t k_modern_attribute_count = 4; // pos/uv/color/normal
-inline constexpr std::size_t k_gl_attribute_count = 8;     // + slice/emissive_slice/emissive/params（F.4 收尾）
+inline constexpr std::size_t k_gl_attribute_count = 10;    // + slice/emissive_slice/emissive/params/pbr/mr_slice（v5 G2）
 inline constexpr std::size_t k_max_layout_elements = 16;   // DG 硬编码上限（InputLayout.h:40）
 
 // ---------------------------------------------------------------------------
@@ -77,6 +128,12 @@ inline constexpr const char* k_abi_gl_include = "pls_abi_gl.hlsli";
 // PLS 提供的 PS 入口（包装源）文件名，按平台分列；与内置程序（record*.hlsl）**并存但互斥使用**。
 inline constexpr const char* k_abi_wrapper_modern = "pls_ps_modern.hlsl";
 inline constexpr const char* k_abi_wrapper_gl = "pls_ps_gl.hlsl";
+// GL 的**单面材质**变体（多收 `SV_IsFrontFace` + 首行 `discard` 背面）：
+// 为什么需要 —— DG 的 GL 后端**不应用 PSO 的 `CullMode`**（`troubleshooting/gl_backend.md` §8.10 实测）
+// ⇒ 单面材质的**薄壳几何**（人物头发）背面暴露且法线朝外 ⇒ `N·L` 全负 ⇒ **发黑**（用户可见），
+// 只能在**着色器层**剔除。变体由**已有的** `double_sided` PSO 维度选择（不新增数据通道/缓存键）。
+// ⚠️ 用户源对此**不可见**（T1 承诺"同一份用户源四端通用"不因此降级）。
+inline constexpr const char* k_abi_wrapper_gl_cull = "pls_ps_gl_cull.hlsl";
 
 // 用户必须实现的材质函数（包装入口调用它）。T1 下这是**唯一**要求用户提供的东西。
 inline constexpr const char* k_material_entry = "pls_material";
@@ -90,7 +147,10 @@ inline constexpr const char* k_t1_symbols[] = {
     "pls_material",        // 用户实现（包装入口调用）
     "pls_sample_base",     // ABI 函数：主色贴图采样
     "pls_sample_emissive", // ABI 函数：自发光贴图采样
-    "pls_light",           // ABI 函数：光照（两端同一模型）
+    "pls_sample_mr",       // ABI 函数：MR 贴图采样（v5 G2 收尾；G=roughness / B=metallic）
+    "pls_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
+    "pls_light",           // ABI 函数：**旧 Blinn-Phong 光照**（v5 G2 起内置已改 PBR，
+                           //   本函数保留仅为不破 ABI core 冻结 D82，画面不再与内置一致）
 };
 inline constexpr std::size_t k_t1_symbol_count = sizeof(k_t1_symbols) / sizeof(k_t1_symbols[0]);
 
@@ -109,6 +169,11 @@ enum class Stage
 {
     vertex,
     pixel,
+    // v5 G3：**天空盒背景**的两个阶段。它不是材质着色，有**自己那套资源契约**
+    //（`SkyParams` / `g_sky_tex` / `g_sky_sampler`），故单列两档让校验器按它自己那套去查 ——
+    // 否则会拿材质那套 required 名单（LightParams / g_base_tex / …）去要求天空盒 PS，必然失败。
+    sky_vertex,
+    sky_pixel,
 };
 
 } // namespace shader_contract

@@ -5,6 +5,8 @@
 
 #include "gl_compat_path.h"
 
+#include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
+
 #include <pls/app/view.h>
 #include <pls/io/logger.h>
 
@@ -39,7 +41,8 @@ constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 
 GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     device_(dg_context.device),
-    target_desc_(dg_context.target_desc)
+    target_desc_(dg_context.target_desc),
+    context_(dg_context.context)
 {
     // [bench] PLS_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
     bench_ = std::getenv("PLS_BENCH") != nullptr;
@@ -61,6 +64,7 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     texture_bank_ = std::make_unique<TextureBank>(dg_context.device);
     geometry_cache_ = std::make_unique<GeometryCache>(dg_context.device);
     pipeline_ = std::make_unique<ScenePipeline>(dg_context.device, dg_context.target_desc, srb_count);
+    ibl_cache_ = std::make_unique<IblCache>(device_, context_);
 }
 
 GlCompatPath::~GlCompatPath() = default;
@@ -97,17 +101,19 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
             continue;
         }
         const bool two_sided = double_sided(*item.geometry);
-        // 已解析且 shader 名与**剔除模式**都未变 → 直接复用（避免每帧重复加载/建 PSO）
+        const pls::AddressMode address = address_mode(*item.geometry);
+        // 已解析且 shader 名与**剔除模式 / 寻址模式**都未变 → 直接复用（避免每帧重复加载/建 PSO）
         if (const auto it = t1_psos_.find(item.geometry);
             it != t1_psos_.end() && it->second.shader == name && it->second.pso != nullptr &&
-            it->second.double_sided == two_sided)
+            it->second.double_sided == two_sided && it->second.address_mode == address)
         {
             continue;
         }
-        Diligent::IPipelineState* pso = pipeline_->t1_pso_for(name, two_sided, /*create_if_missing=*/true);
+        Diligent::IPipelineState* pso =
+            pipeline_->t1_pso_for(name, two_sided, address, /*create_if_missing=*/true);
         if (pso != nullptr)
         {
-            t1_psos_[item.geometry] = {name, two_sided, pso};
+            t1_psos_[item.geometry] = {name, two_sided, address, pso};
             continue;
         }
         t1_psos_.erase(item.geometry);
@@ -133,9 +139,11 @@ Diligent::IPipelineState* GlCompatPath::t1_pso_of(const DrawGeometry& item) cons
     {
         return nullptr;
     }
-    // 材质运行期被换过（shader 名或**剔除模式**不一致）→ 视为未命中，本帧由主线程预热重新解析。
+    // 材质运行期被换过（shader 名 / **剔除模式** / **阵列寻址模式**不一致）→ 视为未命中，
+    // 本帧由主线程预热重新解析。
     const MaterialPso& entry = it->second;
-    if (entry.shader != shader_name(*item.geometry) || entry.double_sided != double_sided(*item.geometry))
+    if (entry.shader != shader_name(*item.geometry) || entry.double_sided != double_sided(*item.geometry) ||
+        entry.address_mode != address_mode(*item.geometry))
     {
         return nullptr;
     }
@@ -150,7 +158,15 @@ bool GlCompatPath::create()
         return true;
     }
     initialized_ = pipeline_->create();
-    return initialized_;
+    if (!initialized_)
+    {
+        return false;
+    }
+
+    // 注意：IBL 烘焙**不在这里**做 —— 环境图挂在 `AmbientLight` 上，只有 `render_frame` 拿得到
+    // view（见那里的 `bake_if_changed` 调用）。四端可跑已由 tools/ibl_probe 钉死
+    //（verification/diligentfx_ibl.md：GL 6/6）。
+    return true;
 }
 
 bool GlCompatPath::render_frame(View& view, const FrameInput& input)
@@ -158,6 +174,34 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
     if (!create())
     {
         return false;
+    }
+
+    // IBL 环境来源（v5 G3）：环境图挂在 `AmbientLight` 上 ⇒ 只能在**有 view 时**取。
+    // `bake_if_changed` 内建变更检测：同一张图只做一次指针比较（每帧调用零成本），**只有换图才重烘**。
+    {
+        std::vector<LightInstance> ibl_lights;
+        collect_lights(view, ibl_lights);
+        const pls::Image* env = environment_image(ibl_lights);
+        const auto ibl_t0 = std::chrono::steady_clock::now();
+        switch (ibl_cache_->bake_if_changed(env))
+        {
+            case IblCache::BakeResult::Baked:
+            {
+                const double ibl_ms =
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ibl_t0)
+                        .count();
+                pls::info("[ibl][gl] baked from {} ({} mips) in {:.1f} ms",
+                          env != nullptr ? "HDR environment image" : "procedural sky",
+                          ibl_cache_->prefiltered_mip_count(), ibl_ms);
+                break;
+            }
+            case IblCache::BakeResult::Failed:
+                pls::warn("[ibl][gl] bake failed: {} — environment term is black",
+                          ibl_cache_->last_error());
+                break;
+            case IblCache::BakeResult::Unchanged:
+                break;
+        }
     }
 
     // 材质着色程序解析（主线程）：T1 轨取/建独立 PSO；T2 a/b 显式拒绝并回退内置（按名告警一次）。
@@ -173,7 +217,9 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         {
             return false;
         }
-        if (!pipeline_->bind_texture(texture_bank_->srv(), texture_bank_->emissive_srv()))
+        if (!pipeline_->bind_texture(texture_bank_->srv(), texture_bank_->emissive_srv(),
+                                     texture_bank_->mr_srv(), ibl_cache_->irradiance_srv(),
+                                     ibl_cache_->prefiltered_srv(), ibl_cache_->brdf_lut_srv()))
         {
             return false;
         }
@@ -215,6 +261,11 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
     scissor.bottom = static_cast<Int32>(rt_height);
     input.context->SetScissorRects(1, &scissor, rt_width, rt_height);
 
+    // v5 G3：**天空盒背景** —— 清屏之后、任何物体之前（该 PSO **关深度测试**，不做深度比较）。
+    // GL 端同样是"整帧一遍 + 自带完整状态集"，不触碰「不按 draw 重放」那条约束（§8.3/§8.5）。
+    // ⚠️ 必须在 SetViewports / SetScissorRects 之后（全屏三角形由 NDC 经视口/裁剪映射到屏幕）。
+    pipeline_->draw_sky(input.context, input.view_proj, ibl_cache_->environment_srv());
+
     // [bench] 渲染提交主体计时起点（SetRenderTargets/清除已完成；不含 vsync/Present）。
     const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
@@ -250,33 +301,52 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             }
             else
             {
-                std::memcpy(light, input.light_params, 20 * sizeof(float));
+                std::memcpy(light, input.light_params, sizeof(input.light_params));
+            }
+        }
+        // 多光源数组（v5 G2 收尾）：同机制（帧粒度 → GL 安全）。
+        {
+            MapHelper<float> lights(input.context, pipeline_->light_array_buffer(), MAP_WRITE,
+                                    MAP_FLAG_DISCARD);
+            if (!lights)
+            {
+                pls::error("[record] LightArray Map failed, multi-light not updated this frame");
+            }
+            else
+            {
+                std::memcpy(lights, input.light_array, sizeof(input.light_array));
             }
         }
         // 绑定管线。着色器资源（SRB[0]：array SRV + MVP + LightParams buffer）在
         // draw_geometry 内每 draw 重复 Commit 该 SRB；MVP/灯 buffer 指针已固定，内容本帧
         // 刚 Map 更新。
-        input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
-        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
+        // 占位（首个 draw 之前；循环内按各材质立即改）——取值只为确定性。
+        input.context->SetPipelineState(
+            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge));
+        Diligent::IPipelineState* current_pso =
+            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge);
 
-        // 单线程提交：immediate context，用 SRB 索引 0，遍历 draw_items（含世界矩阵）。
-        // 材质为 T1 轨时切到其独立 PSO（同一 SRB 可共用：资源布局一致），内置材质切回。
-        Diligent::IShaderResourceBinding* srb0 = pipeline_->srb();
+        // 单线程提交：immediate context，用路径 0 的 SRB，遍历 draw_items（含世界矩阵）。
+        // 材质为 T1 轨时切到其独立 PSO（**同寻址变体**的 SRB 可共用：签名一致），内置材质切回。
         for (const auto& draw_item : *input.draw_items)
         {
+            // 材质级 PSO 状态：剔除 × 阵列寻址（两者都随材质走，见 material_util.h）。
+            const bool two_sided = draw_item.geometry ? double_sided(*draw_item.geometry) : true;
+            const pls::AddressMode address = draw_item.geometry ? address_mode(*draw_item.geometry)
+                                                               : pls::AddressMode::ClampToEdge;
             Diligent::IPipelineState* want = t1_pso_of(draw_item);
             if (want == nullptr)
             {
-                // 内置材质（或无 T1）：按该材质的**剔除模式**取内置 PSO 变体（double_sided 是 PSO 状态）。
-                const bool two_sided = draw_item.geometry ? double_sided(*draw_item.geometry) : true;
-                want = pipeline_->pso(two_sided);
+                // 内置材质（或无 T1）：按**剔除模式 × 阵列寻址模式**取内置 PSO 变体。
+                want = pipeline_->pso(two_sided, address);
             }
             if (want != current_pso)
             {
                 input.context->SetPipelineState(want);
                 current_pso = want;
             }
-            draw_geometry(input.context, srb0, draw_item);
+            // SRB 必须与 PSO **同寻址变体**：immutable sampler 参与 DG 资源签名，跨变体用会断言。
+            draw_geometry(input.context, pipeline_->srb(0, address), draw_item);
         }
     }
 
@@ -311,14 +381,15 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
     const auto vertex_count = geometry.vertex_array->value_count();
 
     // slice 层号来自 TextureBank（无贴图走白层，新贴图置 dirty 下帧重建）；v4 F.2b 起
-    // 主色与自发光各一个 array、各一个 slice，均折进顶点。
+    // 主色与自发光各一个 array、各一个 slice；v5 G2 收尾再加 MR array 的 slice，均折进顶点。
     const float base_slice = texture_bank_->resolve_base_slice(geometry);
     const float emissive_slice = texture_bank_->resolve_emissive_slice(geometry);
+    const float mr_slice = texture_bank_->resolve_mr_slice(geometry);
 
-    // interleaved 顶点缓冲（pos+uv+color+normal+base_slice+emissive_slice+emissive 单 buffer）：
+    // interleaved 顶点缓冲（pos+uv+color+normal+三个 slice+emissive+params+pbr 单 buffer）：
     // 世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
     IBuffer* vertex_buffer =
-        geometry_cache_->ensure_interleaved(geometry, base_slice, emissive_slice, draw_item.world);
+        geometry_cache_->ensure_interleaved(geometry, base_slice, emissive_slice, mr_slice, draw_item.world);
     if (vertex_buffer == nullptr)
     {
         return false;
@@ -381,6 +452,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
         Geometry* geometry = draw_items[i].geometry;
         geometry_cache_->ensure_interleaved(*geometry, texture_bank_->resolve_base_slice(*geometry),
                                             texture_bank_->resolve_emissive_slice(*geometry),
+                                            texture_bank_->resolve_mr_slice(*geometry),
                                             draw_items[i].world);
         if (geometry->indices && geometry->indices->data_available())
         {
@@ -422,32 +494,50 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             }
             else
             {
-                std::memcpy(light, input.light_params, 20 * sizeof(float));
+                std::memcpy(light, input.light_params, sizeof(input.light_params));
+            }
+        }
+        {
+            // 多光源数组：每个 worker 的 deferred ctx 各自上传一份（同 LightParams 的理由）。
+            MapHelper<float> lights(worker_ctx, pipeline_->light_array_buffer(), MAP_WRITE,
+                                    MAP_FLAG_DISCARD);
+            if (!lights)
+            {
+                pls::error("[record] worker {} LightArray Map on deferred ctx failed", w);
+            }
+            else
+            {
+                std::memcpy(lights, input.light_array, sizeof(input.light_array));
             }
         }
         worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
         worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
         worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
-        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
-        Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
-        // E3-s-a：worker w 用第 w 个 SRB（变量状态不与其他录制路径共享）。
-        Diligent::IShaderResourceBinding* worker_srb = pipeline_->srb(w);
+        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge));
+        Diligent::IPipelineState* current_pso =
+            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge);
+        // E3-s-a：worker w 用第 w 条路径的 SRB（变量状态不与其他录制路径共享）。
         for (size_t i = begin; i < end; ++i)
         {
+            // 材质级 PSO 状态：剔除 × 阵列寻址（都随材质走；见 material_util.h）。
+            const bool two_sided =
+                draw_items[i].geometry ? double_sided(*draw_items[i].geometry) : true;
+            const pls::AddressMode address = draw_items[i].geometry
+                ? address_mode(*draw_items[i].geometry)
+                : pls::AddressMode::ClampToEdge;
             // T1 材质切其独立 PSO（缓存由主线程预热填充，worker 只读）。
             Diligent::IPipelineState* want = t1_pso_of(draw_items[i]);
             if (want == nullptr)
             {
-                const bool two_sided =
-                    draw_items[i].geometry ? double_sided(*draw_items[i].geometry) : true;
-                want = pipeline_->pso(two_sided);
+                want = pipeline_->pso(two_sided, address);
             }
             if (want != current_pso)
             {
                 worker_ctx->SetPipelineState(want);
                 current_pso = want;
             }
-            draw_geometry(worker_ctx, worker_srb, draw_items[i]);
+            // SRB 与 PSO **同寻址变体**（immutable sampler 参与 DG 资源签名）。
+            draw_geometry(worker_ctx, pipeline_->srb(w, address), draw_items[i]);
         }
         worker_ctx->FinishCommandList(&lists[w]);
     };

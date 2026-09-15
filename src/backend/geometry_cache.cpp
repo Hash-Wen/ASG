@@ -58,7 +58,8 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
 }
 
 Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
-                                                     float emissive_slice, const pls::mat4& world)
+                                                     float emissive_slice, float mr_slice,
+                                                     const pls::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -80,8 +81,18 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     {
         emissive_image_key = emissive_img->data.get();
     }
+    // v5 G2 收尾：MR 贴图来源（决定 mr_slice 是否有效，且参与缓存键——同一几何换 MR 贴图须重打顶点）。
+    const void* mr_image_key = nullptr;
+    const Image* mr_img = metallic_roughness_image(geometry);
+    if (mr_img != nullptr && mr_img->data && mr_img->data->data_available())
+    {
+        mr_image_key = mr_img->data.get();
+    }
     const pls::vec4 emissive_value = emissive_factor(geometry);
     const float emissive_rgb[3] = {emissive_value.x, emissive_value.y, emissive_value.z};
+    // v5 G2：PBR metallic/roughness——折入顶点（ATTRIB8）并参与缓存键（值按位模式入键）。
+    const float metallic = metallic_factor(geometry);
+    const float roughness = roughness_factor(geometry);
 
     // 分离数组来源（打包内容的输入决定者）。
     Data* uv = geometry.tex_coord_array.get();
@@ -124,6 +135,9 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     const pls::vec4 params = backend::shader_params(geometry);
     const std::array<std::uint32_t, 4> params_key{bits_of(params.value[0]), bits_of(params.value[1]),
                                                   bits_of(params.value[2]), bits_of(params.value[3])};
+    // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8），同样按值入键——同一几何换材质参数
+    // 必须得到独立缓冲（material 指针区分不了"就地改值"）。
+    const std::array<std::uint32_t, 2> pbr_key{bits_of(metallic), bits_of(roughness)};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
@@ -131,10 +145,12 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
                                     geometry.material.get(),
                                     image_key,
                                     emissive_image_key,
+                                    mr_image_key,
                                     world_key,
                                     factor_key,
                                     emissive_key,
-                                    params_key}];
+                                    params_key,
+                                    pbr_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -217,6 +233,8 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
             // v4 F.2b：自发光贴图 slice + 自发光系数（系数为逐几何常量，按顶点冗余表达，
             // 与 GL 的 attribute 折入惯例一致）。
             std::memcpy(dst + pls::k_emissive_slice_offset, &emissive_slice, sizeof(float));
+            // v5 G2：MR 贴图 array slice（ATTRIB9；无 MR 贴图时为白层 → 采样 (1,1) 零扰动）。
+            std::memcpy(dst + pls::k_mr_slice_offset, &mr_slice, sizeof(float));
             auto* out_emissive = reinterpret_cast<float*>(dst + pls::k_emissive_offset);
             out_emissive[0] = emissive_rgb[0];
             out_emissive[1] = emissive_rgb[1];
@@ -224,6 +242,11 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
             // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7，float4）——GL 无 per-draw
             // uniform 通道，故与 emissive 同路线（逐几何常量按顶点冗余）。
             std::memcpy(dst + pls::k_params_offset, params.value, sizeof(params.value));
+            // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8，float2）——与 emissive/params 同路线
+            //（DG GL 无 per-draw uniform 通道；逐几何常量按顶点冗余表达）。
+            auto* out_pbr = reinterpret_cast<float*>(dst + pls::k_pbr_offset);
+            out_pbr[0] = metallic;
+            out_pbr[1] = roughness;
         }
 
         Diligent::BufferDesc bd;

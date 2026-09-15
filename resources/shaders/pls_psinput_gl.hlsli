@@ -22,4 +22,8 @@ struct PlsPSInput
     float  emissive_slice : TEXCOORD4;
     float3 emissive       : TEXCOORD5;
     float4 params         : TEXCOORD6; // 自定义参数（折入顶点属性 ATTRIB7；v4 F.4 收尾验证实例）
+    float2 mr             : TEXCOORD7; // PBR metallic/roughness（折入 ATTRIB8；v5 G2）
+                                       //   不加 nointerpolation：与本文件既有取舍一致（折入属性一律
+                                       //   插值；实测逐位差仅 ±1ulp，跨实现档容差内）
+    float  mr_slice       : TEXCOORD8; // MR 贴图 array slice（折入 ATTRIB9；v5 G2 收尾）
 };

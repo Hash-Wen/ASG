@@ -409,10 +409,14 @@ void Window::render_frame(const ref_ptr<View>& view)
         impl_->render_engine.resize(fb_width, fb_height);
     }
 
-    impl_->render_engine.render_frame(view);
+    // ⚠️ 显示判据是"**这一帧真的画了内容**"，不是"调用过一次 render_frame"（2026-09-15 修）：
+    // 此前无条件在第一次调用后显示窗口 —— 若那一帧因空 view / 拿不到渲染目标 / 管线未就绪而
+    // **提前退出**（`render_frame` 返回 false），显示出来的就是一块**空白窗口**（用户报告的
+    // "白屏一闪"成因之一）。注意 `Window` 构造已保证窗口**隐藏创建**（GLFW_VISIBLE=FALSE）。
+    const bool drew_content = impl_->render_engine.render_frame(view);
 
-    // 首帧内容已绘制并 Present 完成 → 此刻显示窗口，避免白屏闪帧。仅触发一次。
-    if (!impl_->content_shown)
+    // 首帧内容已绘制并 Present 完成 → 此刻显示窗口。仅触发一次。
+    if (!impl_->content_shown && drew_content)
     {
         glfwShowWindow(impl_->glfw_window);
         impl_->content_shown = true;

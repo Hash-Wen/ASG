@@ -45,10 +45,11 @@ public:
     GeometryCache(const GeometryCache&) = delete;
     GeometryCache& operator=(const GeometryCache&) = delete;
 
-    // 打包并返回 geometry 的 interleaved 顶点缓冲（含 base/emissive 两个 slice 与 emissive
-    // 系数；ST：world 矩阵烘焙位置/法线，默认单位=不烘焙）。失败/无顶点返回 nullptr。
+    // 打包并返回 geometry 的 interleaved 顶点缓冲（含 base/emissive/mr 三个 slice、emissive
+    // 系数、PBR metallic/roughness；ST：world 矩阵烘焙位置/法线，默认单位=不烘焙）。
+    // 失败/无顶点返回 nullptr。
     Diligent::IBuffer* ensure_interleaved(Geometry& geometry, float base_slice, float emissive_slice,
-                                          const pls::mat4& world = {});
+                                          float mr_slice, const pls::mat4& world = {});
 
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);
@@ -73,7 +74,7 @@ private:
     Diligent::IRenderDevice* device_ = nullptr;
 
     // interleaved 顶点缓冲缓存 key：输入决定者指针 + **折入顶点的值**（世界矩阵 / 材质主色 /
-    // 自发光系数 / 自定义参数）。
+    // 自发光系数 / 自定义参数 / PBR metallic+roughness）。
     // 任一输入不同（含同一几何挂不同 MT）都必须独立缓冲；折入值按**值**入键（material 指针无法
     // 区分"就地改值"）。
     // ⚠️ 折入值一律以 **IEEE-754 位模式**（`std::uint32_t`）入键，**不直接存 `float`**：
@@ -81,11 +82,12 @@ private:
     //    （2026-09-11 对抗审查 MED-002；`Material::shader_params` 是公共 API 字段，写 NaN 可达）。
     //    位模式是天然全序，且与数值序一致。
     using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*,
-                                       const void*, const void*, const void*,
+                                       const void*, const void*, const void*, const void*,
                                        std::array<std::uint32_t, 16>, // world（列主序扁平化）
                                        std::array<std::uint32_t, 3>,  // base_color factor（.rgb）
                                        std::array<std::uint32_t, 3>,  // emissive factor（.rgb）
-                                       std::array<std::uint32_t, 4>>; // shader_params（F.4 收尾）
+                                       std::array<std::uint32_t, 4>,  // shader_params（F.4 收尾）
+                                       std::array<std::uint32_t, 2>>; // pbr（metallic/roughness，v5 G2）
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。

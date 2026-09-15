@@ -18,6 +18,8 @@ add_library(pls_data_bridge STATIC
     # F.1 对拍基建：图片写出（stb_image_write，PNG）。
     src/stb_image_write_impl.cpp
     src/write_image.cpp
+    # v5 G3：HDR 环境图读入（stb_image 的 float 解码路径 → IBL 的环境来源）。
+    src/read_image.cpp
 )
 
 # 公开头目录：BUILD_INTERFACE 供源树内使用，INSTALL_INTERFACE 供导出的包使用。

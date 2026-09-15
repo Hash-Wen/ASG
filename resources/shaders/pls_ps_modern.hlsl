@@ -20,5 +20,6 @@ float4 main(in PlsPSInput ps_input) : SV_Target
     f.world_pos = ps_input.world;
     f.emissive  = ps_input.emissive;
     f.params    = ps_input.params;
+    f.mr        = ps_input.mr;
     return pls_material(f);
 }

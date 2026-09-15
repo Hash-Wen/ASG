@@ -12,6 +12,7 @@
 #include <pls/maths/mat4.h>
 
 #include "dg_context.h"
+#include "light_array.h"
 #include "light_params.h"
 #include "render_path.h"
 #include "scene_collect.h"
@@ -105,16 +106,16 @@ void RecordTraversal::resize(int width, int height)
     }
 }
 
-void RecordTraversal::record(const ref_ptr<View>& view)
+bool RecordTraversal::record(const ref_ptr<View>& view)
 {
     if (!impl_->device || !impl_->context || !impl_->path)
     {
-        return;
+        return false;
     }
     // 窗口模式必须有交换链；离屏模式（F.1）由 DgContext::offscreen_target 提供目标。
     if (!impl_->offscreen && !impl_->swap_chain)
     {
-        return;
+        return false;
     }
 
     // 空 view（无场景）直接返回：不初始化资源、不清屏、不 Flush。
@@ -123,7 +124,7 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     // 到首个带 view 的帧。
     if (!view)
     {
-        return;
+        return false;
     }
 
     backend::FrameInput input;
@@ -131,7 +132,7 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     input.target = impl_->resolve_target();
     if (input.target.rtv == nullptr)
     {
-        return;
+        return false;
     }
 
     // 帧粒度 MVP（列主序 projection × view；缺 camera 时为单位阵，仅清屏）与灯参
@@ -141,7 +142,13 @@ void RecordTraversal::record(const ref_ptr<View>& view)
         const auto& camera = view->camera();
         input.view_proj = camera->projection_matrix() * camera->view_transform();
     }
-    backend::pack_light_params(*view, input.light_params);
+    // 灯光收集（v5 G2 收尾：`Light` 是场景图节点）→ 灯连同其**世界变换**一起取出，
+    // 再打包成帧粒度 uniform（单灯参 + 多灯数组）。
+    std::vector<backend::LightInstance> lights;
+    backend::collect_lights(*view, lights);
+    backend::pack_light_params(*view, lights, input.light_params);
+    // 多光源数组：与上面的单灯参**并列**，供 pls_pbr 的多灯循环。
+    backend::pack_light_array(lights, input.light_array);
 
     // Scene Transform（ST1）：主线程收集「几何 + 世界矩阵」绘制项，一次遍历决定全帧 draw 序
     //（单线程与并行共用同一列表；MatrixTransform 局部矩阵在收集期累乘成世界矩阵）。
@@ -149,7 +156,7 @@ void RecordTraversal::record(const ref_ptr<View>& view)
     backend::collect_draw_items(*view, draw_items);
     input.draw_items = &draw_items;
 
-    impl_->path->render_frame(*view, input);
+    return impl_->path->render_frame(*view, input);
 }
 
 } // namespace pls

@@ -67,10 +67,16 @@ public:
     static constexpr uint32_t k_rgba8_unorm = 37;
 
     // 从 aiMaterial 读指定类型贴图（DIFFUSE/EMISSIVE…），stb 解码成 pls::Image
-    //（RGBA8，Array2D<ubvec4>）。贴图路径相对模型文件目录；无贴图或解码失败返回空
-    //（backend 兜底白纹理 / 无 emissive）。
+    //（RGBA8，Array2D<ubvec4>）。贴图有两种来源（**都要支持**）：
+    //   ① **外部文件**（obj + mtl、glTF 外链贴图）→ 相对模型目录解析后 `stbi_load`；
+    //   ② **内嵌贴图**（glTF 的 `bufferView` / data URI、GLB 内嵌）→ assimp 以 **`*N`**
+    //      形式给出（N = `aiScene::mTextures` 下标），必须从**内存**解码。
+    // ⚠️ 2026-09-14 补：此前只支持 ① ⇒ 内嵌贴图的资产（如 Khronos **DamagedHelmet**，
+    //    glTF 把贴图放在 `bufferView` 里）→ 路径被当成字面量 `*0` 去 fopen → **贴图全缺 →
+    //    主色系数是白的 → 整个模型全白**（用户实测报到）。
+    // 无贴图 / 解码失败返回空（backend 兜底白纹理 / 无 emissive）。
     pls::ref_ptr<pls::Image> load_texture(const aiMaterial* material, const pls::Path& model_dir,
-                                          aiTextureType type) const
+                                          aiTextureType type, const aiScene* scene) const
     {
         aiString tex_path;
         if (material->GetTexture(type, 0, &tex_path) != AI_SUCCESS)
@@ -78,17 +84,61 @@ public:
             return {};
         }
 
-        // 贴图路径相对 obj 所在目录解析（assimp 返回相对路径）。
-        const pls::Path texture_file = model_dir / pls::Path(tex_path.C_Str());
+        const std::string path_text = tex_path.C_Str();
 
         // stb 解码：强制 RGBA（4 通道），返回需 stbi_image_free 释放。
         int w = 0, h = 0, comp = 0;
-        unsigned char* data = stbi_load(texture_file.string().c_str(), &w, &h, &comp, 4);
-        if (!data)
+        unsigned char* data = nullptr;
+
+        if (!path_text.empty() && path_text.front() == '*')
         {
-            pls::warn("[pls_data_bridge] failed to decode texture '{}': {}", texture_file.string(),
-                      stbi_failure_reason() ? stbi_failure_reason() : "unknown");
-            return {};
+            // —— ② 内嵌贴图：`*N` → aiScene::mTextures[N] ——
+            int index = 0;
+            for (const char* p = path_text.c_str() + 1; *p >= '0' && *p <= '9'; ++p)
+            {
+                index = index * 10 + (*p - '0');
+            }
+            if (scene == nullptr || index < 0 ||
+                static_cast<unsigned int>(index) >= scene->mNumTextures)
+            {
+                pls::warn("[pls_data_bridge] embedded texture '{}' out of range (textures={})", path_text,
+                          scene != nullptr ? scene->mNumTextures : 0u);
+                return {};
+            }
+            const aiTexture* embedded = scene->mTextures[index];
+            if (embedded == nullptr || embedded->pcData == nullptr)
+            {
+                pls::warn("[pls_data_bridge] embedded texture '{}' has no data", path_text);
+                return {};
+            }
+            if (embedded->mHeight != 0)
+            {
+                // 未压缩内嵌（RGBA8888 原始块）——assimp 已废弃该形态，当前不支持（登记为边界）。
+                pls::warn("[pls_data_bridge] embedded texture '{}' is uncompressed; unsupported",
+                          path_text);
+                return {};
+            }
+            // 压缩内嵌：pcData 是**文件字节**（png/jpg/…），长度 = mWidth。
+            data = stbi_load_from_memory(reinterpret_cast<const stbi_uc*>(embedded->pcData),
+                                         static_cast<int>(embedded->mWidth), &w, &h, &comp, 4);
+            if (!data)
+            {
+                pls::warn("[pls_data_bridge] failed to decode embedded texture '{}': {}", path_text,
+                          stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+                return {};
+            }
+        }
+        else
+        {
+            // —— ① 外部文件：路径相对模型所在目录解析（assimp 返回相对路径）——
+            const pls::Path texture_file = model_dir / pls::Path(path_text);
+            data = stbi_load(texture_file.string().c_str(), &w, &h, &comp, 4);
+            if (!data)
+            {
+                pls::warn("[pls_data_bridge] failed to decode texture '{}': {}", texture_file.string(),
+                          stbi_failure_reason() ? stbi_failure_reason() : "unknown");
+                return {};
+            }
         }
 
         // 拷贝进 Array2D<ubvec4>（自己分配，避免接管 stb 内存的所有权冲突）。
@@ -105,6 +155,29 @@ public:
         return pls::Image::create(pixels);
     }
 
+    // 金属度-粗糙度贴图（glTF `metallicRoughnessTexture`：**G = roughness，B = metallic**）。
+    //
+    // 为什么要探测多个 aiTextureType：assimp 的 glTF2 导入器对同一张合并贴图有两种落法——
+    //   ① 合并保留 → `aiTextureType_UNKNOWN`（历史行为）；
+    //   ② 拆成两张 → `METALNESS` + `DIFFUSE_ROUGHNESS`（较新行为）。
+    // 按 ①→② 顺序探测，取第一个命中者；两者都取不到即返回空（非 PBR 资产走这里，
+    // 因 GetTexture 未命中时直接返回，故**不会刷日志**）。
+    pls::ref_ptr<pls::Image> load_metallic_roughness_texture(const aiMaterial* material,
+                                                            const pls::Path& model_dir,
+                                                            const aiScene* scene) const
+    {
+        const aiTextureType candidates[] = {
+            aiTextureType_UNKNOWN, aiTextureType_METALNESS, aiTextureType_DIFFUSE_ROUGHNESS};
+        for (const aiTextureType type : candidates)
+        {
+            if (auto image = load_texture(material, model_dir, type, scene))
+            {
+                return image;
+            }
+        }
+        return {};
+    }
+
     // aiMaterial → pls::Material（E3-b，决策 D3 材质显式挂 Geometry.material）：
     //   - base_color_image：DIFFUSE 贴图（stb 解码，同原 load_texture 路径）；
     //   - base_color_factor：obj/glTF 均按 aiColor4D(DIFFUSE) 读取（assimp 对 glTF
@@ -112,24 +185,55 @@ public:
     //   - double_sided：AI_MATKEY_TWOSIDED。
     // 无任何可表达差异时仍产出默认 Material（后端与旧隐式 image 路径等价的兜底走位）。
     pls::ref_ptr<pls::Material> convert_material(const aiMaterial* ai_mat,
-                                                 const pls::Path& model_dir) const
+                                                 const pls::Path& model_dir,
+                                                 const aiScene* scene) const
     {
         if (ai_mat == nullptr)
         {
             return {};
         }
         auto material = pls::Material::create();
-        material->base_color_image = load_texture(ai_mat, model_dir, aiTextureType_DIFFUSE);
+        material->base_color_image = load_texture(ai_mat, model_dir, aiTextureType_DIFFUSE, scene);
         if (material->base_color_image)
         {
             material->sampler = pls::Sampler::create();
         }
         // v4 F.2：emissive 贴图 + 系数（glTF emissiveTexture/emissiveFactor；obj 无则为默认 0）。
-        material->emissive_image = load_texture(ai_mat, model_dir, aiTextureType_EMISSIVE);
+        material->emissive_image = load_texture(ai_mat, model_dir, aiTextureType_EMISSIVE, scene);
         aiColor4D emissive{0.0f, 0.0f, 0.0f, 1.0f};
         if (aiGetMaterialColor(ai_mat, AI_MATKEY_COLOR_EMISSIVE, &emissive) == AI_SUCCESS)
         {
             material->emissive_factor = pls::vec4{emissive.r, emissive.g, emissive.b, 1.0f};
+        }
+
+        // v5 G2：PBR metallicRoughness（glTF `pbrMetallicRoughness`）。
+        // **取到才覆盖**（缺省留给 `Material` 的构造默认值：metallic 0.0 / roughness 1.0 =
+        // 电介质 + 全粗糙，正是"非 PBR 格式"该有的样子）。
+        // ⚠️ 别把这里的缺省写成"glTF 规范默认 1.0"：那是"**glTF 文件内缺字段**"的默认，由
+        //    本桥保证（assimp 对 glTF 会提供该键）；`Material` 的构造默认值服务的是
+        //    "**该格式根本没有 PBR 信息**"（OBJ/PLY…）⇒ 必须 0.0 电介质（见 state/material.h）。
+        // MR 贴图 G=roughness / B=metallic，与 factor 相乘（乘在 shader 侧）。
+        float metallic = 0.0f;
+        if (aiGetMaterialFloat(ai_mat, AI_MATKEY_METALLIC_FACTOR, &metallic) == AI_SUCCESS)
+        {
+            material->metallic_factor = metallic;
+        }
+        float roughness = 1.0f;
+        if (aiGetMaterialFloat(ai_mat, AI_MATKEY_ROUGHNESS_FACTOR, &roughness) == AI_SUCCESS)
+        {
+            material->roughness_factor = roughness;
+        }
+        material->metallic_roughness_image = load_metallic_roughness_texture(ai_mat, model_dir, scene);
+
+        // 诊断（保留，低噪）：**非 PBR 格式**（OBJ/PLY/早期 FBX）本该落成"电介质 + 全粗糙"。
+        // 若这里出现极端值（近镜面 / 近全金属），多半是 assimp 对"未设置"给出的**哨兵值**（常见
+        // 0.0）被当成真值 —— 整个模型会显示成镜面/金属（实测踩过：OBJ 人物皮肤像抛光金属、
+        // 满身环境反射）。此告警把这类"材质来源可疑"直接指出来，不必再靠肉眼猜。
+        if (material->roughness_factor < 0.1f || material->metallic_factor > 0.5f)
+        {
+            pls::warn("[pls_data_bridge] material has extreme PBR values: metallic={} roughness={} "
+                      "— the source may not really provide PBR data; check this asset",
+                      material->metallic_factor, material->roughness_factor);
         }
 
         aiColor4D color{1.0f, 1.0f, 1.0f, 1.0f};
@@ -209,7 +313,7 @@ public:
         {
             ai_mat = scene->mMaterials[mesh->mMaterialIndex];
         }
-        if (auto material = convert_material(ai_mat, model_dir))
+        if (auto material = convert_material(ai_mat, model_dir, scene))
         {
             geometry->material = material;
         }

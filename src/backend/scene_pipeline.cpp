@@ -2,6 +2,10 @@
 
 #include "scene_pipeline.h"
 
+#include "sky_params.h" // v5 G3：天空盒参数布局真源（pack_sky_params / k_sky_params_floats）
+
+#include "Graphics/GraphicsTools/interface/MapHelper.hpp" // v5 G3：draw_sky 写 SkyParams
+
 #include <pls/io/logger.h>
 #include <pls/io/path.h>
 
@@ -12,6 +16,8 @@
 #include <cstdio>
 #include <string>
 
+#include "light_array.h"
+#include "sampler_util.h" // to_dg_address：材质阵列的寻址模式映射（v5 G3 收尾）
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/InputLayout.h"
 #include "Graphics/GraphicsEngine/interface/PipelineState.h"
@@ -26,6 +32,74 @@ namespace pls
 namespace backend
 {
 
+namespace
+{
+
+// GL 材质阵列（base/emissive/mr）的 immutable sampler 表 —— **按寻址模式各一套** + IBL 三张（恒 clamp）。
+//
+// 为什么寻址模式必须成为 PSO 维度（2026-09-15 定位，完整推导见 material_util.h::address_mode）：
+//   材质携带 `pls::Sampler`（assimp 桥"只要材质有 base color 贴图"就挂一个**默认** Sampler，
+//   而默认寻址 = Repeat，见 state/sampler.h）；现代端按 draw 绑材质采样器，而 **DG GL 的 combined
+//   模式只能把采样器烤进 PSO、不按 draw 重放** ⇒ 拿 CLAMP 顶替 Repeat 会把 UV 超出 [0,1] 的材质
+//   采成"边沿那一个纹素"：**female02 头发（UV 达 110）整片发黑的实证根因**，而门禁用例的 UV 全在
+//   [0,1] 内（CLAMP ≡ REPEAT）⇒ 该不一致在门禁里结构性不可见。
+//
+// IBL 三张**不参与本维度**：cube/LUT 必须 clamp —— 材质可能是 repeat，复用材质采样器会让环境
+//   边缘出现接缝（同 modern_path.h 的 ibl_sampler_ 注释）。
+//
+// **static 生命周期**：PSO 模板持有指向本表某一行的指针（见 create()），故整表须活到管线销毁。
+class PsoSamplerTables
+{
+public:
+    static constexpr unsigned k_material_arrays = 3; // base / emissive / mr
+    static constexpr unsigned k_ibl_images = 3;      // irradiance / prefiltered / brdf
+    static constexpr unsigned k_per_row = k_material_arrays + k_ibl_images;
+
+    // rows[寻址模式下标][每行 k_per_row 条]；下标顺序见 pso_address_variant()。
+    Diligent::ImmutableSamplerDesc rows[k_pso_address_variants][k_per_row];
+
+    PsoSamplerTables()
+    {
+        const char* const material_names[k_material_arrays] = {shader_contract::k_gl_base_tex_array,
+                                                               shader_contract::k_emissive_tex,
+                                                               shader_contract::k_mr_tex};
+        const char* const ibl_names[k_ibl_images] = {shader_contract::k_ibl_irradiance,
+                                                     shader_contract::k_ibl_prefiltered,
+                                                     shader_contract::k_ibl_brdf};
+        const auto make_desc = [](pls::AddressMode mode) {
+            Diligent::SamplerDesc desc;
+            desc.MinFilter = Diligent::FILTER_TYPE_LINEAR;
+            desc.MagFilter = Diligent::FILTER_TYPE_LINEAR;
+            desc.MipFilter = Diligent::FILTER_TYPE_LINEAR;
+            desc.AddressU = to_dg_address(mode);
+            desc.AddressV = to_dg_address(mode);
+            desc.AddressW = to_dg_address(mode);
+            return desc;
+        };
+        const pls::AddressMode modes[k_pso_address_variants] = {pls::AddressMode::ClampToEdge,
+                                                                pls::AddressMode::Repeat,
+                                                                pls::AddressMode::MirrorRepeat};
+        for (unsigned m = 0; m < k_pso_address_variants; ++m)
+        {
+            const Diligent::SamplerDesc material_desc = make_desc(modes[m]);
+            const Diligent::SamplerDesc ibl_desc = make_desc(pls::AddressMode::ClampToEdge);
+            unsigned slot = 0;
+            for (const char* name : material_names)
+            {
+                rows[m][slot++] =
+                    Diligent::ImmutableSamplerDesc{Diligent::SHADER_TYPE_PIXEL, name, material_desc};
+            }
+            for (const char* name : ibl_names)
+            {
+                rows[m][slot++] =
+                    Diligent::ImmutableSamplerDesc{Diligent::SHADER_TYPE_PIXEL, name, ibl_desc};
+            }
+        }
+    }
+};
+
+} // namespace
+
 ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, const RenderTargetDesc& target_desc,
                              size_t num_srbs) :
     device_(device),
@@ -37,8 +111,10 @@ ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, const RenderTarget
 
 ScenePipeline::~ScenePipeline() = default;
 
-Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t index) const noexcept
+Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t path_index,
+                                                    pls::AddressMode address) const noexcept
 {
+    const size_t index = path_index * k_pso_address_variants + pso_address_variant(address);
     return (index < srbs_.size()) ? srbs_[index] : nullptr;
 }
 
@@ -47,12 +123,17 @@ bool ScenePipeline::create()
     // 幂等保护：仅当所有关键资源都创建成功才直接返回。若中途失败（pso 已建但
     // mvp_buffer 缺失），必须释放全部资源重试，否则幂等保护会因 pso 非空直接
     // return，导致 draw 用空指针崩溃或无法绘制。
-    if (pso_[0] && pso_[1] && mvp_buffer_)
+    if (pso_[0][0] && pso_[1][0] && mvp_buffer_)
     {
         return true;
     }
-    pso_[0].Release();
-    pso_[1].Release();
+    for (auto& cull_row : pso_)
+    {
+        for (auto& entry : cull_row)
+        {
+            entry.Release();
+        }
+    }
     mvp_buffer_.Release();
     srbs_.clear();
 
@@ -85,28 +166,38 @@ bool ScenePipeline::create()
         return false;
     }
 
-    // 像素着色器：同 VS，从 shaders/record_ps_gl.hlsl 读入。
-    const ShaderLoadResult ps_loaded = load_shader(pls::Path("record_ps_gl.hlsl"),
-                                                   shader_contract::Platform::gl,
-                                                   shader_contract::Stage::pixel);
-    if (!ps_loaded.ok)
-    {
-        pls::error("[record] load record_ps_gl.hlsl failed: {}", ps_loaded.error);
-        return false;
-    }
-    const std::string& ps_source = ps_loaded.source;
-    Diligent::ShaderCreateInfo ps_ci;
-    ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
-    ps_ci.Desc.Name = "RecordTraversal PS";
-    ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
-    ps_ci.Desc.UseCombinedTextureSamplers = Diligent::True;
-    ps_ci.Source = ps_source.c_str();
-    ps_ci.EntryPoint = "main";
+    // 像素着色器：**两份变体**（2026-09-15；GL 端没有可用的 PSO 级剔除，剔除必须做在 shader 层）——
+    //   `record_ps_gl.hlsl`      = 双面（不剔除）；
+    //   `record_ps_gl_cull.hlsl` = 单面（首行 `discard` 背面；"为什么"见该文件头）。
+    // 变体选择复用**已有的** PSO 变体维度（`pso_[剔除][阵列寻址]`）⇒ **不新增数据通道/缓存键**。
+    // 用同一份 desc 建两个 shader（一处改、两处同步，避免"改了不报错"的复制粘贴型偏差）。
+    auto create_ps = [this](const char* file, Diligent::RefCntAutoPtr<Diligent::IShader>& out) -> bool {
+        const ShaderLoadResult loaded =
+            load_shader(pls::Path(file), shader_contract::Platform::gl, shader_contract::Stage::pixel);
+        if (!loaded.ok)
+        {
+            pls::error("[record] load {} failed: {}", file, loaded.error);
+            return false;
+        }
+        Diligent::ShaderCreateInfo ci;
+        ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+        ci.Desc.Name = file;
+        ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
+        ci.Desc.UseCombinedTextureSamplers = Diligent::True;
+        ci.Source = loaded.source.c_str();
+        ci.EntryPoint = "main";
+        device_->CreateShader(ci, &out);
+        if (!out)
+        {
+            pls::error("[record] CreateShader(PS) failed: {}", file);
+            return false;
+        }
+        return true;
+    };
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
-    device_->CreateShader(ps_ci, &ps);
-    if (!ps)
+    Diligent::RefCntAutoPtr<Diligent::IShader> ps_cull;
+    if (!create_ps("record_ps_gl.hlsl", ps) || !create_ps("record_ps_gl_cull.hlsl", ps_cull))
     {
-        pls::error("[record] CreateShader(PS) failed");
         return false;
     }
 
@@ -116,9 +207,10 @@ bool ScenePipeline::create()
     // （pos+uv+color+normal+slice，无 padding，见 vertex_layout.h），AUTO 自动得
     // stride=48、offset=0/12/20/32/44，与 GeometryCache 打包一致。
     // ATTRIB3 = world normal（E.4）；ATTRIB4 = 主色 array slice；ATTRIB5 = 自发光 array slice；
-    // ATTRIB6 = 自发光系数（v4 F.2b）；ATTRIB7 = 自定义参数（v4 F.4 收尾验证实例）。
-    // AUTO offset 依序得 stride=80、offset=0/12/20/32/44/48/52/64，
-    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=80）严格一致。
+    // ATTRIB6 = 自发光系数（v4 F.2b）；ATTRIB7 = 自定义参数（v4 F.4 收尾验证实例）；
+    // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）。
+    // AUTO offset 依序得 stride=92、offset=0/12/20/32/44/48/52/64/80/88，
+    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=92）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
     static const Diligent::LayoutElement layout_elements[] = {
         Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
@@ -129,6 +221,8 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{5, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{6, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{7, 0, 4, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{8, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{9, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：
@@ -144,35 +238,40 @@ bool ScenePipeline::create()
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        // v5 G2 收尾：多光源数组（帧粒度，同 LightParams；GL 下同样安全——帧粒度 uniform）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_gl_base_tex_array,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v4 F.2b：自发光贴图 array（单 SRB 内一次性绑定，draw 间零切换）。
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v5 G2 收尾：MR 贴图 array（**线性 UNORM** array；同样单 SRB 一次性绑定）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v5 G3：IBL 三张全局图。**不是 array、不折顶点**——独立 TextureCube/Texture2D，
+        // 整帧不变 ⇒ 单 SRB 一次性绑定即可（GL 的"不按 draw 重放"约束对它无影响）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
     };
 
-    // 默认线性采样器：immutable，烘焙进 PSO。combined sampler 模式下
-    // SamplerOrTextureName 填纹理变量名（"g_tex"），DG 自动关联 HLSL 的
-    // SamplerState g_tex_sampler。
-    static Diligent::SamplerDesc linear_sampler_desc;
-    linear_sampler_desc.MinFilter = Diligent::FILTER_TYPE_LINEAR;
-    linear_sampler_desc.MagFilter = Diligent::FILTER_TYPE_LINEAR;
-    linear_sampler_desc.MipFilter = Diligent::FILTER_TYPE_LINEAR;
-    linear_sampler_desc.AddressU = Diligent::TEXTURE_ADDRESS_CLAMP;
-    linear_sampler_desc.AddressV = Diligent::TEXTURE_ADDRESS_CLAMP;
-    linear_sampler_desc.AddressW = Diligent::TEXTURE_ADDRESS_CLAMP;
-    static const Diligent::ImmutableSamplerDesc immutable_samplers[] = {
-        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_gl_base_tex_array, linear_sampler_desc},
-        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex, linear_sampler_desc},
-    };
+    // 材质阵列的 immutable sampler 表：**按寻址模式各一套**（IBL 三张恒 clamp）。
+    // combined sampler 模式下 SamplerOrTextureName 填纹理变量名，DG 自动关联 `<名>_sampler`。
+    // **static**：下面的 PSO 创建与模板都持有指向某一行（`rows[m]`）的指针，须活到管线销毁。
+    static const PsoSamplerTables sampler_tables;
 
     Diligent::GraphicsPipelineStateCreateInfo pso_ci;
     pso_ci.PSODesc.Name = "RecordTraversal PSO";
     pso_ci.PSODesc.ResourceLayout.Variables = variables;
     pso_ci.PSODesc.ResourceLayout.NumVariables =
-        sizeof(variables) / sizeof(variables[0]); // 4: SceneAttribs/LightParams/g_tex/g_emissive_tex
-    pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
-    pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 2;
+        sizeof(variables) / sizeof(variables[0]); // 7 帧粒度/array + 3 IBL（v5 G3）
+    // ImmutableSamplers / NumImmutableSamplers **随寻址模式**逐份装配（见下方创建循环）：
+    // 计数取 PsoSamplerTables::k_per_row（= 3 材质阵列 + 3 IBL），与表结构同源、不会漂移
+    // （v5 G3 起从硬编码 3 改为结构性推导：加一条忘改计数 = "采样器悄悄没生效"的典型）。
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
     // RTV/DSV 格式来自渲染目标描述（F.1 起与交换链解耦）：窗口模式 = 交换链 desc 的
     // 颜色/深度格式，离屏模式 = 离屏纹理格式（见 RenderEngine::initialize_offscreen）。
@@ -191,29 +290,47 @@ bool ScenePipeline::create()
     pso_ci.pVS = vs;
     pso_ci.pPS = ps;
 
-    // 内置 PSO：**两份**——索引 0 = 单面（背面剔除）、1 = 双面（不剔除）。剔除是 PSO 状态
-    //（`material.double_sided`），不能按 draw 改（GL 后端对同一 PSO 内的 per-draw 变化不重放）。
+    // 名字按寻址变体区分：**6 份 PSO 同名会让 DG 的签名/兼容性断言无法定位是哪一份**
+    //（断言原文只报 PSO 名）。**static**：PSO 描述会引用该字符串，须长期有效。
+    static const char* const k_pso_names[k_pso_address_variants] = {"RecordTraversal PSO [addr=clamp]",
+                                                                   "RecordTraversal PSO [addr=repeat]",
+                                                                   "RecordTraversal PSO [addr=mirror]"};
+    // 内置 PSO：**2 × 3 = 6 份** = [剔除：i=0 单面 / i=1 双面] × [材质阵列寻址：clamp/repeat/mirror]。
+    // 两个维度都是**材质级常量、且都只能落在 PSO 状态里**（GL 后端对同一 PSO 内的 per-draw 变化
+    // 不重放）⇒ 与 `double_sided` 同一套路（见 material_util.h 的 double_sided / address_mode）。
     // **FrontCounterClockwise 显式设 True**：D3D 默认 False（顺时针为正面）、GL 默认逆时针
     // → 不设则两端"正面"定义相反；依据 glTF 2.0 规范「正面三角形的绕序为逆时针」。
-    for (unsigned i = 0; i < 2; ++i)
+    for (unsigned m = 0; m < k_pso_address_variants; ++m)
     {
-        const bool two_sided = (i == 1);
-        pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
-            two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
-        Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
-        device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
-        if (!new_pso)
+        // 名字带变体（否则 6 份 PSO 同名，DG 的签名/兼容性断言只报同名 PSO，无法定位是哪一份）。
+        pso_ci.PSODesc.Name = k_pso_names[m];
+        // 材质阵列的 immutable sampler 换成该寻址模式那一行（IBL 三行恒 clamp）。
+        pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = sampler_tables.rows[m];
+        pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = PsoSamplerTables::k_per_row;
+        for (unsigned i = 0; i < 2; ++i)
         {
-            pls::error("[record] CreateGraphicsPipelineState failed");
-            return false;
+            const bool two_sided = (i == 1);
+            pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
+                two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
+            // ⚠️ GL 后端**不应用**上面的 `CullMode`（§8.10 实测）⇒ 单面变体必须换成**剔除变体的 PS**
+            //（二者都设：现代三端走管线状态、GL 走着色器层 discard，语义一致）。
+            pso_ci.pPS = two_sided ? ps : ps_cull;
+            Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
+            device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
+            if (!new_pso)
+            {
+                pls::error("[record] CreateGraphicsPipelineState failed (address variant {})", m);
+                return false;
+            }
+            pso_[i][m] = std::move(new_pso);
         }
-        pso_[i] = std::move(new_pso);
+        // PSO 模板（每寻址模式一份）：T1 材质复用同一套布局/资源变量/immutable sampler，
+        // **只替换 PS 与剔除模式**（见 t1_pso_for）。模板内的指针均指向本函数内的 static 数组
+        // 与静态字符串 → 出栈后仍有效。
+        pso_ci.pPS = ps; // 固定取"双面"PS：T1 会替换 pPS，此处只为确定性（不残留循环末次状态）
+        pso_template_[m] = pso_ci;
     }
-    // 保存内置 VS 与 PSO 模板：T1 材质复用同一套布局/资源变量/immutable sampler，**只替换 PS
-    // 与剔除模式**（见 t1_pso_for）。模板内的指针均指向本函数内的 static 数组与静态字符串
-    // → 出栈后仍有效。
     vs_shader_ = vs;
-    pso_template_ = pso_ci;
     has_pso_template_ = true;
 
     // MVP uniform 缓冲（16 个 float = 64 字节，每帧 Map DISCARD 更新）。
@@ -242,17 +359,31 @@ bool ScenePipeline::create()
     {
         return false;
     }
+
+    // v5 G2 收尾：多光源数组 uniform（布局见 backend/light_array.h）。与 LightParams **并列**
+    // ——后者是 ABI 冻结面（pls_light），本缓冲供 pls_pbr 的多灯循环。帧粒度，GL 安全。
+    Diligent::BufferDesc light_array_bd;
+    light_array_bd.Name = "LightArray";
+    light_array_bd.Size = static_cast<Diligent::Uint64>(k_light_array_floats) * sizeof(float);
+    light_array_bd.Usage = Diligent::USAGE_DYNAMIC;
+    light_array_bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    light_array_bd.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    device_->CreateBuffer(light_array_bd, nullptr, &light_array_buffer_);
+    if (!light_array_buffer_)
+    {
+        return false;
+    }
     return true;
 }
 
 Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_file, bool double_sided,
-                                                    bool create_if_missing)
+                                                    pls::AddressMode address, bool create_if_missing)
 {
     if (shader_file.empty())
     {
         return nullptr;
     }
-    const auto cache_key = std::make_pair(shader_file, double_sided);
+    const auto cache_key = std::make_tuple(shader_file, double_sided, address);
     if (const auto it = t1_psos_.find(cache_key); it != t1_psos_.end())
     {
         return it->second;
@@ -273,8 +404,9 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
 
     // T1 轨判据在加载器内（**用户源原文**是否 include ABI 头）。非 T1（T2 a/b）→ 返回 nullptr 并记入
     // rejected（供 user_shader_state 判定），由调用方统一告警"GL 不支持 + 回退内置"。
+    // 单面材质取**剔除变体**包装源（GL 无 PSO 级剔除可用；见 `pls_ps_gl_cull.hlsl` 文件头）。
     const ShaderProgramResult program =
-        load_shader_program(pls::Path(shader_file), shader_contract::Platform::gl);
+        load_shader_program(pls::Path(shader_file), shader_contract::Platform::gl, !double_sided);
     if (!program.is_t1)
     {
         // GL **显式拒绝** T2 轨（T2 只覆盖现代三端）——必须记入 rejected，否则"被拒"与
@@ -305,8 +437,9 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
         return nullptr;
     }
 
-    // 复用内置 PSO 模板（布局/资源变量/immutable sampler 完全相同），只换 PS 与**剔除模式**。
-    Diligent::GraphicsPipelineStateCreateInfo ci = pso_template_;
+    // 复用内置 PSO 模板（布局/资源变量/immutable sampler 完全相同）——**按寻址模式取对应那一份**，
+    // 只换 PS 与**剔除模式**。
+    Diligent::GraphicsPipelineStateCreateInfo ci = pso_template_[pso_address_variant(address)];
     ci.pPS = user_ps;
     ci.GraphicsPipeline.RasterizerDesc.CullMode =
         double_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
@@ -323,20 +456,29 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     return stored;
 }
 
-bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv)
+bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
+                                 Diligent::ITextureView* mr_srv,
+                                 Diligent::ITextureView* ibl_irradiance_srv,
+                                 Diligent::ITextureView* ibl_prefiltered_srv,
+                                 Diligent::ITextureView* ibl_brdf_srv)
 {
-    if (base_srv == nullptr || emissive_srv == nullptr || !pso_ || !mvp_buffer_)
+    if (base_srv == nullptr || emissive_srv == nullptr || mr_srv == nullptr || !pso_ || !mvp_buffer_)
     {
         return false;
     }
 
-    // 重建全部 SRB（texture array 层序/资源可能已变）。每路径（单线程 + 各 worker）
-    // 独立绑定同一组 array SRV 与 MVP buffer——变量状态互不共享，worker 并行录制安全。
+    // 重建全部 SRB（texture array 层序/资源可能已变）。每路径（单线程 + 各 worker）×
+    // 每**阵列寻址变体**一套：变量状态互不共享，worker 并行录制安全。
     srbs_.clear();
-    for (size_t i = 0; i < num_srbs_; ++i)
+    srbs_.reserve(num_srbs_ * k_pso_address_variants);
+    for (size_t slot = 0; slot < num_srbs_ * k_pso_address_variants; ++slot)
     {
+        // **逐变体建 SRB**：immutable sampler 的描述是 DG 资源签名的组成部分，变体间签名不同
+        // ⇒ SRB 必须与 draw 时所用 PSO 同变体（否则 DG 断言 SRB 不兼容，2026-09-15 实测）。
+        // 剔除维度不进签名，故 PSO 取 `pso_[0][variant]`（单面那份）即可覆盖两档剔除。
+        const unsigned variant = static_cast<unsigned>(slot % k_pso_address_variants);
         Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> new_srb;
-        pso_[0]->CreateShaderResourceBinding(&new_srb, true);
+        pso_[0][variant]->CreateShaderResourceBinding(&new_srb, true);
         if (!new_srb)
         {
             return false;
@@ -345,21 +487,205 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITe
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
         Diligent::IShaderResourceVariable* light_var =
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
+        Diligent::IShaderResourceVariable* light_array_var =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array);
         Diligent::IShaderResourceVariable* tex_v =
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_gl_base_tex_array);
         Diligent::IShaderResourceVariable* emissive_v =
             new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex);
-        if (mvp_var == nullptr || light_var == nullptr || tex_v == nullptr || emissive_v == nullptr)
+        Diligent::IShaderResourceVariable* mr_v =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex);
+        // v5 G3：IBL 三张全局图（**容忍缺失**：未使用 IBL 的 shader 会被编译器剔除这些资源）。
+        Diligent::IShaderResourceVariable* ibl_irradiance_v =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance);
+        Diligent::IShaderResourceVariable* ibl_prefiltered_v =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered);
+        Diligent::IShaderResourceVariable* ibl_brdf_v =
+            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf);
+        if (mvp_var == nullptr || light_var == nullptr || tex_v == nullptr || emissive_v == nullptr ||
+            mr_v == nullptr)
         {
             return false;
         }
         mvp_var->Set(mvp_buffer_);
         light_var->Set(light_buffer_);
+        if (light_array_var != nullptr)
+        {
+            light_array_var->Set(light_array_buffer_);
+        }
         tex_v->Set(base_srv);
         emissive_v->Set(emissive_srv);
+        mr_v->Set(mr_srv);
+        // IBL：三张图整帧不变，绑一次即长期有效（采样器在 PSO 的 immutable 表里，不在此绑定）。
+        if (ibl_irradiance_v != nullptr)
+        {
+            ibl_irradiance_v->Set(ibl_irradiance_srv);
+        }
+        if (ibl_prefiltered_v != nullptr)
+        {
+            ibl_prefiltered_v->Set(ibl_prefiltered_srv);
+        }
+        if (ibl_brdf_v != nullptr)
+        {
+            ibl_brdf_v->Set(ibl_brdf_srv);
+        }
         srbs_.push_back(std::move(new_srb));
     }
     return true;
+}
+
+void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+                             Diligent::ITextureView* sky_srv)
+{
+    if (ctx == nullptr || sky_srv == nullptr || sky_unavailable_)
+    {
+        return;
+    }
+
+    // ---------- 懒建（首帧一次）----------
+    if (!sky_pso_)
+    {
+        // 与 GL 内置同形态：**一阶段一文件**，入口 "main"，走天空盒自己的契约档位
+        //（Stage::sky_vertex / sky_pixel，见 shader_loader 的 validate_contract）。
+        const ShaderLoadResult vs_loaded = load_shader(pls::Path("sky_vs.hlsl"),
+                                                       shader_contract::Platform::gl,
+                                                       shader_contract::Stage::sky_vertex);
+        const ShaderLoadResult ps_loaded = load_shader(pls::Path("sky_ps.hlsl"),
+                                                       shader_contract::Platform::gl,
+                                                       shader_contract::Stage::sky_pixel);
+        if (!vs_loaded.ok || !ps_loaded.ok)
+        {
+            pls::error("[gl] sky shader rejected: VS={} PS={}",
+                       vs_loaded.ok ? std::string{"ok"} : vs_loaded.error,
+                       ps_loaded.ok ? std::string{"ok"} : ps_loaded.error);
+            sky_unavailable_ = true;
+            return;
+        }
+
+        Diligent::ShaderCreateInfo vs_ci;
+        vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+        vs_ci.Desc.Name = "GL sky VS";
+        vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
+        vs_ci.Desc.UseCombinedTextureSamplers = Diligent::True; // GL 后端要求（同内置）
+        vs_ci.Source = vs_loaded.source.c_str();
+        vs_ci.EntryPoint = "main";
+        Diligent::RefCntAutoPtr<Diligent::IShader> vs;
+        device_->CreateShader(vs_ci, &vs);
+
+        Diligent::ShaderCreateInfo ps_ci;
+        ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+        ps_ci.Desc.Name = "GL sky PS";
+        ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
+        ps_ci.Desc.UseCombinedTextureSamplers = Diligent::True;
+        ps_ci.Source = ps_loaded.source.c_str();
+        ps_ci.EntryPoint = "main";
+        Diligent::RefCntAutoPtr<Diligent::IShader> ps;
+        device_->CreateShader(ps_ci, &ps);
+
+        if (!vs || !ps)
+        {
+            pls::error("[gl] sky CreateShader failed");
+            sky_unavailable_ = true;
+            return;
+        }
+
+        // GL 的采样器来自 **PSO 内烘焙的 immutable sampler**（combined 模式，DG 按
+        // `<纹理名>_sampler` 自动关联）⇒ SRB 里**没有**采样器变量，只绑 SkyParams + 源图。
+        Diligent::SamplerDesc linear_sampler_desc;
+        linear_sampler_desc.MinFilter = Diligent::FILTER_TYPE_LINEAR;
+        linear_sampler_desc.MagFilter = Diligent::FILTER_TYPE_LINEAR;
+        linear_sampler_desc.MipFilter = Diligent::FILTER_TYPE_LINEAR;
+        linear_sampler_desc.AddressU = Diligent::TEXTURE_ADDRESS_CLAMP;
+        linear_sampler_desc.AddressV = Diligent::TEXTURE_ADDRESS_CLAMP;
+        linear_sampler_desc.AddressW = Diligent::TEXTURE_ADDRESS_CLAMP;
+
+        const Diligent::ShaderResourceVariableDesc variables[] = {
+            {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_sky_params,
+             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex,
+             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        };
+        const Diligent::ImmutableSamplerDesc immutable_samplers[] = {
+            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex, linear_sampler_desc},
+        };
+
+        Diligent::GraphicsPipelineStateCreateInfo pso_ci;
+        pso_ci.PSODesc.Name = "GL sky PSO";
+        pso_ci.PSODesc.ResourceLayout.Variables = variables;
+        pso_ci.PSODesc.ResourceLayout.NumVariables = sizeof(variables) / sizeof(variables[0]);
+        pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
+        pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
+            sizeof(immutable_samplers) / sizeof(immutable_samplers[0]);
+        pso_ci.GraphicsPipeline.NumRenderTargets = 1;
+        pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
+        pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+        pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        // 关深度测试：本遍在清屏后、物体前画，无需深度比较（也不碰反深度约定）。
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::False;
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = Diligent::False;
+        // 不剔除：全屏三角形绕序无所谓，关掉可避免两端绕序定义相反被剔没（同现代端）。
+        pso_ci.GraphicsPipeline.RasterizerDesc.CullMode = Diligent::CULL_MODE_NONE;
+        pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
+        // 无顶点输入：三角形由 SV_VertexID 生成。
+        pso_ci.GraphicsPipeline.InputLayout = Diligent::InputLayoutDesc{nullptr, 0};
+        pso_ci.pVS = vs;
+        pso_ci.pPS = ps;
+        device_->CreateGraphicsPipelineState(pso_ci, &sky_pso_);
+        if (!sky_pso_)
+        {
+            pls::error("[gl] sky CreateGraphicsPipelineState failed");
+            sky_unavailable_ = true;
+            return;
+        }
+
+        Diligent::BufferDesc bd;
+        bd.Name = "GLSkyParams";
+        bd.Size = static_cast<Diligent::Uint64>(k_sky_params_floats) * sizeof(float);
+        bd.Usage = Diligent::USAGE_DYNAMIC;
+        bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+        bd.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+        device_->CreateBuffer(bd, nullptr, &sky_params_buffer_);
+        if (!sky_params_buffer_)
+        {
+            pls::error("[gl] sky CreateBuffer failed");
+            sky_unavailable_ = true;
+            return;
+        }
+
+        sky_pso_->CreateShaderResourceBinding(&sky_srb_, true);
+        if (!sky_srb_)
+        {
+            pls::error("[gl] sky CreateShaderResourceBinding failed");
+            sky_unavailable_ = true;
+            return;
+        }
+        if (auto* params_var =
+                sky_srb_->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_sky_params))
+        {
+            params_var->Set(sky_params_buffer_);
+        }
+    }
+
+    // ---------- 每帧：写逆矩阵 + 绑源图 + Draw(3) ----------
+    {
+        Diligent::MapHelper<float> mapped(ctx, sky_params_buffer_, Diligent::MAP_WRITE,
+                                         Diligent::MAP_FLAG_DISCARD);
+        if (mapped)
+        {
+            pack_sky_params(view_proj, mapped);
+        }
+    }
+    if (auto* sky_tex_var =
+            sky_srb_->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex))
+    {
+        sky_tex_var->Set(sky_srv);
+    }
+
+    ctx->SetPipelineState(sky_pso_);
+    ctx->CommitShaderResources(sky_srb_, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    Diligent::DrawAttribs draw;
+    draw.NumVertices = 3;
+    ctx->Draw(draw);
 }
 
 } // namespace backend

@@ -22,6 +22,7 @@
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/matrix_transform.h>
+#include <pls/state/light.h>
 
 #include "material_util.h"
 
@@ -108,6 +109,96 @@ inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out)
     collect_draw_children(view, pls::mat4{}, out);
 }
 
+// ---------------------------------------------------------------------------
+// 灯光收集（v5 G2 收尾：`Light` 改为**场景图节点**，对齐 `vsg::Light`）
+// ---------------------------------------------------------------------------
+
+// 一个灯实例：灯节点 + 收集到的**世界变换**（祖先链累乘，与几何同一套矩阵栈）。
+// 灯的局部位置/方向由下方两个 helper 转成世界量（见 state/light.h 的变换语义）。
+struct LightInstance
+{
+    const Light* light = nullptr;
+    pls::mat4 world{};
+};
+
+// 局部位移向量/方向 → 世界方向：只取 world 的 **3×3 线性部分**（忽略平移），与法线变换同式
+// （`geometry_cache.cpp` 的 transform_direction 同一算法）。
+inline pls::vec3 light_world_direction(const pls::vec3& local, const pls::mat4& world)
+{
+    return pls::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z,
+                     world.value[0][1] * local.x + world.value[1][1] * local.y + world.value[2][1] * local.z,
+                     world.value[0][2] * local.x + world.value[1][2] * local.y + world.value[2][2] * local.z};
+}
+
+// 本地位置（点）→ 世界位置：`world × (position, 1)`（含平移）。
+// ⚠️ 单位矩阵时与"直接用局部值"**逐位一致**（1× 与 +0.0 均为精确运算），这是既有场景
+// 画面不变的前提（所有既有灯都挂在 View 下 → 单位变换）。
+inline pls::vec3 light_world_position(const pls::vec3& local, const pls::mat4& world)
+{
+    return pls::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z +
+                         world.value[3][0],
+                     world.value[0][1] * local.x + world.value[1][1] * local.y + world.value[2][1] * local.z +
+                         world.value[3][1],
+                     world.value[0][2] * local.x + world.value[1][2] * local.y + world.value[2][2] * local.z +
+                         world.value[3][2]};
+}
+
+// 递归收集子树里的灯（矩阵栈语义与 collect_draw_children 一致：进 MatrixTransform 左乘其
+// 局部矩阵，Group 透传）。灯是**叶子**（`Light : Node`，非 Group），故先判灯再判容器。
+inline void collect_light_children(const Group& group, const pls::mat4& parent_world,
+                                   std::vector<LightInstance>& out)
+{
+    for (const auto& child : group.children())
+    {
+        if (!child)
+        {
+            continue;
+        }
+        if (const auto* light = child->cast<const Light>())
+        {
+            out.push_back(LightInstance{light, parent_world});
+        }
+        else if (const auto* mt = child->cast<const MatrixTransform>())
+        {
+            collect_light_children(*mt, parent_world * mt->matrix, out);
+        }
+        else if (const auto* inner_group = child->cast<const Group>())
+        {
+            collect_light_children(*inner_group, parent_world, out);
+        }
+    }
+}
+
+// 收集整棵场景树的灯（View 本身是 Group 派生，identity 起步）。
+inline void collect_lights(const Group& root, std::vector<LightInstance>& out)
+{
+    out.clear();
+    collect_light_children(root, pls::mat4{}, out);
+}
+
+// 取**环境图**（v5 G3，IBL 的光源本体）：收集到的灯里首个带环境图的环境光即返回其像素数据。
+// 语义：环境图随 `AmbientLight` 携带（`state/light.h`）⇒ "有没有环境" = "有没有挂带图的环境光"。
+// 返回 nullptr = 无环境图 → backend 回退**程序生成的渐变天空**（零资产也能跑，见 ibl_cache.h）。
+// 只取**首个**（多盏环境光时后者忽略，与 `pack_light_params` 对环境光的处理一致）。
+inline const pls::Image* environment_image(const std::vector<LightInstance>& lights)
+{
+    for (const auto& instance : lights)
+    {
+        if (instance.light == nullptr)
+        {
+            continue;
+        }
+        if (const auto* ambient = instance.light->cast<AmbientLight>())
+        {
+            if (ambient->environment_image)
+            {
+                return ambient->environment_image.get();
+            }
+        }
+    }
+    return nullptr;
+}
+
 // 遍历场景收集所有 Geometry 的主色贴图像素数据指针（去重、保持原样供调用方排序）。
 inline std::vector<const void*> collect_base_color_keys(View& view)
 {
@@ -116,6 +207,30 @@ inline std::vector<const void*> collect_base_color_keys(View& view)
     collector.handler = [](Geometry& geometry, void* user) {
         auto* vec = static_cast<std::vector<const void*>*>(user);
         const Image* img = base_color_image(geometry);
+        if (!img || !img->data || !img->data->data_available())
+        {
+            return;
+        }
+        const void* key = img->data.get();
+        if (std::find(vec->begin(), vec->end(), key) == vec->end())
+        {
+            vec->push_back(key);
+        }
+    };
+    collector.user = &keys;
+    view.accept(collector);
+    return keys;
+}
+
+// 遍历场景收集所有 Geometry 的 **MR 贴图**（metallicRoughness）像素数据指针
+// （v5 G2 收尾；去重、供排序）。与 collect_emissive_keys 同形——TextureBank 的第三个 array 用。
+inline std::vector<const void*> collect_mr_keys(View& view)
+{
+    std::vector<const void*> keys;
+    GeometryCollector collector;
+    collector.handler = [](Geometry& geometry, void* user) {
+        auto* vec = static_cast<std::vector<const void*>*>(user);
+        const Image* img = metallic_roughness_image(geometry);
         if (!img || !img->data || !img->data->data_available())
         {
             return;

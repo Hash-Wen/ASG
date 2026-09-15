@@ -14,6 +14,7 @@
 // 资源：examples 构建时把 pls_data_bridge/resource/model/obj/female02/ 拷到运行目录。
 
 #include <pls_data_bridge/assimp_reader_writer.h>
+#include <pls_data_bridge/read_image.h> // v5 G3：--env 的 HDR 环境图解码（同 scene_diff）
 
 #include <pls/app/camera.h>
 #include <pls/app/close_handler.h>
@@ -48,13 +49,19 @@ namespace
 
 // E.4 默认光照：环境光 + 平行光（视图级 Light 列表，见 state/light.h）。模型自带
 // assimp 法线（vn），渲染后应有明暗/高光；无法线几何由 backend 兜底 (0,1,0)。
-void attach_default_lights(pls::View& view)
+void attach_default_lights(pls::View& view, const pls::ref_ptr<pls::Image>& environment = {},
+                           float ambient_intensity = 0.1f)
 {
     // 对比拉大：低环境光 + 高平行光 → 亮面更亮、暗面更暗（法线经 assimp 自动生成后
     // 人物各朝向面应有连续明暗）。
     auto ambient = pls::AmbientLight::create();
     ambient->color = pls::vec3{1.0f, 1.0f, 1.0f};
-    ambient->intensity = 0.1f;
+    // v5 G3：`intensity` **同时是 IBL 的强度旋钮**（见 state/light.h）。默认 0.1 保留上面那个
+    // 演示意图；**用 `--env` 看 HDR 时建议配 `--env-intensity 1`** —— 0.1 会把环境压到 10%，
+    // 几乎看不出环境反射（金属会显得很暗）。
+    ambient->intensity = ambient_intensity;
+    // v5 G3：环境图（IBL 的光源本体）—— 空 → backend 回退程序生成的渐变天空。
+    ambient->environment_image = environment;
 
     auto sun = pls::DirectionalLight::create();
     sun->color = pls::vec3{1.0f, 0.97f, 0.9f};
@@ -159,6 +166,13 @@ const char* parse_model(int argc, char* argv[])
             ++i; // 跳过 --threads 的值
             continue;
         }
+        // ⚠️ v5 G3：`--env` / `--env-intensity` 都带值，必须一并跳过 —— 否则 `--env` 的**值**
+        //（.hdr 路径）会被当成"最后一个非选项参数"= 模型路径，静默把模型换成 hdr。
+        if (std::strcmp(argv[i], "--env") == 0 || std::strcmp(argv[i], "--env-intensity") == 0)
+        {
+            ++i;
+            continue;
+        }
         result = argv[i]; // 非选项参数视为模型路径（取最后一个）
     }
     return result;
@@ -191,12 +205,28 @@ int parse_threads(int argc, char* argv[])
     return std::max(result, 0);
 }
 
+// 取 `--name value` 形式的选项值（无则 nullptr）。与 tools/scene_diff 的 find_option 同语义。
+const char* find_option(int argc, char* argv[], const char* name)
+{
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], name) == 0)
+        {
+            return argv[i + 1];
+        }
+    }
+    return nullptr;
+}
+
 // --quad：单进程开 4 个后端窗口（D3D11/D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
 // 场景与相机——任选一个窗口用轨道球/键盘操作 → 四个后端视角同步联动，逐帧对比
 // 跨后端渲染一致性（如 GL 竖纹类差异一眼可见）。任一窗口关闭（X / Esc）即全部退出。
 // 依赖 Window::set_position 的外框坐标拼排语义（与 traits.x/y 的客户区坐标不同）。
+// v5 G3：四个窗口**共享同一个环境图 `ref_ptr`**（`--env`）—— 与"共享同一 View"同理，光照必须
+// 完全一致，否则四屏对比的就不是"后端差异"而是"光照差异"了。各自的 RenderEngine 会**各烘一次**
+// IBL（4 × 200~500ms 启动开销，首帧一次性）。
 int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::Node>& scene,
-             int worker_threads)
+             int worker_threads, const pls::ref_ptr<pls::Image>& environment, float env_intensity)
 {
     struct WindowSlot
     {
@@ -220,8 +250,9 @@ int run_quad(const pls::ref_ptr<pls::Camera>& camera, const pls::ref_ptr<pls::No
     };
 
     // 四个窗口共享同一 View（相机 + 场景 + E.4 默认灯），Trackball 改 camera → 四端联动。
+    // v5 G3：`--env` / `--env-intensity` 在此同样生效（四窗共用同一个环境图指针）。
     auto view = pls::View::create(camera, scene);
-    attach_default_lights(*view);
+    attach_default_lights(*view, environment, env_intensity);
 
     // 2×2 网格拼排（外框坐标）。pitch 按「内容尺寸 + 系统装饰 + 间隙」估算，
     // 面向常见 1920×1080 桌面；像素级偏差不影响对比用途。
@@ -395,10 +426,33 @@ int main(int argc, char* argv[])
     // E.1b：worker 线程数（--threads N，默认 0 = 单线程现状）。
     const int worker_threads = parse_threads(argc, argv);
 
+    // v5 G3：`--env PATH`（HDR 环境图，**等距柱状 2:1**）+ `--env-intensity N`。
+    // 环境图挂在环境光上，由 backend 首帧烘焙成 IBL 三张图（换图自动重烘）。加载失败不判失败：
+    // 退化为程序生成的渐变天空（画面仍可用）。
+    pls::ref_ptr<pls::Image> environment;
+    float env_intensity = 0.1f; // 与 attach_default_lights 的既定默认一致（不带 --env 时画面不变）
+    if (const char* value = find_option(argc, argv, "--env"))
+    {
+        environment = pls_data_bridge::read_hdr(pls::Path{value});
+        if (environment)
+        {
+            pls::info("[model_viewer] environment '{}' loaded ({}x{})", value, environment->width(),
+                      environment->height());
+        }
+        else
+        {
+            pls::warn("[model_viewer] --env '{}' could not be loaded; using procedural sky", value);
+        }
+    }
+    if (const char* value = find_option(argc, argv, "--env-intensity"))
+    {
+        env_intensity = static_cast<float>(std::strtod(value, nullptr));
+    }
+
     // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
     if (parse_quad(argc, argv))
     {
-        return run_quad(camera, scene, worker_threads);
+        return run_quad(camera, scene, worker_threads, environment, env_intensity);
     }
 
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
@@ -406,7 +460,8 @@ int main(int argc, char* argv[])
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->window_traits().num_worker_threads = worker_threads;
     auto view = pls::View::create(camera, scene);
-    attach_default_lights(*view);
+    // v5 G3：`--env` / `--env-intensity` 在此生效（四端同一条 IBL 路径）。
+    attach_default_lights(*view, environment, env_intensity);
     viewer->set_view(view);
 
     viewer->add_event_handler(pls::CloseHandler::create());

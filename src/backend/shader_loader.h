@@ -88,7 +88,12 @@ struct ShaderProgramResult
     bool ok = false;
 };
 
-ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform);
+// `cull_backface`（**仅 GL 平台有意义**，其余平台忽略）：单面材质 → 取**背面剔除变体**的 GL 包装源
+// （`k_abi_wrapper_gl_cull`：多收 `SV_IsFrontFace` + 首行 `discard`），双面 → 原包装源。
+// 为什么要有这个参数：DG 的 GL 后端不应用 PSO 的 `CullMode`（`gl_backend.md` §8.10）⇒ 剔除只能在
+// 着色器层做；而"单面/双面"是**材质级常量**，正好用**已有的** `double_sided` PSO 变体维度承担。
+ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform,
+                                        bool cull_backface = false);
 
 } // namespace backend
 } // namespace pls

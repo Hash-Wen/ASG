@@ -20,6 +20,7 @@
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "dg_context.h"
 #include "geometry_cache.h"
+#include "ibl_cache.h"
 #include "render_path.h"
 #include "scene_pipeline.h"
 #include "texture_array.h"
@@ -84,6 +85,8 @@ private:
     Diligent::IRenderDevice* device_ = nullptr;
     // 渲染目标格式（PSO 的 RTV/DSV 格式来源，F.1 起与交换链解耦）。
     RenderTargetDesc target_desc_{};
+    // IBL（v5 G3）：烘焙三张图用的**主上下文**（观察指针；一次性主线程操作）。
+    Diligent::IDeviceContext* context_ = nullptr;
 
     // worker 并行录制用的 deferred contexts（构造期 addref 保存，生命周期归本类）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts_;
@@ -92,6 +95,12 @@ private:
     std::unique_ptr<TextureBank> texture_bank_;
     std::unique_ptr<GeometryCache> geometry_cache_;
     std::unique_ptr<ScenePipeline> pipeline_;
+
+    // IBL（v5 G3）：三张全局预计算图。GL 端**不需要折进顶点**——它们全局唯一、不随 draw 变化，
+    // 直接挂在帧级 SRB 上（与三个 Texture2DArray 同一条 `ScenePipeline::bind_texture` 路径），
+    // 从而避开「DG GL 后端不按 draw 重放状态」这条约束（gl_backend.md §8.3/§8.5）。
+    // 注意 cube **不能**进 Texture2DArray：GL 端它们以独立 `TextureCube` 绑定。
+    std::unique_ptr<IblCache> ibl_cache_;
 
     bool initialized_ = false;
 
@@ -103,10 +112,13 @@ private:
     {
         std::string shader;             // 该几何当时的 `Material::shader`（空 = 内置）
         bool double_sided = true;       // 该几何当时的剔除模式（PSO 状态，见 material_util.h）
+        pls::AddressMode address_mode = // 该几何当时的阵列寻址模式（同为 PSO 状态）
+            pls::AddressMode::ClampToEdge;
         Diligent::IPipelineState* pso = nullptr;
     };
     // per-geometry 的材质 PSO：key = 几何（主线程预热填充，worker 只读）。
-    // 存 shader 名与 double_sided 是为了在材质运行期被改过时**正确失效**（两者都是 PSO 状态维度）。
+    // 存 shader 名 / double_sided / address_mode 是为了在材质运行期被改过时**正确失效**
+    //（三者都是 PSO 状态维度，任一变化都必须换 PSO）。
     std::map<const pls::Geometry*, MaterialPso> t1_psos_;
 
     // [bench] PLS_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。

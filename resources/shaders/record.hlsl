@@ -30,7 +30,7 @@ cbuffer SceneAttribs
 };
 
 // per-draw uniform 槽（每 draw 一段；SRB 变量经 SetBufferRange + SetBufferOffset 指向本段）。
-// 布局与 backend/draw_item.h 的 DrawItemData 严格对齐：内容 192B，槽对齐 256B。
+// 布局与 backend/draw_item.h 的 DrawItemData 严格对齐：内容 **208B**，槽对齐 256B。
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
@@ -39,6 +39,7 @@ cbuffer DrawItem
     float4   g_emissive;   // 自发光系数（经 PlsPSInput.emissive 传给 PS）
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局与 CPU 侧一致
     float4   g_params;     // 用户自定义参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
+    float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
 };
 
 struct VSInput
@@ -64,6 +65,8 @@ PlsPSInput vs_main(in VSInput vs_input)
     ps_output.emissive = g_emissive.rgb;
     // v4 F.4 收尾（验证实例）：自定义参数随接口传给 PS（nointerpolation = per-draw 常量语义）。
     ps_output.params = g_params;
+    // v5 G2：PBR 金属度/粗糙度随接口传给 PS（同上，per-draw 常量语义）。
+    ps_output.mr = g_pbr.xy;
     return ps_output;
 }
 
@@ -74,8 +77,12 @@ Texture2D    g_base_tex;
 SamplerState g_base_sampler;
 Texture2D    g_emissive_tex;
 SamplerState g_emissive_sampler;
+// v5 G2 收尾：MR 贴图（线性数据，非 sRGB）——G = roughness，B = metallic。
+Texture2D    g_mr_tex;
+SamplerState g_mr_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
+// ⚠️ **ABI 冻结面**：pls_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
 cbuffer LightParams
 {
     float4 g_ambient;
@@ -85,9 +92,30 @@ cbuffer LightParams
     float4 g_spec;
 };
 
-//   final = albedo × (ambient + directional×(lambert + spec)) + emissive
-//   albedo   = g_base_tex × color（color = 顶点色 × 材质主色，VS 已乘）
-//   emissive = g_emissive_tex × ps_input.emissive（无自发光贴图时 SRB 绑白纹理、系数为 0）
+// 多光源数组（v5 G2 收尾；布局真源 = backend/light_array.h，两处逐字对齐）。
+// 与 LightParams **并列**：后者冻结、只承载"环境 + 第一盏平行光"（供 pls_light），本组承载
+// 全部灯（供 pls_pbr 的多灯循环）。上限 dir 4 / point 8 / spot 4。
+cbuffer LightArray
+{
+    float4 g_light_counts;      // x = 平行光数, y = 点光数, z = 聚光数
+    float4 g_dir_light[4];      // xyz = 表面→光源单位向量, w = angle_subtended
+    float4 g_dir_color[4];      // rgb = color × intensity
+    float4 g_point_light[8];    // xyz = 世界位置, w = radius
+    float4 g_point_color[8];    // rgb = color × intensity
+    float4 g_spot_light[4];     // xyz = 世界位置, w = radius
+    float4 g_spot_dir[4];       // xyz = 表面→光源单位向量, w = cos(inner_angle)
+    float4 g_spot_color[4];     // rgb = color × intensity, a = cos(outer_angle)
+};
+
+// v5 G3：IBL 三张预计算图 + 采样公式（**单点实现**，四份 PS 共用同一文件 → 公式漂移在结构上被排除）。
+#include "pls_ibl.hlsli"
+
+//   PBR（v5 G2：glTF metallicRoughness + Cook-Torrance GGX 直接光）：
+//     albedo   = g_base_tex × color（color = 顶点色 × 材质主色，VS 已乘）
+//     metallic / roughness = per-draw（glTF factor；MR 贴图采样见后续切片）
+//     final    = 环境(近似) + 直接光[(kD·albedo + spec)·NdotL·light] + emissive
+//   ⚠️ 本式与 T1 ABI（`pls_abi.hlsli` 的 `pls_pbr`）**必须逐式一致**——"T1 复刻内置"靠
+//      逐位对拍判定；改这里必须同步改 ABI 实现与 `user/t1_replica.hlsl`。
 float4 ps_main(in PlsPSInput ps_input) : SV_Target
 {
     const float3 albedo = g_base_tex.Sample(g_base_sampler, ps_input.uv).rgb * ps_input.color;
@@ -95,21 +123,89 @@ float4 ps_main(in PlsPSInput ps_input) : SV_Target
         g_emissive_tex.Sample(g_emissive_sampler, ps_input.uv).rgb * ps_input.emissive;
 
     const float3 nrm = normalize(ps_input.normal);
+    const float3 view_dir = normalize(g_view_pos.xyz - ps_input.world);
 
-    // 平行光（g_dir.xyz = 表面→光源）。无平行光时 g_dir 为 0，diffuse 恒 0。
-    const float3 light_dir = normalize(g_dir.xyz);
-    const float lambert = max(dot(nrm, light_dir), 0.0);
+    // glTF metallicRoughnessTexture（v5 G2 收尾）：G = roughness，B = metallic，与 per-draw
+    // factor（ps_input.mr）**相乘**。无 MR 贴图时绑白色纹理 → 采样 (1,1) → factor × 1.0f
+    // 浮点精确 → 与"只吃 factor"的旧画面**逐位一致**（既有场景零扰动，已验证）。
+    const float2 mr_tex = g_mr_tex.Sample(g_mr_sampler, ps_input.uv).gb;
+    const float metallic = saturate(ps_input.mr.x * mr_tex.y);
+    const float roughness = clamp(ps_input.mr.y * mr_tex.x, 1e-3, 1.0);
 
-    // spec：Blinn 半程向量（仅在受光面计算，避免背光高光）。
-    float spec = 0.0;
-    if (lambert > 0.0)
+    // 多光源（v5 G2 收尾）：**所有灯共用同一个 BRDF**，逐盏累加；环境项仍来自 LightParams。
+    const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
+    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    const float3 diffuse_color = albedo * (1.0 - metallic);
+    const float alpha = roughness * roughness;
+    const float alpha2 = alpha * alpha;
+    const float k = alpha * 0.5;
+
+    // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo` —— 常量意味着
+    // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 pls_ibl.hlsli）。
+    // ⚠️ 与 pls_abi.hlsli::pls_pbr / record_ps_gl.hlsl **必须逐式一致**（T1 复刻靠逐位对拍）。
+    float3 shaded = pls_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+
+    // ⚠️ 下列三段与 T1 ABI（`pls_abi.hlsli::pls_pbr`）**必须逐式一致** —— 「T1 复刻内置」靠
+    //    逐位对拍判定（`scene_diff --scene t1 / t1mr`，四端 max=0）。改这里须同步改 ABI 两处实现。
+    //    单盏平行光时与本文件旧版（直接 g_dir/g_directional）逐位相同：同一归一化方向值、
+    //    同一表达式顺序、`ambient + 贡献` 一次加法。
+    for (int i = 0; i < 4; ++i)
     {
-        const float3 view_dir = normalize(g_view_pos.xyz - ps_input.world);
+        if (i >= int(g_light_counts.x)) { break; }
+        const float3 light_dir = normalize(g_dir_light[i].xyz);
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
         const float3 half_dir = normalize(light_dir + view_dir);
-        spec = pow(max(dot(nrm, half_dir), 0.0), max(g_spec.x, 1.0));
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        shaded += (diffuse_color + spec) * n_dot_l * g_dir_color[i].rgb;
     }
-
-    const float3 light = g_ambient.xyz + g_directional.xyz * (lambert + spec);
+    // 点光：衰减 1/max(d², radius²)（约定见 light_array.h）。
+    for (int i = 0; i < 8; ++i)
+    {
+        if (i >= int(g_light_counts.y)) { break; }
+        const float3 to_light = g_point_light[i].xyz - ps_input.world;
+        const float dist2 = max(dot(to_light, to_light),
+                                max(g_point_light[i].w * g_point_light[i].w, 1e-4));
+        const float3 light_dir = normalize(to_light);
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
+        const float3 half_dir = normalize(light_dir + view_dir);
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        shaded += (diffuse_color + spec) * n_dot_l * g_point_color[i].rgb / dist2;
+    }
+    // 聚光：点光衰减 × 锥形衰减（cosθ 在 cos(outer)→cos(inner) 间线性过渡后平方）。
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i >= int(g_light_counts.z)) { break; }
+        const float3 to_light = g_spot_light[i].xyz - ps_input.world;
+        const float dist2 = max(dot(to_light, to_light),
+                                max(g_spot_light[i].w * g_spot_light[i].w, 1e-4));
+        const float3 light_dir = normalize(to_light);
+        const float cos_inner = g_spot_dir[i].w;
+        const float cos_outer = g_spot_color[i].a;
+        const float cos_theta = dot(light_dir, -g_spot_dir[i].xyz);
+        const float cone = saturate((cos_theta - cos_outer) / max(cos_inner - cos_outer, 1e-4));
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
+        const float3 half_dir = normalize(light_dir + view_dir);
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
+    }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
-    return float4(albedo * light + emissive, 1.0);
+    return float4(shaded + emissive, 1.0);
 }

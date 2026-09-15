@@ -40,13 +40,35 @@ struct DrawItemData
     float emissive_slice = 0.0f;                  // 自发光贴图 slice（同上）
     // 用户自定义 shader 参数（v4 F.4 收尾验证实例）：现代端随槽传、GL 端折进顶点。
     pls::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
+    // PBR 金属度 / 粗糙度（v5 G2；glTF `metallicFactor` / `roughnessFactor`，缺省 1.0）：
+    // 现代端写进槽的 g_pbr.xy；GL 端折进顶点（ATTRIB8，float2）。
+    float metallic = 1.0f;
+    float roughness = 1.0f;
 };
 
-// 现代端 uniform 槽布局：内容 192B（12 个 16B 对齐块）→ 槽按 256B 对齐
+// 现代端 uniform 槽布局：内容 **208B**（13 个 16B 对齐块）→ 槽按 256B 对齐
 //（D3D12 的 ConstantBufferOffsetAlignment = 256；256 为其下限，实际按 device limits 取）。
-// 176 → 192B（F.4 收尾验证实例 +1 个 vec4）：槽 256B 仍余 64B，**槽布局与块容量不变**。
-inline constexpr std::uint32_t k_draw_item_payload_size = 192;
+// 176 → 192B（F.4 收尾验证实例 +1 个 vec4）→ **208B**（v5 G2 PBR +1 个 vec4）：槽 256B 仍余 48B，
+// **槽尺寸与块容量不变**（16384 draw/路径）。
+//
+// ⚠️ 字段偏移以**下面的常量为单一真源**：`pack_draw_item`（modern_pipeline.cpp）不再写偏移字面量。
+// 背景（backlog「三处 per-draw 布局无编译期校验」）：CPU 结构体 / 打包代码 / shader cbuffer 三处
+// 曾靠人工同步，任一处漂移即**静默错位**；下方 static_assert 至少让**尺寸**漂移在编译期炸出来。
+inline constexpr std::uint32_t k_draw_item_payload_size = 208;
 inline constexpr std::uint32_t k_draw_item_slot_size = 256;
+
+// 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
+inline constexpr std::uint32_t k_draw_item_world_offset = 0;       // float4x4 g_world（16）
+inline constexpr std::uint32_t k_draw_item_normal_offset = 16;     // float4x4 g_normal（16）
+inline constexpr std::uint32_t k_draw_item_base_color_offset = 32; // float4   g_base_color
+inline constexpr std::uint32_t k_draw_item_emissive_offset = 36;   // float4   g_emissive
+inline constexpr std::uint32_t k_draw_item_slices_offset = 40;     // float4   g_tex_slices（x/y）
+inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g_params
+inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
+
+static_assert(k_draw_item_pbr_offset + 4 == k_draw_item_payload_size / sizeof(float),
+              "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
+              "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
 // 单块 64KB（= 256 槽 × 256B）是 **D3D11 constant buffer 的硬上限**，所以不能靠"换成一块更大的
@@ -82,12 +104,18 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.base_color = base_color_factor(*item.geometry);
         out.emissive = emissive_factor(*item.geometry);
         out.shader_params = shader_params(*item.geometry);
+        out.metallic = metallic_factor(*item.geometry);
+        out.roughness = roughness_factor(*item.geometry);
     }
     else
     {
         out.base_color = pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
         out.emissive = pls::vec4{0.0f, 0.0f, 0.0f, 1.0f};
         out.shader_params = pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+        // 与 material_util.h 的无材质回退一致（metallic 0.0 = 电介质，见 Material 成员注释；
+        // roughness 1.0 = glTF 规范默认）。
+        out.metallic = 0.0f;
+        out.roughness = 1.0f;
     }
 }
 

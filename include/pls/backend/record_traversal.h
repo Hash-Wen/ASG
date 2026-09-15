@@ -43,8 +43,11 @@ public:
     // 记录并执行一帧：遍历 view 的场景收集几何，上传分离数组/MVP，绑定管线与
     // 纹理（无纹理几何用 1×1 白纹理兜底），DrawIndexed 后交换链呈现。
     // MVP 从 view->camera() 提取（projection_matrix × view_transform），按 Diligent
-    // 的 NDC 约定构造（Y 向上），不做翻转。view 可为空（仅清屏）。
-    void record(const ref_ptr<View>& view);
+    // 的 NDC 约定构造（Y 向上），不做翻转。
+    // **返回是否真的提交了这一帧**（false = 提前退出：无 view / 拿不到渲染目标 / 设备未就绪 /
+    // 路径未建）。用途：窗口"首帧后再显示"的判据（`Window::render_frame`）—— 若这一帧什么都没画，
+    // 显示出来就是**空白窗口**（"白屏一闪"的成因之一），故必须由调用方知道。
+    [[nodiscard]] bool record(const ref_ptr<View>& view);
 
     // 交换链尺寸变化（窗口 resize 时调用，转发到内部交换链）。
     void resize(int width, int height);

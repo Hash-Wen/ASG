@@ -36,18 +36,18 @@ public:
     const ref_ptr<Camera>& camera() const noexcept { return camera_; }
     void set_camera(ref_ptr<Camera> camera) { camera_ = std::move(camera); }
 
-    // E.4 灯光：纯数据 Light 列表（环境光 + 平行光；PLS 暂无变换节点，光不随节点
-    // 变换——VSG node-light 语义待补 MatrixTransform 后迁移，见 state/light.h）。
-    using Lights = std::vector<ref_ptr<Light>>;
-    const Lights& lights() const noexcept { return lights_; }
+    // 灯光：v5 G2 收尾起 `Light` 是**场景图节点**（`Inherit<Node, Light>`）⇒ 直接作为子节点
+    // 挂上即可，位置/朝向随祖先链的 `MatrixTransform` 变换（收集见
+    // `backend/scene_collect.h::collect_lights`）。
+    // `add_light` 是便捷入口：把灯挂为 `View` 的**直接子节点**（= 单位变换，视觉上与旧行为一致）。
+    // 想在场景中"放置"灯（跟随物体 / 挂在变换下）→ 直接 `matrix_transform->add_child(light)`。
     void add_light(ref_ptr<Light> light)
     {
         if (light)
         {
-            lights_.push_back(std::move(light));
+            add_child(std::move(light));
         }
     }
-    void set_lights(Lights lights) { lights_ = std::move(lights); }
 
     const char* class_name() const noexcept override;
 
@@ -56,7 +56,6 @@ protected:
 
 private:
     ref_ptr<Camera> camera_;
-    Lights lights_;
 };
 
 } // namespace pls

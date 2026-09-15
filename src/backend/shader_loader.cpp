@@ -249,8 +249,11 @@ bool expand_file(const pls::Path& file_name, const pls::Path& base_dir, shader_c
 
 // 契约校验：按 (platform, stage) 检查必含 / 禁含的资源名。
 // 规则与理由见 docs/reference/shader_contract.md §2；名字真源见 shader_contract.h。
+// abi_surface：true = 校验对象是 **T1 的"用户源 + ABI 头 + 包装源"拼装结果**（PLS 侧自检）→
+//   必含名单额外要求 ABI 契约资源（如 MR 贴图）；false = 校验**用户自写的 T2 源**，此时不宜
+//   强制要求用户声明他根本没用的 ABI 资源（否则新增一张内置材质贴图就会拒绝既有 T2 源）。
 std::string validate_contract(const std::string& source, shader_contract::Platform platform,
-                              shader_contract::Stage stage)
+                              shader_contract::Stage stage, bool abi_surface = false)
 {
     using shader_contract::Platform;
     using shader_contract::Stage;
@@ -258,7 +261,23 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
     std::vector<const char*> required;
     std::vector<const char*> forbidden;
 
-    if (platform == Platform::modern)
+    // v5 G3：**天空盒背景**自成一档（它不是材质着色，两端同一份源、契约相同）：
+    //   VS：`SkyParams`（逆 VP，仅此处用）    PS：环境源图 + 采样器
+    // 两阶段都**禁** `DrawItem` —— 天空盒是帧粒度的一遍，不碰 per-draw 数据。
+    // 单列此档的理由：否则会拿材质那套 required 名单去要求天空盒 PS，必然校验失败。
+    if (stage == shader_contract::Stage::sky_vertex || stage == shader_contract::Stage::sky_pixel)
+    {
+        forbidden = {shader_contract::k_draw_item};
+        if (stage == shader_contract::Stage::sky_vertex)
+        {
+            required = {shader_contract::k_sky_params};
+        }
+        else
+        {
+            required = {shader_contract::k_sky_tex, shader_contract::k_sky_sampler};
+        }
+    }
+    else if (platform == Platform::modern)
     {
         if (stage == Stage::vertex)
         {
@@ -269,6 +288,23 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
             required = {shader_contract::k_light_params, shader_contract::k_base_tex,
                         shader_contract::k_emissive_tex, shader_contract::k_base_sampler,
                         shader_contract::k_emissive_sampler};
+            if (abi_surface)
+            {
+                // T1 自检：ABI 头必须声明 MR 贴图（pls_sample_mr 的采样源）与多光源数组
+                // （pls_pbr 的灯来源）。
+                required.push_back(shader_contract::k_mr_tex);
+                required.push_back(shader_contract::k_mr_sampler);
+                required.push_back(shader_contract::k_light_array);
+                // v5 G3：IBL 三张图 + 三个采样器（pls_pbr 的环境项来源）。同 MR 的处理——
+                // **只加在 abi_surface 分支**：T2 用户源根本不用它们，强制要求会拒绝既有 T2 源
+                //（这正是 D86 立下的口径）。
+                required.push_back(shader_contract::k_ibl_irradiance);
+                required.push_back(shader_contract::k_ibl_prefiltered);
+                required.push_back(shader_contract::k_ibl_brdf);
+                required.push_back(shader_contract::k_ibl_irradiance_sampler);
+                required.push_back(shader_contract::k_ibl_prefiltered_sampler);
+                required.push_back(shader_contract::k_ibl_brdf_sampler);
+            }
             // 走甲（§4.2）：PS 所需的 per-draw 值经 PlsPSInput 传入，PS 不得再声明 DrawItem。
             forbidden = {shader_contract::k_draw_item};
         }
@@ -286,6 +322,18 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
         {
             required = {shader_contract::k_light_params, shader_contract::k_gl_base_tex_array,
                         shader_contract::k_emissive_tex};
+            if (abi_surface)
+            {
+                // T1 自检：同现代端——ABI 头须声明 MR array（采样器由 DG 按纹理名自动关联）
+                // 与多光源数组。
+                required.push_back(shader_contract::k_mr_tex);
+                required.push_back(shader_contract::k_light_array);
+                // v5 G3：IBL 三张图（GL 端采样器由 DG 按 `<纹理名>_sampler` 自动关联，
+                // 故此处只要求纹理名——与 k_mr_tex 的口径一致）。
+                required.push_back(shader_contract::k_ibl_irradiance);
+                required.push_back(shader_contract::k_ibl_prefiltered);
+                required.push_back(shader_contract::k_ibl_brdf);
+            }
         }
     }
 
@@ -447,7 +495,8 @@ ShaderLoadResult load_shader(const pls::Path& file_name, shader_contract::Platfo
     return result;
 }
 
-ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform)
+ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform,
+                                        bool cull_backface)
 {
     ShaderProgramResult result;
     std::string error;
@@ -483,9 +532,12 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
         }
 
         // ③ 装载 + 展开 PLS 包装源（PS 入口），并做 **PLS 侧自检**（它是 PLS 自己的文件，不约束用户）
-        const char* wrapper_name = (platform == shader_contract::Platform::gl)
-                                       ? shader_contract::k_abi_wrapper_gl
-                                       : shader_contract::k_abi_wrapper_modern;
+        // GL **单面材质**取剔除变体（`pls_ps_gl_cull.hlsl`）；现代端无此分叉（管线状态就够）。
+        const char* wrapper_name =
+            (platform == shader_contract::Platform::gl)
+                ? (cull_backface ? shader_contract::k_abi_wrapper_gl_cull
+                                 : shader_contract::k_abi_wrapper_gl)
+                : shader_contract::k_abi_wrapper_modern;
         std::unordered_set<std::string> wrapper_open;
         std::string wrapper_expanded;
         if (!expand_file(pls::Path(wrapper_name), pls::Path{}, platform, wrapper_open, wrapper_expanded, error))
@@ -497,7 +549,8 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
         //    再对**拼装结果**做 PLS 侧自检：契约资源齐备（required）+ PS 侧禁用符号（forbidden）。
         //    注意 required 的检查对象就是"包装源 + ABI 头的展开结果"（用户侧不提供这些名字）。
         const std::string combined = user_expanded + "\n" + wrapper_expanded;
-        error = validate_contract(strip_comments(combined), platform, shader_contract::Stage::pixel);
+        error = validate_contract(strip_comments(combined), platform, shader_contract::Stage::pixel,
+                                  /*abi_surface=*/true);
         if (!error.empty())
         {
             result.error = std::string("T1 拼装后自检失败（用户源 + ABI 头 + ") + wrapper_name + "）: " + error;

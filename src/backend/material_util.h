@@ -9,6 +9,7 @@
 #include <pls/nodes/geometry.h>
 #include <pls/state/image.h>
 #include <pls/state/material.h>
+#include <pls/state/sampler.h> // address_mode()：材质采样器的寻址模式（v5 G3 收尾）
 
 namespace pls
 {
@@ -46,6 +47,28 @@ inline pls::vec4 emissive_factor(const Geometry& geometry)
     return geometry.material ? geometry.material->emissive_factor : pls::vec4{0.0f, 0.0f, 0.0f, 1.0f};
 }
 
+// 返回某几何的金属度系数（v5 G2 PBR）：无 material 时为 **0.0（电介质，安全默认）**。
+// 消费：现代端随 per-draw 槽送达 PS；GL 端折进顶点属性（见 draw_item.h / geometry_cache.cpp）——
+// 两条路径共用本函数，勿各写一份解析（双轨漂移）。
+inline float metallic_factor(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->metallic_factor : 0.0f;
+}
+
+// 返回某几何的粗糙度系数（v5 G2 PBR）：无 material 时为 glTF 规范默认 **1.0**。
+inline float roughness_factor(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->roughness_factor : 1.0f;
+}
+
+// 返回某几何的金属度-粗糙度贴图（**G = roughness，B = metallic**）：无 material/无贴图 → nullptr。
+// ⚠️ 与 base_color / emissive 贴图**不是同一条通道**：该贴图按材质独立绑定（现代端）
+//    或占用 texture array 的独立 slice（GL 端），见 texture_cache / texture_array。
+inline const Image* metallic_roughness_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->metallic_roughness_image.get() : nullptr;
+}
+
 // 返回某几何的用户自定义 shader 参数（v4 F.4 收尾验证实例）：无 material 时为恒等 (1,1,1,1)。
 // 消费：现代端写进 per-draw 槽、GL 端折进顶点（见 draw_item.h / geometry_cache.cpp）——
 // 两条路径共用本函数，勿各写一份解析（双轨漂移）。
@@ -64,6 +87,27 @@ inline pls::vec4 shader_params(const Geometry& geometry)
 inline bool double_sided(const Geometry& geometry)
 {
     return geometry.material ? geometry.material->double_sided : true;
+}
+
+// 返回某几何的纹理**寻址模式**（材质级常量；v5 G3 收尾 2026-09-15）。
+//   - 无 material / 无 sampler → **ClampToEdge**：与后端默认采样器 `default_sampler_desc()`
+//     （sampler_util.h：linear + clamp + 三线性 mip）**取值一致**，两条路径必须同源；
+//   - 有 sampler → 取 `address_mode_u`。
+//
+// ⚠️ 为什么必须成为 GL 的 **PSO 变体维度**（与 double_sided 同一套路，见 scene_pipeline）：
+//     DG GL 的 combined 模式下采样器**烤在 PSO 里**、不按 draw 重放 ⇒ 材质带 Repeat 时无法按
+//     draw 切。若拿 CLAMP 顶替 Repeat，**UV 超出 [0,1] 的材质会被采成"边沿那一个纹素"**：
+//     2026-09-15 实测 female02 头发（UV 达 110，平铺贴图）在 GL 端整片发黑，现代三端正常
+//     （`[cross-impl] vk vs gl` 六视角全部 FAIL，maxblob 1222~3884；把材质阵列采样器切 WRAP 后
+//     六视角全 PASS、over(8) → 0.0000%）。**门禁原本抓不到**：所有门禁用例的 UV 都在 [0,1] 内，
+//     那里 CLAMP ≡ REPEAT 恒等 —— 结构性盲区。
+//
+// ⚠️ 三轴不同（U/V/W 各异）是罕见情形：GL 侧只能烤**一个**三轴同值的采样器，故按 U 轴取；
+//    现代端按材质三轴各绑（不受影响）。该限制记在 docs/troubleshooting/gl_backend.md。
+inline pls::AddressMode address_mode(const Geometry& geometry) noexcept
+{
+    const pls::Sampler* sampler = geometry.material ? geometry.material->sampler.get() : nullptr;
+    return sampler != nullptr ? sampler->address_mode_u : pls::AddressMode::ClampToEdge;
 }
 
 // 返回某几何指定的自定义着色程序文件名（v4 F.4b-2，T2a）：**空串 = 使用 PLS 内置材质**。

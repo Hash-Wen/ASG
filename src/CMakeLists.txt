@@ -21,9 +21,10 @@
 #
 # install 布局按组件分目录：
 #   <DIR>/include/DiligentCore/           头文件（其下即 Graphics/Common/Platforms/Primitives）
-#   <DIR>/include/DiligentFX/             暂不集成
+#   <DIR>/include/DiligentFX/             IBL 预计算（backend/ibl_cache 用；D89）
 #   <DIR>/include/DiligentTools/          暂不集成
 #   <DIR>/lib/DiligentCore/<配置>/        引擎核心 + 各后端 + 第三方静态库
+#   <DIR>/lib/DiligentFX/<配置>/          DiligentFX.lib（两配置同名，无 d 后缀）
 #
 # 注意：各图形后端不合并进 DiligentCore.lib，而是独立产出
 #   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
@@ -89,6 +90,7 @@ add_library(pls SHARED
     backend/modern_path.cpp
     backend/texture_array.cpp
     backend/texture_cache.cpp
+    backend/ibl_cache.cpp
     backend/geometry_cache.cpp
     backend/geometry_cache_modern.cpp
     backend/scene_pipeline.cpp
@@ -98,6 +100,7 @@ add_library(pls SHARED
     backend/shader_contract.h
     backend/draw_item.h
     backend/light_params.h
+    backend/sky_params.h
     backend/material_util.h
     backend/render_path.h
     backend/gl_compat_path.h
@@ -107,6 +110,7 @@ add_library(pls SHARED
     backend/shader_loader.h
     backend/sampler_util.h
     backend/texture_cache.h
+    backend/ibl_cache.h
     backend/scene_collect.h
     backend/vertex_layout.h
     backend/texture_array.h
@@ -132,6 +136,9 @@ target_include_directories(pls
 target_include_directories(pls
     PRIVATE
         ${DILIGENT_INSTALL_DIR}/include/DiligentCore
+        # DiligentFX（IBL 预计算，backend/ibl_cache；D89）：头文件在 include/DiligentFX 下，
+        # 故 #include 写作 "PBR/interface/PBR_Renderer.hpp"（FX 头内部用相对路径引 Core）。
+        ${DILIGENT_INSTALL_DIR}/include/DiligentFX
 )
 
 # ---------------------------------------------------------------------------
@@ -153,6 +160,8 @@ target_link_libraries(pls PRIVATE glfw)
 #     重新单独产出，须显式链接**（见列表末尾）；
 #   - 使用方无需定义 DILIGENT_*_SHARED 宏（未定义即静态链接路径）。
 set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
+# DiligentFX 独立成目录（lib/DiligentFX/<配置>/），且两配置同名（**无 d 后缀**）。
+set(DILIGENT_FX_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentFX/$<CONFIG>")
 
 target_link_libraries(pls
     PRIVATE
@@ -190,6 +199,13 @@ target_link_libraries(pls
         "${DILIGENT_LIB_DIR}/volk.lib"
         "${DILIGENT_LIB_DIR}/xxhash.lib"
         "${DILIGENT_LIB_DIR}/nvapi64.lib"
+
+        # DiligentFX（D89）：IBL 预计算（BRDF LUT / irradiance / prefiltered env cube）。
+        # 只用到 PBR_Renderer 的**烘焙**能力；其 3 个预计算 PS 编在本库内（shaders_inc/*.fhx.h），
+        # 故**无运行时 shader 资产依赖**。链接面：只有 Core（含 GraphicsTools）—— 不需要
+        # DiligentTools（已核，见 decisions.md D89「已核前置」）。
+        # 实测四端 6/6 可跑（verification/diligentfx_ibl.md）；本库**不加** SuperResolution。
+        "${DILIGENT_FX_LIB_DIR}/DiligentFX.lib"
 )
 
 # Diligent 平台宏：之前由 Diligent-PublicBuildSettings 传播，install 后需自补

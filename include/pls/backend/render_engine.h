@@ -91,7 +91,10 @@ public:
     // 渲染一帧：遍历 view 的场景收集几何顶点，从 view 的 Camera 提取 MVP 并绘制呈现。
     // view 为空时无操作（不初始化/清屏/Flush，见 RecordTraversal::record 注释）。
     // MVP 按 Diligent 的 NDC 约定构造（Y 向上），不做翻转。
-    void render_frame(const ref_ptr<View>& view);
+    // **返回本帧是否真的提交了内容**（false = 未初始化 / 空 view / 拿不到渲染目标）。
+    // 用途：窗口据此决定"要不要显示"（`Window::render_frame`）—— 显示一块**没画过内容**的窗口
+    // 就是"白屏一闪"，这是 2026-09-15 修的那条。
+    [[nodiscard]] bool render_frame(const ref_ptr<View>& view);
 
     // 处理交换链尺寸变化（窗口 resize 时调用）。
     void resize(int width, int height);

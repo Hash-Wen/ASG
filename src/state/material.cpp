@@ -59,6 +59,19 @@ int compare_vec4(const vec4& lhs, const vec4& rhs)
     }
     return 0;
 }
+
+// float 数值比较：与 compare_vec4 同走**位模式全序**（理由同上：NaN 下 `<` / `!=` 的组合会
+// 破坏严格弱序）。`metallic_factor` / `roughness_factor` 是公共 API 字段，程序化写入 NaN 可达。
+int compare_float(float lhs, float rhs)
+{
+    const std::uint32_t a = float_order_key(lhs);
+    const std::uint32_t b = float_order_key(rhs);
+    if (a != b)
+    {
+        return a < b ? -1 : 1;
+    }
+    return 0;
+}
 } // namespace
 
 Material::Material(const Material& rhs, const CopyOp& copyop)
@@ -68,6 +81,9 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       base_color_factor(rhs.base_color_factor),
       emissive_image(copyop(rhs.emissive_image)),
       emissive_factor(rhs.emissive_factor),
+      metallic_factor(rhs.metallic_factor),
+      roughness_factor(rhs.roughness_factor),
+      metallic_roughness_image(copyop(rhs.metallic_roughness_image)),
       double_sided(rhs.double_sided),
       shader(rhs.shader),
       shader_params(rhs.shader_params)
@@ -105,6 +121,10 @@ void Material::read(Input& input)
     input.read_value<float>("emissive_factor.g", emissive_factor.g);
     input.read_value<float>("emissive_factor.b", emissive_factor.b);
     input.read_value<float>("emissive_factor.a", emissive_factor.a);
+    // v5 G2：PBR metallicRoughness（MR 贴图 + 两个 factor）。
+    metallic_roughness_image = input.read_object<Image>("metallic_roughness_image");
+    input.read_value<float>("metallic_factor", metallic_factor);
+    input.read_value<float>("roughness_factor", roughness_factor);
     input.read_value<bool>("double_sided", double_sided);
 }
 
@@ -123,6 +143,9 @@ void Material::write(Output& output) const
     output.write_value<float>("emissive_factor.g", emissive_factor.g);
     output.write_value<float>("emissive_factor.b", emissive_factor.b);
     output.write_value<float>("emissive_factor.a", emissive_factor.a);
+    output.write_object("metallic_roughness_image", metallic_roughness_image.get());
+    output.write_value<float>("metallic_factor", metallic_factor);
+    output.write_value<float>("roughness_factor", roughness_factor);
     output.write_value<bool>("double_sided", double_sided);
 }
 
@@ -152,6 +175,20 @@ int Material::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_vec4(emissive_factor, other.emissive_factor); r != 0)
+    {
+        return r;
+    }
+    // v5 G2：PBR metallicRoughness 参与比较（同 shader_params 的理由：漏比 → 材质去重键相同而
+    // 参数不同 → 静默错渲染）。
+    if (int r = compare_material_object(metallic_roughness_image, other.metallic_roughness_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(metallic_factor, other.metallic_factor); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(roughness_factor, other.roughness_factor); r != 0)
     {
         return r;
     }
