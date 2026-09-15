@@ -1,9 +1,28 @@
 // F.1 对拍基建：四端离屏渲染同一场景 → 出 PNG → 两步像素对拍（一切以 VK 为基准）。
 //
 // 用法：
-//   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|grid] [--grid N] [--size WxH] [--out DIR]
+//   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|t1mr|lights|grid]
+//              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,d3d11,gl] [--threads N] [--modern-tol N] [--gl-tol N]
-//              [--gl-over PCT] [--min-content PCT] [--repeat N]
+//              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
+//              [--views N] [--view-list i,j] [--inject-blob BACKEND:WxH]
+//              [--params r,g,b,a] [--shader FILE]
+//              [--expect active|rejected] [--expect-replica match|differ]
+//
+//   **视角三档**（2026-09-15；设计意图 = 日常迭代要快，排查靠人眼，机器判据只在需要时全开）：
+//     简单（默认，快）：`--views 1` —— 只比「正面」（= 场景自带机位 = 历史单视角）⇒ 多数问题能出；
+//     严格（门禁用）：  `--views 6` —— 绕焦点水平环 6 个方位，每方位各跑一轮完整四端对拍；
+//                        **ctest 的 gpu 用例内部写死它** ⇒ 门禁强度不随默认值变化而降低；
+//     定向复查：        `--views 6 --view-list 3` —— 只在那一个方位上比。日志会打「方位编号(偏航角)」，
+//                        落盘图名 `_v3` 与角度一一对应 ⇒ **人眼在某侧视角看到异常后的机器确认**。
+//
+//   `--env PATH`：HDR 环境图（**等距柱状 2:1**，`.hdr`）→ 作 IBL 的环境来源（v5 G3）。
+//   挂在场景的环境光上；`AmbientLight::intensity/color` 同时是 IBL 的强度/色调旋钮。省略则用
+//   backend 程序生成的渐变天空。
+//   `--env-intensity N`：覆盖环境强度（默认 0.2 = 对拍场景的既定值）。看 HDR 效果建议 1。
+//
+//   `--model PATH`：换掉 `toycar` / `t1mr` 的模型（默认内置 ToyCar）。支持 assimp 可读格式
+//   （obj/gltf/glb/fbx/dae/3ds/ply/stl/x）。**内嵌贴图**（glTF 的 bufferView / GLB）已支持。
 //
 // 判定（容差分档，见 docs/planning/roadmap_v4.md §3 MD6，2026-09-11 实测校准）：
 //   ① 现代三端同源档：VK / D3D11 / D3D12 共享同一提交路径 → **逐像素严格**（超限像素占比 0，
@@ -11,6 +30,13 @@
 //   ② 跨实现档：GL（attribute 折入 + 双 TextureArray + 无 mip）vs VK（per-draw 槽 + 独立 mip 纹理）
 //      → 判定「超限像素占比 ≤ --gl-over（默认 2%）」：两条路径的浮点顺序不同，几何**边缘**
 //      像素必然落在不同三角形覆盖上（max 可以是 255），但占比极小、视觉无感。
+//   ③ **成片度**（①②之后**再压一条**，2026-09-15）：超限像素的**最大连通块**占全图比例
+//      ≤ `--max-blob`（默认 0.10%）—— 防「**局部剧烈**缺陷被面积稀释」（实测：GL 不剔除背面 ⇒
+//      人物头发发黑，占比仅 0.2~0.5% 却肉眼一眼可见）。校准数据与"幅度维度为何不可用"（**已被
+//      实测证伪**）见 `k_big_amplitude` 上方注释与 `docs/verification/backends_diff.md`。
+//
+// 判 FAIL 时自动打印**差异分布图**（16×9 格 + bbox）：差异落在轮廓 / 纹理内部 / 孤立簇，往往比数值
+// 更快指向成因（定位用；人眼复核仍看落盘 PNG）。
 // 跨端判定在**同一次运行内互比**（VK 为基准）；跨端 golden 图不入库（受驱动/硬件影响）。
 //
 // `--scene t1` 额外启用**阶段③ T1 复刻对照**：同一次运行内每后端各渲「T1 复刻材质」与「内置材质」
@@ -34,6 +60,7 @@
 #endif
 
 #include <pls_data_bridge/assimp_reader_writer.h>
+#include <pls_data_bridge/read_image.h> // v5 G3：--env 的 HDR 环境图解码
 #include <pls_data_bridge/write_image.h>
 
 #include <pls/app/camera.h>
@@ -70,6 +97,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -97,9 +125,35 @@ struct Options
     int modern_tol = 3;          // 现代三端同源档：逐通道最大差（≤ 3/255）
     int gl_tol = 8;              // GL↔VK 跨实现档：单像素差阈值（统计超限占比用）
     double gl_over_ratio = 0.02; // GL↔VK 允许的超限像素占比（默认 2%，实测校准）
+    // 成片度门限（默认 0.10%，2026-09-15 实测校准）：超限像素的**最大连通块**占全图比例上限。
+    // 动机（"占比"会被面积稀释 → 局部剧烈缺陷假绿）与其**幅度维度已被证伪**的过程，见
+    // `k_big_amplitude` 上方注释；校准数据见 `docs/verification/backends_diff.md`。
+    double blob_ratio_limit = 0.001;
     double min_content = 0.005;  // 每端画面最低内容占比（默认 0.5%）——低于此值判「空画面」失败
+    // 「已知答案注入」（**成片度判据的正例**，2026-09-15）：把**指定后端**的读回图**中央**一块 WxH
+    // 像素整体 +128（模 256）后再进对拍 —— 用来证明**成片度判据（max_blob）真的会判 FAIL**，
+    // 而不是"看着像还在工作"。尺寸取得让 `over(8)` 占比**低于**占比门限（跨实现档 2%）、而
+    // `max_blob` 占比**高于** blob 门限（0.1%）⇒ **只有成片度判据能抓住它**（这正是该判据的理由）。
+    // 语法 `BACKEND:WxH`（后端名同 `--backends`，如 `gl:48x48`）；`<w/h> = 0` = 不注入。
+    // ⚠️ 注入发生在 **PNG 落盘之后**：落盘图保持"该后端真实渲染"，注入只进比较（不污染证据）。
+    Backend inject_backend = Backend::Vulkan;
+    int inject_blob_w = 0;
+    int inject_blob_h = 0;
     int grid_side = 40;          // --scene grid 的边长（N×N 个 draw；默认 40 → 1600）
     int repeat = 1;              // 重复渲染帧数（只保留最后一帧对拍；配合 PLS_BENCH 量吞吐）
+    // 环绕方位的**环分辨率**（默认 1 = 简单模式：只比正面）。三种档位：
+    //   简单（默认，快）：`--views 1` —— 只比"正面"（= 场景自带机位 = 历史单视角）⇒ 多数问题能出；
+    //   严格（门禁用）：  `--views 6` —— 绕焦点水平环 N 个方位，每个方位各跑一轮完整四端对拍；
+    //   定向复查：        `--views N --view-list i,j` —— 只在其第 i/j 个方位上比（见 `view_list`）。
+    // 为什么必须有"环"这一维：单张正面会让**只在特定角度可见**的缺陷假绿（实测代价：GL 不剔除背面
+    // 导致人物头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
+    // ⚠️ **ctest 的 gpu 用例一律显式写 `--views 6`** ⇒ 门禁强度不随本默认值变化而降低。
+    int views = 1;
+    // 只在这些**环内方位编号**上对拍（空 = 环上全部方位）。编号与 `--views` 的环一致：
+    //   第 i 个方位的偏航角 = 360·i/views 度（i = 0 即"正面"，与默认机位**逐位相同**）。
+    // 用途 = **定位问题**：人眼在某个侧视角看到异常后，用 `--views 6 --view-list 1` 只跑那一个方位
+    // （省时间），落盘图与日志打印的偏航角一一对应。越界编号被丢弃并告警。
+    std::vector<int> view_list;
     std::string shader_override; // 覆盖 `custom` 场景的材质 shader（试任意用户 shader / 负例验证）
     // 用户 shader 的**期望落地状态**（场景给了 shader 时才断言，见下方断言段）：
     //   false（默认，等价 `--expect active`）→ 每个参与后端都必须**真的用上它**；
@@ -115,6 +169,16 @@ struct Options
     //   true（`--expect-replica differ`）→ 副本必须与内置**不同**——用于断言自定义参数
     //   真的送达了 shader（参数静默失效时，二者会平凡相同）。
     bool expect_replica_differ = false;
+    // `--scene toycar` / `--scene t1mr` 用的模型路径（默认 = CMake 拷到运行目录的 ToyCar；
+    // `--model <path>` 可换成任意 assimp 可读的资产：obj/gltf/glb/fbx/dae/…）。
+    std::string model_path = "ToyCar/glTF/ToyCar.gltf";
+    // v5 G3：HDR 环境图（等距柱状）路径 —— 挂到场景的环境光上，作 IBL 的环境来源。
+    // 空 = 用 backend 程序生成的渐变天空（零资产也能跑）。
+    std::string env_path;
+    // 环境强度 = `AmbientLight::intensity`（**同时是 IBL 的强度旋钮**，见 state/light.h）。
+    // 默认 **0.2** 是**对拍场景的既定值**（保平行光为主光、四端可比）——**改默认会动既有验收的
+    // 画面**，故新入口只作显式覆盖：看 HDR 效果 / 换不同亮度的资产时用 `--env-intensity 1`。
+    float env_intensity = 0.2f;
 };
 
 const char* find_option(int argc, char* argv[], const char* name)
@@ -235,6 +299,10 @@ bool parse_options(int argc, char* argv[], Options& opts)
     {
         opts.gl_over_ratio = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
     }
+    if (const char* value = find_option(argc, argv, "--max-blob"))
+    {
+        opts.blob_ratio_limit = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+    }
     if (const char* value = find_option(argc, argv, "--min-content"))
     {
         opts.min_content = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
@@ -246,6 +314,52 @@ bool parse_options(int argc, char* argv[], Options& opts)
     if (const char* value = find_option(argc, argv, "--repeat"))
     {
         opts.repeat = std::max(std::atoi(value), 1);
+    }
+    if (const char* value = find_option(argc, argv, "--views"))
+    {
+        opts.views = std::max(std::atoi(value), 1);
+    }
+    if (const char* value = find_option(argc, argv, "--inject-blob"))
+    {
+        // 语法 `BACKEND:WxH`。非法**必须报错退出**：静默忽略会让"正例"退化成恒真的摆设。
+        const std::string text{value};
+        const size_t colon = text.find(':');
+        const size_t x_pos = text.find('x', colon == std::string::npos ? 0 : colon + 1);
+        if (colon == std::string::npos || x_pos == std::string::npos ||
+            !parse_backend_name(text.substr(0, colon), opts.inject_backend))
+        {
+            pls::error("[scene_diff] --inject-blob expects BACKEND:WxH (e.g. gl:48x48), got '{}'", text);
+            return false;
+        }
+        opts.inject_blob_w = std::atoi(text.substr(colon + 1, x_pos - colon - 1).c_str());
+        opts.inject_blob_h = std::atoi(text.substr(x_pos + 1).c_str());
+        if (opts.inject_blob_w <= 0 || opts.inject_blob_h <= 0)
+        {
+            pls::error("[scene_diff] --inject-blob size must be positive, got '{}'", text);
+            return false;
+        }
+    }
+    if (const char* value = find_option(argc, argv, "--view-list"))
+    {
+        // 逗号分隔的**环内方位编号**（语义见 Options::view_list 注释）。
+        opts.view_list.clear();
+        const std::string text{value};
+        size_t start = 0;
+        while (start <= text.size())
+        {
+            const size_t comma = text.find(',', start);
+            const size_t stop = (comma == std::string::npos) ? text.size() : comma;
+            const std::string item = text.substr(start, stop - start);
+            if (!item.empty())
+            {
+                opts.view_list.push_back(std::atoi(item.c_str()));
+            }
+            if (comma == std::string::npos)
+            {
+                break;
+            }
+            start = comma + 1;
+        }
     }
     if (const char* value = find_option(argc, argv, "--shader"))
     {
@@ -295,6 +409,24 @@ bool parse_options(int argc, char* argv[], Options& opts)
             return false;
         }
     }
+    if (const char* value = find_option(argc, argv, "--model"))
+    {
+        opts.model_path = value;
+    }
+    if (const char* value = find_option(argc, argv, "--env"))
+    {
+        // HDR 环境图（等距柱状，`.hdr`）。解码在数据桥（stb 的实现只应实例化一次，见 read_image.h）。
+        opts.env_path = value;
+    }
+    if (const char* value = find_option(argc, argv, "--env-intensity"))
+    {
+        opts.env_intensity = static_cast<float>(std::strtod(value, nullptr));
+        if (!(opts.env_intensity >= 0.0f))
+        {
+            pls::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", value);
+            return false;
+        }
+    }
     if (const char* value = find_option(argc, argv, "--expect-replica"))
     {
         const std::string text{value};
@@ -311,9 +443,10 @@ bool parse_options(int argc, char* argv[], Options& opts)
             pls::error("[scene_diff] invalid --expect-replica '{}' (expect match|differ)", text);
             return false;
         }
-        if (opts.scene != "t1")
+        if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights")
         {
-            pls::error("[scene_diff] --expect-replica only applies to --scene t1 (replica baseline)");
+            pls::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights "
+                       "(replica baseline)");
             return false;
         }
     }
@@ -332,13 +465,36 @@ struct SceneSetup
     // 由场景构建方**如实填写**（勿在别处另抄一份"场景 → shader"映射），供下方「shader 落地断言」
     // 使用：不填则断言不生效，静默回退内置又会被放过。
     std::string user_shader;
+    // 场景**额外**的灯（在 attach_lights 的"环境 + 平行光"之上追加）。用于 `--scene lights`：
+    // 与 `materials` 场景**同几何同相机**，只有灯不同 → 两次运行的 mean rgb 差即"多灯确实进了
+    // 画面"的直接证据；四端一致性则由 `gpu_lights` 断言（跨端 cbuffer 布局的判据）。
+    std::vector<pls::ref_ptr<pls::Light>> extra_lights;
+    // 环绕相机的**焦点**与**包围球半径**（由 `make_orbit_camera` 记录，供多视角扫描复用——
+    // 各场景构建方无须各自再抄一遍焦点/半径）。
+    // `orbit_radius == 0` = 该场景用固定相机 → 视角扫描自动退化为单视角（不擅动相机）。
+    pls::vec3 focus{0.0f, 0.0f, 0.0f};
+    float orbit_radius = 0.0f;
 };
 
-// 绕包围球自动摆位相机（与 model_viewer 同一策略：按真实尺寸显示，不归一化顶点）。
-pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radius, float aspect)
+// 环绕相机的**基准方向**（即"视角 0"的 eye 方向）。多视角扫描绕它旋转；用函数而非全局常量，
+// 避免依赖 `pls::normalize` 的静态初始化顺序。
+inline pls::vec3 orbit_dir0()
 {
+    return pls::normalize(pls::vec3{0.45f, 0.35f, 1.0f});
+}
+
+// 绕包围球自动摆位相机（与 model_viewer 同一策略：按真实尺寸显示，不归一化顶点）。
+pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radius, float aspect,
+                                            SceneSetup* record = nullptr)
+{
+    // 记录焦点/半径：多视角扫描（`aim_orbit_camera`）要用，且**只在此处**产生（单一真源）。
+    if (record != nullptr)
+    {
+        record->focus = center;
+        record->orbit_radius = radius;
+    }
     const float dist = radius / std::tan(k_fov_y * 0.5f) * 1.2f;
-    const pls::vec3 eye = center + pls::normalize(pls::vec3{0.45f, 0.35f, 1.0f}) * dist;
+    const pls::vec3 eye = center + orbit_dir0() * dist;
     const float z_near = std::max((dist - radius) * 0.05f, radius * 0.001f);
     const float z_far = dist + radius * 2.0f;
 
@@ -346,6 +502,27 @@ pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radiu
     camera->set_perspective(k_fov_y, aspect, z_near, z_far);
     camera->set_look_at(eye, center, pls::vec3{0.0f, 1.0f, 0.0f});
     return camera;
+}
+
+// 把相机摆到"绕焦点的第 index 个方位"（多视角扫描逐视角调用）。
+//   index 0 → 与 `make_orbit_camera` **完全相同**的 eye（故历史落盘图仍可与视角 0 逐位比对）；
+//   其余   → 绕世界 Y 轴均匀旋转 2π·index/views（水平环），距离/朝向不变。
+// `dist` 同式 ⇒ 近/远平面仍由 `make_orbit_camera` 设好的值有效，此处无须重算透视。
+// ⚠️ 已知边界：只扫**水平环**（俯仰固定），不含顶/底视角（记在 backlog）。
+void aim_orbit_camera(pls::Camera& camera, const pls::vec3& focus, float radius, int index, int views)
+{
+    const float dist = radius / std::tan(k_fov_y * 0.5f) * 1.2f;
+    const pls::vec3 dir0 = orbit_dir0();
+    pls::vec3 dir = dir0;
+    if (index > 0)
+    {
+        const float angle = 2.0f * k_pi * static_cast<float>(index) / static_cast<float>(views);
+        const float c = std::cos(angle);
+        const float s = std::sin(angle);
+        // 绕 Y 轴：x' = x·c + z·s，z' = -x·s + z·c（始终注视焦点）。
+        dir = pls::vec3{dir0.x * c + dir0.z * s, dir0.y, -dir0.x * s + dir0.z * c};
+    }
+    camera.set_look_at(focus + dir * dist, focus, pls::vec3{0.0f, 1.0f, 0.0f});
 }
 
 // 世界空间 AABB 收集（沿 MatrixTransform 累乘局部矩阵，与 backend collect_draw_items 同语义）。
@@ -386,6 +563,31 @@ bool collect_bounds_rec(const pls::Node& node, const pls::mat4& world, pls::vec3
     return found;
 }
 
+// 把整棵场景树（真实资产）的材质挂上指定用户 shader —— `--scene t1mr` 用。
+// 只为**已有材质**的几何设置：没有材质的几何保持既有回退语义（`double_sided` 等缺省与
+// "无 material" 不同，凭空造一个 Material 会改变剔除行为 → 基线不再可比）。
+void set_material_shader_rec(pls::Node& node, const char* shader)
+{
+    if (auto* geometry = dynamic_cast<pls::Geometry*>(&node))
+    {
+        if (geometry->material)
+        {
+            geometry->material->shader = shader;
+        }
+        return;
+    }
+    if (auto* group = dynamic_cast<pls::Group*>(&node))
+    {
+        for (const auto& child : group->children())
+        {
+            if (child)
+            {
+                set_material_shader_rec(*child, shader);
+            }
+        }
+    }
+}
+
 // 单位立方体 + 指定主色 + 径向外法线（与 material_diff 同一做法：法线折进顶点，
 // 保证 GL 与现代化端在光照下有可比像素）。
 pls::ref_ptr<pls::Geometry> make_colored_box(pls::vec4 factor)
@@ -403,6 +605,10 @@ pls::ref_ptr<pls::Geometry> make_colored_box(pls::vec4 factor)
     }
     auto material = pls::Material::create();
     material->base_color_factor = factor;
+    // 显式取电介质：这些程序化几何没有 PBR 信息，本组用例意在区分 **base color**（全金属会让
+    // 漫反射归零、颜色只以反射色调体现，削弱该意图）。与 `Material::metallic_factor` 的构造默认
+    // （0.0）一致，此处**显式写出**是为了让"本场景要电介质"这件事在阅读时可见、不依赖别处默认值。
+    material->metallic_factor = 0.0f;
     geometry->material = material;
     return geometry;
 }
@@ -446,7 +652,7 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
               center.z, radius);
 
     out.scene = scene;
-    out.camera = make_orbit_camera(center, radius, aspect);
+    out.camera = make_orbit_camera(center, radius, aspect, &out);
     return true;
 }
 
@@ -493,7 +699,8 @@ SceneSetup build_materials(float aspect)
     SceneSetup setup;
     setup.scene = root;
     setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
-                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect);
+                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
+                                     &setup);
     return setup;
 }
 
@@ -531,7 +738,8 @@ SceneSetup build_custom(const char* shader, float aspect,
     SceneSetup setup;
     setup.scene = root;
     setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
-                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect);
+                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
+                                     &setup);
     return setup;
 }
 
@@ -563,7 +771,8 @@ SceneSetup build_transform(float aspect)
     SceneSetup setup;
     setup.scene = root;
     setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
-                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect);
+                                     (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
+                                     &setup);
     return setup;
 }
 
@@ -600,7 +809,71 @@ SceneSetup build_grid(int n, float aspect)
     SceneSetup setup;
     setup.scene = root;
     setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
-                                     (static_cast<float>(side) + 1.0f) * k_spacing * 0.5f, aspect);
+                                     (static_cast<float>(side) + 1.0f) * k_spacing * 0.5f, aspect,
+                                     &setup);
+    return setup;
+}
+
+// 场景 ⑦：多光源 + **灯是场景图节点**（v5 G2 收尾）。与 `materials` 同一几何/相机。
+//   use_rig = true  → 7 盏额外灯挂在**一个 `MatrixTransform`** 之下（位置/朝向随变换）；
+//   use_rig = false → 同样 7 盏灯直接挂 View（单位变换）——`--expect-replica differ` 的 A/B 基线。
+// 两版的 mean rgb 必须**不同**：若相同，说明收集期把世界矩阵丢了（"灯随变换"失效）。
+SceneSetup build_lights(float aspect, bool use_rig)
+{
+    SceneSetup setup = build_materials(aspect);
+
+    auto light_rig = pls::MatrixTransform::create(
+        pls::translate(pls::vec3{0.6f, 0.4f, 0.0f}) * pls::rotate(0.6f, pls::vec3{0.0f, 1.0f, 0.0f}));
+
+    auto attach = [&](pls::ref_ptr<pls::Light> light) {
+        if (use_rig)
+        {
+            light_rig->add_child(std::move(light));
+        }
+        else
+        {
+            setup.extra_lights.push_back(std::move(light));
+        }
+    };
+
+    for (int i = 0; i < 2; ++i)
+    {
+        auto dir = pls::DirectionalLight::create();
+        dir->color = pls::vec3{0.3f, 0.5f, 1.0f};
+        dir->intensity = 0.6f;
+        dir->direction = pls::normalize(pls::vec3{0.6f * (i == 0 ? 1.0f : -1.0f), -0.7f, 0.4f});
+        attach(dir);
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        auto point = pls::PointLight::create();
+        point->color = pls::vec3{1.0f, 0.4f, 0.2f};
+        point->intensity = 1.6f;
+        point->position = pls::vec3{-2.2f + 2.2f * static_cast<float>(i), 1.4f, 1.6f};
+        point->radius = 0.15f;
+        attach(point);
+    }
+    for (int i = 0; i < 2; ++i)
+    {
+        auto spot = pls::SpotLight::create();
+        spot->color = pls::vec3{0.4f, 1.0f, 0.5f};
+        spot->intensity = 3.0f;
+        spot->position = pls::vec3{0.0f, 2.6f, 2.4f - 2.0f * static_cast<float>(i)};
+        spot->direction = pls::normalize(pls::vec3{0.0f, -1.0f, -0.4f});
+        spot->inner_angle = 0.35f;
+        spot->outer_angle = 0.6f;
+        spot->radius = 0.1f;
+        attach(spot);
+    }
+
+    if (use_rig)
+    {
+        // `build_materials` 的根是 Group → 灯架成为场景图的一部分，遍历期被收集（含世界变换）。
+        if (auto* root_group = dynamic_cast<pls::Group*>(setup.scene.get()))
+        {
+            root_group->add_child(light_rig);
+        }
+    }
     return setup;
 }
 
@@ -609,8 +882,10 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "toycar")
     {
-        // 资产由 CMake POST_BUILD 拷到运行目录（pls_data_bridge/resource/model/gltf/ToyCar）。
-        return build_toycar("ToyCar/glTF/ToyCar.gltf", aspect, out);
+        // 资产默认由 CMake POST_BUILD 拷到运行目录（`pls_data_bridge/resource/model/gltf/ToyCar`）；
+        // `--model <path>` 可换成任意 assimp 可读资产（路径解析见 build_toycar：先试 exe 目录，
+        // 再按原样交给 pls::read，故绝对路径最稳）。
+        return build_toycar(opts.model_path, aspect, out);
     }
     if (opts.scene == "materials")
     {
@@ -649,11 +924,36 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out.user_shader = "user/t1_replica.hlsl";
         return true;
     }
+    if (opts.scene == "lights")
+    {
+        // 多光源 + **灯是场景图节点**（v5 G2 收尾）：与 `materials` 同一几何/相机，7 盏额外灯
+        // （2 平行 + 3 点 + 2 聚光）挂在**一个 `MatrixTransform` 之下** → 位置/朝向随该变换走。
+        // `--expect-replica differ` 的基线用"灯直接挂 View（单位变换）"那一版 → 断言
+        // **变换确实被施加**（若收集期丢掉世界矩阵，两版会退化成逐位相同 → 判失败）。
+        out = build_lights(aspect, /*use_rig=*/true);
+        return true;
+    }
     if (opts.scene == "t1base")
     {
         // `t1` 场景的**内置材质对照版**（几何/相机/灯光完全相同，只是材质走内置着色程序）。
         // 两者应逐位一致（同机同端 `exact` 档）→ 这是 T1 复刻正确性的判定锚点。
         out = build_custom("", aspect);
+        return true;
+    }
+    if (opts.scene == "t1mr")
+    {
+        // T1 复刻 × **真实 MR 贴图**（2026-09-14 补门禁盲点；D86）：ToyCar 几何（其 glTF 带
+        // `metallicRoughnessTexture`）+ T1 材质 → 与内置逐位对拍。**补的正是** `--scene t1`
+        // 覆盖不到的那条路：`t1` 的程序化几何没有 MR 贴图，只走「白层兜底」分支，
+        // 而 `pls_sample_mr` 的**真贴图路径**（含 GL 端第三个 array 与 ATTRIB9 折入）此前无对拍。
+        SceneSetup setup;
+        if (!build_toycar(opts.model_path, aspect, setup))
+        {
+            return false;
+        }
+        set_material_shader_rec(*setup.scene, "user/t1_replica.hlsl");
+        setup.user_shader = "user/t1_replica.hlsl";
+        out = setup;
         return true;
     }
     if (opts.scene == "grid")
@@ -662,17 +962,26 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_grid(opts.grid_side, aspect);
         return true;
     }
-    pls::error("[scene_diff] unknown --scene '{}' (expect toycar/materials/transform/custom/customvs/t1/t1base/grid)",
+    pls::error("[scene_diff] unknown --scene '{}' (expect "
+               "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid)",
                opts.scene);
     return false;
 }
 
 // 固定光照（对拍可复现；与相机一样，任何场景都不允许各端使用不同光照参数）。
-void attach_lights(pls::View& view)
+//
+// v5 G3：`environment` 非空 → 挂到环境光上作 **IBL 的环境来源**（等距柱状 HDR）。
+// ⚠️ **两个 view（主 + 复刻基线）必须传同一个 `ref_ptr<Image>`**：`IblCache::bake_if_changed`
+//    按指针做变更检测，不同指针会让同一条渲染路径每帧重烘（~200ms/帧的灾难）。
+void attach_lights(pls::View& view, const pls::ref_ptr<pls::Image>& environment = {},
+                   float ambient_intensity = 0.2f)
 {
     auto ambient = pls::AmbientLight::create();
     ambient->color = pls::vec3{1.0f, 1.0f, 1.0f};
-    ambient->intensity = 0.2f;
+    // 强度/色调**同时是 IBL 的强度/色调旋钮**（见 state/light.h）：默认 0.2 = 环境贡献压到 20%，
+    // 让平行光仍是主光（对拍场景的可比性优先）；`--env-intensity` 可显式覆盖（看 HDR 效果用 1）。
+    ambient->intensity = ambient_intensity;
+    ambient->environment_image = environment;
 
     auto sun = pls::DirectionalLight::create();
     sun->color = pls::vec3{1.0f, 0.98f, 0.92f};
@@ -720,17 +1029,125 @@ void* window_handle_of(GLFWwindow* window)
 // 像素对拍
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// 对拍的第三个维度：**成片度**（`max_blob` / `blob_ratio`）
+// ---------------------------------------------------------------------------
+// 起因（`backlog.md` 2026-09-15 段 C）：「超限像素**占比**」会被**面积稀释** —— 实测 GL 不剔除背面
+// ⇒ 人物头发被多画出的背面法线朝外 ⇒ **发黑**（与正常端比是**一整片**颜色差），而它在远景全身像里
+// 只占 0.19%~0.50%，在跨实现档 2% 的占比门限下**假绿**（肉眼却一眼可见）。
+// ⇒ **判据的输入空间必须覆盖缺陷的作用空间**：占比之外再压一条**空间成片度**。
+//
+// ⚠️ 原提议是「幅度分层」（单像素差 > 64 的占比 ≈ 0）—— **实测证伪，勿再试**（2026-09-15，1280×720）：
+//   头发案例 `max` 只有 **44~67**（黑 vs 棕，但两侧都不是纯色）⇒ `big(>64)` 恒为 **0.000~0.0002%**；
+//   而**干净**用例（t1mr / toycar 跨实现档）`max` 反而高达 **167~194**（emissive / 高光边缘的单像素
+//   极值）。⇒ 幅度维度上"缺陷"与"正常"**完全重叠**：`big(>64)≈0` 会**既放过缺陷、又错杀干净用例**。
+//   `big_ratio` 因此**只写进日志供复核**，**不参与判定**。
+//
+// 判据（`blob_ratio = 最大连通块 / 全图`，8 邻域）—— 比"幅度"更贴近"肉眼可见"：**一整片连通区域**
+// 才刺眼，散点 / 丝状差异不刺眼。实测校准（同一次运行内互比，数据 → `verification/backends_diff.md`）：
+//   干净用例：t1mr 跨实现档 **365~613 px（0.040~0.067%）** —— 其成因正是**已知的**"GL 端贴图无 mip"
+//             （`backlog.md` 2026-09-14）；bit-exact 用例 0 px；现代三端档 ≤ 45 px（散斑）。
+//   头发案例：跨实现档 **1417~4341 px（0.154~0.471%）** ⇒ 与干净用例相差 **~2.3×**。
+//   门限 **0.10%** 取两者之间（对干净用例留 1.5× 余量、对缺陷留 1.5× 余量），可用 `--max-blob` 覆盖。
+// ⚠️ 已知边界：门限在 **1280×720** 上校准；判据用**占比**而非绝对像素数，故同一**内容**缺陷在其它
+//   分辨率下仍同档（且"边缘噪声带宽恒为 1~2 px"⇒ 高分辨率下噪声占比只会更小 = 更安全）。
+constexpr int k_big_amplitude = 64;
+
+// 差异**空间分布**诊断（判 FAIL 时打印）：差异落在哪 —— 轮廓（覆盖/光栅）？纹理内部（采样/mip）？
+// 还是孤立簇（数值/深度）？定位问题时，"分布"往往比"数值"更快指向成因（也是人眼复核的线索）。
+constexpr int k_map_cols = 16;
+constexpr int k_map_rows = 9; // 16:9 → 每格 80×80 px（1280×720）
+
 struct DiffStats
 {
     int max_diff = 0;
     double mean_diff = 0.0;
     double over_ratio = 0.0; // 超过容差的像素占比
+    double big_ratio = 0.0;  // 单像素最大通道差 > k_big_amplitude 的占比（**仅记录**，非判据）
+    int max_blob = 0;        // 超限像素的**最大连通块**面积（像素数，8 邻域）——成片度判据
+    double blob_ratio = 0.0; // max_blob / 全图像素数（判据用**占比**：同一缺陷在不同分辨率下同档）
+    // 空间分布（诊断用，见 print_diff_map）。
+    size_t over_pixels = 0;
+    int bbox_min_x = 0;
+    int bbox_max_x = 0;
+    int bbox_min_y = 0;
+    int bbox_max_y = 0;
+    std::array<int, k_map_cols * k_map_rows> map{};
     bool valid = false;
 };
+
+// 打印差异分布图（FAIL 时用）：每格超限像素数（`.`=0，1~9=数字，10+ = `*`）。
+void print_diff_map(const DiffStats& stats)
+{
+    if (!stats.valid || stats.over_pixels == 0)
+    {
+        return;
+    }
+    pls::info("[scene_diff]   差异分布（{}x{} 格；bbox x[{},{}] y[{},{}]；超限共 {} px = 全图 {:.4f}%）",
+              k_map_cols, k_map_rows, stats.bbox_min_x, stats.bbox_max_x, stats.bbox_min_y,
+              stats.bbox_max_y, stats.over_pixels, stats.over_ratio * 100.0);
+    for (int row = 0; row < k_map_rows; ++row)
+    {
+        std::string line;
+        for (int col = 0; col < k_map_cols; ++col)
+        {
+            const int count = stats.map[row * k_map_cols + col];
+            if (count == 0)
+            {
+                line += '.';
+            }
+            else if (count < 10)
+            {
+                line += static_cast<char>('0' + count);
+            }
+            else
+            {
+                line += '*';
+            }
+        }
+        pls::info("[scene_diff]   {}", line);
+    }
+}
 
 const pls::Array2D<pls::ubvec4>* rgba_pixels(const pls::Image& image)
 {
     return dynamic_cast<const pls::Array2D<pls::ubvec4>*>(image.data.get());
+}
+
+// 「已知答案注入」的落地：把 image **中央** WxH 区域的 RGB 各 **+128（模 256）**。
+// 为什么 +128 而不是画纯色：每通道恰好差 **128**（> `k_big_amplitude`）且**与画面内容无关**
+// ⇒ 注入区在任何场景下都必然进超限集，不需要预知那里原本画的是什么（否则"正例"会随资产而失效）。
+void inject_blob_center(pls::Image& image, int blob_w, int blob_h)
+{
+    auto* pixels = dynamic_cast<pls::Array2D<pls::ubvec4>*>(image.data.get());
+    if (pixels == nullptr)
+    {
+        pls::error("[scene_diff][inject-blob] image 不是 Array2D<ubvec4> — 注入跳过");
+        return;
+    }
+    auto* data = reinterpret_cast<uint8_t*>(pixels->data());
+    const int width = static_cast<int>(pixels->width());
+    const int height = static_cast<int>(pixels->height());
+    const int x0 = std::max((width - blob_w) / 2, 0);
+    const int y0 = std::max((height - blob_h) / 2, 0);
+    const int x1 = std::min(x0 + blob_w, width);
+    const int y1 = std::min(y0 + blob_h, height);
+    for (int y = y0; y < y1; ++y)
+    {
+        for (int x = x0; x < x1; ++x)
+        {
+            uint8_t* px =
+                data + (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x)) * 4;
+            px[0] = static_cast<uint8_t>(px[0] + 128);
+            px[1] = static_cast<uint8_t>(px[1] + 128);
+            px[2] = static_cast<uint8_t>(px[2] + 128);
+        }
+    }
+    const int area = (x1 - x0) * (y1 - y0);
+    pls::info("[scene_diff][inject-blob] 中央 {}x{} = {} px（全图 {:.4f}%）已注入 —— 预期**仅** "
+              "max_blob 判据不达标（over 占比应仍低于占比门限）",
+              x1 - x0, y1 - y0, area,
+              static_cast<double>(area) / static_cast<double>(width * height) * 100.0);
 }
 
 DiffStats diff_images(const pls::Image& reference, const pls::Image& candidate, int tolerance)
@@ -747,8 +1164,12 @@ DiffStats diff_images(const pls::Image& reference, const pls::Image& candidate, 
     const auto* a = reinterpret_cast<const uint8_t*>(ref->data());
     const auto* b = reinterpret_cast<const uint8_t*>(cand->data());
     const size_t count = static_cast<size_t>(ref->width()) * ref->height();
+    const int width = static_cast<int>(ref->width());
+    const int height = static_cast<int>(ref->height());
+    std::vector<uint8_t> over_mask(count, 0);
     uint64_t sum = 0;
     size_t over = 0;
+    size_t big = 0;
     for (size_t i = 0; i < count; ++i)
     {
         int pixel_max = 0;
@@ -762,10 +1183,90 @@ DiffStats diff_images(const pls::Image& reference, const pls::Image& candidate, 
         if (pixel_max > tolerance)
         {
             ++over;
+            over_mask[i] = 1;
+            // 空间分布（bbox + 粗格计数）：定位成因用，见 print_diff_map。
+            const int px = static_cast<int>(i % static_cast<size_t>(width));
+            const int py = static_cast<int>(i / static_cast<size_t>(width));
+            if (over == 1)
+            {
+                stats.bbox_min_x = stats.bbox_max_x = px;
+                stats.bbox_min_y = stats.bbox_max_y = py;
+            }
+            else
+            {
+                stats.bbox_min_x = std::min(stats.bbox_min_x, px);
+                stats.bbox_max_x = std::max(stats.bbox_max_x, px);
+                stats.bbox_min_y = std::min(stats.bbox_min_y, py);
+                stats.bbox_max_y = std::max(stats.bbox_max_y, py);
+            }
+            stats.map[(py * k_map_rows / height) * k_map_cols + (px * k_map_cols / width)] += 1;
+        }
+        if (pixel_max > k_big_amplitude)
+        {
+            ++big;
+        }
+    }
+    // 最大连通块面积（**判据**，见 k_big_amplitude 上方注释）：超限像素集合里最大的一块（8 邻域）。
+    //   丝状/边缘差异（几何覆盖不同 → 沿轮廓的窄带）与采样噪声（mip 差异的碎斑）⇒ 块**很小**；
+    //   一整片语义性错误（头发发黑、局部材质/贴图取错）⇒ 块**很大**。
+    // 用迭代式洪水填充（不递归，避免深栈）。
+    std::vector<uint8_t> visited(count, 0);
+    std::vector<int32_t> stack;
+    int max_blob = 0;
+    for (int y0 = 0; y0 < height; ++y0)
+    {
+        for (int x0 = 0; x0 < width; ++x0)
+        {
+            const size_t start = static_cast<size_t>(y0) * static_cast<size_t>(width) +
+                                 static_cast<size_t>(x0);
+            if (over_mask[start] == 0 || visited[start] != 0)
+            {
+                continue;
+            }
+            int area = 0;
+            stack.clear();
+            stack.push_back(static_cast<int32_t>(start));
+            visited[start] = 1;
+            while (!stack.empty())
+            {
+                const int32_t cur = stack.back();
+                stack.pop_back();
+                ++area;
+                const int cx = cur % width;
+                const int cy = cur / width;
+                for (int dy = -1; dy <= 1; ++dy)
+                {
+                    for (int dx = -1; dx <= 1; ++dx)
+                    {
+                        if (dx == 0 && dy == 0)
+                        {
+                            continue;
+                        }
+                        const int nx = cx + dx;
+                        const int ny = cy + dy;
+                        if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+                        {
+                            continue;
+                        }
+                        const size_t ni = static_cast<size_t>(ny) * static_cast<size_t>(width) +
+                                          static_cast<size_t>(nx);
+                        if (over_mask[ni] != 0 && visited[ni] == 0)
+                        {
+                            visited[ni] = 1;
+                            stack.push_back(static_cast<int32_t>(ni));
+                        }
+                    }
+                }
+            }
+            max_blob = std::max(max_blob, area);
         }
     }
     stats.mean_diff = static_cast<double>(sum) / static_cast<double>(count * 4);
     stats.over_ratio = static_cast<double>(over) / static_cast<double>(count);
+    stats.big_ratio = static_cast<double>(big) / static_cast<double>(count);
+    stats.max_blob = max_blob;
+    stats.blob_ratio = static_cast<double>(max_blob) / static_cast<double>(count);
+    stats.over_pixels = over;
     stats.valid = true;
     return stats;
 }
@@ -827,12 +1328,13 @@ double report_image_stats(const char* tag, const pls::Image& image)
     return content;
 }
 
-// 打印一对对比结果并返回是否通过。
-// 判定：**超限像素占比 ≤ over_ratio_limit**（同源档传 0 → 等价于「逐通道最大差 ≤ tolerance」）。
-// 跨实现档用「占比」而非 max，是因为两条路径的几何边缘像素必然落在不同三角形覆盖上
+// 打印一对对比结果并返回是否通过。**两条判据都要满足**：
+//   ① 超限像素**占比** ≤ over_ratio_limit（同源档传 0 → 等价于「逐通道最大差 ≤ tolerance」）；
+//   ② 超限像素的**最大连通块占比** ≤ blob_ratio_limit（成片度，防"局部剧烈缺陷被面积稀释"，见上）。
+// 跨实现档用占比而非 max，是因为两条路径的几何边缘像素必然落在不同三角形覆盖上
 //（max 可达 255），但占比极小、视觉无感（见文件头容差说明）。
 bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, const DiffStats& stats,
-                 int tolerance, double over_ratio_limit)
+                 int tolerance, double over_ratio_limit, double blob_ratio_limit)
 {
     if (!stats.valid)
     {
@@ -840,10 +1342,31 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
                    ref_tag, cand_tag);
         return false;
     }
-    const bool pass = stats.over_ratio <= over_ratio_limit;
-    pls::info("[scene_diff][{}] {} vs {}: max={} mean={:.3f} over({})={:.4f}% limit={:.4f}% -> {}", stage,
-              ref_tag, cand_tag, stats.max_diff, stats.mean_diff, tolerance, stats.over_ratio * 100.0,
-              over_ratio_limit * 100.0, pass ? "PASS" : "FAIL");
+    const bool over_ok = stats.over_ratio <= over_ratio_limit;
+    const bool blob_ok = stats.blob_ratio <= blob_ratio_limit;
+    const bool pass = over_ok && blob_ok;
+    pls::info("[scene_diff][{}] {} vs {}: max={} mean={:.3f} over({})={:.4f}%/{:.4f}% "
+              "big(>{})={:.4f}% maxblob={}({:.4f}%/{:.4f}%) -> {}",
+              stage, ref_tag, cand_tag, stats.max_diff, stats.mean_diff, tolerance,
+              stats.over_ratio * 100.0, over_ratio_limit * 100.0, k_big_amplitude,
+              stats.big_ratio * 100.0, stats.max_blob, stats.blob_ratio * 100.0,
+              blob_ratio_limit * 100.0, pass ? "PASS" : "FAIL");
+    if (!pass)
+    {
+        // 把"哪一条判据不达标"直接写出来 —— 同行的数字够诊断，但不该让人反推判定原因。
+        std::string why;
+        if (!over_ok)
+        {
+            why += "占比超限";
+        }
+        if (!blob_ok)
+        {
+            why += why.empty() ? "" : " + ";
+            why += "成片度超限（局部剧烈差异，肉眼可见）";
+        }
+        pls::error("[scene_diff][{}] {} vs {}: FAIL 判据 = {}", stage, ref_tag, cand_tag, why);
+        print_diff_map(stats);
+    }
     return pass;
 }
 
@@ -856,9 +1379,10 @@ int main(int argc, char* argv[])
     {
         return 1;
     }
-    pls::info("[scene_diff] scene={} size={}x{} backends={} threads={} modern_tol={} gl_tol={} gl_over={}%",
+    pls::info("[scene_diff] scene={} size={}x{} backends={} threads={} modern_tol={} gl_tol={} gl_over={}% "
+              "max_blob={}%",
               opts.scene, opts.width, opts.height, opts.backends.size(), opts.worker_threads,
-              opts.modern_tol, opts.gl_tol, opts.gl_over_ratio * 100.0);
+              opts.modern_tol, opts.gl_tol, opts.gl_over_ratio * 100.0, opts.blob_ratio_limit * 100.0);
 
     SceneSetup setup;
     if (!build_scene_setup(opts, setup))
@@ -874,27 +1398,74 @@ int main(int argc, char* argv[])
         return 1;
     }
 
+    // v5 G3：`--env` 的 HDR 环境图**只加载一次**，供主 view 与复刻基线 view 共享同一 `Image`
+    // 指针（`IblCache` 按指针做变更检测，见 attach_lights 注释）。加载失败不判失败：
+    // 退化为 backend 程序生成的天空（画面仍可用，且四端仍一致）。
+    pls::ref_ptr<pls::Image> environment;
+    if (!opts.env_path.empty())
+    {
+        const pls::Path env_file{opts.env_path};
+        environment = pls_data_bridge::read_hdr(env_file);
+        if (environment)
+        {
+            pls::info("[scene_diff] environment '{}' loaded ({}x{})", opts.env_path,
+                      environment->width(), environment->height());
+        }
+        else
+        {
+            pls::warn("[scene_diff] --env '{}' could not be loaded; using procedural sky", opts.env_path);
+        }
+    }
+
     // 同一 View 供所有后端共享：场景 / 相机 / 光照一致是像素可比的前提。
     auto view = pls::View::create(setup.camera, setup.scene);
-    attach_lights(*view);
+    attach_lights(*view, environment, opts.env_intensity);
+    // 场景自带的额外灯（`--scene lights`）：叠加在 attach_lights 之上。
+    for (const auto& light : setup.extra_lights)
+    {
+        view->add_light(light);
+    }
 
-    // T1 复刻对照（v4 F.4b-4 验收，仅 `--scene t1`）：**同一次运行内**再建一份"内置材质"的同布局场景
-    // （几何/相机/灯光完全相同，只把 `Material::shader` 置空）→ 每后端各出一张图，随后逐后端互比。
+    // T1 复刻对照（v4 F.4b-4 验收，`--scene t1`；2026-09-14 起 `t1mr` 同机制）：**同一次运行内**
+    // 再建一份"内置材质"的同布局场景（几何/相机/灯光完全相同，只把 `Material::shader` 置空）
+    // → 每后端各出一张图，随后逐后端互比。
     // 二者是**同一实现、同一数据**，故判定走 `exact` 档（超限占比必须为 0）——这是 T1 ABI 语义错误的
     // 判定锚点（world/model 空间搞反、主色未折、slice 取错都会在此暴露），且不再依赖手工比对哈希。
-    const bool replica_mode = (opts.scene == "t1");
+    // `lights` 仅在 `--expect-replica differ` 时启用副本对照（基线 = 灯直接挂 View 那一版）：
+    // 用来断言"**灯随变换确实生效**"。默认（不带该 flag）只做四端一致，不建基线。
+    const bool replica_mode = (opts.scene == "t1" || opts.scene == "t1mr") ||
+                              (opts.scene == "lights" && opts.expect_replica_differ);
     pls::ref_ptr<pls::View> replica_base_view;
+    // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
+    pls::ref_ptr<pls::Camera> replica_base_camera;
+    pls::vec3 replica_base_focus{0.0f, 0.0f, 0.0f};
+    float replica_base_radius = 0.0f;
     if (replica_mode)
     {
         const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
-        SceneSetup base_setup = build_custom("", aspect);
-        if (!base_setup.scene || !base_setup.camera)
+        // 基线场景与主场景**分别构建**（两份独立的 Material 对象）——否则给主场景设 shader 会
+        // 同时改到基线，对拍退化成"自己比自己"。
+        SceneSetup base_setup;
+        const bool base_ok = (opts.scene == "t1mr")
+                                 ? build_toycar(opts.model_path, aspect, base_setup)
+                                 : (opts.scene == "lights")
+                                       ? ((base_setup = build_lights(aspect, /*use_rig=*/false)), true)
+                                       : ((base_setup = build_custom("", aspect)), true);
+        if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             pls::error("[scene_diff] failed to build replica baseline (built-in materials)");
             return 1;
         }
         replica_base_view = pls::View::create(base_setup.camera, base_setup.scene);
-        attach_lights(*replica_base_view);
+        // 记下基线的相机/环绕参数：多视角扫描时**必须跟着一起摆位**（见视角循环）。漏了这步时
+        // 主视图转了、基线没转 → 视角 1..N-1 变成"两个机位互比" → `exact` 档必然失败。
+        // （2026-09-15 实测代价：gpu_t1 / gpu_t1_mt / gpu_t1mr 三个用例全红。）
+        replica_base_camera = base_setup.camera;
+        replica_base_focus = base_setup.focus;
+        replica_base_radius = base_setup.orbit_radius;
+        // ⚠️ 同一个 `environment`（共享 Image 指针）：光照必须与主 view 完全一致，否则
+        // `--expect-replica match`（逐位一致）会因两边环境不同而必然失败。
+        attach_lights(*replica_base_view, environment, opts.env_intensity);
     }
 
     // GL 后端需要 GL context：创建隐藏窗口提供 HWND（DG 自己建 GL context）；其余后端不需要窗口。
@@ -922,25 +1493,139 @@ int main(int argc, char* argv[])
         Backend backend = Backend::Vulkan;
         pls::ref_ptr<pls::Image> image;
     };
-    std::vector<Rendered> rendered;
-    std::vector<Rendered> rendered_base; // T1 复刻对照的内置材质基线图（仅 --scene t1 填充）
     bool render_failed = false;
-    for (const Backend backend : opts.backends)
+    int failures = 0; // **跨视角累计**（任一视角失败即整例失败）⇒ 绝不在视角循环内清零
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 多视角扫描（--views N，默认 6）
+    // ---------------------------------------------------------------------------
+    // 同一次运行内绕焦点均匀取 N 个方位，**每个方位各跑一轮"四端渲染 + 全部对拍"**。
+    //
+    // 为什么必须有这一维（2026-09-15；代价是一个真实缺陷被门禁漏过）：
+    //   单张正面视图会让**只在特定角度才看得见**的缺陷假绿。实测案例 —— GL 不剔除背面
+    //   （`troubleshooting/gl_backend.md` §8.10 的既有能力边界），薄壳几何（人物头发）被多画出
+    //   的背面法线朝外 ⇒ **发黑**；正脸视角看不到、**侧面一眼可见**，而当时门禁全绿。
+    //   这是同根因的第二次教训（第一次：程序生成的平滑天空掩盖了 mip 选择错误）：
+    //   **判据的"输入空间"必须覆盖缺陷的"作用空间"** —— 缺陷随视角变，判据就得扫视角。
+    //
+    // 视角 0 == 历史单视角（eye 方向逐位不变）⇒ 旧落盘证据仍可与 `_v0` 图比对。
+    // 仅对**环绕相机**场景生效（`orbit_radius > 0`）；固定相机场景自动退化为单视角（不擅动相机）。
+    // ⚠️ 已知边界：只扫**水平环**，不含顶/底视角（记在 backlog）。
+    // ═══════════════════════════════════════════════════════════════════════════
+    const int views = (setup.orbit_radius > 0.0f) ? std::max(opts.views, 1) : 1;
+    // 本次真正要跑的方位列表（`--view-list` 为空 = 环上全部方位）。
+    std::vector<int> view_indices;
+    for (const int index : opts.view_list)
     {
+        if (index < 0 || index >= views)
+        {
+            pls::warn("[scene_diff] --view-list 的方位编号 {} 越界（环分辨率 {}）→ 已忽略", index, views);
+            continue;
+        }
+        view_indices.push_back(index);
+    }
+    if (view_indices.empty())
+    {
+        for (int i = 0; i < views; ++i)
+        {
+            view_indices.push_back(i);
+        }
+    }
+    if (views > 1)
+    {
+        // 把"方位编号 → 偏航角"打进日志：人眼看到异常时靠它把落盘图与观察角度对上（定位用）。
+        std::string angles;
+        for (size_t i = 0; i < view_indices.size(); ++i)
+        {
+            const int deg = static_cast<int>(360.0 * static_cast<double>(view_indices[i]) /
+                                             static_cast<double>(views));
+            if (i != 0)
+            {
+                angles += ", ";
+            }
+            angles += std::to_string(view_indices[i]) + "(" + std::to_string(deg) + "°)";
+        }
+        pls::info("[scene_diff] 多视角扫描（严格）：环 {} 个方位，本次对拍 {} 个 = [{}]；"
+                  "焦点 ({:.2f},{:.2f},{:.2f}) 半径 {:.2f}",
+                  views, view_indices.size(), angles, setup.focus.x, setup.focus.y, setup.focus.z,
+                  setup.orbit_radius);
+    }
+    else
+    {
+        pls::info("[scene_diff] 单视角（简单模式：只比正面）—— 扫多方位用 `--views N`，"
+                  "定向复查用 `--views N --view-list i,j`");
+    }
+
+    // ── 循环嵌套的选择：**两条硬约束夹出来的唯一解**（2026-09-15 实测）───────────────
+    //   约束 ①：同一进程内**反复创建 Vulkan device 会失败** —— 若"逐视角重建引擎"，view 0
+    //           正常、view 1..N-1 全报 `vk initialize_offscreen failed`（实测）。
+    //           ⇒ 每个引擎**只能建一次**，且要一次渲染完它的全部 N 个视角。
+    //   约束 ②：**同时常驻 4 个引擎会出问题** —— 若"4 引擎全建好后逐视角轮流用"，实测 D3D12
+    //           在 v4/v5 吐回崩坏帧（`vk vs d3d12 over=95%`），而**只启 2 个后端时完全正常**
+    //           ⇒ 属资源压力，不是逻辑错。⇒ 同一时刻**只能有 1 个引擎活着**。
+    //   ⇒ 唯一同时满足两者的结构：**后端在外、视角在内**，引擎逐个建/用/销毁（= 原代码的引擎
+    //      生命周期，回到"同时只活一个"），代价是图像要缓存到对拍阶段（N×4 张 ≈ 3.7MB/张）。
+    struct ViewImages
+    {
+        std::vector<Rendered> main;
+        std::vector<Rendered> base; // T1 复刻/多灯副本的内置材质基线（仅 replica 场景填充）
+    };
+    std::vector<ViewImages> views_data(view_indices.size());
+
+    for (size_t backend_index = 0; backend_index < opts.backends.size(); ++backend_index)
+    {
+        const Backend backend = opts.backends[backend_index];
         const char* tag = backend_tag(backend);
-        pls::RenderEngine engine(backend);
+        // 引擎在**本次迭代末**析构 ⇒ 回到"同一时刻只有 1 个引擎"（约束 ②）；
+        // 同时也满足"每个引擎只建一次、渲染完它全部视角"（约束 ①）。
+        auto engine_holder = std::make_unique<pls::RenderEngine>(backend);
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
-        if (!engine.initialize_offscreen(opts.width, opts.height, gl_handle,
-                                         static_cast<uint32_t>(opts.worker_threads)))
+        if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
+                                                 static_cast<uint32_t>(opts.worker_threads)))
         {
             pls::error("[scene_diff] {} initialize_offscreen failed", tag);
             render_failed = true;
             continue;
         }
+        pls::RenderEngine& engine = *engine_holder;
+
+        // 该后端的全部视角：逐视角摆相机 → 渲染 → 落盘 → 暂存图像（对拍统一放到后面）。
+        for (size_t vi = 0; vi < view_indices.size(); ++vi)
+        {
+            const int view_index = view_indices[vi];
+            // 落盘后缀用**真实方位编号**（而非本次列表的下标）⇒ `_v3` 永远是"第 3 个方位"，
+            // 无论本次只跑了几个方位（定位时图名与角度一一对应，不会因筛方位而漂移）。
+            const std::string view_suffix =
+                (views > 1) ? ("_v" + std::to_string(view_index)) : std::string();
+            // 仅实际扫描时动相机（`views == 1` = 固定相机场景或显式 `--views 1`）→ 此时相机
+            // 保持场景构建方摆好的状态，**与历史单视角完全一致**。各后端用同一公式摆位 ⇒
+            // 同一视角的四端图严格对应。
+            if (views > 1)
+            {
+                aim_orbit_camera(*setup.camera, setup.focus, setup.orbit_radius, view_index, views);
+                // replica 模式（t1 / t1mr / lights A/B）：基线视图的相机**也要同步转**，否则两侧
+                // 机位不同 → 逐位对拍必然失败。用基线自己的 focus/radius（几何相同，但以它为准
+                // 更稳）。
+                if (replica_base_camera)
+                {
+                    aim_orbit_camera(*replica_base_camera, replica_base_focus, replica_base_radius,
+                                     view_index, views);
+                }
+            }
         // --repeat N：重复渲染同一帧（**只保留最后一帧参与对拍**）。用于让 PLS_BENCH 的
         // 每帧提交耗时统计（需 ≥30 帧才输出）在离屏工具里也可用 → per-draw 参数吞吐「可测」。
+        //
+        // ⚠️ replica 模式（t1 / t1mr / lights A/B）必须 **≥2 帧**，理由与下方基线视图**完全相同**
+        //   （2026-09-15 修 `gpu_t1mr`）：GL 的 `TextureBank` 是**单贴图集**缓存 —— 切到另一个贴图集
+        //   时本帧所有 slice 落空（`resolve_slice` 退化为白层 + 置 dirty），**第 2 帧**才重建为正确
+        //   层序（`texture_array.cpp` 的既定行为，非缺陷）。而 replica 模式下**同一个引擎要渲染两个
+        //   贴图集不同的视图**：视角 0 因"引擎首帧恰好重建了主视图的贴图集"而正确，**视角 1 起**
+        //   引擎的上一次渲染是基线视图（另一套贴图）⇒ 主视图那唯一 1 帧就是白层帧 → 被对拍采到
+        //   （`gpu_t1mr`：`vk vs gl` 与 `replica` 同时 8.1165% / max=255）。
+        //   非 replica 场景只有**一个**视图、首帧即正确 ⇒ 帧数与 `--repeat` 完全一致（零扰动）。
+        const int main_frames = replica_mode ? std::max(2, opts.repeat) : opts.repeat;
         pls::ref_ptr<pls::Image> image;
-        for (int frame = 0; frame < opts.repeat; ++frame)
+        for (int frame = 0; frame < main_frames; ++frame)
         {
             image = engine.render_to_image(view);
             if (!image)
@@ -954,7 +1639,8 @@ int main(int argc, char* argv[])
             render_failed = true;
             continue;
         }
-        const pls::Path file = out_dir / pls::Path(std::string(opts.scene) + "_" + tag + ".png");
+        const pls::Path file =
+            out_dir / pls::Path(std::string(opts.scene) + "_" + tag + view_suffix + ".png");
         if (!pls_data_bridge::write_png(*image, file))
         {
             pls::error("[scene_diff] {} write_png failed: {}", tag, file.string());
@@ -970,7 +1656,7 @@ int main(int argc, char* argv[])
                        tag, content * 100.0, opts.min_content * 100.0);
             render_failed = true;
         }
-        rendered.push_back({backend, image});
+        views_data[vi].main.push_back({backend, image});
 
         // 用户 shader 落地断言（v4 F.4 收尾）：把「真生效」与「被拒/未加载后回退内置」变成可判定。
         // 缺这一步时，用户 shader 被静默拒绝会走"回退内置 → 画面照旧正常 → exit 0"，任何图像对拍
@@ -995,10 +1681,23 @@ int main(int argc, char* argv[])
             }
         }
 
-        // T1 复刻对照：同一后端再渲一版**内置材质**（只渲 1 帧——两版输出都确定，重复渲染无额外信息）。
+        // T1 复刻对照：同一后端再渲一版**内置材质**。
+        // ⚠️ **至少 2 帧**（2026-09-14 修，`--scene t1mr` 暴露）：GL 的 `TextureBank` 是**单视图**
+        // 缓存（`texture_array.h`）——基线视图若带贴图，第 1 帧它的贴图不在 bank 里 → `resolve_slice`
+        // 退化为白层并置 dirty，**第 2 帧**才重建为正确层序。`--scene t1`（程序化几何、无贴图）此前
+        // 只需 1 帧是因为"白层就是正确结果"，这个坑一直没被触发。
         if (replica_mode)
         {
-            auto base_image = engine.render_to_image(replica_base_view);
+            pls::ref_ptr<pls::Image> base_image;
+            const int base_frames = std::max(2, opts.repeat);
+            for (int frame = 0; frame < base_frames; ++frame)
+            {
+                base_image = engine.render_to_image(replica_base_view);
+                if (!base_image)
+                {
+                    break;
+                }
+            }
             if (!base_image)
             {
                 pls::error("[scene_diff] {} render_to_image failed (replica baseline)", tag);
@@ -1006,7 +1705,7 @@ int main(int argc, char* argv[])
                 continue;
             }
             const pls::Path base_file =
-                out_dir / pls::Path(std::string(opts.scene) + "base_" + tag + ".png");
+                out_dir / pls::Path(std::string(opts.scene) + "base_" + tag + view_suffix + ".png");
             if (!pls_data_bridge::write_png(*base_image, base_file))
             {
                 pls::error("[scene_diff] {} write_png failed: {}", tag, base_file.string());
@@ -1014,10 +1713,39 @@ int main(int argc, char* argv[])
                 continue;
             }
             pls::info("[scene_diff] {} baseline rendered -> {}", tag, base_file.string());
-            rendered_base.push_back({backend, base_image});
+            views_data[vi].base.push_back({backend, base_image});
         }
     }
 
+    } // for backend_index（引擎在此析构 ⇒ 同时只活一个）
+
+    // 「已知答案注入」（成片度判据的**正例**，见 Options::inject_blob）：**PNG 落盘之后、对拍之前**
+    // 改动指定后端的缓存图 ⇒ 落盘图仍是该后端的真实渲染，只有判据看到注入。
+    if (opts.inject_blob_w > 0 && opts.inject_blob_h > 0)
+    {
+        pls::info("[scene_diff][inject-blob] 目标后端 = {}（{}x{}）",
+                  backend_tag(opts.inject_backend), opts.inject_blob_w, opts.inject_blob_h);
+        for (auto& view_images : views_data)
+        {
+            for (Rendered& item : view_images.main)
+            {
+                if (item.backend == opts.inject_backend && item.image)
+                {
+                    inject_blob_center(*item.image, opts.inject_blob_w, opts.inject_blob_h);
+                }
+            }
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════════
+    // 对拍阶段：逐视角比对**已缓存**的图像。
+    // 判定逻辑与历史单视角**逐字一致**（零改动）—— 只把 `rendered` / `rendered_base` 换成
+    // "该视角缓存的那两组图"，用引用别名接上，避免动到任何判据代码。
+    // ═══════════════════════════════════════════════════════════════════════════
+    auto compare_view = [&](int view_index)
+    {
+    const std::vector<Rendered>& rendered = views_data[static_cast<size_t>(view_index)].main;
+    const std::vector<Rendered>& rendered_base = views_data[static_cast<size_t>(view_index)].base;
     // 一切以 VK 为基准。
     const pls::Image* reference = nullptr;
     for (const auto& item : rendered)
@@ -1028,7 +1756,6 @@ int main(int argc, char* argv[])
         }
     }
 
-    int failures = 0;
     if (reference == nullptr)
     {
         pls::warn("[scene_diff] no Vulkan result — cross-backend comparison skipped");
@@ -1043,7 +1770,8 @@ int main(int argc, char* argv[])
             {
                 const DiffStats stats = diff_images(*reference, *item.image, opts.modern_tol);
                 // 同源档：超限占比必须为 0（逐像素严格）。
-                if (!report_pair("modern", "vk", backend_tag(item.backend), stats, opts.modern_tol, 0.0))
+                if (!report_pair("modern", "vk", backend_tag(item.backend), stats, opts.modern_tol, 0.0,
+                                 opts.blob_ratio_limit))
                 {
                     ++failures;
                 }
@@ -1056,7 +1784,8 @@ int main(int argc, char* argv[])
             {
                 const DiffStats stats = diff_images(*reference, *item.image, opts.gl_tol);
                 // 跨实现档：允许少量边缘像素超限（占比阈值，实测校准，见文件头）。
-                if (!report_pair("cross-impl", "vk", "gl", stats, opts.gl_tol, opts.gl_over_ratio))
+                if (!report_pair("cross-impl", "vk", "gl", stats, opts.gl_tol, opts.gl_over_ratio,
+                                 opts.blob_ratio_limit))
                 {
                     ++failures;
                 }
@@ -1077,7 +1806,13 @@ int main(int argc, char* argv[])
                 continue;
             }
             const DiffStats stats = diff_images(*base_it->image, *item.image, 1);
-            const bool matched = report_pair("replica", "builtin", "t1", stats, 1, 0.0);
+            // 标签：`lights` 场景比的是"灯挂变换 vs 灯挂 View"，与 T1 复刻的标签不同（避免误读）。
+            const bool lights_ab = (opts.scene == "lights");
+            const bool matched = lights_ab
+                                     ? report_pair("replica", "flatlights", "riglights", stats, 1, 0.0,
+                                                   opts.blob_ratio_limit)
+                                     : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
+                                                   opts.blob_ratio_limit);
             if (opts.expect_replica_differ)
             {
                 // `--expect-replica differ`（v4 F.4 收尾验证实例）：断言自定义参数**确实改变了画面**。
@@ -1101,6 +1836,12 @@ int main(int argc, char* argv[])
             }
         }
     }
+    }; // compare_view
+
+    for (size_t slot = 0; slot < views_data.size(); ++slot)
+    {
+        compare_view(static_cast<int>(slot));
+    }
 
     if (gl_window != nullptr)
     {
@@ -1113,6 +1854,7 @@ int main(int argc, char* argv[])
         pls::error("[scene_diff] FAILED (render_failed={} diff_failures={})", render_failed, failures);
         return 1;
     }
-    pls::info("[scene_diff] PASSED ({} backend image(s) compared against VK)", rendered.size());
+    pls::info("[scene_diff] PASSED ({} backend(s) × {} view(s) compared against VK)",
+              opts.backends.size(), static_cast<size_t>(views));
     return 0;
 }

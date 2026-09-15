@@ -37,7 +37,8 @@ ctest --preset default -R pls_core    # 只跑 [core] 组
 ctest --preset default -R pls_all     # 全量
 ctest --preset default -N             # 列出已注册测试
 
-# GPU 集成组（**非本目录单测**：跑 tools/scene_diff，注册在 tools/CMakeLists.txt，label=gpu，≈34s）
+# GPU 集成组（**非本目录单测**：跑 tools/scene_diff / dg_array_probe / ibl_probe，注册在 tools/CMakeLists.txt，
+#             label=gpu，31 条；**串行 ≈3~4 min**，跑法与并行取舍见 §3.1）
 ctest --preset default -L gpu         # 只跑 GPU 集成组
 ctest --preset default -LE gpu        # 跳过 GPU 组（只跑本目录单测，快）
 
@@ -50,6 +51,29 @@ pls_tests "*array3d*"                 # 用例名通配
 pls_tests --list-tests                # 列出全部用例名
 pls_tests --list-tags                 # 列出全部 tag
 ```
+
+## 3.1 常用跑法（**默认精简**；严格 / 全量要显式发话）
+
+`scene_diff` 自身默认**精简模式**（`--views 1`，只比正面）；而 **CTest 的 gpu 用例内部写死 `--views 6`**
+（严格：绕焦点水平环 6 个方位，每方位各跑一轮完整四端对拍）—— 门禁强度**不随默认值变化而降低**。
+该硬约束的由来是一次真实代价：只比正面时，GL 不剔除背面导致的人物头发发黑**门禁全绿**、侧面一眼可见
+（`troubleshooting/gl_backend.md` §8.10 / §8.16）。
+
+| 场合 | 命令 | 实测成本 |
+|---|---|---|
+| 改一处后的日常验证 | 直接调工具：`scene_diff --scene <s> --views 1`（定向复查加 `--view-list i`） | 秒级 |
+| 提交前 | `ctest --preset default -LE gpu`（单测+文档）+ `ctest --preset default -j 4 -R gpu_<受影响>` | 毫秒 + ~30 s |
+| 全量（含严格）串行 | `ctest --preset default` | **≈4 min**（35 条） |
+| 全量（含严格）并行 | `ctest --preset default -j 4` | **93.8 s**（实测，但有假红风险，见下） |
+| 手工严格（不进 CTest） | `scene_diff --views 6 [--view-list 1,3]` | 定向 = 1/3 成本 |
+
+**并行的取舍（`-j N`）—— 实测结论：能省 2.5×，但会偶发假红，任何红必须先单跑复核。**
+
+- 提速是真的：8 条 `gpu_rg_*` 串行各自耗时加总 ≈108 s → `-j 4` 下 **31 s**（3.5×），8/8 与串行逐条一致。
+- 假红也是真的（**实例，2026-09-15**）：35 条 `-j 4` 全量跑出 `gpu_lights` 一条红 → **单跑 12.0 s 通过**
+  ⇒ 判为并行下 GPU/驱动状态争用，**不是回归**。
+- ⇒ 规矩：**并行只用于"快速过一遍"**；见到红**先 `ctest -R <name>` 单跑**再下结论（别把并行的红当缺陷报）。
+  **提交/签收前的全量建议串行**（≈4 min）—— 全绿这件事本身要可信。
 
 ## 4. 覆盖策略备注
 

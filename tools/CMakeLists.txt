@@ -125,6 +125,32 @@ if(WIN32)
     target_compile_definitions(dg_array_probe PRIVATE PLATFORM_WIN32=1)
 endif()
 
+# DiligentFX / IBL 支持度**实跑探针**（v5 G2 收尾，`decisions.md` D89）：
+# 把 D89 当时只有"静态源码判定"的两条**未核**变成实测事实：
+#   ① cube render target（RESOURCE_DIM_TEX_CUBE + RT + SRV）四端能否创建；
+#   ② FX 的 IBL 预计算（BRDF LUT / ComputeIrradianceMap.psh / PrefilterEnvMap.psh）在四端
+#      （尤其 GL）能否实跑、且**输出数值正确**（每级都有像素级断言，不是"没崩就算过"）。
+# 与 dg_array_probe 同分类：不经 pls 封装、直链 DG 四后端 + DiligentFX。只测、不改 pls。
+# 用法：ibl_probe -m d3d11|d3d12|gl|vk [--expect P0-renderer=ok,P1-brdf-lut=ok,...]
+add_executable(ibl_probe
+    ibl_probe/main.cpp
+)
+target_link_libraries(ibl_probe PRIVATE glfw)
+target_include_directories(ibl_probe PRIVATE
+    ${DILIGENT_INSTALL_DIR}/include/DiligentCore
+    ${DILIGENT_INSTALL_DIR}/include/DiligentFX
+)
+# 复用 gl_minimal 已配置好的 DG 库清单（同一 DG install、同一配置）。
+get_target_property(_gl_minimal_dg_libs_for_ibl gl_minimal LINK_LIBRARIES)
+target_link_libraries(ibl_probe PRIVATE ${_gl_minimal_dg_libs_for_ibl})
+# DiligentFX 静态库：install 布局 lib/DiligentFX/<配置>/，两配置同名（无 d 后缀）。
+target_link_libraries(ibl_probe PRIVATE
+    "${DILIGENT_INSTALL_DIR}/lib/DiligentFX/$<CONFIG>/DiligentFX.lib"
+)
+if(WIN32)
+    target_compile_definitions(ibl_probe PRIVATE PLATFORM_WIN32=1)
+endif()
+
 # ---------------------------------------------------------------------------
 # 集成用例注册（CTest，label = gpu）
 #
@@ -143,9 +169,16 @@ if(BUILD_TESTING)
     set(_scene_diff_out "${CMAKE_BINARY_DIR}/.ai_scratch/ctest")
     set(_gpu_tests "")
 
+    # ⚠️ 每条用例都**显式**追加 `--views 6`（严格模式：绕焦点 6 个方位各跑一轮完整四端对拍）。
+    # 原因：`scene_diff` 的**默认**是简单模式（`--views 1`，只比正面）——那是给人日常迭代看的（快，
+    # 配合人眼看落盘 PNG），**不适合当门禁**：单张正面会让**只在特定角度可见**的缺陷假绿（实测代价：
+    # GL 不剔除背面 ⇒ 人物头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
+    # ⇒ 门禁强度**不随默认值变化而降低**，在此写死（只此一处）。
+    # 定向排障：手跑 `scene_diff --views 6 --view-list i`（i = 第 i 个方位，日志会打偏航角），
+    # 或 `--views 1` 只比正面快速确认为哪一类问题。
     macro(gpu_case name)
         add_test(NAME ${name}
-                 COMMAND $<TARGET_FILE:scene_diff> ${ARGN})
+                 COMMAND $<TARGET_FILE:scene_diff> ${ARGN} --views 6)
         list(APPEND _gpu_tests ${name})
     endmacro()
 
@@ -153,6 +186,10 @@ if(BUILD_TESTING)
     # 无法再蒙混过关（这正是 ⑤ 补上的判据，也是本组有意义的前提）。
     gpu_case(gpu_t1    --scene t1 --out ${_scene_diff_out}/t1)
     gpu_case(gpu_t1_mt --scene t1 --threads 4 --out ${_scene_diff_out}/t1-mt)
+    # T1 × **真实 MR 贴图**（2026-09-14，D86）：ToyCar（glTF 带 metallicRoughnessTexture）+ T1 材质
+    # → 覆盖 `pls_sample_mr` 的**真贴图路径**（`gpu_t1` 的程序化几何无 MR 贴图，只覆盖白层兜底分支）。
+    # 含 GL 端：第三张 array 与 ATTRIB9 折入路径一并纳入四端逐位对拍。
+    gpu_case(gpu_t1mr  --scene t1mr --out ${_scene_diff_out}/t1mr)
     gpu_case(gpu_t2a   --scene custom   --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2a)
     gpu_case(gpu_t2b   --scene customvs --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2b)
 
@@ -175,6 +212,15 @@ if(BUILD_TESTING)
     gpu_case(gpu_t1_params_identity --scene t1 --expect-replica differ
              --out ${_scene_diff_out}/t1-params-identity)
 
+    # 多光源（v5 G2 收尾）：与 `materials` 同几何，额外挂 2 平行光 + 3 点光 + 2 聚光。
+    # 判据 = 四端一致（含 GL 的 LightArray cbuffer 布局）——**若某端 cbuffer 布局漂移，
+    # 本用例会立刻报警**（这正是本组用例的价值：布局是"改了不报错、只是画面悄悄不同"的典型）。
+    gpu_case(gpu_lights --scene lights --out ${_scene_diff_out}/lights)
+    # 「**灯随变换确实生效**」的 A/B 断言（v5 G2 收尾）：主视图的 7 盏灯挂在 `MatrixTransform`
+    # 之下，基线版把它们直接挂 View（单位变换）→ 二者**必须不同**；相同即说明收集期把世界矩阵
+    # 丢了（灯不再跟随变换）——那种回归只会让四端一致性测试**照过**，必须靠本用例钉住。
+    gpu_case(gpu_lights_ab --scene lights --expect-replica differ --out ${_scene_diff_out}/lights-ab)
+
     # 标准回归：四场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     foreach(_scene materials transform toycar grid)
         foreach(_threads 0 4)
@@ -183,8 +229,28 @@ if(BUILD_TESTING)
         endforeach()
     endforeach()
 
+    # 「平铺 UV」（UV 超出 [0,1]）用例（2026-09-15）—— 补一条**门禁结构性盲区**：上面所有场景的 UV 都在
+    # [0,1] 内，那里 **CLAMP ≡ REPEAT 恒等** ⇒「GL 材质阵列采样器写死 CLAMP、而材质是 Repeat」这个不一致
+    # **在门禁里不可见**。实测代价：female02（入库资产，**头发 UV 达 110** = 平铺头发贴图）在 GL 端整片发黑，
+    # 六视角 `vk vs gl` 全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
+    # ⇒ 判据：**资产必须带超出 [0,1] 的 UV**；换资产时要重新确认这一点，否则本用例退化成恒真的摆设。
+    gpu_case(gpu_uv_tiled --scene toycar
+             --model ${CMAKE_CURRENT_SOURCE_DIR}/../pls_data_bridge/resource/model/obj/female02/female02.obj
+             --out ${_scene_diff_out}/uv-tiled)
+
+    # 元断言（**成片度判据的正例**，2026-09-15）：往 `gl` 的读回图中央注入一块 48×48（= 2304 px =
+    # 0.25% 全图）的**确定性**差异（每通道 +128，与画面内容无关）⇒ `vk vs gl` **必须判 FAIL**，
+    # 且**只应**由 `max_blob` 判据触发（`over(8)` 0.25% « 跨实现档 2% 门限；`max_blob` 0.25% > 0.1%）。
+    # 用 `WILL_FAIL` 把"失败"变成断言 —— **若判据哪天退化成恒真（或门限被误放大），本用例会意外通过而报警**。
+    # 同一次运行里 `vk vs d3d12/d3d11` 仍 PASS ⇒ 反向证明"失败确实由注入引起"，不是整体崩坏。
+    # ⚠️ 本用例的**特异性**依赖"同一场景在无注入时全绿"（`gpu_rg_toycar_*`）—— 若那边也红了，
+    #    这里的"失败"可能来自别的原因，须先修那边再看本用例。
+    gpu_case(gpu_blob_criterion --scene toycar --inject-blob gl:48x48
+             --out ${_scene_diff_out}/blob-positive)
+
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
-    set_tests_properties(gpu_gl_rejects_t2 gpu_t1_params_identity PROPERTIES WILL_FAIL TRUE)
+    set_tests_properties(gpu_gl_rejects_t2 gpu_t1_params_identity gpu_blob_criterion
+                         PROPERTIES WILL_FAIL TRUE)
 
     # --- DG 资源数组 / descriptor indexing 支持度：把**实测能力表**固化成断言 ---------
     # 数据来源与判读见 docs/verification/dg_resource_arrays.md（2026-09-11，四后端 × 5 量级）。
@@ -214,5 +280,19 @@ if(BUILD_TESTING)
 
     set_tests_properties(gpu_dgarrays_d3d11 gpu_dgarrays_d3d12 gpu_dgarrays_vk
                          gpu_dgarrays_vk_runtime_arrays gpu_dgarrays_gl
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- DiligentFX IBL 四端**实跑**（v5 G2 收尾，`decisions.md` **D89**）---------
+    # 数据来源与判读见 docs/verification/diligentfx_ibl.md（2026-09-14：四端 6/6）。
+    # 这组用例是 D89 的**地基断言**：D89 决定"接入 FX 用其 IBL"时只有静态源码判定，
+    # 实测把两条未核（cube RT 四端支持度 / FX 预计算在 GL 能否跑）钉成了事实。
+    # 每条都带 `--expect`：DG/FX 升级、驱动变化、GL 后端行为漂移都会**主动报警**，
+    # 提示回来复核"FX 能否作为 IBL 依赖"这个前提（而不是等主线接入后才发现）。
+    foreach(_ibl_backend d3d11 d3d12 gl vk)
+        add_test(NAME gpu_ibl_${_ibl_backend}
+                 COMMAND $<TARGET_FILE:ibl_probe> -m ${_ibl_backend}
+                         --expect P0-renderer=ok,P1-brdf-lut=ok,P2-cube-rt=ok,P3-precompute=ok,P4-irradiance=ok,P5-prefilter=ok)
+    endforeach()
+    set_tests_properties(gpu_ibl_d3d11 gpu_ibl_d3d12 gpu_ibl_gl gpu_ibl_vk
                          PROPERTIES LABELS gpu TIMEOUT 300)
 endif()
