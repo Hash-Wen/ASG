@@ -6,12 +6,19 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨
 平台（D3D11/D3D12/OpenGL/Vulkan/Metal）。
 
-> 项目已完成里程碑 A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）。进展详见 [CHANGELOG.md](CHANGELOG.md)，当前路线图见 [docs/planning/roadmap_v4.md](docs/planning/roadmap_v4.md)。
+> 已完成的里程碑：A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、
+> D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）、
+> F（**GL 与现代化的分离**：后端策略分叉）。进展详见 [CHANGELOG.md](CHANGELOG.md)。
 >
-> **v4「GL 与现代化的分离」已收官（2026-09-12，里程碑 F 全部完成）**：GL 不再约束现代端架构——分叉为
-> 两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；`GlCompatPath`
-> attribute 折入 + Texture2DArray），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
-> 下一里程碑 = 四库拆分（`pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`），**未排期**。
+> **v4「GL 与现代化的分离」已收官（2026-09-12，里程碑 F 全部完成）**：GL 不再约束现代端架构——
+> 分叉为两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；
+> `GlCompatPath` attribute 折入 + `Texture2DArray`），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
+>
+> **v5 已立项（2026-09-12）**：五大目标按序推进 ——
+> **G1 能力清单** → **G2 glTF + PBR + 域真迁移** → **G3 View 挂载 / ImGui / Qt5** →
+> **G4 远期拆解（GIS / 模型查看器 / LLM Agent）** → **G5 建仓拆仓（排在最后）**。
+> 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
+> [docs/planning/capability_plan.md](docs/planning/capability_plan.md)（能力项 × 1/2/3 期）。
 
 ## 目录结构
 
@@ -20,19 +27,24 @@ pls_project/
 ├── CMakeLists.txt          # 顶层 CMake（C++20）
 ├── CMakePresets.json       # 构建预设（vcpkg toolchain）
 ├── vcpkg.json              # vcpkg manifest 依赖清单
+├── LICENSE                 # MIT（D85）
 ├── docs/                   # 文档（按性质分类：standards/decisions/planning/reference/
 │                           #   troubleshooting/verification/audit；总入口 docs/README.md）
 ├── include/pls/            # 公共头文件（功能域划分）
 │   ├── core/               #   基础设施（Object / ref_ptr / allocator）
 │   ├── maths/              #   数学（vec3 / vec4 / mat4）
 │   ├── nodes/              #   场景图（Node / Group / Geometry）
-│   ├── state/              #   渲染状态纯数据（Image / Sampler）
+│   ├── state/              #   渲染状态纯数据（Image / Sampler / Material / Light）
 │   ├── io/                 #   日志 + 序列化（Logger / Input / Output）
 │   ├── ui/                 #   事件数据（PointerEvent / KeyEvent 等）
-│   ├── app/                #   应用控制（Viewer / Camera / Trackball）
-│   └── backend/            #   渲染后端（RenderEngine / RecordTraversal，Diligent）
+│   ├── app/                #   应用控制（Viewer / Camera / Trackball / Window）
+│   └── backend/            #   渲染后端（RenderEngine / RenderPath，Diligent）
 ├── src/                    # 源文件（与 include 功能域对应）
-├── examples/               # 示例程序
+├── resources/shaders/      # shader 契约资产（随库安装到 share/pls/shaders）
+├── cmake/                  # 包配置模板 + consumer_template/（消费方工程模板）
+├── examples/               # 示例程序（将来独立成 pls_examples 仓）
+├── tools/                  # 质量保障工具：对拍 / 基准 / 排障（随库走）
+├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange；将来独立成仓）
 └── tests/                  # 单元测试
 ```
 
@@ -45,11 +57,11 @@ pls::  （单库 pls，动态库）
 ├── core      —— 基础设施（Object / ref_ptr / allocator），零外部依赖
 ├── maths     —— 数学（vec / mat），header-only
 ├── nodes     —— 场景图节点（Node / Group / Geometry），依赖 core
-├── state     —— 渲染状态纯数据（Image / Sampler），零外部依赖
+├── state     —— 渲染状态纯数据（Image / Sampler / Material / Light），零外部依赖
 ├── io        —— 日志 + 序列化（Logger / Input / Output），零外部依赖
 ├── ui        —— 事件数据（PointerEvent / KeyEvent 等），零外部依赖
 ├── app       —— 应用控制（Viewer / View / Camera / Window / Trackball）
-└── backend   —— 渲染后端（RenderEngine / RecordTraversal），唯一 include Diligent 的模块（PRIVATE）
+└── backend   —— 渲染后端（RenderEngine / RenderPath），唯一 include Diligent 的模块（PRIVATE）
 ```
 
 ## 构建
@@ -77,10 +89,31 @@ PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 
 > `GraphicsEngine*_64<d|r>.lib`（不合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`；
 > master 另需显式链接 `volk` / `xxhash` / `nvapi64`（详见 `AGENTS.md` §5）。
 
+### 作为库被消费（install 产物）
+
+PLS 可作为库安装并由外部工程消费，无需源码树：
+
+```bash
+cmake --install .build --config Debug      # → <prefix>（默认 .install）
+```
+
+消费方侧：
+
+```cmake
+find_package(pls CONFIG REQUIRED)
+target_link_libraries(app PRIVATE pls::pls)
+```
+
+暴露变量：`pls_SHADER_DIR`（shader 契约资产）、`pls_RUNTIME_DIR`（运行期 DLL）。
+**可直接套用的最小工程模板**见 [`cmake/consumer_template/`](cmake/consumer_template/README.md)——
+它固化了三条实测踩过的坑（消费方必带 `/utf-8`；DLL 需整目录拷；多配置生成器的
+`MAP_IMPORTED_CONFIG` 回退）。
+
 ## 运行测试
 
 ```bash
-ctest --preset default
+ctest --preset default              # 全部（单元组 + gpu 集成组 + 文档断言）
+ctest --preset default -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可用）
 ```
 
 ## 设计要点
@@ -91,3 +124,19 @@ ctest --preset default
 - **场景图 DAG**：`Group` 通过 `ref_ptr<Node>` 持有子节点，节点可共享。
 - **分层解耦**：`core`/`maths`/`nodes`/`state`/`io`/`ui` 不依赖任何图形 API，Diligent 类型仅
   出现在 `backend` 层（PRIVATE 依赖），保持编译隔离与可测试性。
+
+## 许可证
+
+本项目采用 **MIT** 许可证，见 [LICENSE](LICENSE)。
+
+第三方依赖及其许可证（**已逐项核对上游原文**，核对记录见
+[docs/planning/repo_readmes.md](docs/planning/repo_readmes.md)）：
+
+| 依赖 | 许可证 | 用途 |
+|---|---|---|
+| [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Apache-2.0 | 渲染后端（PRIVATE 集成） |
+| [glfw3](https://www.glfw.org/) | zlib/libpng | 窗口 |
+| [assimp](https://github.com/assimp/assimp) | BSD-3-Clause | 模型解析（数据桥） |
+| [stb](https://github.com/nothings/stb) | MIT 或 Public Domain（二选一） | 图片解码/编码（数据桥） |
+| [Catch2](https://github.com/catchorg/Catch2) | BSL-1.0 | 单元测试 |
+| [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph) | MIT | 架构参照（**真迁移取其代码时须保留其版权声明**） |

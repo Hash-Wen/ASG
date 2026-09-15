@@ -1,16 +1,145 @@
-# PLS 路线图 v5：四库拆分与开源发布 / Four-Repository Split & Open-Source Release
+# PLS 路线图 v5：（总纲）五大目标 —— 能力 / 迁移 / 集成 / 远期 / 建仓
 
-> **状态（2026-09-12）：方案已梳理，未动工。** 决策状态见 §3（MD1~MD6）：**MD3 / MD5(许可) 已拍板，
-> MD2 / MD4 / MD6 按建议采纳，MD1 搁置**。**尚未发生任何目录搬迁或仓库拆分**。
-> 实施由下一次会话承接 —— 开工前请先读 **§8 交接说明**。
+> **状态（2026-09-14）：总纲已立、V5.0 零搬迁部分已落地并验收；仍未搬迁任何目录**。
+> - **已落地**：五目标总纲（`A`~`C`）+ 能力计划（`planning/capability_plan.md`）+ **V5.0**
+>   （`LICENSE`(MIT) / 消费方模板 `cmake/consumer_template/` / 四仓 README 骨架 `planning/repo_readmes.md`）
+>   —— **V5.0 验收完成**：模板**三关复跑全通**（不接 vcpkg、仅 install 产物）+ **反证**（缺 `plsd.dll` → 静默失败、`0xC0000135`），证据 → `docs/verification/README.md`；
+> - **未开始**：`G1`~`G4` 的能力工作，以及 **`G5` 的全部搬迁**（`V5.1`~`V5.5`）——按 §A.2，`G5` **须等 G2 / G3 定型**。
+> v4（后端策略分叉）**已收官**。
 >
-> **先验决策与事实引用（不再重复论证）**：
+> **V5 = 五大目标**（用户 2026-09-12 拍板）——**「四库拆分」只是其中之一（G5），且排在最后**。
+> **顺序**：`G1 能力清单` → `G2 glTF + PBR + 域真迁移` → `G3 View 挂载 / ImGui / Qt5` →
+> `G4 远期拆解` → `G5 建仓拆仓`。
+>
+> **本文件两层结构**：
+> - **总纲 = `A`~`C` 节**（五目标与顺序 / 前置探针 / G1~G4 骨架）——本阶段新增内容；
+> - **G5 详案 = `§0`~`§8` 节**（原「四库拆分与开源发布」全文）——**编号与内容原样保留**，
+>   含 MD1~MD6 决策表与 28 项任务清单 + 6 条跨仓断裂点。
+>
+> **决策状态**：许可 **MIT**（D85）；CI 范围（MD3）；连接方式 / 版本策略 / 文档归属（MD2 / MD4 / MD6）
+> 已定；**MD1（`tools/` 归属）搁置**（→ P8）；**MD5 切分方式待拍板**。
+> **本阶段新增口径 = A.3（MD7~MD10）**。
+>
+> **先验决策与事实引用（不再重复论证，V5 级）**：
 > - `decisions.md` **D80**：四库 + FetchContent 总集（**取代**早期"examples 单独迁出"设想）；
 > - `decisions.md` **D79**：验证/工具独立为 `tools/`，门禁资产不随示例出走；
 > - `decisions.md` **D82**：T1 ABI core 冻结 → 迁出摩擦不会被高频契约改动放大；
 > - `decisions.md` **D85**（本次新登记）：许可证 = **MIT**，四仓统一；
 > - `decisions/backlog.md` 2026-09-11「`examples/` 独立成工程（前置清单，已"试抽"探明）」；
 > - v4 交付的库发布能力 → `CHANGELOG.md`「pls 包导出」「data_bridge 包导出」两节。
+
+---
+
+## A. V5 五大目标与顺序
+
+**顺序 = ① 能力清单（尺子）→ ② glTF+PBR + 域真迁移（能力）→ ③ View 挂载 / ImGui / Qt5（宿主）→ ④ 远期拆解（规划）→ ⑤ 建仓拆仓（工程结构，不可逆）**
+
+| 序 | 目标 | 性质 | 主要产出 | 依赖 |
+|---|---|---|---|---|
+| **G1** | **能力清单**：现代化渲染引擎「该有什么」×「现在有没有」的对照与规划 | 尺子 / 判据 | 能力矩阵（能力 × 四后端），**区分「无（待办）」与「不做（有理由）」** | 无（素材已散在 6 处，属聚合） |
+| **G2** | **glTF + PBR 材质四端可见** + `io` / `nodes` 等域**真迁移** | 能力实现 | PBR 链路四端一致 + `audit/<域>/` 迁移审计资产 | G1（矩阵给出范围） |
+| **G3** | **View 端挂载** + **ImGui** + **Qt5** 集成示例 | 宿主 / 集成 | 平台窗口后端抽象 + 两个集成示例 | G2（要有东西可渲）+ 探针 **P-a** |
+| **G4** | **远期目标拆解**：GIS 引擎 / 模型查看器 / **LLM Agent 操控场景** | 规划产物（**不实现**） | 远期路线图 + 触发条件清单 | G1（远期项回流矩阵）+ G3（演示载体） |
+| **G5** | **建仓 / 拆仓**（四库 + 总集 + 发布） | 工程结构（**不可逆**） | 四仓 + 总集 + 发布 | **须等 G2 / G3 / G4 定型**（见 A.2） |
+
+### A.1 顺序理由
+
+1. **G1 先 = 先有尺子**：后四项的取舍（做哪个、不做哪个、先后）都要靠它的判据回答——**「去掉它，消费者会不会被迫 fork 库或复制库内部代码？」**。且它是**聚合**不是研究（素材已在 6 处），投入小、对全局有杠杆。
+2. **G2 次 = 补库本体**：G3 要有可渲的载体；G4 的「模型查看器」直接依赖它。
+3. **G3 第三 = 接宿主**：引入新依赖与新示例 → **会改变「示例」的边界**。
+4. **G4 第四 = 定远期**：产出**双向回流**——远期项回流 G1 矩阵的「不做 / 待触发」列；GIS / Agent 可能引入**新域** → 回流 G5 的仓边界。
+5. **G5 最后**：不只是优先级低，而是**必须等 G2~G4 定型**（见 A.2）。
+
+### A.2 为什么 G5 必须最后（三条依据）
+
+- 拆仓低摩擦的前提「契约冻结（D82）」**只在 G2 完成后才成立**；
+- **G2 真迁移会大改 `include/` + `src/`**：VSG `io` + `nodes` 两域（1.1.16）共 **101 文件 / 509 KB**，PLS 现有 **44 文件 / 170 KB**（体积约 VSG 的 **33%**）→ 迁移期间拆仓 = 灾难；
+- **G3 的窗口模型会改变依赖边界**：MD9 定了 `glfw3` 从库**下移到示例层** → 直接改 `pls_scenegraph` 的 `vcpkg.json` 与 install 产物（`pls.dll` 不再带 `glfw3.dll`）；
+- 且拆仓是**不可逆**动作，**做两次是最坏情况**。
+
+### A.3 本阶段新增口径（2026-09-12 用户拍板）
+
+> 与 G5 详案 §3 的 `MD1~MD6` **同属 V5 里程碑内局部编号**（该节已声明 MD 为里程碑内编号），故续编。
+
+| # | 口径 | 结论 | 影响 / 约束 |
+|---|---|---|---|
+| **MD7** | **`io` / `nodes` 真迁移口径** | **按 VSG 形态搬，逐族判定「必搬 / 可缓」**（**≠ 整域搬齐**） | 与 core 域审计口径一致（"无消费者不补"，`audit/core/core_todo_list.md`）；避免 G2 变无限工程。**但"真迁移"必须逐族审计**（`audit/<域>/` 四件套，规程照 `audit/core/README.md`），否则搬完证明不了**编译测不出的契约失真** |
+| **MD8** | **`nodes` 迁移与 GIS 的关系** | **不由 G4-GIS 反推**——`nodes` 属纯数据 / 数学形态，按 VSG 文件族**独立推进** | G2 与 G4 解耦、可独立排期；带渲染状态语义的族（`StateGroup` / `Compilable` / `InstrumentationNode`）在逐族判定中自然落「可缓」，**不搬实现** |
+| **MD9** | **窗口模型（G3）** | **GLFW 窗仅 `viewer.exe` 使用**；库内抽**平台窗口后端接口**，由宿主传入原生句柄（HWND 等） | ① `glfw3` 依赖从 `pls` 库**下移到示例层**；② **直接改变 G5 的仓边界与 `vcpkg.json`**；③ 抽接口处**一并修** backlog P0 窗口缩放两项缺陷；④ ⚠️ 头号风险 = **DG 的 GL 后端能否复用外部上下文** → 由探针 **P-a** 判定 |
+| **MD10** | **G4 的「AI 接入」** | = **LLM Agent 经库 API 操控场景**，**仅规划**（不做实现） | 库**不引入推理运行时**（全仓 0 AI 依赖，已实测）；真正前置 = **机器可读的库契约**——现有 `ObjectFactory` 只能 create + 全量 read/write，**不能枚举可写字段** → 与 **G1** 合并（样板：`backend/shader_contract.h` 的「单一真源 + 加载期校验」） |
+
+### A.4 各目标边界（明确不做）
+
+- **G1**：不做"能力实现"，只做**对照与登记**；**不得退化为无限待办**（必须分「无」/「不做（有理由）」——这是"拿产品比库"的病症）；
+- **G2**：**B 档不搬实现**（`StateGroup` / `Compilable` / `InstrumentationNode` / `io/glsl` / `io/spirv` —— 绑 Vulkan 状态与管线语义，撞 v4 `RenderPath` 红线）；不接 IBL 预滤波（随 DiligentFX 另评估）；
+- **G3**：不把 Qt 完整依赖树引进库（只做**示例**集成）；
+- **G4**：**只出规划**，不实现 GIS / 查看器 / Agent；
+- **G5**：沿用 §0 的"明确不做"（不改渲染行为 / 不换构建系统 / 不重写历史）。
+
+---
+
+## B. 前置探针（不属任何大目标，但须在对应目标开工前完成）
+
+| # | 探针 | 为什么必须先做 | 服务于 | 成本 |
+|---|---|---|---|---|
+| **P-a** | **DG 外部窗口 / 上下文探针**：不经 pls 封装、直链 DG + 外部 HWND / 上下文，四端各验一次（照 `tools/dg_array_probe` 的模式） | **G3 的头号风险**：DG 的 GL 后端需窗口 + 现成 WGL 上下文才能建 GL 设备；宿主为 Qt5（`QOpenGLWidget` / `QWindow` 自带上下文）或 ImGui 时，DG 能否复用**未经实测**。若不成立 → Qt / ImGui 集成**仅现代三端可用**，与"四端可见"口径**直接冲突** | G3（并决定其实现顺序） | 小（1 个工具） |
+| **P-b** | **`io` / `nodes` 迁移分类清单**：逐文件定 A（可直接搬）/ B（须重写语义）/ C（不进库） | MD7 的"逐族判定必搬 / 可缓"要有**落盘的分类依据**；同一份清单同时是 **G1 能力矩阵**的输入 | G1 + G2 | 中（只读 + 文档） |
+| **P-c** | **迁移许可合规动作**：保留 VSG 版权声明（**MIT**，Copyright © 2018 Robert Osfield，已核实 `LICENSE.md`）+ 逐文件标注来源 | VSG 许可与 D85（MIT）**兼容**，故真迁移可行；**但 MIT 要求保留版权声明**，漏了即违规 | G2 / G5（`LICENSE` 与 README 声明） | 小 |
+
+---
+
+## C. G1~G4 骨架（目标 / 产出 / 依赖 / 验收）
+
+> 按用户要求「**先确定要做什么，再确定每一项里有什么**」——本节**只立骨架**，子项待逐项目确认后再展开填入。
+>
+> **A 类计划清单已独立成 `planning/capability_plan.md`（2026-09-14）**：能力项（可观测行为）× **1/2/3 期** + 边界（不做·待触发）+ 候选。
+> 本节只保留「目标 / 产出 / 依赖 / 验收」；**现状**（做了什么、四端如何、凭什么）**不在本文件**，权威源见 `C.1` 的产出行。
+
+### C.1 G1 能力清单与现状对照
+
+| 项 | 内容 |
+|---|---|
+| **产出（已拆为两类，勿混）** | **A · 计划清单** = `planning/capability_plan.md`（**2026-09-14 已建立**：能力项 × 1/2/3 期，**不含现状**）；**B · 现状** = `audit/<域>/`（逐项对照 + 待办 P0/P1/P2，规程照 `audit/core/README.md`）+ `troubleshooting/gl_backend.md`（后端边界）+ `verification/`（实测）。⚠️ **不再另建 `docs/reference/capabilities.md`**——它会与上述权威源双维护、必然漂移 |
+| **来源 = 三源 + 一判据** | ① **VSG**：形态（D3 已定）② **DG 四端实测**：可行性（如 `verification/dg_resource_arrays.md`）③ **自己的 D / MD 决策**：取舍；判据 = **不实现它，消费者会不会被迫 fork 库或复制库内部代码** |
+| **素材已散在 6 处（只做聚合）** | `reference/vsg_migration/`（冻结差异档）／`roadmap_v4.md` §1 承接清单／`decisions.md` D1~D85／`backlog.md`（含 2026-09-12 九类能力审计）／`troubleshooting/gl_backend.md` §8.x／`CHANGELOG.md` 各节「明确不做」 |
+| **验收** | ① A（计划）能回答"接下来做哪些、分几期、参照是什么"；② B（现状）能回答"某能力四端有没有 / 凭什么 / 为什么不做"，且**「无」与「不做（有理由）」分列**；③ 两者**单向派生**（A 只写指针，不复制 B 的结论）；④ G4 的远期项能回填 A 的三期与 B 的「不做 / 待触发」 |
+
+### C.2 G2 glTF + PBR 四端可见 + 域真迁移
+
+| 项 | 内容 |
+|---|---|
+| **现状** | glTF **读**已具备（assimp，ToyCar 实测）；材质为 Phong 系（`base_color_factor` + emissive + `double_sided` + `sampler`）；**PBR / IBL 全仓 0 命中**（已实测） |
+| **产出** | ① PBR 材质链**四端一致**（glTF `metallicRoughness`：贴图 + factor）；② `io` / `nodes` 按 **MD7** 真迁移 + **逐族审计**（`audit/io/`、`audit/nodes/`，规程照 `audit/core/README.md`） |
+| **关键约束（v4 继承，必须写进子项）** | ① **GL 端带宽成本先算**：实测"一个 per-draw 标量 = GL **+16B/顶点**"（stride 64→80，**+25%**，见 `verification/uniform_cost.md`）→ PBR 参数变多会放大；② **bindless / 资源数组四端不成立**（`verification/dg_resource_arrays.md`）→ 多贴图（roughness / metalness map）不能靠资源数组解决；③ IBL 需 cubemap / 预滤波（随 DiligentFX 另评估） |
+| **验收** | 四端对拍（同源档 / 跨实现档，口径照 v4 §3 MD6）+ 迁移族审计结论回填 `audit/`；`ctest` 全绿 |
+
+### C.3 G3 View 端挂载 + ImGui + Qt5 集成示例
+
+| 项 | 内容 |
+|---|---|
+| **窗口模型（已定 MD9）** | GLFW 仅 `viewer.exe`；库内抽**平台窗口后端接口**，宿主传入原生句柄 |
+| **开工前须定的设计点** | ① **原生句柄不得把平台头泄漏进公共接口**（AGENTS §6.1.6）→ 建议 `NativeWindowHandle`（platform 枚举 + 不透明句柄），并覆盖 Linux（`xcb_window_t` / `wl_surface`），否则接口变 Windows-only；② 与 backlog **P5 `pls::Application`** 抽象是同一件事，**建议合并考虑**；③ `tools/scene_diff`（GL 离屏借**隐藏 GLFW 窗口**取 context）与 `gl_minimal` / `dg_array_probe` 的 GLFW 使用者身份须另行安置——建议 GLFW 后端实现保留为**可选独立 target**，库本体不依赖 |
+| **顺带修（backlog P0 真 bug）** | **无 resize 回调**（拖拽时"拖着不动、松手才跳"）+ **`aspect` 是编译期常量**（窗口拉伸）→ 抽接口处**一并修** |
+| **现成资产** | `ui/` 域 13 个事件类**已平台无关**，只需"后端 → pls 事件"适配层，**零改动** |
+| **依赖** | **P-a 探针结论**（决定 Qt5 / GL 是否可行及其排序） |
+| **验收** | 两个集成示例可独立运行；**四端可见性按 P-a 结论如实标注**（不假装已覆盖） |
+
+### C.4 G4 远期目标拆解（GIS / 模型查看器 / LLM Agent）
+
+| 项 | 内容 |
+|---|---|
+| **性质** | **规划产物，不实现** |
+| **GIS 引擎** | 分页瓦片体系（VSG 侧参照：`nodes/PagedLOD`、`nodes/TileDatabase`、`nodes/Layer`、`io/DatabasePager`、`io/tile`、`CullGroup` / `CullNode` / `DepthSorted`）。⚠️ **不反推 G2 的 nodes 迁移范围（MD8）**，仅在其产出后按需引用 |
+| **模型查看器** | 现有 `examples/model_viewer` 的**正式化**（当前是示例） |
+| **LLM Agent 操控场景（MD10）** | 仅规划；核心是**机器可读契约**（可枚举可写字段 + 单一真源），非 AI 自身；库**不引入推理运行时** |
+| **验收** | 三份远期规划各含**触发条件**（不做僵尸项）+ 对 G1 矩阵的回填 |
+
+---
+
+# G5 详案：四库拆分与开源发布 / G5 Detail: Four-Repository Split & Open-Source Release
+
+> ⬇️ 以下 `§0`~`§8` 为该部分全文（**编号与内容原样保留**）。§3 的 MD1~MD6 属 G5 局部决策；
+> 其"MD 为里程碑内局部编号"的声明与 A.3 的 MD7~MD10 同源。
 
 ---
 
@@ -54,12 +183,15 @@ pls（总集，最外层）
 
 | # | 前置项 | 状态 |
 |---|---|---|
-| 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 pls 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ⬜ 写进模板 + README（**V5.0**） |
-| 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `pls_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ⬜ 写进模板（**V5.0**） |
-| 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 已在包配置修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）／⬜ 模板内说明（**V5.0**） |
+| 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 pls 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ✅ 已写进 `cmake/consumer_template/` + 根 `README.md`（2026-09-14） |
+| 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `pls_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
+| 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 包配置已修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）＋ ✅ 模板内已说明（同上） |
 | 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ⬜ V5.1~V5.3 |
 | 5 | `tools/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ 随 MD1 定论 |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
+| 7 | **`pls_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `pls_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/pls-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
+| 8 | **运行期资产跨目录相对复制**——`tools/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../pls_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
+| 9 | **`DILIGENT_INSTALL_DIR` 相对默认值**（`src/CMakeLists.txt:32`）脱离现布局即失效 | ⬜ V5.1.4（§4.2 ②） |
 
 ---
 
@@ -87,7 +219,9 @@ pls（总集，最外层）
 
 ---
 
-## 4. 步骤（拍板后执行）
+## 4. 任务清单（拍板后执行）
+
+### 4.1 总览与依赖
 
 | # | 步骤 | 验收 |
 |---|---|---|
@@ -98,9 +232,107 @@ pls（总集，最外层）
 | V5.4 | 总集成型（FetchContent 三仓 + `docs/` + 门禁 + CI） | 一条命令拉起三仓并跑通 `ctest` |
 | V5.5 | 发布验收 + 四仓 GitHub 建库 / 推送 / tag | §5 全绿 |
 
+```
+V5.0（零搬迁，风险最低）
+  ↓
+V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
+                      └──> V5.3 pls_examples ────┴──> V5.4 总集 ──> V5.5 发布
+```
+
 > **顺序建议**：V5.0 不依赖任何未决项（MD1 搁置也不影响）→ **首个动作从 V5.0 开始**，风险最低。
 > **不可逆动作**（`subtree split` / 仓库搬迁）集中在 V5.1 之后：必须**先在临时目录演练**并核对文件树与
 > 构建结果，再触碰正式仓。
+> **V5.2 / V5.3 彼此无依赖**（都只依赖 V5.1），可并行推进。
+
+---
+
+### 4.2 跨仓断裂点清单（2026-09-12 逐文件读 CMake 后的新发现；**动 V5.1 前先处置**）
+
+> 这些都是**现在能跑、拆仓即断**的隐含耦合——不在 §2 的 6 条前置里（那 6 条是"消费方视角"的坑，
+> 这里是"本仓自身结构"的坑）。
+
+| # | 断裂点 | 位置（现状） | 拆仓后后果 | 处置（落到哪一步） |
+|---|---|---|---|---|
+| ① | **`pls_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`PLS_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `pls_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/pls-deploy.cmake` 并由 `pls-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
+| ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`tools/gl_minimal` 同因（§2 前置 5） |
+| ③ | **运行期资产按相对路径跨目录拷** | `tools/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../pls_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
+| ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`pls_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/pls-config.cmake.in` 要进 `pls_scenegraph`） |
+| ⑤ | **门禁与文档断言无仓根聚合点** | `CMakeLists.txt:61-68`（`doc_changelog_length`）+ `CHANGELOG.md` + `cmake/check_changelog.cmake` + `include(CTest)`（`:54`） | 拆仓后断言无处注册、CHANGELOG 归属不明 | V5.4：留总集（MD6）；各仓自建 `enable_testing()` |
+| ⑥ | **单一 manifest 装了四类依赖** | `vcpkg.json`（catch2 / glfw3 / assimp / stb） | 各仓拉无关依赖 | V5.1~V5.3：各仓自己的 `vcpkg.json`（§2 前置 4） |
+
+---
+
+### 4.3 各步任务清单
+
+#### V5.0 消费方模板与文档（**零搬迁风险；首个动作**）
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.0.1 | `LICENSE`(MIT) + 第三方依赖声明 | 四仓统一 MIT（D85）；README 逐项列出 **DiligentEngine / glfw3 / assimp / stb / Catch2** 的许可证与链接方式（**须逐个核对上游 LICENSE 原文，不得凭印象**） | 无 | `LICENSE` 就位；声明与上游一致 |
+| V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(pls)` + `pls_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
+| V5.0.3 | shader 部署的**对外形态定案** | `pls_deploy_shaders()` 的替代形态（§4.2 ① 三候选选一） | 无 | 口径落定并写进模板 |
+| V5.0.4 | 四仓 README 骨架 | 各仓"从零 clone → 配置 → 构建 → 跑"最短路径；总集 README 含四仓关系图 | V5.0.2 | 陌生人判据（§5.3）可执行 |
+| V5.0.5 | 版本策略落地 | 三仓 `project(<name> VERSION 0.1.0)` 写法 + 总集 pin 规则（MD4）；契约变更须 bump 库 minor | 无 | 写进总集 CMake 注释与 README |
+
+> **状态（2026-09-14）**：✅ V5.0.1（`LICENSE`(MIT) + **依赖许可逐项核对上游原文**）；✅ V5.0.3（**采纳「模板内给等价片段」**——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案「随包安装 `cmake/pls-deploy.cmake`」与「库侧 target 级函数」**记为将来可选**）；✅ V5.0.4（`planning/repo_readmes.md`）；✅ V5.0.5（版本策略写入四仓 README 骨架）。
+> ✅ **V5.0.2 已完成并验收（2026-09-14 实测）**：模板落地（`cmake/consumer_template/` + `main.cpp` + `README.md`）；**三关复跑全通**——不接 vcpkg、仅 install 产物：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件）。**反证**：删 `plsd.dll` → 静默无输出、退出码 **`0xC0000135`** ⇒ 「整目录拷贝」非装饰。证据 → `docs/verification/README.md`。
+> **V5.0 至此全部完成**（V5.0.1~V5.0.5 皆 ✅）；**未开始** = V5.1~V5.5（含全部不可逆搬迁）。
+
+#### V5.1 `pls_scenegraph` 独立
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.1.1 | 跨仓耦合审计（**只读，先行**） | 全仓 CMake 清点 `${PROJECT_SOURCE_DIR}` / `${CMAKE_SOURCE_DIR}` / `../` / `PROJECT_*`（已知清单见 §4.2） | 无 | 清单与归属落定（可加"零命中"断言） |
+| V5.1.2 | 仓内文件清单定稿 | `include/` + `src/` + `resources/shaders/` + `cmake/pls-config.cmake.in` + `tests/` + `vcpkg.json`(glfw3 / catch2) + `AGENTS.md` 编码约定节 | V5.1.1 | 清单冻结、逐项可核对 |
+| V5.1.3 | `subtree split` **临时目录演练** | 演练 + 核对文件树 + 演练产物能 configure / build | V5.1.2 | 演练通过（**不可逆动作前必做**） |
+| V5.1.4 | 独立顶层 CMake | `project(pls_scenegraph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；`pls_deploy_shaders` 等价入口落地 | V5.1.3、V5.0.3 | 独立仓 configure 成功 |
+| V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(pls)` 编译 / 链接 / 运行三关 | V5.1.4 | 探针 `EXIT=0` |
+| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`pls_all` / `pls_core` / `pls_io` 按归属） | V5.1.4 | 全绿 |
+
+#### V5.2 `pls_data_bridge` 独立
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.2.1 | 包配置模板**随仓** | `cmake/pls_data_bridge-config.cmake.in` 搬进本仓（现经 `${PROJECT_SOURCE_DIR}` 指仓根，§4.2 ④） | V5.1.5 | 独立 configure 无路径错位 |
+| V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | manifest 安装通过 |
+| V5.2.3 | 与 `pls_scenegraph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(pls)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
+| V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 6.27 MB、`obj/female02`、`obj/test_2quad`）去留：大资产**不进库仓**；拆仓后 `../pls_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | 定案落 `decisions.md` / 本文；消费侧改路径变量 |
+| V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | 三关全通、`write_png` 落盘 |
+
+#### V5.3 `pls_examples` 独立
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 pls / pls_data_bridge；`/utf-8` + DLL 整目录拷 + `pls_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
+| V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（`female02` 按 V5.2.4 定案取） | V5.2.4 | 四个示例默认参数即可运行 |
+| V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
+
+#### V5.4 总集成型
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.4.1 | 总集 CMake | FetchContent 三仓：发布态 `GIT_TAG <tag>`（**不用分支**）/ 开发态 `FETCHCONTENT_SOURCE_DIR_*`（MD2） | V5.1~V5.3 | 一条命令 configure / build 拉起三仓 |
+| V5.4.2 | `docs/` 留总集 + 链接修订 | MD6 归属；搬迁后全量查 docs 链接（**可加"零悬空"断言**，同 `doc_changelog_length` 的做法） | V5.4.1 | 无悬空链接 |
+| V5.4.3 | 门禁归位 | `tools/` 放置（**MD1 拍板后**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | MD1 | `ctest`（含 `gpu`）在本机全绿 |
+| V5.4.4 | CI（MD3） | GitHub Actions：Win + Linux 托管 runner → 配置 + 构建 + **单元测试** + 文档断言；**GPU 组不上托管 CI**（无 GPU） | V5.4.3 | 远端 Actions 绿 |
+| V5.4.5 | 验证口径公示 | `verification/README.md` 写明"哪类门禁在什么环境跑、谁跑"（**不假装已覆盖**） | V5.4.4 | 与 CI 实际一致 |
+
+#### V5.5 发布验收
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.5.1 | §5 五条逐条复核 | — | V5.4 | 五条全绿（含"行为不变"：四端对拍与 v4 一致） |
+| V5.5.2 | 四仓建库 / 推送 / tag | GitHub 建 `pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`；`v0.1.0` tag | V5.5.1 | 四仓可 clone、tag 可取 |
+| V5.5.3 | **陌生人判据实测** | 全新目录、仅凭 README 从零 clone → 跑起示例 | V5.5.2 | 成功（= 把"试抽探针"变成对外承诺） |
+| V5.5.4 | 回写收口 | `CHANGELOG.md`（每步 ≤30 行，D84）+ 本文状态列 + `docs/README.md` 地图 | V5.5.3 | `ctest` 全绿、文档零悬空 |
+
+---
+
+### 4.4 每步回写要求（沿用 v4 纪律）
+
+- 每完成一步 → 更新本文状态列 + `CHANGELOG.md`（**≤30 行**，`doc_changelog_length` 会拦）+ `docs/README.md`（文档增删时）；
+- 结论尽量固化为**会主动报警的断言**（样板：`doc_changelog_length`、`gpu_dgarrays_*`）；
+- 数据与判据写进 `docs/`，不留在对话里。
 
 ---
 

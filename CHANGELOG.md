@@ -473,3 +473,432 @@ float4 pls_material(PlsFragmentIn f) { ... }   // 用户唯一要写的东西（
 **结论**：闭合实体被剔除的背面本就不可见 → **"零扰动"是剔除正确的表现**，而非没生效。至此 **v4 全部条件闭合**（§1 承接清单最后一项已补齐）。
 
 **详见**：`docs/planning/roadmap_v4.md` §4 第 6/7 条、`docs/reference/shader_contract.md` §2.6、`docs/decisions/backlog.md` 2026-09-12 条（逐 draw 管线状态四端能力边界）
+
+---
+
+## [v5 立项] 五大目标总纲 + 能力计划（A） / v5 Five Goals & Capability Plan
+
+**日期**：2026-09-14 ｜ **影响**：v5 由"四库拆分"单目标重定位为**五大目标**；建立"计划（A）"与"现状（B）"的分工。
+
+**变更**
+- `docs/planning/roadmap_v5.md`：升级为**两层**——`A`~`C` 节 = **五目标总纲**（`G1` 能力清单 → `G2` glTF+PBR+域真迁移 → `G3` View/ImGui/Qt5 → `G4` 远期拆解 → `G5` 建仓拆仓**最后**）+ 前置探针 `P-a`/`P-b`/`P-c`；`§0`~`§8` = **G5 详案**（原"四库拆分"全文，编号内容保留）。新增口径 **MD7~MD10**。
+- `docs/planning/capability_plan.md`（新）：**A · 计划清单**——能力项（可观测行为命名）× **1/2/3 期** + **边界 14 条**（不做·待触发）+ 候选 6 条。**不承载现状**，现状权威源 = `audit/<域>/` + `gl_backend.md` + `verification/`。
+- **不另建** `docs/reference/capabilities.md`：其功能已由 `audit/core/`（图例 `✅🟡➖❌` + `P0/P1/P2`）等承担，另建即双维护。
+- 决策：**MD7** 域真迁移 = 按 VSG 形态搬 + 逐族判定必搬/可缓；**MD8** `nodes` 不由 GIS 反推；**MD9** GLFW 仅 `viewer.exe`，库内抽平台窗口后端；**MD10** AI 接入 = LLM Agent 经库 API 操控（仅规划）。
+
+**验收**：文档落盘；本步**不含任何代码与目录改动**。
+
+**边界**：❌ 目录搬迁与 `subtree split`（属 `G5`）；❌ 能力项实施。
+
+---
+
+## [v5 V5.0] 消费方模板 + LICENSE(MIT) + 四仓 README 骨架 / Consumer Template, LICENSE & Repo READMEs
+
+**日期**：2026-09-14 ｜ **影响**：把 v5「对外形态」的硬前置先立起来（**零搬迁**，不碰任何目录）。
+
+**变更**
+- `LICENSE`（**MIT**，D85）落地仓根；**第三方依赖许可证逐项核对上游原文**（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT|PD / Catch2 BSL-1.0 / VSG MIT）。
+- `cmake/consumer_template/`（新）：消费方最小工程模板，一次固化**三条实测坑**——① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` 不递归）；③ `MAP_IMPORTED_CONFIG` 回退（**消费方勿覆盖**）。含 `main.cpp`（验证头文件/链接/运行三关）。
+- `docs/planning/repo_readmes.md`（新）：四仓（`pls` / `pls_scenegraph` / `pls_data_bridge` / `pls_examples`）README **骨架**，拆仓时各取一节；含 MD4 版本策略。
+- 根 `README.md`：v5 五目标进度、目录结构补全（`cmake/` / `tools/` / `pls_data_bridge/` / `LICENSE`）、新增「作为库被消费」与「许可证」两节。
+
+**验收（2026-09-14 实测）**：模板**三关全通**（不接 vcpkg、仅用 install 产物）——configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件）。**反证**：删 `plsd.dll` → **静默无输出**、退出码 **`0xC0000135`**（无可读报错）→ 证明「整目录拷贝」块非装饰。证据登记 → `docs/verification/README.md`。
+
+**边界**：❌ 目录搬迁与 `subtree split`（V5.1~V5.5）；❌ 渲染行为改动。
+
+---
+
+## [v5 G2] glTF PBR 材质四端落地（含 MR 贴图）/ glTF PBR Materials on Four Backends
+
+**日期**：2026-09-14 ｜ **影响**：`Material` 具备 glTF `pbrMetallicRoughness` 全量语义；四端内置 PS 改 Cook-Torrance GGX 直接光。
+
+**变更**
+- `state/material.h`：`metallic_factor`（默认 **0.0**，有意偏离 glTF 的 1.0——无 IBL 时全金属只剩环境项会偏暗）、`roughness_factor`（1.0）、`metallic_roughness_image`；数据桥读 `AI_MATKEY_METALLIC/ROUGHNESS_FACTOR` 与 MR 贴图。
+- **MR 贴图**（G = roughness / B = metallic）四端接入（**D86**）：现代端 = 独立纹理（**UNORM 线性**，非 sRGB）+ per-material SRB；GL 端 = 第三个 array（UNORM）+ 顶点属性 `ATTRIB9`（stride 88 → **92**，+4B/顶点）。
+- T1 ABI：新增 `pls_sample_mr`（`pls_abi.hlsli` / `pls_abi_gl.hlsli`，**只新增不改既有签名**）；`user/t1_replica.hlsl` 同步 → 「T1 复刻内置」判据保持。
+- 无材质几何的 metallic 回退统一为 **0.0**（此前 `material_util.h` / `draw_item.h` 写 `1.0f`，与自身注释及策略相矛盾）。
+
+**验收（2026-09-14）**：全量 **27/27**（gpu 23 + doc 1 + unit 3）；`--scene t1` 四端 `[replica] builtin vs t1: max=0`（白层兜底路径）；**新增 `--scene t1mr`**（ToyCar 真 MR 贴图 × T1 材质）四端 `[replica] max=0`（现代三端）/ `max=1 · 0.0000%`（GL，`exact` 档）→ **`pls_sample_mr` 的真贴图路径纳入门禁**。`vk vs gl` 跨实现档 PASS。**MR 生效证据**：ToyCar mean rgb `(84.78,101.36,138.62)` → **`(84.86,101.38,138.64)`**（roughness 贴图开始起作用）。**零扰动证据**：无 MR 贴图的场景 mean rgb 逐位不变（无贴图时采白层 → factor × 1.0f 浮点精确）。
+
+**顺带修掉一个工具缺陷（由新用例当场暴露）**：`scene_diff` 的 T1 基线视图原先**只渲 1 帧**，而 GL 的 `TextureBank` 是**单视图**缓存 → 基线视图带贴图时第 1 帧贴图不在 bank 内、退化为白层（第 2 帧才重建）。现基线固定**≥2 帧**。此前 `--scene t1` 因"白层就是正确结果"一直掩盖了这一点。
+
+**边界**：❌ IBL / 环境反射（环境项仍是 `g_ambient × albedo` 近似）；❌ 多光源与点/聚光（→ 见下一节 v5 G2 多光源，**D87** 已落地）。
+
+**详见**：`decisions.md` **D86**；名字真源 `src/backend/shader_contract.h`；契约文档 `reference/shader_contract.md` §2.1 / §13。
+
+---
+
+## [v5 G2] 多光源 + 点光/聚光落地 / Multi-Light, Point & Spot Lights
+
+**日期**：2026-09-14 ｜ **影响**：光照从"一环境 + 一平行（同类多盏静默丢弃）"变为**逐盏累加的有限多光源**，四端一致。
+
+**变更**
+- `state/light.h`：新增 **`PointLight`**（`position` / `radius`）与 **`SpotLight`**（`position` / `direction` / `inner_angle` / `outer_angle` / `radius`），字段按 `vsg/lighting/*.h` 摘；`DirectionalLight` 补 `angle_subtended`。**不引入 `range`/衰减字段**（VSG 也没有）：衰减是 shader 约定（`1/max(d², radius²)`），要照得更远就提 `intensity`。
+- `backend/light_array.h`（新）：**`LightArray` cbuffer**（dir 4 / point 8 / spot 4；**每灯恰为整数个 `float4`**）。**另开 cbuffer** 而非扩 `LightParams` —— 后者是 ABI 冻结面（`pls_light()` 按名读前 20 floats；D82/D86）。超上限**告警一次**（不再静默丢弃）。
+- shader：多灯循环写在 **`pls_pbr` 内部**（ABI 两端实现）+ 内置 PS（`record.hlsl` / `record_ps_gl.hlsl`）逐式一致 → **T1 用户源一行不改**，逐位锚点保持。
+- 现代端 / GL 端各加一个帧粒度 DYNAMIC 缓冲 + 契约变量（每录制路径 Map，同 `LightParams` 机制）。
+
+**验收（2026-09-14）**：`--scene t1 / t1mr` 四端 `[replica] max=0`（**单灯画面逐位不变** = 多灯重构未扰动既有渲染）；新增 **`--scene lights`**（同 `materials` 几何 + 2 平行/3 点/2 聚光）→ 四端 mean rgb **同值** `(95.31,109.32,144.98)`、现代三端 `max=0`、`vk vs gl max=1 · 0.0000%`。**A/B**：同几何无额外灯 `(90.48,106.32,142.00)` → 有灯 `(95.31,109.32,144.98)` = 多灯确实进画面。
+
+**踩坑（登记）**：GL 端 HLSL 转换器拒绝 **`(int)x` C 风格转换**（`C7503`）⇒ 必须写 **`int(x)`**；循环边界须编译期常量 + 运行时 `break`。
+
+**边界**：❌ 阴影 / `Light::shadowSettings`；❌ IBL；❌ 灯**不随场景变换**（世界空间值；`Light:Node` 形态未做）；❌ 无 cluster/forward+（前向逐片元全灯，上限 4/8/4）。
+
+**详见**：`decisions.md` **D87**；布局与衰减约定真源 `src/backend/light_array.h`。
+
+---
+
+## [修复] glTF 内嵌贴图 + `scene_diff --model` / Embedded glTF Textures & Custom Model
+
+**日期**：2026-09-14 ｜ **影响**：修掉"某些 glTF 加载后**整片全白**"；并让任意模型都能做四端离屏对拍。
+
+**变更**
+- `pls_data_bridge`：`load_texture` 补**内嵌贴图**分支 —— assimp 对内嵌贴图（glTF `bufferView` / data URI、GLB）用 **`*N`** 标记（N = `aiScene::mTextures` 下标），此前被当成字面量文件名去 `fopen` → 解码全失败 → 贴图缺失；而主色系数为白的资产（如 Khronos **DamagedHelmet**）**细节全在贴图里** → **整片全白**。现：`*N` → `mTextures[N]` → `stbi_load_from_memory`（`mHeight == 0` = 压缩文件字节，长度 = `mWidth`）。主色 / 自发光 / **MR** 三条路径共用。
+- `tools/scene_diff`：新增 **`--model <path>`**（`--scene toycar` / `t1mr` 用它；默认仍是内置 ToyCar），支持 assimp 可读格式（obj/gltf/glb/fbx/dae/3ds/ply/stl/x）。
+- 边界：**未压缩内嵌贴图**（`mHeight > 0`，assimp 已废弃该形态）仍不支持，命中即告警跳过。
+
+**验收（2026-09-14）**：DamagedHelmet 离屏四端 —— **无解码失败**，mean rgb 现代三端 `(86.28,104.20,141.04)` / GL `(83.30,100.62,137.11)`（不再全白），content 9.96%；全量 **28/28**。
+
+**同一资产暴露的既有边界**：`vk vs gl` 差异 **9.2003% > 2% 档** —— 根因 = **GL 端贴图无 mip**（`texture_array.cpp` 固定 `MipLevels = 1`）+ 该资产 2048² 高细节贴图且屏幕占比小 ⇒ 缩小采样差异被放大（ToyCar 贴图小，同判据仅 `0.2941%`）。**非本次引入**，且**不只是对拍问题**（GL 画面本身有噪点/闪烁）→ 用户判定「**先记下来，后面再改**」，详见 `decisions/backlog.md` 2026-09-14 条。
+
+**详见**：`decisions/backlog.md`「GL 端贴图无 mip 链」；`troubleshooting/gl_backend.md` §8 能力边界。
+
+---
+
+## [v5 G2] 灯改为场景图节点（可放置 / 随变换）/ Lights as Scene-Graph Nodes
+
+**日期**：2026-09-14 ｜ **影响**：灯**可挂在场景任意节点下**并随 `MatrixTransform` 变换（此前灯的位置/方向只能是世界空间常量）。
+
+**变更**
+- `state/light.h`：`Light : Inherit<Node, Light>`（对齐 `vsg::Light`）—— 灯成为**叶子节点**，可挂 `Group` / `MatrixTransform` 下。
+- `app/view.h`：删 `lights()` / `set_lights()` / `lights_` 成员；`add_light()` 保留为**便捷别名**（= `add_child`，单位变换）⇒ 示例 / 工具**零改动**。
+- `backend/scene_collect.h`：新增 `LightInstance{light, world}` + `collect_lights`（矩阵栈语义与几何收集一致）；`light_params.h` / `light_array.h` 改为消费**收集结果**并在打包时施加世界变换。
+- 变换语义：`position` 是**局部坐标**（世界 = `world × (position,1)`）；`direction` 的世界方向 = `normalize(mat3(world) × direction)`。
+
+**验收（2026-09-14）**：全量 **29/29**（gpu 25 + doc 1 + unit 3）。
+① **既有画面逐位不变**：`--scene t1 / t1mr` 四端 `[replica] max=0`（所有既有灯都挂 View → 单位变换）。
+② **新能力有断言**：新增 **`gpu_lights_ab`**（`--scene lights --expect-replica differ`）= 灯挂 `MatrixTransform` vs 灯挂 View **必须不同**；若收集期丢掉世界矩阵，两版退化成逐位相同 → 判失败（这种回归**只会让四端一致性测试照过**）。
+③ 量化：`--scene lights` mean rgb 由 `(95.31,109.32,144.98)`（单位变换）→ **`(94.47,109.13,145.17)`**（灯架 `translate(0.6,0.4,0) × rotate(0.6rad, Y)`）。
+
+**边界**：❌ 阴影 / `Light::shadowSettings`；❌ IBL；❌ 灯**不参与剔除**（无 light culling，全部进 cbuffer）。
+
+**详见**：`decisions.md` **D88**；变换语义真源 `include/pls/state/light.h` + `src/backend/scene_collect.h`。
+
+---
+
+## [v5 G2] 接入 DiligentFX + IBL 前置实测 / DiligentFX Integration & IBL Probe
+
+**日期**：2026-09-14 ｜ **影响**：**修订 D5**（原「只集成 DiligentCore，暂不引 Tools/FX」）→ 正式接入 **DiligentFX**（**D89**）；IBL 从"纸面可行"变为"**四端实测可跑**"。
+
+**变更**
+- 新增探针 `tools/ibl_probe`（直链 DG 四后端 + `DiligentFX.lib`，不经 pls 封装）：6 级、**每级像素级数值断言**（不是"没崩就算过"）。
+- **已核前置**（硬事实）：`lib/DiligentFX/{Debug,Release}/DiligentFX.lib` 存在；`PBR_Renderer.hpp` **只依赖 Core**（含 GraphicsTools）⇒ 无需 `DiligentTools`；FX 的 shader **编进 lib**（`shaders_inc/*.fhx.h`，构造函数不收 shader 工厂）⇒ **无需部署 shader 资产**。
+- 4 条用例注册进 `label=gpu`（各带 `--expect` → DG/FX/驱动漂移时**主动报警**）。
+
+**验收（2026-09-14）**：`gpu_ibl_d3d11 / d3d12 / gl / vk` **4/4 Passed**；探针每端 **6/6**：
+① `P2` cube RT 四端**均可创建**；② `P3` FX 预计算四端**均可实跑（含 GL）**；③ BRDF LUT `center=(0.8330,0.0217)` / `quarter=(0.7432,0.2042)`、白环境辐照度/预过滤 `min=max=mean=1.0000 (spread=0)` —— **四端逐位一致** ⇒ 接入 FX 不制造新的跨端差异源。④ `IRenderStateCache*` 传 `nullptr` 即可。
+
+**意义**：D89 当时只有静态源码判定（无 compute / 无 GS / 逐面渲染）；本步把两条"未核"（cube RT 支持度、GL 能否跑 FX 预计算）钉成测定事实——**GL 6/6 全绿**是其中最关键的结论。
+
+**边界**：本步只验**能力**（能跑且数值对），**尚未接入渲染主线**（`pls_pbr` 的 IBL 分支 / 环境贴图字段都待下一步）。⚠️ 当时写的"`metallic_factor` 回归 glTF 默认 1.0"是**错误意图**，已作废 —— 见下方 v5 G3 节的「已修正的错误」。
+
+**详见**：`decisions.md` **D89**；数据表 `docs/verification/diligentfx_ibl.md`；探针 `tools/ibl_probe/main.cpp`。
+
+---
+
+## [v5 G3] IBL 接入（环境光照）/ Image-Based Lighting
+
+**日期**：2026-09-14 ｜ **影响**：**环境项语义变更**（`pls_pbr` 的 `g_ambient × albedo` → split-sum IBL）；新增**天空盒背景**（v5 G3 续，见下）；契约面新增资源名（**只由 PLS 声明**，用户源不改）。
+
+> ⚠️ **已修正的错误（2026-09-15）**：本步一度把 `Material::metallic_factor` 默认值改为 **1.0**，
+> 理由写作"回归 glTF 规范默认"。**那是错的**：该默认值服务的是「资产**完全没有 PBR 信息**」
+>（OBJ/PLY/早期 FBX：只有 Kd/Ks/Ns）⇒ 只能取 0.0（电介质）；1.0 会让整模型变金属
+>（**用户实测：OBJ 人物模型皮肤像抛光金属**，已回退为 0.0）。
+> 「glTF 文件内缺 `metallicFactor` → 取 1.0」由**数据桥**保证（assimp 对 glTF 会提供该键，
+> 桥"取到才覆盖"），**不靠类的构造默认值**。判据：改成 1.0 时 **ToyCar（glTF）画面逐字节不变**
+>（说明 glTF 不吃默认值），而 **OBJ 模型画面变化**（说明它吃默认值）——两个证据同时成立即定位。
+
+**变更**
+- 新增 `src/backend/ibl_cache.{h,cpp}`（后端私有）：用 DiligentFX 的 `PBR_Renderer` **只做烘焙**（`InitSignature=false` → 不建材质签名、不碰我们的 SRB 布局），产出 irradiance cube / prefiltered cube / BRDF LUT；环境图**程序生成**（等距柱状渐变天空，零 HDR 资产依赖）。烘焙**首帧一次**，失败降级为 1×1 黑（环境项归零、只剩直接光，**可见地**降级而非静默崩）。
+- 新增 `resources/shaders/pls_ibl.hlsli`：IBL 的**单点实现**（资源声明 + split-sum 公式），由内置现代/GL PS 与两端 T1 ABI **共用** ⇒ 公式漂移在结构上被排除（此前多灯循环是复制三份）。
+- `pls_pbr` 环境项换成 `pls_ibl_ambient`：`diffuse_color × irradiance(N) + prefiltered(R, roughness) × (f0·brdf.x + brdf.y)`。
+- 绑定：现代端进 per-material SRB（**全局资源、不进缓存键**）；GL 端进**帧级 SRB**（`ScenePipeline::bind_texture`）——三张图**不折顶点**（全局唯一、整帧不变），因此**不进 GL 的顶点 stride**，也绕开「DG GL 不按 draw 重放」。
+- 契约：`shader_contract.h` 新增 6 名；校验器**只加在 T1 自检分支**（同 `g_mr_tex` 口径，**不要求 T2 用户源声明**）；`scene_pipeline.cpp` 的 immutable sampler 计数由硬编码 3 改为 `sizeof` 推导。
+
+**验收（2026-09-14）**
+- **33/33 全量门禁通过**（含四端 `t1/t1mr` 复刻 `max=0` —— 单点实现让内置与 T1 四端逐位一致）。
+- 四端烘焙成功：VK `436ms` / D3D12 `185ms` / D3D11 `191ms` / **GL `234ms`**（首帧一次性）。
+- **A/B 证明 IBL 真的进画面**：同场景改前 vs 改后 PNG 对拍 `max=115 / mean=3.65`（非静默 no-op）。
+- **顺带证明**：GL 端 `TextureCube` + **mip 链** + `SampleLevel` 可用（prefiltered 9 级 mip 在 GL 上正确烘焙与采样）→ 为 `backlog.md`「GL 端贴图无 mip 链」那条**提供了可行性证据**（但材质 array 的 mip 仍待单独实施）。
+
+**边界**：环境图目前是程序生成的固定天空（无 `.hdr` 加载、无用户可配环境）；未做 IBL 的开关；`g_ambient` 字段仍在（ABI 冻结面，`pls_light` 旧语义仍读它），但 `pls_pbr` 不再消费。
+
+### v5 G3 续（2026-09-15）：天空盒 + HDR 环境图加载 + 一个只有 GL 犯的错
+
+**日期**：2026-09-15 ｜ **影响**：新增天空盒背景与 HDR 环境图（`--env` / `--env-intensity` 进 `scene_diff` 与 `model_viewer`）；修掉一个**只在 GL 出现**的 IBL 反射过亮缺陷。
+
+**变更**
+- **HDR 加载**：数据桥新增 `read_image.{h,cpp}`（`stbi_loadf` → `Array2D<vec4>` **float**，**不 clamp**）。放桥而非库：`STB_IMAGE_IMPLEMENTATION` 只能实例化一次，pls 也链 stb 会重复符号。
+- **强度/色调旋钮 = `AmbientLight::color × intensity`**（即冻结面里的 `g_ambient`，**零新增契约面**）：HDR 绝对亮度差几个数量级，换图就可能过曝/全黑 ⇒ shader 侧乘 `env_scale`。
+- **天空盒背景**：`sky_vs/ps.hlsl`（**一阶段一文件**）+ 两端 `draw_sky`（全屏三角形、**关深度测试**、清屏后物体前）；新 cbuffer `SkyParams`（`inverse(view_proj)`，**另开不扩既有面**）+ 契约三名 + 校验器 `Stage::sky_*` 档位。等距柱状 UV **逐字对齐 FX 的 `TransformDirectionToSphereMapUV`** ⇒ "背景方位"与"物体反射方位"按构造一致（这是它作为**验证手段**的价值）。参考实现的两个坑（`v` 方向与 FX **相反**、多余的 `pow(c,1/2.2)`）写在 `sky_ps.hlsl` 头注释。
+- 🐛 **只在 GL 犯的错**：`pls_ibl.hlsli` 原用 `GetDimensions` 取 prefiltered cube 的 mip 级数 ⇒ **DG 的 GL 后端对该调用支持不可靠** → 退化成 1 → `max_mip=0` → **永远采 mip 0**（最清晰最亮的原始环境）⇒ GL 反射又亮又锐（用户实测：**人物皮肤像湿塑料**）。改**编译期常量** `PLS_IBL_PREFILTERED_MIP_LEVELS` + 烘焙后断言两边相等。机理与判据 → `troubleshooting/gl_backend.md`。
+- **天空盒接缝**：等距柱状图在 u 接缝处 `ddx(u)` 爆炸 ⇒ 按导数选 mip 会选到**最粗级**（整图平均色）⇒ 一条竖线。改 `SampleLevel(..., 0)`（天空是 1:1 全屏背景，本就不需要 mip）。
+
+**验收（2026-09-15）**
+- **33/33 全量门禁通过**；四端 `--env tokyo.hdr` 对拍：`vk↔gl over` **4.21% FAIL → 0.25% PASS**，四端 mean **连最后一位都相同**（`101.00, 91.69, 98.40`）。
+- **确证"只有 GL 错"**：现代三端在该修复前后 **mean 一个数字都没变**。
+- ⚠️ **方法论教训**：该 GL 缺陷**被程序生成的平滑天空掩盖**（四端对拍只有 0.2%），换真实高频 HDR 才暴露（4.21%）。**程序生成的测试输入会掩盖真实资产缺陷** ⇒ 签收级验收至少跑一个真实实拍环境图。
+
+**详见**：`troubleshooting/gl_backend.md`（`GetDimensions` 陷阱）；`verification/diligentfx_ibl.md`；`decisions.md` **D89**；契约 `reference/shader_contract.md` §2.1/§6.2。
+
+**详见**：`decisions.md` **D86**；名字真源 `src/backend/shader_contract.h`；契约文档 `reference/shader_contract.md` §2.1 / §13。
+
+### v5 G3 续（2026-09-15）：对拍门禁加「视角」这一维（`--views`）
+
+**日期**：2026-09-15 ｜ **影响**：仅验证设施（`tools/scene_diff`），**不改渲染**。四端对拍的判据从"单张正面"扩成"绕焦点 N 个方位"。
+
+**动机（实测代价，不是假想需求）**：单张正面视图会让**只在特定角度看得到**的缺陷**假绿**。本轮实证 —— GL 不剔除背面（`troubleshooting/gl_backend.md` §8.10 的既有能力边界），薄壳几何（**人物头发**）被多画出的背面法线朝外 ⇒ **发黑**；**正脸看不到、侧面一眼可见**，而当时门禁全绿。
+
+**变更**
+- `--views N`（**默认 6**）：绕焦点水平环绕 N 个方位，每个方位各跑一轮"四端渲染 + 全部对拍"；任一视角失败即整例失败。**视角 0 == 历史单视角**（eye 方向逐位不变）⇒ 旧落盘证据仍可与 `_v0` 图比对。仅对环绕相机场景生效；固定相机场景自动退化为单视角。
+- 循环嵌套 = **后端在外、视角在内**，引擎逐个建/用/销毁。**两条实测硬约束夹出的唯一解**（详见 §8.14）：① 同进程内反复创建 **Vulkan device 会失败** ⇒ 引擎只能建一次；② **4 引擎同时常驻会出问题**（D3D12 在 v4/v5 吐崩坏帧，**只启 2 后端时完全正常**）⇒ 同时只能活一个。
+
+**验收（2026-09-15）**
+- `--scene toycar --views 6` 四端 **PASSED**（`vk↔gl over(8)`：0.2609 / 0.2245 / 0.2501 / 0.2139 / 0.2088 / 0.2509%，均 < 2%）。
+- **全量门禁 32/33**：唯一红是 `gpu_t1mr`（GL 侧 T1 多轮偏移 —— 本步新增维度**暴露**的既有隐患，已定位收窄 → §8.15 + `backlog.md`）。
+- ✅ **判据有效性的自证**：本步改结构时漏了"基线视图相机同步摆位"，门禁**当场**把 `gpu_t1` / `gpu_t1_mt` / `gpu_t1mr` 三例判红（`exact` 档拿了两个机位互比）⇒ 这一维确实在起作用，不是装样子。
+
+**边界**：只扫**水平环**（俯仰固定），**不含顶/底视角**（记 `backlog.md`）。
+
+**详见**：`troubleshooting/gl_backend.md` **§8.14**（引擎生命周期唯一解 + 基线相机同步坑）/ **§8.15**（`t1mr` 收窄）；`backlog.md` 2026-09-15 段。
+
+---
+
+## [v5 G3 修复] 门禁红 `gpu_t1mr` 收口：GL 单贴图集缓存 + 主视图单帧 / Gate Red Fix
+
+**日期**：2026-09-15 ｜ **影响**：修掉本轮新增的多视角维度**暴露**的既有隐患（唯一红），门禁 **32/33 → 33/33**。
+
+**根因（与事故报告里列的"两处读点"都无关）**：GL 的 `TextureBank` 是**单贴图集**缓存 —— 切到另一贴图集时
+**第 1 帧采白层**、第 2 帧才重建（既定行为，用"宁可白一帧也不闪错贴图"换正确性）；而 replica 模式
+（`t1` / `t1mr`）下**同一个引擎要渲染两个贴图集不同的视图**（主视图 T1 材质 / 基线视图内置材质，两套贴图
+各自独立加载）。主视图此前只渲 **1 帧**（`--repeat` 默认 1；基线早已固定 `max(2, repeat)`）⇒ 视角 0 靠
+"引擎首帧恰好重建了主视图的贴图集"而正确，**视角 1 起**引擎上一次渲染的是基线视图 ⇒ 主视图那唯一 1 帧
+就是**白层帧**。**为什么只有 `t1mr`**：需同时满足「真贴图」＋「replica 双视图」＋「同一引擎内交替」。
+
+**变更**：`tools/scene_diff/main.cpp` —— replica 模式下主视图帧数取 `max(2, opts.repeat)`（与基线同机制、
+同理由）。非 replica 场景只有**一个**视图、首帧即正确 ⇒ **帧数不变（零扰动）**。
+
+**验收（A/B 双向）**
+- **修前**：GL 主视图 mean rgb `(178.92,193.82,215.82)`（明显偏白）／`replica` 与 `vk vs gl` 同为 `8.1165%`、max=255。
+- **修后**：mean rgb `(172.71,186.70,208.52)`（与视角 0 的 `(172.59,186.53,208.39)` 只差机位）；六视角
+  `replica max=0` ×6、`vk vs gl` `0.2609/0.2245/0.2501/0.2139/0.2088/0.2509%`（限 2%）。
+- **零扰动反证**：**视角 0 的 PNG 哈希与修前逐位相同**（`6A63E2C6…`）⇒ "视角 0 == 历史单视角"这条硬约束未被破坏；全量门禁 **33/33**。
+
+**能力边界（登记，供消费方参考）**：**GL 端一次贴图集切换需 ≥2 帧才稳定**（第 1 帧为白层）。
+
+**详见**：`docs/troubleshooting/gl_backend.md` **§8.15**（含 4 条已排除路线 + 两处原"读点"的核验结果）；
+`docs/decisions/backlog.md` 2026-09-15 段 B。
+
+---
+
+## [v5 G3] 对拍判据补「成片度」维度 / Blob-ness Criterion
+
+**日期**：2026-09-15 ｜ **影响**：补上"局部剧烈缺陷被面积稀释 → 假绿"这条通道（`backlog.md` 段 C）。
+
+**动机（实测）**：跨实现档只按「超限像素**占比**」（2%）判定 ⇒ GL 不剔除背面导致的人物头发发黑
+只占 **0.19~0.50%**（**判 PASS**），肉眼却一眼可见。
+
+**⚠️ 原提议的判据被实测证伪**：「幅度分层」（单像素差 > 64 的占比 ≈ 0）——头发案例 `max` 只有
+**44~67**（`big(>64)` 恒为 0），而**干净**用例 t1mr 的 `max` 反而高达 **167~194** ⇒ 幅度维度上
+"缺陷"与"正常"**完全重叠**，该判据会**既放过缺陷、又错杀干净用例**。
+
+**变更**：`tools/scene_diff/main.cpp` —— 每条对拍在「占比」之外**再加一条成片度**：
+超限像素的**最大连通块**占全图比例 ≤ `--max-blob`（默认 **0.10%**）；FAIL 时**打印是哪条判据不达标**。
+`big(>64)` 保留为**记录**（写进日志供复核，不参与判定）。
+
+**校准（1280×720，同一次运行内互比）**：干净用例 t1mr **365~613 px（0.040~0.067%）**、bit-exact 用例
+**0 px**、现代三端档 ≤ **45 px**（散斑）；头发案例 **1417~4341 px（0.154~0.471%）**。门限取两档之间
+（各留 ~1.5× 余量）。
+
+**验收（A/B 双向，同一二进制）**：female02 + tokyo.hdr 六视角 —— 加判据前 `vk vs gl` **六视角全 PASS**；
+加判据后**六视角全 FAIL** 且逐条报 `FAIL 判据 = 成片度超限（局部剧烈差异，肉眼可见）`。
+**旁证**：t1mr 那 365~613 px 的成片差异正是**已知的「GL 端贴图无 mip」**边界 ⇒ 修掉 mip 后余量会拉大。
+
+**边界**：判据只能说"有一块肉眼可见的差异"，**不能定位成因**（仍需看落盘的 `_vN` 图）；门限在
+1280×720 上校准（判据用**占比**而非绝对像素数，故同一内容缺陷在其它分辨率下同档）。
+
+**详见**：`docs/verification/backends_diff.md`「多视角扫描与成片度判据」节（含完整校准表 +
+多视角回归数据）；`docs/decisions/backlog.md` 2026-09-15 段 C。
+
+---
+
+## [v5 G3] 对拍加「视角三档」（简单 / 严格 / 定向）/ View-Mode Tiers
+
+**日期**：2026-09-15 ｜ **影响**：仅验证设施（`tools/scene_diff`），**不改渲染**。日常迭代要快、排障要能定向。
+
+**动机**：多视角扫描把每次运行从 1 个方位变成 6 个（全量门禁 ~3.7 min），而排查主要靠**人眼**——
+"全开"对日常迭代是浪费，"只正面"对门禁又不足（正是当初漏掉头发缺陷的原因）。
+
+**变更**（保留 `--views N`，新增 `--view-list i,j`）：
+- **简单（新默认）**：`--views 1` —— 只比「正面」（= 场景自带机位 = 历史单视角）。
+- **严格（门禁）**：`--views 6` —— 整圈 6 个方位，每方位各跑一轮完整四端对拍。
+- **定向复查**：`--views 6 --view-list 3` —— 只比指定方位；日志打印「方位编号(偏航角)」，落盘图名
+  `_vN` 用**真实方位编号**（不随本次筛了几个方位而漂移）⇒ 与人眼观察的角度一一对应。
+- `tools/CMakeLists.txt`：`gpu_case` 宏**内部写死 `--views 6`** ⇒ **门禁强度不随默认值变化而降低**。
+
+**验收**：全量 **33/33**（门禁仍为严格模式）；`--views 1`（默认）与 `--views 6 --view-list 3` 各跑一例
+均 PASS 且只渲 1 个方位；模式日志正确（`单视角（简单模式：只比正面）` /
+`多视角扫描（严格）：环 6 个方位，本次对拍 1 个 = [3(180°)]`）。
+
+**边界**：只能筛**环内方位**（不含任意角度 / 俯仰）；`--views 1` 与 `--views 6 --view-list 0` 的机位
+**逐位相同** ⇒ 历史单视角图仍可直接比对。
+
+**详见**：`docs/verification/backends_diff.md`「多视角扫描」节；`tools/scene_diff/main.cpp` 文件头。
+
+---
+
+## [v5 G3] GL 端面剔除补齐（着色器层）/ GL Face Culling via Shader Variant
+
+**日期**：2026-09-15 ｜ **影响**：补上 §8.10 记录的能力缺口（DG 的 GL 后端**不应用** PSO 的 `CullMode`）。
+**并同时实测推翻了 `backlog.md` 段 A 的症状归因**（见下）。
+
+**变更**：新增 GL **单面变体 PS** —— `record_ps_gl_cull.hlsl` + T1 包装 `pls_ps_gl_cull.hlsl`：入口多收
+`in bool is_front_face : SV_IsFrontFace`、首行 `if (!is_front_face) { discard; }`。变体选择**复用已有的**
+`double_sided` PSO 维度（`pso_[0]` 单面 / `pso_[1]` 双面；T1 侧由加载器新增的 `cull_backface` 参数选
+包装源）⇒ **零新增数据通道/缓存键**，T1 用户源**逐字不变**（"同一份用户源四端通用"不降级）。
+
+**可行性（此前未验的关键点）**：`SV_IsFrontFace` 在 DG GL 路径上**可用** —— 静态（转换器把
+`sv_isfrontface` 映射到 `gl_FrontFacing`）+ **实测正对照**（把变体改成"丢**正面**"⇒ 画面剧烈改变，
+`over=4.9145% / maxblob=45292`）。
+
+**⚠️ 反证推翻了段 A 的归因**：正确逻辑（丢背面）下 **female02 画面与改动前逐位相同**
+（`over=0.1940%` / `maxblob=1417` 一字未变）⇒ 它多画出的背面**本来就全被正面遮挡**（封闭体），
+**没有可见的背面问题**；"GL 头发发黑"应改挂到**「GL 端贴图无 mip」**（2026-09-14 条）下继续查。
+**教训**：封闭体上"画面没变"**不能**用来验收剔除类改动（既可能对也可能错）——需开放面片做正对照。
+
+**验收（零扰动）**：全量 **33/33**；`gpu_t1mr` 六视角 `maxblob` 与改动前**逐位相同**
+（`613/433/365/428/390/602`）；现有场景全是封闭体 ⇒ 剔除前后画面一致（**预期**，非"没生效"）。
+
+**边界**：GL 仍**无法**用管线状态剔除（后端限制不变），本变体是**着色器层**替代；未加开放面片用例
+（⇒ 该能力在现有场景上**无法被机器证明**，记 `backlog.md` 2026-09-15 段 A 的"遗留"）。
+
+**详见**：`docs/troubleshooting/gl_backend.md` **§8.10 补充**；`docs/decisions/backlog.md` 2026-09-15 段 A。
+
+---
+
+## [v5 G3] 窗口显示判据 + 离屏读回判据（白闪收口）/ Window-Show & Readback Criteria
+
+**日期**：2026-09-15 ｜ **影响**：修掉"白屏一闪"的**代码级成因**；并对 `model_viewer --quad` 的
+"GL 启动慢"做了**量化否证**。
+
+**量化（逐端墙钟，同场景同资产，单引擎离屏）**：
+
+| 资产 | vk | d3d12 | d3d11 | gl |
+|---|---|---|---|---|
+| ToyCar（小贴图） | 2013 ms | 1308 ms | 1086 ms | **1121 ms** |
+| female02 + tokyo.hdr（大贴图 + IBL） | 2361 ms | 1835 ms | 1483 ms | **1603 ms** |
+
+⇒ **GL 两次都第二快**（VK 最慢）。"GL 启动慢"实为 **quad 的顺序效应**：4 引擎顺序建、各自首帧含一次
+IBL 烘焙，窗口按 D3D11→D3D12→**OpenGL**→Vulkan 逐个显示，GL 排第 3。
+
+**变更**
+- `Window` 的显示判据由「**调用过一次 `render_frame`**」改为「**这一帧真的画了内容**」：新增返回值
+  `RecordTraversal::record` / `RenderEngine::render_frame` → `bool`（空 view / 拿不到渲染目标 /
+  未初始化 ⇒ false）。此前无条件显示 ⇒ 若那一帧**提前退出**，显示出来就是一块**没画过内容的窗口**。
+  ⚠️ **`Present` 仍照常、不跳过**（跳过会动交换链状态机；2026-09 的 GL 修复正是删掉了那条路）。
+- `render_to_image` 原先忽略同一返回值 ⇒ 未画内容的帧会**读回未初始化的离屏纹理**并当结果交给对拍
+  （**假 PASS / 假 FAIL** 的静默错误）；现改为打错 + 返回空图。
+
+**验收**：全量 **33/33**；构建**零警告**（`[[nodiscard]]` 不再被忽略）。
+
+**边界（未定）**：只覆盖"显示空白窗口"这一类成因。若实际是"**已显示的窗口**在别的引擎预热期发白/卡白"
+（单线程阻塞 + 重绘），属另一类、修法不同 → `backlog.md` 2026-09-15 段 E（含待确认问题 + 两条遗留项）。
+
+**详见**：`docs/decisions/backlog.md` 2026-09-15 段 E。
+
+---
+
+## [v5 G3] GL 端 texture array 补 mip 链 / Mip Chains for GL Texture Arrays
+
+**日期**：2026-09-15 ｜ **影响**：修掉 `backlog.md` 2026-09-14「GL 端贴图无 mip 链」—— 那是 **GL 画面本身**
+的噪点/闪烁（不只是对拍判据问题）。
+
+**变更**：`TextureBank::rebuild_bank` 为每个 slice 生成**完整 mip 链**（`MipLevels` = 全级数、逐级上传）。
+过滤算法抽成 **`src/backend/mipmap_util.h`**（box filter + 链构建），**与现代化端共用同一份** —— 否则只是把
+"无 mip 的差异"换成"两套 mip 算法不一致"的新差异（同 `pls_ibl.hlsli` 的先例）。上传顺序遵 DG 约定
+（**slice 主序、mip 次序**，子资源下标 = `slice * MipLevels + mip`）。另加一条**运行确认日志**（重建罕见
+⇒ 非每帧），打印 **array 尺寸 / 层数 / mip 数 / 各源图尺寸** —— 把"源图 vs array 尺寸"这类**静默**偏差变成可核。
+
+**验收（实测，1280×720）**
+
+| 用例 | 补 mip 前 | 补 mip 后 |
+|---|---|---|
+| `t1mr`（ToyCar 贴图；array 1024²×3 层 ×11 mips） | `over=0.2609%`、`maxblob=613`、`max=180` | **`over=0.0000%`、`maxblob=0`、`max=8`** |
+| `materials` / `grid`（无贴图） | 0.0000% | 0.0000%（**零扰动**） |
+
+全量门禁 **33/33**。⚠️ 原定验收资产 DamagedHelmet **未入库**（当时用外部路径跑的）⇒ 改用入库资产验证。
+
+**⚠️ 同时否证了一个隐含假设**：**female02 的成片差异不是 mip 造成的** —— 补 mip 后 `mean` 减半、
+`over` 降 10~15%，但 **`maxblob` 几乎不变**（1302→1226、3071→3868 …）。真候选是 **array 的"尺寸统一"**
+（15 张源图 **7×256² + 8×512²** 统一到 512² ⇒ 7 张被**放大**；差异集中在**脸部**）。修法选项（边界登记 /
+多 array 路线，后者属**架构红线级**、须授权）→ `backlog.md` 2026-09-14 条。
+
+**详见**：`docs/decisions/backlog.md` 2026-09-14 条；数据表 `docs/verification/backends_diff.md`。
+
+---
+
+## [v5 G3] GL 材质阵列采样器丢失「寻址模式」/ Material Sampler Address Mode on GL
+
+**日期**：2026-09-15 ｜ **影响**：修掉 **GL 端 Repeat 材质被 CLAMP 采样**的静默错渲 —— 它是 `backlog.md`
+段 A「人物头发大片发黑」的**真根因**；门禁补一条**平铺 UV** 用例，堵住让该缺陷长期隐身的结构性盲区。
+
+**根因**：数据桥**只要材质有 base color 贴图就挂默认 `pls::Sampler`**（`assimp_reader_writer.cpp`），
+而 `pls::Sampler` 默认寻址 = **Repeat**（`state/sampler.h`）。现代端按 draw 绑材质采样器，**GL 的 combined
+模式只能把采样器烤进 PSO** ⇒ 早先写死 **CLAMP**。UV 超出 [0,1] 的材质（female02 头发 **UV 达 110**，
+平铺贴图）在 GL 端被采成"边沿那一个纹素"⇒ **整片头发平色发黑**，现代三端正常。
+
+**为什么门禁一直全绿（结构性盲区）**：门禁用例（ToyCar/materials/T1）的 UV 全在 [0,1] 内 ——
+**那里 CLAMP ≡ REPEAT 恒等**，该不一致在门禁里**不可见**。
+
+**变更**：GL 的 PSO 变体维度由「剔除」扩为 **「剔除 × 阵列寻址」**（2×3 = 6 份内置 PSO；采样器表按模式各
+一套，**IBL 三张恒 clamp**）；T1 PSO 缓存键同步加该维度；材质属性取值集中到
+`material_util.h::address_mode()`（与现代端同源）；**SRB 必须逐变体建** —— immutable sampler 描述属于 DG
+**资源签名**，跨变体复用会触发 `DvpVerifySRBCompatibility` 断言（实测）。
+
+**验收（实测，1280×720）**：female02 `vk vs gl` 六视角 **`over(8)` 全 0.0000%**、`maxblob` 1222~3884 → **0**
+（`max` 4/3/218/2/1/2）；`gpu_rg_*`（8 条跨端比对）+ `gpu_dgarrays_gl` + `gpu_ibl_gl` + `gpu_t1_params_*`
+**12/12 Passed**（UV ∈ [0,1] 的用例零扰动 ⇒ 没误伤）；新增 `gpu_uv_tiled`。
+
+**同轮否证的三条假设**：① mip 链（`maxblob` 几乎不动）；② array 尺寸统一（上限压到 256² 后 `max`
+**逐位相同**）；③ 顶点缓存键 / 剔除（键不含 slice 但重建即全清，链路完好）。
+
+**详见**：`docs/troubleshooting/gl_backend.md` **§8.16**；`docs/decisions/backlog.md` 2026-09-15 段 A。
+
+---
+
+## [v5 G3] 成片度判据补**已知答案正例** / Known-Answer Positive for the Blob Criterion
+
+**日期**：2026-09-15 ｜ **影响**：仅验证设施（`tools/scene_diff` + 门禁），**不改渲染**。
+
+**动机（修完 bug 之后才暴露的问题）**：成片度判据（`maxblob ≤ 0.10%`）的**唯一正例**是 female02 那块头发
+blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采样器真 bug 的产物**。修掉之后，判据**只剩
+回归保护、没有正例**：若它哪天退化成恒真（或门限被误放大），**门禁不会有任何反应**。
+
+**变更**：`scene_diff` 新增 `--inject-blob BACKEND:WxH` —— 在 **PNG 落盘之后、对拍之前**，把指定后端读回图
+**中央**一块 WxH 的 RGB 各 **+128（模 256）**：每通道恰差 128（>`k_big_amplitude`）且**与画面内容无关**
+⇒ 任何场景下都必然进超限集。注入排在落盘之后 ⇒ `_vN.png` 仍是后端真实渲染，注入只进判据。
+
+**门禁用例**：`gpu_blob_criterion`（`--scene toycar --inject-blob gl:48x48`）**必须失败**，用
+**`WILL_FAIL TRUE`** 把"失败"变成断言（同 `gpu_t1_params_identity` 的元断言思路）。
+
+**为什么是 48×48（本用例的判别力所在）**：`2304 px = 0.2500%` 全图 ⇒ `over(8) = 0.2500% ≪ 2%`
+（**占比判据通过**）、`maxblob = 0.2500% > 0.1%`（**成片度判据不过**）⇒ 失败**只可能**由成片度判据触发。
+尺寸若取大到 `over` 也超限，用例就退化成"哪条判据报警都算过"，**证明不了该判据本身还活着**。
+
+**A/B 反向对照（同一次运行）**：`vk vs d3d12` / `vk vs d3d11` 仍 **PASS** ⇒ 失败确实由注入引起；
+无注入的同场景（`gpu_rg_toycar_t0/t4`）**全绿** ⇒ 特异性依赖成立（那两条若红须先修）。
+
+**验收**：`gpu_blob_criterion` + `gpu_rg_toycar_t0/t4` + `gpu_uv_tiled` **4/4 Passed**；工具日志逐条打印
+`FAIL 判据 = 成片度超限（局部剧烈差异，肉眼可见）`。
+
+**详见**：`docs/verification/backends_diff.md`「多视角扫描与成片度判据」**§3**（新增节）。

@@ -38,7 +38,9 @@ docs/
 │   ├── backlog.md          #   未决决策 / 方向性想法
 │   └── decisions.md        #   项目级决策总账（D1~D85 + 待定 P1~P8）
 ├── planning/               # ③ 规划状态
-│   ├── roadmap_v5.md       #   当前规划：四库拆分（2026-09-12 立项，§3 待拍板）
+│   ├── roadmap_v5.md       #   当前规划：五大目标总纲（能力/迁移/集成/远期/建仓）+ G5 详案
+│   ├── capability_plan.md  #   能力计划（A：计划清单 · 1/2/3 期）——不含现状，现状见 audit/
+│   ├── repo_readmes.md     #   四仓 README 骨架（V5.0 产出·暂存位，拆仓时各取一节）
 │   ├── roadmap_v4.md       #   已收官（2026-09-12）
 │   ├── t1_contract_abi.md  #   T1（pls_*() ABI）设计草案，待拍板
 │   └── archive/
@@ -55,7 +57,8 @@ docs/
 │   ├── README.md
 │   └── dg_resource_arrays.md
 └── audit/                  # ⑦ 审计（活的工作区，实施后回填）
-    └── core/               #   core 域 ↔ VSG 逐项对照审计
+    ├── core/               #   core 域 ↔ VSG 逐项对照审计
+    └── state/              #   state 域（材质/PBR）能力与缺口审计
 ```
 
 ### 根目录（项目级入口，位置固定）
@@ -89,7 +92,9 @@ docs/
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `roadmap_v5.md` | **进行中（2026-09-12 立项）** | **四库拆分与开源发布**：`pls` 总集以 FetchContent 链接 `pls_scenegraph` + `pls_examples` + `pls_data_bridge`；§3 六项决策待拍板，**拍板前不动工** |
+| `capability_plan.md` | **进行中（2026-09-14 建立）** | **能力计划（A · 计划清单）**：能力项（**可观测行为**命名）× **1/2/3 期**（一期=G1+G2 / 二期=G3 / 三期=G4+G5）+ 边界（不做·待触发）+ 候选。**不承载现状**——现状权威源 = `audit/<域>/`（对照+待办）、`troubleshooting/gl_backend.md`（后端边界）、`verification/`（实测）、`CHANGELOG.md`/`decisions.md`/`backlog.md`（交付与取舍）；完成度用**计数**（`➖`/`⏸` 不进分母），不用百分比 |
+| `repo_readmes.md` | **暂存位（2026-09-14 建立）** | **四仓 README 骨架（V5.0 产出）**：`pls` / `pls_scenegraph` / `pls_data_bridge` / `pls_examples` 四节即各仓将来 `README.md` 初稿 + 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
+| `roadmap_v5.md` | **进行中（2026-09-12 立项）** | **五大目标总纲**（`A`~`C` 节）：**G1** 能力清单 → **G2** glTF+PBR + 域真迁移 → **G3** View 挂载 / ImGui / Qt5 → **G4** 远期拆解（GIS / 模型查看器 / LLM Agent）→ **G5** 建仓拆仓（**必须最后**）。`§0`~`§8` = **G5 详案**（四库拆分全文：MD1~MD6 + 28 项任务清单 + 6 条跨仓断裂点），编号与内容原样保留；本阶段新增口径 = A.3（**MD7~MD10**）；**未动工** |
 | `roadmap_v4.md` | **已收官**（2026-09-12） | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成；下一里程碑 = 四库拆分（`decisions.md` **D80**，未排期） |
 | `t1_contract_abi.md` | 现行（待拍板） | **T1 契约轨（`pls_*()` ABI）设计草案**：一份 HLSL 跑四端（含 GL）的唯一剩余路径；含 ABI 表面、GL 实现要点、校验规则、分阶段、决策表与前置验证项。落定后并入 `reference/shader_contract.md` |
 | `archive/roadmap.md` | 归档 | v1：里程碑 A（最小可用 Viewer + 多后端） |
@@ -122,6 +127,7 @@ docs/
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `core/` | 现行 | core 域 ↔ VSG 逐项对照审计工作区：规程（`README.md`）/ 26 文件映射总清单（`core_mapping.md`）/ 差异明细含全局发现 G-1（`core_different.md`）/ P0-P2 待办（`core_todo_list.md`）/ 测试盘点（`core_test.md`）。**以本目录为准**；`reference/vsg_migration/01_core_mapping.md` 为历史迁移档（不回填） |
+| `state/` | 现行（2026-09-15 建立） | **state 域（材质 / PBR 切片）能力与缺口**：规程引用 `core/README.md`（本项目审计样板）/ 能力总清单含 `文件:行` 证据与**门禁覆盖**列（`state_mapping.md`）/ 缺口明细 G-1~G-4（`state_gaps.md`）/ P1-P2 待办（`state_todo_list.md`）；`state_test.md` **待建**。**首轮结论**：PBR **光照链已齐**（baseColor / MR 贴图与系数 / emissive / IBL split-sum / 多光源），**缺**法线贴图·切线·AO·clearcoat·ior/specular（**整链缺**）与**透明**（材质 opacity **值已存、渲染层丢弃**；`alphaMode`/`alphaCutoff`/blend/排序全无） |
 
 ---
 

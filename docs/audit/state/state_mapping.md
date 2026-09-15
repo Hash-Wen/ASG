@@ -1,0 +1,46 @@
+# state 域能力总清单（材质 / PBR 切片）
+
+**基线**：PLS 2026-09-15 工作区（**未提交**；含 v5 G2 多光源 + G3 IBL/天空盒 + 采样器寻址模式修复），HEAD = `8098780`。
+**参照**：① glTF 2.0 规范（客观标准）② VSG 形态（`planning/capability_plan.md` §1.3；VSG 无 PBR，只取形态）。
+**图例**（同 `audit/core/README.md` §6）：✅ 完整 · 🟡 部分/形态差异 · ➖ 无对应（有意）· ❌ 无对应且属缺失。
+**证据**：`文件:行` 为审计当日实测位置；本表**动代码时须同步对应行**。
+
+## 1. 材质输入（PBR 链）
+
+| 能力项 | 参照（glTF 2.0） | 现状 | 证据 | 门禁覆盖 |
+|---|---|---|---|---|
+| baseColor 贴图 + 系数 | `baseColorTexture` / `baseColorFactor` | ✅ | `include/pls/state/material.h:28,32`；序列化 `src/state/material.cpp:111-117,135-140` | `gpu_rg_*`（t0/t4）|
+| emissive 贴图 + 系数 | `emissiveTexture` / `emissiveFactor` | 🟡 **仅 RGB**（无 `KHR_materials_emissive_strength`） | `material.h:34,36`；`material.cpp:119-123` | `gpu_t1mr` |
+| metallic / roughness **系数** | `metallicFactor` / `roughnessFactor` | ✅ | `material.h:50,52`；`material.cpp:126-127` | `gpu_t1mr` + `gpu_t1_params_*` |
+| metallic-roughness **贴图**（G=roughness / B=metallic） | `metallicRoughnessTexture` | ✅ | `material.h:55`；桥候选型 `pls_data_bridge/src/assimp_reader_writer.cpp:169-170` | `gpu_t1mr`（真 MR 贴图唯一用例）|
+| doubleSided | `doubleSided` | ✅ | `material.h:67` → PSO CullMode（GL 走着色器层 `discard`，`gl_backend.md` §8.10） | 全部 `gpu_*`（`--views 6` 六方位）|
+| **法线贴图（normal map）** | `normalTexture` + `TANGENT` 属性 | ❌ **整链缺**（材质无字段 / 桥不读 / 顶点无 tangent / PS 不采样） | 全仓 `NORMALS`·`normal_map`·`TANGENT` **0 命中**；`material.h` 全文无；桥只读 DIFFUSE/EMISSIVE/MR（`assimp_reader_writer.cpp:196-226`）；`src/backend/vertex_layout.h:18-38` 无 tangent；PS 只 `normalize` 顶点法线（`record.hlsl:125`） | **无** |
+| 切线 / bitangent（TBN 基础） | `TANGENT`（vec4，w=手性） | ❌ | 同上（顶点布局、`record_vs_gl.hlsl:22-34`、`shader_contract.h:106` 现代端 4 属性均无） | 无 |
+| **AO / occlusion** | `occlusionTexture` + `occlusionStrength` | ❌ | 全仓 `OCCLUSION` **0 命中**；PS 的 IBL 项**直接相加、无遮蔽乘法**（`record.hlsl:146`） | 无 |
+| clearcoat | `KHR_materials_clearcoat` | ❌ | 全仓 `CLEARCOAT` **0 命中** | 无 |
+| ior / specular | `KHR_materials_ior` / `KHR_materials_specular` | ❌ | **F0 硬编码 0.04**（`record.hlsl:137`；`pls_abi.hlsli:128` 同） | 无 |
+
+## 2. 透明 / alpha
+
+| 能力项 | 参照 | 现状 | 证据 | 门禁覆盖 |
+|---|---|---|---|---|
+| 材质级 opacity | `baseColorFactor.a` | 🟡 **值存了、渲染层丢** | 桥读 `AI_MATKEY_OPACITY` 并乘入 `base_color_factor.a`（`assimp_reader_writer.cpp:241-245`）；PS 只取 `.rgb`（`record.hlsl:121,131`）、**alpha 恒返回 1.0**（`record.hlsl:210`；GL 同 `record_ps_gl.hlsl:139`） | 无 |
+| alphaMode | `alphaMode`（OPAQUE/MASK/BLEND） | ❌ | 全仓 `alphaMode`·`alpha_mode` **0 命中**（既不读也不存，亦未声明忽略） | 无 |
+| alphaCutoff（MASK / alpha test） | `alphaCutoff` | ❌ | 全仓 `alphaCutoff`·`alpha_cutoff` **0 命中**；PS 无 `clip`/alpha test（唯一 discard 是背面剔除变体 `pls_ps_gl_cull.hlsl:24-27`） | 无 |
+| alpha blending（PSO 混合状态） | — | ❌ | 全仓 `BlendDesc`·`BlendEnable`·`RenderTargetBlend`·`SrcBlend` **0 命中**；PSO 只设 Rasterizer/DepthStencil/InputLayout（`modern_pipeline.cpp:266-291`、`scene_pipeline.cpp:300-325`） | 无 |
+| 透明排序 | — | ❌ | 全仓无 transparent/排序逻辑（唯一排序是贴图 array 的 key 序 `texture_array.cpp:218-222`） | 无 |
+
+## 3. 光照与带宽（本轮只登记状态）
+
+| 能力项 | 参照 | 现状 | 证据 | 门禁覆盖 |
+|---|---|---|---|---|
+| 灯光**可放置**（位置/朝向由所在节点决定） | ① VSG `lighting/Light` | ✅ 已落地 | `decisions.md` **D88** | `gpu_lights_ab`（A/B：灯随变换必须**不同**）|
+| 点 / 聚 / 平行光 + 多光源 | 前向光照常规 | ✅ 上限 **4/8/4** | `record.hlsl:152-208`；`record_ps_gl.hlsl:83-137`；`backend/light_array.h` | `gpu_lights`、`gpu_lights_ab` |
+| IBL split-sum（irradiance / prefiltered / BRDF LUT） | — | ✅ | `resources/shaders/pls_ibl.hlsli:50-77`；`record.hlsl:111,146` | `gpu_ibl_{d3d11,d3d12,gl,vk}` |
+| 材质参数**带宽约束**（GL 折入：1 个 per-draw 标量 = **+16B/顶点**） | — | ⚠️ 约束（**非能力**） | `planning/capability_plan.md:87` + `verification/uniform_cost.md` | — |
+
+## 4. 与资产的一致性（静默偏差实例）
+
+- `pls_data_bridge/resource/model/gltf/ToyCar/glTF/ToyCar.gltf` **明写了 `ToyCar_normal.png`**（`textures` 段）
+  与 `ToyCar_clearcoat.png` —— **引擎不读** ⇒ 资产里有的东西被**静默丢弃**（不报错、只是画面更平）。
+  与真实 glTF viewer 对比可直接看出 ⇒ 属"**静默偏差**"，须能从本表查到（这正是本表存在的理由）。

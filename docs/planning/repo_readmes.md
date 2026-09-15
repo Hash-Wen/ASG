@@ -1,0 +1,183 @@
+# 四仓 README 骨架（V5.0 产出 · 暂存位）
+
+> **用途**：四仓拆分（**G5 / 三期、尚未动工**）之前，先把四个仓的 README **初稿**立起来，
+> **不搬迁任何目录**。各节即该仓将来的 `README.md`；拆仓时把对应节拷成该仓根的 `README.md`，
+> 并复制同一份根 `LICENSE`（**MIT，四仓统一 → `decisions.md` D85**）。
+>
+> **⚠️ 本文件是暂存位**：拆仓完成后，各节内容应删除（或改为指向实际 README 的指针），
+> 本文件本身归档/删除——见 §6。
+>
+> **许可证核对结果**（V5.0.1：**逐项核对上游原文**，非凭印象）：
+>
+> | 依赖 | 许可证 | 核对来源 |
+> |---|---|---|
+> | **PLS 自身** | **MIT** | 本仓 `LICENSE`（新建） |
+> | VulkanSceneGraph（架构参照；**真迁移会取其代码**） | **MIT** | `VulkanSceneGraph/LICENSE.md`（Copyright © 2018 Robert Osfield）→ **迁移须保留其版权声明** |
+> | DiligentEngine（渲染后端） | **Apache-2.0** | `DiligentEngine/INSTALL/Licenses/DiligentEngine-License.txt` |
+> | glfw3（窗口） | **zlib/libpng** | vcpkg `share/glfw3/copyright` |
+> | assimp（模型解析） | **BSD-3-Clause** | vcpkg `share/assimp/copyright` |
+> | stb（图片解码） | **MIT 或 Public Domain（双许可，任选）** | vcpkg `share/stb/copyright` |
+> | Catch2（单元测试） | **BSL-1.0** | vcpkg `share/catch2/copyright` |
+
+---
+
+## 1. `pls`（总集，最外层）
+
+```markdown
+# PLS — Please, Let it show（总集）
+
+本仓是 **总集（assembly）**：自身**不含库代码**，以 **FetchContent** 组装三个子仓并提供
+项目文档与验证工具。
+
+| 子仓 | 角色 |
+|---|---|
+| `pls_scenegraph` | 库本体（场景图 / 渲染后端 / app） |
+| `pls_data_bridge` | 数据桥（模型 / 图片 → pls 纯数据） |
+| `pls_examples` | 示例 |
+
+## 快速开始（一条命令）
+
+    cmake --preset default
+    cmake --build --preset default
+    ctest  --preset default          # 含文档断言与 gpu 组；无 GPU 环境请加 -LE gpu
+
+## 两种连接方式
+
+- **发布态**（默认）：`FetchContent` + `GIT_TAG <tag>`（**不用分支**）；
+- **开发态**：`-DFETCHCONTENT_SOURCE_DIR_PLS_SCENEGRAPH=<本地源码树>` 等，免"改库→装库→编示例"摩擦。
+
+## 文档与工具
+
+- `docs/` —— 决策（`decisions/`）、规划（`planning/`）、验证（`verification/`）、规范（`standards/`）；
+- `tools/` —— 质量保障工具（对拍 / 基准 / 排障）。⚠️ 归属**待定**（`decisions.md` P8）。
+
+## 许可证
+
+MIT（见 `LICENSE`）。第三方依赖及其许可证见 `pls_scenegraph` / `pls_data_bridge` 两仓的 README。
+```
+
+## 2. `pls_scenegraph`（库本体）
+
+```markdown
+# pls_scenegraph
+
+PLS 的**库本体**：场景图 + 渲染后端 + app。命名空间 `pls::`。
+
+## 内容
+
+    include/pls/{core,maths,nodes,state,io,ui,app,backend}   # 公共头
+    src/{...}                                                # 实现（单库 pls，SHARED）
+    resources/shaders/                                       # shader 契约资产（随库安装）
+    cmake/                                                   # 包配置模板（pls-config.cmake.in）
+    tests/                                                   # Catch2 单元测试
+    cmake/consumer_template/                                 # 消费方工程模板（三条实测坑）
+
+## 依赖
+
+| 依赖 | 用途 | 备注 |
+|---|---|---|
+| **DiligentEngine**（Apache-2.0） | 渲染后端 | **已迁出独立构建**；本库通过缓存变量 `DILIGENT_INSTALL_DIR` 引用其 install 产物（**必填**） |
+| **glfw3**（zlib/libpng） | 窗口 | ⚠️ **暂留**——按 `roadmap_v5` **MD9**，窗口抽象落地后 `glfw3` **下移到示例层**，届时从本仓 `vcpkg.json` 移除 |
+| **Catch2**（BSL-1.0） | 单元测试 | 仅测试期 |
+
+## 构建 / 测试
+
+    cmake --preset default            # 需注入 vcpkg toolchain + DILIGENT_INSTALL_DIR
+    cmake --build --preset default
+    ctest  --preset default -LE gpu   # 单元组（快）；gpu 组需 GPU 环境，见 docs/verification/README.md
+
+## 消费方式
+
+    find_package(pls CONFIG REQUIRED)
+    target_link_libraries(app PRIVATE pls::pls)
+    # 暴露：pls_SHADER_DIR（shader 契约资产）、pls_RUNTIME_DIR（运行期 DLL）
+    # 接入模板见 cmake/consumer_template/
+
+## 随库文档
+
+`docs/reference/shader_contract.md`（外部 shader 契约）、`docs/reference/env_variables.md`、
+`docs/troubleshooting/gl_backend.md`（**后端能力边界**，含 GL 端四项已知限制）。
+
+## 许可证
+
+MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、Catch2 **BSL-1.0**。
+```
+
+## 3. `pls_data_bridge`（数据桥）
+
+```markdown
+# pls_data_bridge
+
+外部数据 → pls 纯数据（对齐 `vsgXchange`）。**静态库**，命名空间 `pls_data_bridge::`
+（**不并入** `pls::`）。
+
+## 职责
+
+- 模型读取：`AssimpReaderWriter`（obj / glTF / glb / fbx…），产出 `pls` 的 `Node` 树与 `Geometry`；
+- 图片读写：stb（读 `stb_image` / 写 `stb_image_write`）↔ `pls::Image`。
+
+## 依赖
+
+| 依赖 | 许可证 | 备注 |
+|---|---|---|
+| `pls` | MIT | 公开头直接 `#include <pls/...>` |
+| assimp | **BSD-3-Clause** | 静态库把 PRIVATE 依赖写入导出接口 → 包配置里 `find_dependency` |
+| stb | **MIT 或 Public Domain** | header-only；实现已编译进本静态库，公开头**不泄漏** stb |
+
+## 消费方式
+
+    find_package(pls_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(pls, assimp)
+    target_link_libraries(app PRIVATE pls_data_bridge::pls_data_bridge)
+
+## 资产策略
+
+⚠️ **待定**（`roadmap_v5` V5.2.4）：大资产（如 ToyCar 6.27 MB）**不进库仓**；
+测试/示例资产放哪、由谁携带，拆仓前须定案。
+
+## 许可证
+
+MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
+```
+
+## 4. `pls_examples`（示例）
+
+```markdown
+# pls_examples
+
+面向使用方的**演示**（对齐 `vsgExamples`）。项目自身的质量保障工具**不在这里**
+（它们在总集的 `tools/`）。
+
+## 示例
+
+| 示例 | 演示内容 |
+|---|---|
+| `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d11/d3d12/gl/vk`） |
+| `checker_texture` | 程序化棋盘格 → 纹理 → 贴图盒体 |
+| `data_bridge_demo` | obj 经数据桥导入 → pls 场景图 |
+| `model_viewer` | 真实 glTF/obj + 贴图 + Trackball 查看 |
+
+## 接入方式
+
+**与 `cmake/consumer_template/` 同一套**（`/utf-8` + shader 契约资产部署 + 运行期 DLL 整目录拷贝），
+即本仓本身就是"消费方模板"的样板。
+
+## 依赖
+
+`pls`（MIT）、`pls_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
+
+## 许可证
+
+MIT。
+```
+
+## 5. 版本策略（MD4，四仓共用）
+
+- 三个子仓 + 总集**各自 semver**，起步 `0.1.0`；
+- 总集以 **tag pin** 子仓版本（**不用分支**）；
+- **契约变更**（`shader_contract` / per-draw 布局等）须**同步 bump 库 minor** 并**更新总集 pin**。
+
+## 6. 维护约定
+
+- 本节内容属 **V5.0 产出**；**拆仓（G5）时**：各节 → 该仓 `README.md`，并复制根 `LICENSE`；
+- 拆仓完成后：本文件**删除或改为指针**，同时更新 `docs/README.md` 文档地图；
+- 许可证若在上游变更 → 回来更新 §「许可证核对结果」表并注明日期。

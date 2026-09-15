@@ -61,8 +61,23 @@
 | `DrawItem` | cbuffer | **仅 VS**（走甲 §4.2 后 PS 不再声明；GL 端无此 cbuffer） | DYNAMIC | per-draw 数据槽 |
 | `g_base_tex` | `Texture2D` | PS | MUTABLE | 主色贴图 |
 | `g_emissive_tex` | `Texture2D` | PS | MUTABLE | 自发光贴图 |
+| `g_mr_tex` | `Texture2D` | PS | MUTABLE | MR 贴图（**线性 UNORM**；G=roughness / B=metallic；v5 G2 收尾，D86） |
 | `g_base_sampler` | `SamplerState` | PS | MUTABLE | 主色采样器（per-material） |
 | `g_emissive_sampler` | `SamplerState` | PS | MUTABLE | 自发光采样器（per-material） |
+| `g_mr_sampler` | `SamplerState` | PS | MUTABLE | MR 采样器（per-material） |
+| `g_ibl_irradiance` | `TextureCube` | PS | MUTABLE | IBL 漫反射辐照度（v5 G3 / D89） |
+| `g_ibl_prefiltered` | `TextureCube` | PS | MUTABLE | IBL 镜面预过滤（**mip 级 = 粗糙度**） |
+| `g_ibl_brdf` | `Texture2D` | PS | MUTABLE | BRDF LUT（split-sum 项2：`(N·V, roughness) → (a,b)`） |
+| `g_ibl_irradiance_sampler` | `SamplerState` | PS | MUTABLE | IBL 采样器（linear+clamp；三张共用同一 desc） |
+| `g_ibl_prefiltered_sampler` | `SamplerState` | PS | MUTABLE | 同上（契约名要求逐纹理一个） |
+| `g_ibl_brdf_sampler` | `SamplerState` | PS | MUTABLE | 同上 |
+
+**IBL 三张图（v5 G3）的特殊性**：它们是**全局唯一**资源（整帧不随材质/draw 变化），与上面
+per-material 的 base/emissive/mr 不同——现代端只是"每个 per-material SRB 绑同样的指针"，
+GL 端则挂在**帧级 SRB**（`ScenePipeline::bind_texture`）上，**不折顶点**。类型两端一致
+（cube 无法进 `Texture2DArray`）。判据（D86 澄清）：**只由 PLS 声明**（用户源经 ABI 头间接
+获得）⇒ 允许，不踩 §13.2 红线。**校验器口径**：同 `g_mr_tex`——只加在 T1 自检的
+`abi_surface` 分支，**不要求 T2 用户源声明**（否则会拒绝既有 T2 源）。
 
 - 现代端**无 immutable sampler**（`modern_pipeline.cpp:150-151`）：采样器全部由 SRB 绑定，支持 per-material；
 - 现代端**必须** `UseCombinedTextureSamplers = False`（纹理与采样器是两个独立变量）；
@@ -106,7 +121,7 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 ### 2.5 禁止项
 
 1. **禁止自定义顶点输入布局**（`VSInput` 的语义与顺序）；
-2. **禁止修改 §2.1 的 7 个资源名**；
+2. **禁止修改 §2.1 的资源名**（含 v5 G3 新增的 6 个 IBL 名字；数量不在此硬编码，以免加一项就过期）；
 3. **禁止 SM 版本超过 5.1**（三端全通上限，见 §9.2）。
 
 ### 2.6 绕序与双面（2026-09-12 补齐）
@@ -313,8 +328,16 @@ SamplerState g_emissive_sampler;
 | `g_base_sampler` | **`g_tex_sampler`** | GL 端为 **immutable sampler**（烘焙进 PSO） |
 | `g_emissive_tex` | `g_emissive_tex`（`Texture2DArray`） | 同名不同类型 |
 | `g_emissive_sampler` | `g_emissive_tex_sampler` | immutable |
+| `g_mr_tex` | `g_mr_tex`（`Texture2DArray`） | 同名不同类型；**格式 UNORM**（另两张是 sRGB） |
+| `g_mr_sampler` | `g_mr_tex_sampler` | immutable |
+| `g_ibl_irradiance` | **同名同类型**（`TextureCube`） | v5 G3：**不折顶点、不进 array**——独立 cube 绑帧级 SRB |
+| `g_ibl_prefiltered` | 同上（`TextureCube`） | 同上 |
+| `g_ibl_brdf` | 同上（`Texture2D`） | 同上 |
+| `g_ibl_*_sampler` | 同名（`g_ibl_*_sampler`） | immutable（PSO 内烘焙；DG 按 `<纹理名>_sampler` 关联） |
 
-全场景纹理打包为两张 `Texture2DArray`，draw 之间零纹理切换（绕开 DG GL 的 per-draw 换纹理缺陷，见 `gl_backend.md` §8.3）。
+全场景纹理打包为**三张** `Texture2DArray`（主色 / 自发光 / MR），draw 之间零纹理切换（绕开 DG GL 的 per-draw 换纹理缺陷，见 `gl_backend.md` §8.3）。
+⚠️ 三张 array 的**像素格式不同**：前两张 `RGBA8_UNORM_SRGB`（颜色），MR 是 `RGBA8_UNORM`（数据）——
+按 sRGB 采 MR 会把 roughness/metallic 解码成错误值。
 
 ---
 
@@ -591,6 +614,13 @@ float4 ps_main(PSInput i) : SV_Target
 **ABI core 冻结**：`pls_abi.hlsli` 的公开面（`PlsFragmentIn` 成员 + `pls_sample_base` / `pls_sample_emissive`
 / `pls_light`）**不再扩展**。这同时兑现了 `planning/t1_contract_abi.md` §8 **R4** 预设的退路
 （「冻结 ABI 表面，扩展走"用户自声明"的后门」）。
+
+> **冻结的准确界线（2026-09-14，`decisions.md` **D86** 澄清）**：冻结的是**既有符号的签名与语义**
+> 以及「**用户自声明**额外纹理」这条路。**PLS 侧为内置材质新增资源/函数**不受此限——先例 = F.2b 加
+> `g_emissive_tex` / `pls_sample_emissive`，v5 G2 加 `PlsFragmentIn::mr` 与 `pls_pbr`，G2 收尾加
+> `g_mr_tex` / `pls_sample_mr`（**只新增、不改既有签名**）。
+> **判据**：新增的资源是否**只由 PLS 声明**（用户源只在 ABI 头里间接获得）——是 → 允许；
+> 需要**用户自己声明**（= T2 轨）→ 回到本节 13.2 的「不做」。
 
 ### 13.2 为什么不是「给 T1 加一张额外纹理」
 

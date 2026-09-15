@@ -1,0 +1,63 @@
+# state 域缺口明细（材质 / PBR 切片）
+
+**基线**：PLS 2026-09-15 工作区（未提交），HEAD = `8098780`。图例与处置口径同 `audit/core/README.md`。
+**处置字段**：`保留-设计如此` / `保留-PLS 优化` / `应补` / `待定-评估`。本页每条**必填其一**。
+
+## 范围与结论速览
+
+用户提问（2026-09-15）：「PBR 支持是不是还不完善？比如透明？凹凸纹理什么的？」
+**结论：是，不完善** —— 但**缺的性质分两类**（详见各条「性质」行）：
+① **整链缺**（材质→桥→顶点/属性→ABI/PS 四段全无）：法线贴图、AO、clearcoat、ior/specular；
+② **值有、渲染层丢**：材质 opacity（桥已乘进 `base_color_factor.a`，PS 只取 `.rgb`、alpha 恒 1.0）。
+**且这些都不是"不做"**：`planning/capability_plan.md` §1.3 把 PBR 材质（含 **normal / occlusion 贴图**）与
+**半透明**列为**一期计划项**；§4「边界 14 条」里**一条都没涉及它们** ⇒ 属"该做、只是没做"。
+
+## G-1 半透明 / alpha（缺：alphaMode + alphaCutoff + 混合 + 排序）
+
+- **现状**：见 `state_mapping.md` §2 —— 四项（材质字段、cutoff、blend、排序）**全无**；材质 opacity 值已在但被丢。
+- **性质**：**值有、渲染层丢**（不是"完全没数据"）⇒ 起点比看上去近。
+- **消费者影响**：① 透明资产（玻璃/水/发片/叶）**画成不透明**，可能整块挡住后面 ⇒ **画错**，不只是"不好看"；
+  ② 文本/UI 明确"**依赖半透明，顺序上不可前置**"（`capability_plan.md:162`）⇒ 它挡着 UI 那条线。
+- **处置**：**应补**（已有条目：`backlog.md` 2026-09-12 P1 第 4 项；本页不重复，只登记关系）。
+- **附加判断（成本分岔，供动手前评估）**：
+  - **alpha MASK（`clip`）成本最低且不新增 PSO 维度** —— 把 `alphaCutoff` 折入顶点（cutoff=0 时
+    `clip(a-0)` 恒不触发 ⇒ 天然退化为 no-op），与既有"折入"惯例一致（同 `material_util.h` 的
+    `double_sided` / `address_mode`）；数据桥补读 `alphaMode` / `alphaCutoff` 两键即可。
+  - **alpha BLEND 成本高**：PSO 需加 **BlendDesc 维度**（= 继"剔除 × 阵列寻址"之后的**第 4 个**
+    PSO 维度，见 `troubleshooting/gl_backend.md` §8.16 的变体机制）+ 收集期**透明队列 + 从远到近排序**
+    （**两条路径都要改**，不只 GL）。
+
+## G-2 法线贴图 / 切线（整链缺）
+
+- **现状**：材质无字段、桥不读 `aiTextureType_NORMALS`、顶点布局无 tangent/bitangent、PS 不采样不改法线；
+  资产侧的 `ToyCar_normal.png` 被静默丢弃（`state_mapping.md` §4）。
+- **性质**：**整链缺** —— 要加必须同时动 **数据桥 → 材质字段 → 顶点/属性布局 → ABI/PS** 四段。
+- **消费者影响**：不引入新字段的前提下**无法表达表面凹凸** ⇒ 消费者想要就只能 fork 整条链（判定基座责任的判据）。
+- **处置**：**应补**（`capability_plan.md:83` 已列为 PBR 计划项的目标内容；`backlog.md:114` 把"法线贴图"当作
+  "**真实需求驱动**架构翻新"的例子 ⇒ 属**待触发**）。
+- **附加判断（成本分岔）**：切线缺失时可用**屏幕空间导数兜底 TBN**（`ddx/ddy` 派生切线）⇒ **不必动顶点布局**，
+  成本由"四段"降到"三段"。⚠️ 已知它会在大 UV 拉伸 / 硬边处出瑕疵 —— 而 `female02`（头发 UV 达 110，
+  见 `gl_backend.md` §8.16）正是最苛刻的试金石，**动手前先拿它定口径**。
+- ⚠️ **流程前置**：任何新增材质输入若进 `pls_abi.hlsli`，即触碰 **T1 冻结契约面** ⇒ 必须先按
+  `planning/t1_contract_abi.md` / `backlog.md:221`（T1-P4 评估先例）定"走 T1-P4 还是 T2 轨"，不得顺手加。
+
+## G-3 AO / occlusion（整链缺）
+
+- **现状**：桥不读 `aiTextureType_OCCLUSION`、材质无字段、PS 无遮蔽乘法（IBL 项直接相加）。
+- **性质**：整链缺；**最独立、最便宜**（一张贴图 + PS 乘一项），但**视觉收益最小**。
+- **处置**：**应补**（`capability_plan.md:83` 的 PBR 计划项含它）。优先级放到最后（见 `state_todo_list.md`）。
+
+## G-4 其它登记（本轮只记，不排期）
+
+| 项 | 现状 | 处置 |
+|---|---|---|
+| clearcoat（`KHR_materials_clearcoat`） | 全仓 0 命中；资产 ToyCar 带 `ToyCar_clearcoat.png` 被丢弃 | `待定-评估`（评估触发条件：出现**真实资产需求**，同 `backlog.md:114` 口径） |
+| ior / specular（F0） | F0 硬编码 0.04 | `待定-评估`（同上） |
+| emissive 强度（`KHR_materials_emissive_strength`） | 仅 RGB | `待定-评估` |
+| 材质参数带宽（GL 折入 +16B/顶点/标量） | 约束已实测 | `保留-设计如此`（`uniform_cost.md` 为口径；新增字段前须**先算后做**） |
+
+## 与既有文档的关系（不双维护）
+
+- 计划面 → `planning/capability_plan.md` §1.3（本页只给"现状 + 证据 + 处置"）。
+- 待办面 → `decisions/backlog.md`（P1 半透明已有条目；本页 G-1 只记关系，不复制条目）。
+- 后端边界 → `troubleshooting/gl_backend.md`（§8.10 剔除、§8.16 采样器寻址模式与 PSO/SRB 变体代价）。

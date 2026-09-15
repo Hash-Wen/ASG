@@ -404,3 +404,323 @@ pls（总集，最外层）
   用户列的三个子项目里没有它。候选：① 留在总集 `pls`（总集不只做连接器，也挂验证工具）；② 归
   `pls_examples`（对齐 VSG 把集成程序放 `vsgExamples/tests/`）。**实施前须定**。
 
+---
+
+## 2026-09-14：光照载体与多光源（VSG `vsg/lighting/` 对照后的缺口清单）
+
+**来源**：用户提问"这个实现跟 VSG 的 Light 对比呢?"，目标是**能正常高效地渲染 PBR 材质模型，
+同时允许用户自由放置 / 设置各种类型的灯光**。
+
+**已核事实（VSG 1.1.16 本地源码 `include/vsg/lighting/`）**：
+
+| 项 | VSG | PLS 现状 |
+|---|---|---|
+| 载体 | `Light : Inherit<Node, Light>`（**场景图节点**） | `Light : Inherit<Object, Light>`（**纯数据**，`View::lights()` 持有） |
+| 类型 | Light / AmbientLight / DirectionalLight / **PointLight** / **SpotLight** | 同左前三个（**缺点/聚光**） |
+| `Light` 字段 | `name`、`color`(vec3)、`intensity`、**`shadowSettings`** | `color`、`intensity` |
+| `DirectionalLight` | `direction` = **dvec3（double）**、**`angleSubtended` = 0.0090f** | `direction` = vec3（float） |
+| 送达 GPU | RecordTraversal 收集进 **`LightData` uniform**（多盏） | `LightParams` 帧粒度 cbuffer（20 floats）✓ 有 |
+| 便捷构造 | `createHeadlight()` = 白环境 0.05 + 平行 0.95（**显式 API**） | 打包内**隐式**兜底（有平行无环境 → 0.15） |
+
+**四条缺口（按对"自由布灯 + PBR"的影响排序）**：
+
+1. ~~**灯不随变换**（影响最大）：`pls/nodes/matrix_transform.h` **已存在**，但光照收集**不遍历变换**，
+   灯参一律是世界空间常量 ⇒ 无法"把灯放在某处"。原 `state/light.h` 注释称"PLS 无变换节点体系"
+   **已过时**（2026-09-14 修正）。~~ → ✅ **已解决（2026-09-14，`decisions.md` D88）**：`Light` 改为
+   场景图节点（`Inherit<Node, Light>`），`collect_lights` 带矩阵栈收集，位置/朝向随祖先链变换；
+   既有画面**逐位不变**（`t1`/`t1mr` 四端 `max=0`），并新增 `gpu_lights_ab` 断言"灯随变换生效"。
+2. **多盏同类灯静默丢弃**：`pack_light_params`（`src/backend/light_params.h`）每类型只取**最后一盏**
+   （`out[0..2]` / `out[4..6]` 覆盖写）⇒ 加第二盏平行光**不生效且无任何警告**。
+3. **点/聚光 + 阴影输入缺失**：无 `PointLight` / `SpotLight`；无 `angleSubtended`（光源视直径）与
+   `shadowSettings` ⇒ 阴影不是"少个实现"，是**少两个数据项**。
+4. **环境项只是近似**：`LightParams` 的环境项 = `g_ambient × albedo`，无 IBL；且 **VSG 也无内置 IBL**
+   （`lighting/` 只给数据节点，环境光在其示例 shader 里）⇒ **IBL 无可照抄项**，需先探
+   「接 DiligentFX IBL」还是「自写」。
+
+**⚠️ 更正（同日自查，原稿有误）**：初稿曾写"PBR 化后 `g_spec` 已无读取者"——**错误**。`g_spec.x`
+的唯一读取者是 **ABI 白名单函数 `pls_light()`**（旧 Blinn-Phong；`resources/shaders/pls_abi.hlsli:70-84`
+与 `pls_abi_gl.hlsli:63`），而该函数属 **ABI core 冻结**面（`shader_contract.md` §13.1 + `decisions.md` **D82**）
+⇒ `g_spec` 是**冻结兼容面**，不是死字段；它只是"不再与内置 PBR 画面一致"。
+
+**由此得一条硬约束（多灯方案必须遵守）**：`LightParams` **前 20 floats 的字段名/语义/偏移不可动**
+（`pls_light()` 按名读 `g_ambient` / `g_directional` / `g_dir` / `g_view_pos` / `g_spec`，且用户 T1 源
+按名声明同名 cbuffer）。⇒ 多灯数组应**另开一个 cbuffer**（如 `LightArray`）承载，**不追加、不重排**
+`LightParams`。**新增 cbuffer 等于扩 ABI 契约面** ⇒ 须走一次明确拍板（D 编号），不能顺手加。
+
+**同日记账修正**：`planning/capability_plan.md` §1.3「光照扩展」行原写"**① VSG 无对应**（属 PLS 扩展）"
+——**事实错误**，已改为 `vsg/lighting/PointLight` / `SpotLight`；并新增「灯光可放置」行。同时移除
+`include/pls/state/light.h` 中指向**不存在**的 `docs/reference/vsg_migration/09_lighting_mapping.md`
+的悬空引用（该域从未建档；`vsg_migration/` 实有 01~06 / 08 / 13 / 16）。
+
+**状态**：⬜ 未排期（能力项已进 `capability_plan.md` §1.3，属一期 G2 范畴）。
+**前置**：`roadmap_v5` G2「glTF + PBR 四端可见」跑通之后再动，避免与 PBR 通道/带宽工作打架。
+
+---
+
+## 2026-09-14：GL 端贴图**无 mip 链**（高细节资产跨端差异被放大；登记待办）
+
+**来源**：用户换模型实测（Khronos `DamagedHelmet`，2048² 高细节贴图）：
+`scene_diff --scene toycar --model <helmet>` → `vk vs gl: max=255 mean=3.159 over(8)=9.2003%`，
+**超跨实现档（≤2%）**。用户实看窗口版后确认"GL 确实拉跨" → 明确「**先记下来，后面再改**」。
+
+**已核事实**：
+
+- GL 路径 `TextureBank::rebuild_bank` **固定 `MipLevels = 1`**（`src/backend/texture_array.cpp`，注释写明"无 mip 约定"）；
+  现代路径 `TextureCache::create_texture` 用 **CPU box filter** 生成完整 mip 链（`texture_cache.cpp`）。
+- 两者在**缩小采样**下取到的是不同频率内容 ⇒ 逐像素差异随「贴图细节 × 缩小倍率」增长：
+
+| 资产 | 贴图 | 屏幕占比 | `vk vs gl` |
+|---|---|---|---|
+| ToyCar（内置） | 小（256² 级） | 8.00% | `0.2941%` PASS |
+| DamagedHelmet | 2048² 高细节 | 9.96% | **`9.2003%` FAIL** |
+
+- **后果不只是对拍**：GL 端画面本身就是"无 mip 的闪烁 / 噪点" ⇒ 这是**画质问题**，不只是判据问题。
+
+**为什么当初没做**：DG 的 GL 后端**不提供 `GenerateMips`**（DG 的自动 mip 生成走 `GraphicsTools`，本项目不引）
+⇒ 必须 **CPU 生成 mip + 逐 slice 上传**（三张 array × 每 slice 多级），且要处理"不同尺寸贴图 → array 统一尺寸"的既有重采样逻辑。
+
+**修法（候选，动手前须评估）**：
+
+① 在 `TextureBank::rebuild_bank` 内用与 `TextureCache` **同一套 CPU box filter** 生成 mip 链、
+   `MipLevels = 完整级数`、逐级上传（`texture_cache.cpp` 的 `box_filter_rgba8` 可直接复用 →
+   天然满足"四端算法一致"，不会引入新的跨端差异）；
+② 代价：GL 显存 **×1.33**、上传耗时 **×1.33**（按 `perf_slot_channel.md` 的 bench 口径实测后再定）。
+
+**验收判据（"做完"的定义）**：DamagedHelmet 的 `vk vs gl` 从 9.2% **降回 ≤2% 档**（可机器判定）；
+并把它固化成一条 ctest 用例（资产入库或按需拷贝）。
+
+**不做时的替代口径**：对高细节资产显式放宽 `--gl-over`（**不改默认值**），并在文档声明
+"GL 端无 mip 是已知画质边界"。
+
+**v5 G3 补充证据（2026-09-14，IBL 接入顺带产出）**：IBL 证明 **GL 端可以做 mip 链 + 分级采样** ——
+`prefiltered env cube` 在 GL 上正确烘焙出 **9 级 mip**，并被 shader 以
+`SampleLevel(prefiltered, R, roughness × (mips-1))` 采样（四端 `t1/t1mr` 复刻 `max=0`、
+`vk vs gl over=0.483%` PASS）。⚠️ **但两者不是同一件事**：cube 的 mip 是**渲染进去的**
+（我们控制每级内容），材质 array 的 mip 需要**生成**（`MipLevels > 1` + CPU box filter 逐 slice 上传）。
+⇒ **本条结论与修法不变**；被消除的是"GL 到底能不能用 mip"这个不确定性——且原先的担心点
+（"DG GL 后端不提供 `GenerateMips`"）对 CPU 生成路线**本就不适用**（IBL 已实证）。
+
+**状态**：✅ **已修（2026-09-15）**。实现见下；修完还**否证了本条的一个隐含假设**（female02 的 blob 不是 mip 问题）。
+
+**实现（2026-09-15）**：`TextureBank::rebuild_bank` 为每个 slice 生成**完整 mip 链**（`MipLevels` = 全级数、
+逐级上传）。过滤算法抽成 **`src/backend/mipmap_util.h`**（box filter + 链构建），**与现代化端共用同一份**
+—— 否则只是把"无 mip 的差异"换成"两套 mip 算法不一致"的新差异（同 `pls_ibl.hlsli` 的先例）。
+上传顺序遵 DG 约定：**slice 主序、mip 次序**（子资源下标 = `slice * MipLevels + mip`；依据
+GraphicsEngineOpenGL 的 `Texture2DArray_GL/TextureCubeArray_GL` 与 WebGPU 实现的取址方式）。
+另加一条**运行确认日志**（重建很罕见 ⇒ 非每帧）：`[gl] array '<名>' (sRGB): N image(s) [各源图尺寸] -> WxH x L layers, M mips`
+—— 它把"源图尺寸 vs array 尺寸"这类**静默**偏差变得可核。
+
+**验收（2026-09-15 实测，1280×720）**
+
+| 用例 | array | 补 mip **前** | 补 mip **后** |
+|---|---|---|---|
+| `t1mr`（ToyCar 贴图） | 2 图 [1024,512] → 1024²×3 层 | `over=0.2609%`、`maxblob=613`、`max=180` | **`over=0.0000%`、`maxblob=0`、`max=8`** ✅ |
+| `materials` / `grid`（无贴图） | 1×1 | 0.0000% | 0.0000%（**零扰动**）✅ |
+
+全量门禁 **33/33**。⚠️ 本条原定的验收资产 DamagedHelmet 未入库（当时用外部路径跑的）⇒ 改用**入库资产**
+（ToyCar / female02）验证。
+
+**⚠️ 新发现（同时否证了本条的一个隐含假设）**：**female02 的成片差异不是 mip 造成的**。补 mip 后它的
+`mean` 减半（0.030→0.017）、`over` 降 10~15%，但 **`maxblob` 几乎不变**（1302→1226、3071→3868 …）。
+真候选是 **array 的"尺寸统一"**：该模型 15 张源图（**7×256² + 8×512²**）被统一到 **512² × 16 层**
+⇒ **7 张 256² 被"放大"**（`bilinear_resize`），而现代化端用**原生尺寸**纹理 ⇒ 放大是**低通**，mip 只帮
+"缩小"，管不到它；差异也正好集中在**脸部**那一条带（`bbox y[51,161]`，脸部高频细节）。
+**决定性实验（未做，成本 ~1 轮）**：临时把 array 上限强制为 256 再跑 —— 若 blob 从脸部**移走**，即证实
+"尺寸统一"是成因。
+**修法选项**：① 判为 GL 侧 **array 路线的固有边界**（单 array 必须同尺寸）并登记；② 走**多 array
+（按尺寸分组）+ 每顶点 array 索引**路线 —— 属 T1-P4 审查点名的"**架构红线级**改动"（`backlog.md`
+2026-09-11 条），**须显式授权**。
+
+> **✅ 收口（2026-09-15 同日，两段都作废）**：
+> **① 决定性实验已做，假设被否证** —— 用 `PLS_PROBE_ARRAY_CAP=256` 把 array 上限压到 256²（7 张 256²
+> 回到原生尺寸、8 张 512² 改为缩小）后：`max` **逐位相同**（36/51/218/58/57/53）、`maxblob`
+> 1222→1222 / 1880→1882 / 3868→3884 ⇒ **"尺寸统一"不是成因**。
+> **② 真因是别的东西，且已修** —— **GL 材质阵列采样器丢失寻址模式**（Repeat 材质被 CLAMP 采成"边沿单色"），
+> 见 `troubleshooting/gl_backend.md` **§8.16**；修后 female02 `over(8)` 全 **0.0000%**、`maxblob` **→ 0**。
+> ⇒ 上面两条**修法选项都不该做**（都失去理由）：① **不是边界**（是真 bug，已修）；② **架构红线级的
+> 多 array 路线**建立在被否证的假设上，**不要动**。
+> **教训**：把"候选成因"写成待办时，**决定性实验必须一起写清**（本条的实验一行就否证了假设，却挂了
+> 一天才做）——否则下游会按假设立项（本条差点换来一次架构红线级改动）。
+
+---
+
+## 2026-09-14：IBL 探针结论（DiligentFX 能否用 / 三条路）
+
+**背景**：PBR 已落地（D86/D87），但环境项仍是近似 `g_ambient × albedo`；IBL 是"PBR 完整度"的下一块。
+本探针回答"**怎么做**"，尚未拍板。
+
+**已核事实（证据位置为 DG 源码树 `Source_latest`）**：
+
+1. **预计算是纯 pixel shader，不含 compute**：`DiligentFX/Shaders/PBR/private/` 下
+   `ComputeIrradianceMap.psh` / `PrefilterEnvMap.psh` / `PrecomputeBRDF.psh`（另有 `PrecomputeSheenBRDF.psh`）。
+   ⇒ 不需要 compute shader（GL 端 CS 需 4.3+，这条风险**不存在**）。
+2. **无几何着色器、无 `SV_RenderTargetArrayIndex`**（全仓 grep **0 命中**）⇒ cube 面是**逐面渲染**
+   （6 次 draw + 每面视图矩阵）⇒ **GL 端原理上同样可行**（不触已登记的任何 GL 能力边界）。
+3. **运行期采样端极小**：`SamplePrefilteredEnvironmentMap(R, roughness × lastMip)` +
+   `SampleBRDFIntegrationMap(NdotV, roughness)` + `ComputeDiffuseIBL(N)` —— 参考实现见
+   `DiligentSamples/Tutorials/Tutorial27_PostProcessing/assets/shaders/ComputeLighting.fx`（约十余行）。
+4. **资产与头文件本机已有**：`INSTALL/include/DiligentFX/PBR/interface/PBR_Renderer.hpp`、
+   `INSTALL/Shaders/PBR/public/PBR_Shading.fxh`、`PBR_Textures.fxh`；DG 的 `GLTFViewer` 演示了完整用法
+   （建 irradiance cube + prefiltered env map → `PrecomputeCubemaps`）。
+5. ⚠️ **但 DiligentFX 是 DiligentCore 之外的独立模块** → 与 **D5「只集成 DiligentCore，暂不引 Tools/FX」** 冲突。
+
+**三条路**：
+
+| 方案 | 做法 | 代价 | 四端 |
+|---|---|---|---|
+| **甲（推荐首期）** | **离线烘焙资产 + 我方采样**：prefiltered env cube（mip = 粗糙度层）+ BRDF LUT + 辐照度（SH9 或最粗 mip）；运行期只在 PS 加约十余行采样 | 需一次性生成资产（借用 DG `GLTFViewer` 跑一次导出，或离线脚本）；**无新依赖、无预计算代码** | ✅ 完全四端一致、可纳入对拍 |
+| 乙 | 接 **DiligentFX**（`PBR_Renderer::PrecomputeCubemaps` + 其 shader 资产） | **破 D5**；引入 FX 模块与其 shader 目录；运行期预计算开销 | ⚠️ 原理可行（①②已核），但**未实测**；GL 端仍要独立验证 |
+| 丙 | **自己实现预计算**（复用 DG Core：逐面渲染 + 逐 mip，照抄 3 个 `.psh` 的数学） | 中等工作量（cube RT + 逐 mip 编排 + 3 个 PS）；无新依赖 | ✅ 可行 |
+
+**建议顺序**：**甲 →（可选）丙 → 乙（不做）**。理由：甲最快拿到"不再靠 env 近似"的观感且不引入依赖、
+不碰四端一致性；丙作为"环境贴图可变"的二期；乙破 D5，且能力与丙重叠。
+
+**未核（若选丙/乙须先验）** → ✅ **已实测解决（2026-09-14）**：新增探针 `tools/ibl_probe` 在四端实跑
+FX 的 IBL 全链路（建 `PBR_Renderer` → BRDF LUT → cube RT → `PrecomputeCubemaps` → 回读数值断言），
+**四端 6/6 全绿，含 GL**；BRDF LUT（`0.8330/0.0217`）与两个 cube（`1.0000`）**四端数值逐位一致**。
+数据 → `verification/diligentfx_ibl.md`；用例 → `ctest -L gpu -R gpu_ibl`。
+
+**状态**：✅ **已拍板 → 走「乙」（接入 DiligentFX）**，见 `decisions.md` **D89**（2026-09-14 用户：
+「我的 FX 已经编译好了，你直接用就行，要的就是全面接入 DG 呢，反正 MIT，不用白不用」；**修订 D5**）。
+下文保留探针证据（含"未核"两条），接入后**第一件事**就是补验它们。
+
+---
+
+## 2026-09-15：多视角门禁暴露 / 登记（备忘）
+
+**背景**：本轮给四端对拍加了「视角」这一维（`--views`，见 `CHANGELOG.md` v5 G3 续）。它**当场**
+抓出两个真问题（其中一个是引入时我自己漏的，已修）并换来下面这批待办。
+
+### A. GL 背面剔除不生效（**✅ 能力已补齐；但"头发发黑"的归因被实测推翻**）
+
+- **能力缺口（成立，已补）**：DG 的 GL 后端**不应用 PSO 的 `CullMode`**（§8.10 实测）⇒ 单面材质在
+  GL 端**照画背面**，与另三端语义不一致。
+- **已落地（2026-09-15）**：按 §8.10 指出的"只能在**着色器层**解决"——新增 GL 的**单面变体 PS**
+  （多收 `SV_IsFrontFace` + 首行 `discard` 背面）：`record_ps_gl_cull.hlsl` / `pls_ps_gl_cull.hlsl`；
+  变体由**已有的** `double_sided` PSO 维度选择（**不新增数据通道/缓存键**；T1 用户源对此不可见）。
+- **⚠️ 但"GL 头发发黑 = 不剔除背面"这条归因是**推断**，**实测不成立**（2026-09-15 反证）**：
+  - 剔除生效后，female02（OBJ，单面）的 GL 画面与改动前**逐位相同**（`over=0.1940%`、`maxblob=1417`
+    一字未变）—— 说明**它多画出的背面本来就全被正面遮挡**（封闭体），**没有可见的背面问题**；
+  - **正对照**（证明机制确实生效）：把变体临时改成"丢**正面**"⇒ 同一画面**剧烈改变**
+    （`over=4.9145%`、`maxblob=45292`）⇒ 变体**确实被选中**、`gl_FrontFacing` 在 DG GL 路径上**可用**。
+  - ⇒ **A 的验收案例（female02）测的不是背面问题**。GL 与 VK 在那块区域的差异（frozens 竖带、
+    贯穿全高、`max 44~67`）真因更可能是**已知的「GL 端贴图无 mip 链」**（见 2026-09-14 条：
+    "GL 画面本身就是无 mip 的闪烁/噪点"）——它才是这条 blob 的候选成因。
+- **结论**：**能力对齐已做完**（GL 现在与另三端语义一致，且对既有场景**零扰动**：全量 33/33、
+  `gpu_t1mr` 六视角 `maxblob` 逐位不变）；**"头发发黑"症状应改挂到「GL 无 mip」条下继续查**，
+  不要再用"背面剔除"解释它。
+- **遗留（可选）**：想在门禁里**证明**剔除生效，需要一条**开放面片**（单面 quad）用例——封闭体上
+  剔除前后画面必然相同，不具判别力（这正是本条的教训：**"画面没变"既可能对也可能错**）。
+- **✅ 收口（2026-09-15 同日）**：真根因 = **GL 材质阵列采样器丢失「寻址模式」**（材质是 Repeat、GL 把
+  CLAMP 烤死在 PSO 里；female02 头发 **UV 达 110** ⇒ 整片只采到贴图边沿那一个纹素）—— 详见
+  `troubleshooting/gl_backend.md` **§8.16** + `CHANGELOG.md` 同节。
+  ⇒ **本条列的两个候选成因都不是它**：① 剔除——实测**逐位零变化**（上文正对照已证明变体确实生效）；
+  ② 无 mip——只解释 `mean` 下降，`maxblob` 几乎不动；且"上限压到 256²"后 `max` **逐位相同**
+  ⇒ 与**采样内容/分辨率**无关，是**采样位置**。修后 female02 六视角 `over(8)` 全 **0.0000%**、
+  `maxblob` **→ 0**；门禁补 **`gpu_uv_tiled`**（平铺 UV 用例）堵住"UV ∈ [0,1] 时 CLAMP ≡ REPEAT"
+  这条结构性盲区。
+
+### B. `gpu_t1mr` 多视角下 GL 侧画面偏白（**✅ 已修，2026-09-15**）
+
+**根因**：GL 的 `TextureBank` 是**单贴图集**缓存 —— 切到另一贴图集时**第 1 帧采白层**、第 2 帧才重建
+（既定行为）；而 replica 模式下同一引擎要渲染**两个贴图集不同的视图**，主视图当时只渲 1 帧
+（基线早已是 `max(2, repeat)`）⇒ 视角 0 靠"引擎首帧"侥幸正确、**视角 1 起**那唯一 1 帧就是白层帧。
+**不是**缓存键 / PSO 变体问题（两处均已核验完备）。
+**修**：`scene_diff` 主视图在 replica 模式下同样取 `max(2, repeat)` 帧。
+**验收**：`replica max=0` ×6；`vk vs gl` `0.2609~0.2509%`；全量 **33/33**；**视角 0 图哈希逐位不变**。
+证据、4 条排除项与两处原"读点"的核验 → `troubleshooting/gl_backend.md` **§8.15**。
+**遗留能力边界**：GL 端一次贴图集切换需 **≥2 帧**才稳定（消费方切换后第 1 帧取图会拿到白层帧）。
+
+### C. 对拍判据缺「视觉显著性」这一维（**✅ 已落地，2026-09-15**）
+
+- **问题（成立）**：跨实现档只按「超限像素**占比**」（默认 2%）判定 ⇒ **局部但剧烈的缺陷被面积稀释**。
+  实测：头发发黑的像素在远景全身像里只占 0.19%~0.50%（**判 PASS**），肉眼却一眼可见。
+- **⚠️ 原建议的判据（幅度分层：单像素差 > 64 的占比 ≈ 0）已被实测证伪，勿再试**：头发案例 `max` 只有
+  **44~67**（`big(>64)` 恒为 0.000~0.0002%），而**干净**用例 t1mr 的 `max` 反而高达 **167~194**
+  ⇒ 幅度维度上"缺陷"与"正常"**完全重叠**，该判据会**既放过缺陷、又错杀干净用例**。
+  （原文"正常端的采样差异只有个位数"**与实测不符** —— 单像素**极值**可达 180+，只是占比极小。）
+- **实际落地**：改判**空间成片度** —— 超限像素的**最大连通块**占全图比例 ≤ `--max-blob` **0.10%**
+  （干净用例 ≤ 613 px = 0.067%；头发案例 1417~4341 px = 0.154~0.471%；门限取两档之间，各留 ~1.5× 余量）。
+  **A/B**：同一二进制、同一输入，加判据前六视角**全 PASS** → 加判据后**六个全 FAIL**
+  （`FAIL 判据 = 成片度超限`）。数据表与校准依据 → `verification/backends_diff.md`。
+- **已知边界**：判据只能说"有一块肉眼可见的差异"，**不能定位成因**（仍需看 PNG）；门限在 1280×720 上校准。
+- **旁证（已按实测更新）**：t1mr 的 365~613 px 成片差异正是「GL 端贴图无 mip」边界（2026-09-14 条）——
+  同日补上 GL 的 mip 链后 **`maxblob` 613 → 0**、`over` 0.2609% → **0.0000%** ⇒ 余量如预期拉大。
+- **✅ 收口（2026-09-15 同日）**：本判据的**校准正例**（female02 那块头发 blob，`maxblob` 1417~4341）被证明是
+  **真 bug 的产物**（GL 采样器丢失寻址模式 → `troubleshooting/gl_backend.md` §8.16），修后 female02
+  `maxblob → 0` ⇒ 判据**失去正例**（只剩回归保护：退化成恒真也无人报警）。⇒ 补**已知答案正例**：
+  `scene_diff --inject-blob BACKEND:WxH`（**PNG 落盘之后**注入一块 +128 的中央方块，与画面内容无关）
+  + 门禁 `gpu_blob_criterion`（**`WILL_FAIL` 元断言**；尺寸 48×48 使 `over(8) 0.25% ≪ 2%` 而
+  `maxblob 0.25% > 0.1%` ⇒ **只有成片度判据**能触发失败）。详见 `verification/backends_diff.md` §3。
+
+### D. 现代三端在**真实 HDR 环境图**下不是逐位一致（**已查清；判定：不改**）
+
+- **原怀疑方向（贴图采样 / JPG 解码 / MR 兜底）** —— ⚠️ **已实测推翻**（2026-09-15）：`female02`
+  **不带 `--env`** 时 `vk vs d3d12: max=1 / over(3)=0.0000% → PASS` ⇒ **模型/贴图/材质本身逐位一致**。
+  当初看着像"资产特异"是因为那些运行**都带了 `--env tokyo.hdr`**。
+- **真因定位（三步实证）**：
+  1. **与资产无关**：`toycar`（glTF）**带同一个 HDR** 同样判红（`over=0.0699%`）⇒ 不是 OBJ/JPG 的事；
+  2. **与 IBL 光照无关**：`--env-intensity 0`（物体 IBL 归零）后差异图**几乎不变**（642 px vs 644 px，
+     格子完全一致）⇒ 差异**不在物体着色**；
+  3. ⇒ 差异在**天空盒背景那一遍**（唯一仍读 HDR 源图的 pass）。
+- **性质 = "极小数值差 × 高频内容"**（幅度/数量随环境图 HF 程度单调放大，见
+  `verification/backends_diff.md` 新增数据表）：程序生成天空 `0.0000%` → monoLake `0.0060%`/max 8 →
+  barcelona `0.0111%`/max 10 → tokyo `0.0699%`/max 48。`d3d11` 与 `d3d12` **逐位相同**（FXC≡DXC），
+  只有 VK 偏 ⇒ 指向**着色器编译路径**（HLSL→SPIR-V）在**等距柱状 UV 的超越函数**（`atan2`/`asin`）上的
+  实现差异 —— 这类函数**无位精确规范**。**又一次§8.12 的教训**：程序生成的平滑天空把它掩盖了。
+- **处置（2026-09-15 用户拍板）：⛔ 不改** —— 口径 = **判据只追肉眼可见的差异**，本条实测"视觉不可见"
+  （`mean=0.065/255`、**无成片**、`max≈48` 只见于零星高频像素）⇒ 既不修渲染（**不做乙**、不动
+  `g_sky_tex` 契约），也不为它放宽判据（**没有任何 gpu 用例带 `--env`**，现有门禁不受影响）。
+  ⚠️ **触发条件**（出现任一再回来）：① 需要"带 HDR 环境的四端逐位对拍"；② 出现**肉眼可见**的天空盒
+  差异（届时先用 FAIL 时自动打印的**差异分布图**确认是否同一类）。
+- **判据现状**：**没有任何 gpu 用例带 `--env`** ⇒ 这条路径此前**从未进过门禁**（它不挡 #3 的 GL 剔除：
+  那类用例用 `--backends vk,gl` 就绕开了 modern 档）。
+
+### E. `model_viewer --quad`（四端同跑）启动慢 + 白屏一闪（**已量化；白闪修掉代码级成因**）
+
+**场景定位**："四端同跑" = `model_viewer --quad`（`examples/model_viewer/main.cpp` 的 `run_quad`：
+单进程开 4 窗口 / 4 引擎，共享同一 View）。
+
+**"GL 启动慢"不成立（实测：同场景同资产，逐端墙钟，离屏单引擎）**：
+
+| 资产 | vk | d3d12 | d3d11 | **gl** |
+|---|---|---|---|---|
+| ToyCar（小贴图） | 2013 ms | 1308 ms | 1086 ms | **1121 ms** |
+| female02 + tokyo.hdr（大贴图 + IBL） | 2361 ms | 1835 ms | 1483 ms | **1603 ms** |
+
+⇒ **GL 两次都是第二快**（VK 最慢）。真因是 **quad 的结构**：4 个引擎**顺序**创建、各自**首帧**含
+一次 IBL 烘焙（代码注释已写"4×200~500ms 启动开销"），且窗口按槽位顺序 D3D11→D3D12→**OpenGL**→Vulkan
+**逐个显示** ⇒ GL 排第 3，"等 GL 出现"自然久 —— 是**顺序效应**，不是 GL 慢。
+
+**白闪（已修掉"显示空白窗口"这一类成因）**：本仓"隐藏创建 + 首帧 Present 后再 `glfwShowWindow`"的
+补丁在位，但原判据是**无条件**的（调用过一次 `render_frame` 就显示）——若那一帧**提前退出**
+（空 view / 拿不到渲染目标 / 管线未就绪），显示出来的就是一块**没画过内容的窗口**。现改为**按返回值判**：
+`RecordTraversal::record` / `RenderEngine::render_frame` 返回"本帧是否真的提交了内容"，
+`Window::render_frame` 仅在 `true` 时显示（`Present` 仍照常、**不跳过** —— 跳过会动交换链状态机，
+2026-09 的 GL 修复正是删掉了 `set_skip_next_present` 那条路）。
+**顺带**：`render_to_image` 原先忽略同一返回值 ⇒ 未画内容的帧会**读回未初始化的离屏纹理**并当作
+结果交给对拍（**假 PASS / 假 FAIL** 的静默错误）；现改为打错 + 返回空图。
+
+**⚠️ 仍未定（需用户确认"闪的是什么"）**：上面只覆盖"显示空白窗口"这一类。若实际是
+"**已经显示的窗口**在别的引擎预热期间发白/卡白"，那是另一类（单线程阻塞 + 窗口重绘），修法与上不同
+（例如 quad 改为"建一个窗 → 渲首帧 → 显示 → 再建下一个"，或预热期间泵消息）。
+
+> **用户口径（2026-09-15）**：闪的是 **GL 那个窗口、在 `--quad` 里**（它是**第 3 个**出现的窗口），
+> **单独跑不复现** ⇒ 属"**冷启空窗期**"这一类：四窗先全部建好（皆隐藏），再按数组顺序逐个
+> "首帧（含一次 IBL 烘焙 ≈200~500 ms）→ 显示"；GL 排第 3 ⇒ 它的窗口要等前两窗烘完才开始画，
+> 那段"已存在但未画过"的时间在 Windows 上就是一闪白。
+> **A/B 否证（2026-09-15，用户实测）**：把 GL 调到数组第一个（= 第一个"首帧 → 显示"）后**仍然闪**
+> ⇒ **顺序不是成因**；该改动已**回退**（理由不成立就不留在仓库里，也不给待提交的改动加噪声）。
+> **用户决定不再追**（"不管了"）⇒ 本条**搁置**。剩下一半未验证的怀疑方向 = **显示（隐藏→可见）触发
+> 重绘**，而 GL 的默认帧缓冲在 `glfwShowWindow` 那一刻是否已有内容，与 D3D/VK 交换链语义不同。
+> **若将来回头（最短路径）**：别再试顺序，直接试 **GL 首帧渲染两次后再显示**（与段 B「GL 一次贴图集
+> 切换需 ≥2 帧」同一类边界）。
+
+**遗留（可选，未做）**：① 启动**分段计时**（engine init / 首帧 / IBL 烘焙）——本次用墙钟已足以定位
+"不是 GL 的问题"，要继续压启动时间才需要它；② quad 的窗口显示顺序改为"就绪一个显示一个"（观感更好，
+总时长不变）。
+
+### F. 多视角只扫**水平环**（俯仰固定）
+
+"顶 / 底视角"未覆盖。是否需要取决于将来是否出现只在俯仰方向暴露的缺陷（法线贴图 / 遮挡）。
+
