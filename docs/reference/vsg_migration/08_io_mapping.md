@@ -15,8 +15,8 @@ VSG `io` 模块的迁移档案。
 | FileSystem.h | FileSystem.cpp | 文件系统 | ✅已实现（file_system.h/cpp，阶段 1）|
 | glsl.h | glsl.cpp | GLSL 加载 | |
 | Input.h | Input.cpp | 输入基类 | |
-| json.h | json.cpp | JSON 支持 | |
-| JSONParser.h | JSONParser.cpp | JSON 解析器 | |
+| json.h | json.cpp | JSON 支持 | **不迁（2026-09-22 复核：改用第三方 rapidjson，D94）** |
+| JSONParser.h | JSONParser.cpp | JSON 解析器 | **不迁（同上）** |
 | Logger.h | Logger.cpp | 日志 | ✅已实现（logger.h/cpp + format.h，阶段 3）|
 | mem_stream.h | mem_stream.cpp | 内存流 | |
 | ObjectFactory.h | ObjectFactory.cpp | 对象工厂 | ✅已实现（object_factory.h/cpp，阶段 4）|
@@ -50,6 +50,8 @@ VSG `io` 模块的迁移档案。
 | 9 引爆全库 | 各域补 `read`/`write` | 验收：AsciiOutput 写 → AsciiInput 读回 → 树相等（round-trip） | ✅已实现（Group/Geometry 序列化 + vec3 便捷通道回补 + type_name 规范化，见下） |
 
 **砍掉不迁**（7 个）：`glsl`/`spirv`（PLS 用 HLSL + Diligent）、`json`/`JSONParser`（无 JSON 需求）、`mem_stream`（只服务 JSON）、`tile`（OSG 遗留，依赖 `nodes/TileDatabase`）、`DatabasePager`（roadmap §3.2 已搁置，依赖 threading/utils）、`VSG.h`（集成头）、`txt.h`（按需，可不做）。
+
+> ⚠️ **更正（2026-09-22，`decisions.md` D94）**：上条 `json`/`JSONParser` 的**依据"无 JSON 需求"已过期** —— 需求已出现（glTF `extras` 落盘，`io/extras.h`）。但结论**仍是"不迁 VSG 侧"**：改用**第三方 rapidjson**（header-only / MIT / 已在 vcpkg），而非迁移 VSG 的自研 `json.h`/`JSONParser.h`。故本行"7 个"的**取舍结论不变、理由更新**。
 
 ## 对照说明（阶段 1 已迁移）
 

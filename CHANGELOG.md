@@ -1082,3 +1082,28 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **连带简化（都是 ① 的利息）**：`Data::_clear()` 退化为空操作；`Options` 撤出预建容器（不进 glTF ⇒ 不在清单内）；`Metadata::compare` 变普通成员（不再需 typeid 自判防递归）。
 
 **两处编译期教训（已写进注释留痕）**：`unique_ptr<Incomplete>` **与** `map<..., ref_ptr<Incomplete>>` 都要求**构造/析构 out-of-line**（否则每个包含该头的 TU 都实例化成员清理路径 ⇒ `C2338`/`C2027`）；便利模板与 `ref_ptr` 重载并存时**必须约束**（见上 `C1202`）。
+
+---
+
+## [v5 G2 前置] glTF 元数据落盘一步：`extras` 发射器（写侧）+ 引入 RapidJSON / Extras Emitter (Write Side) + RapidJSON
+
+**日期**：2026-09-22 ｜ **影响**：`decisions.md` **D94**（**推翻** `target_format_mapping.md` **TF1** 的"库内 + 自研零依赖"）。首期交付 = 元数据 → glTF `extras` 的 **JSON 桥（写侧）**。
+
+**依赖**
+- `vcpkg.json` 显式声明 **`rapidjson`**（此前只是 assimp 的传递依赖；`backlog.md` 早有"采用时须显式声明"的笔记）。端口 `"license": "MIT"`、**无 `jsonchecker` 特性** ⇒ 上游 copyright 点名的 `bin/jsonchecker/`（**JSON License，非自由**）**未入仓**（已核安装树零命中），许可证核对记入 `planning/repo_readmes.md`。
+- `src/CMakeLists.txt` 里 RapidJSON 为 **PUBLIC**（`pls/io/extras.h` 暴露 `rapidjson::Value`）⇒ **core / maths / nodes / state / ui 仍零三方依赖**；README 的"io 域零外部依赖"表述已同步更正。⚠️ 目标名以 vcpkg usage 为准（`rapidjson`，**无** `::` 形式）。
+
+**新增**（`include/pls/io/extras.h` + `src/io/extras.cpp`）
+- `write_extras(md, out, allocator)` / `extras_to_string(md)`：把元数据**侧表**（D93）发射成 `extras` JSON 对象。
+- **`kind` 驱动、不做形状推断**（提案 1 约束①）：19 类值域表驱动；整型走**整型节点**（`uint64` 上界逐位保真，不掉 double 的 53 位）、`VEC/QUAT/MAT4` → number 数组（**`mat4` 列主序**，与 glTF 一致）、`BLOB/64|128` → **base64**。
+- **确定性**：键序 = `snapshot()` 字典序；数值走 rapidjson 的最短往返 dtoa ⇒ 输出可直接进对拍/字节级断言。
+- 表外 kind（扩展槽 `"JSON"`）**跳过 + warn**（fail-closed：宁可少一个键，不产出读不回的东西）。
+
+**验收**：`ctest -LE gpu` **5/5**；新增 `tests/io/extras_test.cpp`（4 用例 / **71 断言**，含 base64 与键序的逐字节断言）。
+
+**读侧（同日补，用户拍板"**(a) 写 + (b) 作回退**"）**
+- 写侧在 extras 内**追加保留键 `_pls_kinds`**（`<元数据键 → kind>` 表；**不是**元数据条目，同名用户键写侧跳过 + warn）⇒ 读侧**类型完全保真**：19 类值域**逐位往返**、`compare() == 0` 可断言（`float32` 不会退化成 `int32`）。
+- 读侧**无**保留键时**回退形状推断**（canonical：number→INT32/UINT32/INT64/UINT64/FLOAT64、string→STRING、array 2/3/4/16→VEC2/3/4/MAT4；其余形状跳过 + warn）⇒ 能读**外部** extras，但明确**不保真**。`read_extras` 为**整表替换**；`Metadata` 侧零改动。
+- **并发核查（用户提问，非凭印象）**：rapidjson **无进程级可变状态** —— 38 个包头里唯一的非 const 静态量是 `document.h` 的 `thread_local`／`__declspec(thread)` 解析缓冲（源码注释原文 "Use thread-local storage to prevent races between threads"）；风险只在"共享同一个 `Document`（含其 allocator）"。本桥每次调用只建**局部** Document/Writer，元数据走 `snapshot()` **持锁快照** ⇒ 零共享，已加**并发用例**（发射 vs 并发写入 2000 轮）。
+
+**验收（读侧补后）**：`ctest -LE gpu` **5/5**；`[extras]` **139 断言 / 8 用例**。

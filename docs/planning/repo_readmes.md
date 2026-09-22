@@ -18,6 +18,7 @@
 > | assimp（模型解析） | **BSD-3-Clause** | vcpkg `share/assimp/copyright` |
 > | stb（图片解码） | **MIT 或 Public Domain（双许可，任选）** | vcpkg `share/stb/copyright` |
 > | Catch2（单元测试） | **BSL-1.0** | vcpkg `share/catch2/copyright` |
+> | RapidJSON（glTF `extras` 的 JSON 桥，io 域，**D94**） | **MIT** | vcpkg `share/rapidjson/copyright`（© 2015 THL A29 Limited / Milo Yip）+ 端口定义 `"license": "MIT"`（version-date 2025-02-26）。⚠️ 上游 copyright **点名 `bin/jsonchecker/` 是 JSON License（非自由，故不可引入）** ⇒ 已核实：端口**无 `jsonchecker` 特性**、安装树 `installed/x64-windows` **不含**该目录（`-Filter *jsonchecker*` 零命中）⇒ 入仓部分 = **MIT 主库 + 上游随附的 BSD 第三方组件（`msinttypes/`，见 copyright 的 "Other dependencies and licenses" 节）**，**无 JSON License 代码** |
 
 ---
 

@@ -67,6 +67,7 @@ add_library(pls SHARED
     io/ascii_output.cpp
     io/binary_input.cpp
     io/binary_output.cpp
+    io/extras.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp
@@ -151,6 +152,20 @@ target_include_directories(pls
 # ---------------------------------------------------------------------------
 find_package(glfw3 CONFIG REQUIRED)
 target_link_libraries(pls PRIVATE glfw)
+
+# ---------------------------------------------------------------------------
+# RapidJSON（io 域 glTF `extras` JSON 桥，**PUBLIC**）
+#
+# D94（2026-09-22，用户拍板）：glTF 写出的 JSON 层用 rapidjson（header-only、MIT），
+# 取代原"自研零依赖"口径（`planning/target_format_mapping.md` TF1）。
+#
+# ⚠️ **PUBLIC** 而非 PRIVATE：`include/pls/io/extras.h` 的签名带 `rapidjson::Value` ⇒
+# 任何 include 它的使用方（含测试）都需要 rapidjson 的头搜索路径。它**只**经该头可见，
+# core / maths / nodes / state / ui 仍零三方依赖（io 域只多这一条）。
+# ---------------------------------------------------------------------------
+find_package(RapidJSON CONFIG REQUIRED)
+# ⚠️ 目标名以 vcpkg 端口为准（`rapidjson`，**无** `::RapidJSON` 命名空间形式；见 vcpkg usage）。
+target_link_libraries(pls PUBLIC rapidjson)
 
 # Diligent 静态库链接（PRIVATE）。
 # 说明：

@@ -6,6 +6,7 @@
     "catch2",
     "glfw3",
     "assimp",
-    "stb"
+    "stb",
+    "rapidjson"
   ]
 }

@@ -69,7 +69,7 @@ pls::  （单库 pls，动态库）
 ├── maths     —— 数学（vec / mat），header-only
 ├── nodes     —— 场景图节点（Node / Group / Geometry），依赖 core
 ├── state     —— 渲染状态纯数据（Image / Sampler / Material / Light），零外部依赖
-├── io        —— 日志 + 序列化（Logger / Input / Output），零外部依赖
+├── io        —— 日志 + 序列化（Logger / Input / Output）+ glTF `extras` JSON 桥（rapidjson，D94）
 ├── ui        —— 事件数据（PointerEvent / KeyEvent 等），零外部依赖
 ├── app       —— 应用控制（Viewer / View / Camera / Window / Trackball）
 └── backend   —— 渲染后端（RenderEngine / RenderPath），唯一 include Diligent 的模块（PRIVATE）
@@ -149,5 +149,6 @@ ctest --preset default -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可�
 | [glfw3](https://www.glfw.org/) | zlib/libpng | 窗口 |
 | [assimp](https://github.com/assimp/assimp) | BSD-3-Clause | 模型解析（数据桥） |
 | [stb](https://github.com/nothings/stb) | MIT 或 Public Domain（二选一） | 图片解码/编码（数据桥） |
+| [RapidJSON](https://github.com/Tencent/rapidjson) | MIT | glTF `extras` 的 JSON 读写（io 域，D94） |
 | [Catch2](https://github.com/catchorg/Catch2) | BSL-1.0 | 单元测试 |
 | [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph) | MIT | 架构参照（**真迁移取其代码时须保留其版权声明**） |
