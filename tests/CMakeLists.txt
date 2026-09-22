@@ -42,5 +42,6 @@ if(BUILD_TESTING)
     add_test(NAME pls_all COMMAND $<TARGET_FILE:pls_tests>)
     add_test(NAME pls_core COMMAND $<TARGET_FILE:pls_tests> "[core]")
     add_test(NAME pls_io COMMAND $<TARGET_FILE:pls_tests> "[io]") # 首个 io 域测试（object_factory）
-    set_tests_properties(pls_all pls_core pls_io PROPERTIES TIMEOUT 30)
+    add_test(NAME pls_nodes COMMAND $<TARGET_FILE:pls_tests> "[nodes]") # 首个 nodes 域测试（compute_bounds）
+    set_tests_properties(pls_all pls_core pls_io pls_nodes PROPERTIES TIMEOUT 30)
 endif()
