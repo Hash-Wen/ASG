@@ -68,6 +68,7 @@ add_library(pls SHARED
     io/binary_input.cpp
     io/binary_output.cpp
     io/extras.cpp
+    io/gltf.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp

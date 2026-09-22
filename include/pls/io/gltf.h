@@ -1,0 +1,101 @@
+#pragma once
+
+// ===========================================================================
+// glTF 写出器（D90 双档 / D94 JSON 层 = rapidjson）
+//
+// **模式 = 两条轴的自由组合**（不命名组合，见 `planning/gltf_export_modes.md`）：
+//   `GltfProfile{Compat, Native}` × `GltfContainer{External, Embedded, Binary, Packaged}`
+//   - `Compat` = 2.0 降级档（今天 Blender / Cesium 能读）；`Native` = 2.1 完整档（自身往返）
+//   - `External` = `.gltf` + `.bin`；`Embedded` = `.gltf` 自包含（Data URI）；
+//     `Binary` = `.glb`；`Packaged` = 2.1 Packaging（`files` 虚拟文件系统）
+//   **版本号写进文件、不写进标识符**：`asset.version`（Compat → `"2.0"` / Native → `"2.1"`）
+//   与 `GlbVersion{Auto,V2,V3}`（那才是容器版本）。
+//
+// ⚠️ **首期只实现 `{Compat, External}`**（`planning/gltf_export_modes.md` §8）：其余组合
+//   **显式 warn + 返回 false**（不静默产出半成品）。
+//
+// 首期覆盖范围与**明确的跳过项**（全部 warn，不静默）：
+//   出：`asset` / `scene`+`scenes` / `nodes`（`MatrixTransform` 的 `matrix`）· `meshes`
+//       （POSITION/NORMAL/TEXCOORD_0/COLOR_0 + 索引，带 `min`/`max`）· `materials`
+//       （`pbrMetallicRoughness` 的 baseColor/metallic/roughness + `emissiveFactor` +
+//       `doubleSided`）· **`extras`**（复用 `io/extras.h` 的 D94 通道 ⇒ 元数据往返保真）。
+//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· `Light`（需
+//       `KHR_lights_punctual`）· `Camera` / 其它自研节点类型 · `KHR_*` 扩展声明 ·
+//       动画 / 蒙皮 · `boundingVolume`（2.1，属 `Native`）。
+//
+// **确定性**：同一场景两次导出**逐字节一致** —— 键序按遍历序（无指针序容器参与输出）、
+//   数值走 rapidjson 最短往返 dtoa、`.bin` 按遍历序紧凑打包并 4 字节对齐。
+//   ⚠️ **不自动生成任何身份信息**（如 UUID）—— 否则每次产物不同、破坏逐字节对拍。
+//
+// **与既有入口的关系**：本函数**不是** `Object::read/write` 的通道（那是仓库自有
+//   ascii/binary 持久化）；也不与 `pls::write(object, filename, options)` 抢位 ——
+//   后者是 `ReaderWriter` 插件派发入口（阶段 7 落地，届时 glTF 写出器作为插件注册）。
+// ===========================================================================
+
+#include <pls/core/object.h>
+#include <pls/core/ref_ptr.h>
+#include <pls/export.h>
+#include <pls/io/path.h>
+
+namespace pls
+{
+
+// 语义档（= `planning/gltf_export_modes.md` 的档 A / 档 B）
+enum class GltfProfile
+{
+    Compat, // 2.0 降级档：今天工具链能读
+    Native  // 2.1 完整档：自身往返（UID / boundingVolume / Packaging）—— 未实现
+};
+
+// 容器姿态（规范用词：external resources / Data URI / GLB binary / Packaging）
+enum class GltfContainer
+{
+    External, // .gltf + .bin（+ 外部图片）
+    Embedded, // .gltf 自包含（Data URI）
+    Binary,   // .glb 单文件
+    Packaged  // 2.1：顶层 `files` 作虚拟文件系统
+};
+
+// GLB 容器版本（**真版本号**，故此处出现数字是应当的）；Auto = 按内容大小自动选
+enum class GlbVersion
+{
+    Auto,
+    V2,
+    V3
+};
+
+// 图片存放方式（规范三种；首期未实现纹理，故当前只作占位）
+enum class GltfImageStorage
+{
+    External,
+    DataUri,
+    BufferView
+};
+
+// 共享子树处置（提案 2 分层；`SplitFiles` 仅 `Native + Packaged` 有意义）
+enum class GltfSharedSubtrees
+{
+    Inline,
+    SplitFiles
+};
+
+struct GltfWriteOptions
+{
+    GltfProfile profile = GltfProfile::Compat;        // 默认：今天有人能读
+    GltfContainer container = GltfContainer::External; // 默认（首期唯一实现）：.gltf + .bin
+    GlbVersion glb_version = GlbVersion::Auto;
+    bool pretty_json = false; // true = 缩进美化（调试/对拍用）
+    GltfImageStorage images = GltfImageStorage::BufferView;
+    GltfSharedSubtrees shared = GltfSharedSubtrees::Inline;
+    bool extensions_required = true; // 是否声明 `extensionsRequired`（首期无扩展）
+};
+
+// 把场景（`Node` / `Group` / `MatrixTransform` / `Geometry` 组成的树）写出为 glTF。
+// - `filename`：`.gltf` 路径；`External` 模式下 `.bin` 写为**同目录同名**（仅换扩展名）。
+// - 返回 false + warn 表示失败（未实现的组合 / 根不是场景节点 / 文件不可写）；
+//   ⚠️ 部分节点不可导出时**不**整体失败：该节点跳过 + warn（其余照常写出）。
+PLS_API bool write_gltf(const ref_ptr<Object>& root,
+                        const Path& filename,
+                        const GltfWriteOptions& options = {});
+
+} // namespace pls

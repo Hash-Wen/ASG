@@ -1,0 +1,601 @@
+#include <pls/io/gltf.h>
+
+#include <pls/core/array.h>
+#include <pls/io/extras.h>
+#include <pls/io/logger.h>
+#include <pls/maths/mat4.h>
+#include <pls/nodes/geometry.h>
+#include <pls/nodes/group.h>
+#include <pls/nodes/matrix_transform.h>
+#include <pls/state/material.h>
+
+#include <rapidjson/document.h>
+#include <rapidjson/prettywriter.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace pls
+{
+namespace
+{
+
+// --- glTF 数值枚举（规范固定值）----------------------------------------------
+constexpr int kComponentFloat = 5126;            // FLOAT
+constexpr int kComponentUnsignedShort = 5123;    // UNSIGNED_SHORT
+constexpr int kComponentUnsignedInt = 5125;      // UNSIGNED_INT
+constexpr int kTargetArrayBuffer = 34962;        // ARRAY_BUFFER
+constexpr int kTargetElementArrayBuffer = 34963; // ELEMENT_ARRAY_BUFFER
+
+constexpr const char* kVersionCompat = "2.0"; // Compat 档写 2.0（Native 档将写 "2.1"）
+constexpr const char* kGenerator = "PLS glTF writer (Compat/External)";
+
+// 缓存键：同一 `Data` 既可能作顶点也可能作索引 ⇒ 含 target 维度。
+struct AccessorKey
+{
+    const Data* data = nullptr;
+    bool indices = false;
+
+    bool operator==(const AccessorKey& rhs) const noexcept
+    {
+        return data == rhs.data && indices == rhs.indices;
+    }
+};
+
+// 网格去重键：**共享几何 ⇒ 复用同一个 `mesh`**（glTF 允许多个 node 引用同一 mesh 索引
+// ⇒ 提案 2「共享 mesh 映射」的零成本层）。
+struct MeshKey
+{
+    const void* position = nullptr;
+    const void* normal = nullptr;
+    const void* tex_coord = nullptr;
+    const void* color = nullptr;
+    const void* indices = nullptr;
+    const void* material = nullptr;
+
+    bool operator==(const MeshKey& rhs) const noexcept
+    {
+        return position == rhs.position && normal == rhs.normal && tex_coord == rhs.tex_coord
+               && color == rhs.color && indices == rhs.indices && material == rhs.material;
+    }
+};
+
+// `mat4` 在 PLS 是**内存连续的 16 个 float**（列主序，与 glTF `matrix` 同序）
+// ⇒ 直接按 float 展开即规范要求的列主序，**无需转置**。
+bool is_identity(const mat4& m)
+{
+    const auto* v = reinterpret_cast<const float*>(&m);
+    for (int i = 0; i < 16; ++i)
+    {
+        const float expected = (i % 5 == 0) ? 1.0f : 0.0f;
+        if (v[i] != expected)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+class Builder
+{
+public:
+    Builder(const GltfWriteOptions& options, std::string bin_uri) :
+        options_(options),
+        bin_uri_(std::move(bin_uri))
+    {
+    }
+
+    bool build(const ref_ptr<Object>& root);
+    std::string json() const;
+    const std::vector<std::uint8_t>& bin() const noexcept { return bin_; }
+
+private:
+    using Alloc = rapidjson::Document::AllocatorType;
+    using SizeType = rapidjson::SizeType;
+
+    Alloc& alloc() { return doc_.GetAllocator(); }
+
+    // 取（必要时建）根级数组。⚠️ 必须**现取现用**：不得跨 AddMember/PushBack 持有引用
+    //（rapidjson 数组内部是指针表，扩容后旧引用失效）。
+    rapidjson::Value& array(const char* key);
+    // 取 nodes[index]（同上：每次现取）。
+    rapidjson::Value& node_at(std::size_t index) { return doc_["nodes"][static_cast<SizeType>(index)]; }
+
+    // 返回 nodes 索引；-1 = 本节点跳过（已 warn）。**先序**：先占位，再递归子节点。
+    // ⚠️ 递归实现 ⇒ 深树受栈深限制（首期接受；将来可改显式栈）。
+    int build_node(const Node& node);
+    // 返回 meshes 索引；-1 = 无法导出（已 warn）。
+    int build_mesh(const Geometry& geometry);
+    // 返回 materials 索引（按 `Material*` 去重）。
+    int build_material(const Material& material);
+    // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
+    int build_accessor(const Data& data, bool indices);
+    int add_buffer_view(std::size_t offset, std::size_t length, int target);
+    // 元数据 → `extras`（D94 通道；空表不写键）。
+    void add_extras(rapidjson::Value& object, const Object& source);
+    // 追加字节（4 字节对齐），返回起始偏移。
+    std::size_t append_bytes(const void* data, std::size_t size);
+
+    GltfWriteOptions options_;
+    std::string bin_uri_;
+    rapidjson::Document doc_;
+    std::vector<std::uint8_t> bin_;
+    std::vector<AccessorKey> accessors_;
+    std::vector<MeshKey> meshes_;
+    std::vector<const Material*> materials_;
+    bool warned_texture_ = false;
+    bool warned_shader_ = false;
+};
+
+rapidjson::Value& Builder::array(const char* key)
+{
+    if (!doc_.HasMember(key))
+    {
+        doc_.AddMember(rapidjson::Value(key, alloc()), rapidjson::Value(rapidjson::kArrayType), alloc());
+    }
+    return doc_[key];
+}
+
+std::size_t Builder::append_bytes(const void* data, std::size_t size)
+{
+    while (bin_.size() % 4 != 0)
+    {
+        bin_.push_back(0); // 4 字节对齐（bufferView 起始偏移的对齐要求）
+    }
+    const std::size_t offset = bin_.size();
+    const auto* bytes = static_cast<const std::uint8_t*>(data);
+    bin_.insert(bin_.end(), bytes, bytes + size);
+    return offset;
+}
+
+int Builder::add_buffer_view(std::size_t offset, std::size_t length, int target)
+{
+    rapidjson::Value view(rapidjson::kObjectType);
+    view.AddMember("buffer", rapidjson::Value(0), alloc());
+    view.AddMember("byteOffset", rapidjson::Value(static_cast<std::uint64_t>(offset)), alloc());
+    view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(length)), alloc());
+    view.AddMember("target", rapidjson::Value(target), alloc());
+    array("bufferViews").PushBack(view, alloc());
+    return static_cast<int>(doc_["bufferViews"].Size()) - 1;
+}
+
+int Builder::build_accessor(const Data& data, bool indices)
+{
+    for (std::size_t i = 0; i < accessors_.size(); ++i)
+    {
+        if (accessors_[i] == AccessorKey{&data, indices})
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    const std::size_t bytes = data.data_size();
+    const std::size_t count = data.value_count();
+    const std::size_t element = data.value_size();
+    if (bytes == 0 || count == 0 || data.data_pointer() == nullptr)
+    {
+        warn("write_gltf: 空数据数组（{} 字节 / {} 元素），已跳过", bytes, count);
+        return -1;
+    }
+
+    rapidjson::Value accessor(rapidjson::kObjectType);
+    if (indices)
+    {
+        // 索引：2 字节 → UNSIGNED_SHORT / 4 字节 → UNSIGNED_INT（规范只允许这两种）。
+        if (element != 2 && element != 4)
+        {
+            warn("write_gltf: 索引元素宽 {} 字节不受支持（需 2 或 4），已跳过", element);
+            return -1;
+        }
+        accessor.AddMember("componentType",
+                           rapidjson::Value(element == 2 ? kComponentUnsignedShort : kComponentUnsignedInt),
+                           alloc());
+        accessor.AddMember("type", rapidjson::Value("SCALAR", alloc()), alloc());
+    }
+    else
+    {
+        // 顶点属性：先期只出 float 的 vec2/vec3（glTF 允许归一化整型，首期不做）。
+        if (element != 8 && element != 12)
+        {
+            warn("write_gltf: 顶点属性元素宽 {} 字节不受支持（首期只出 float vec2/vec3），已跳过", element);
+            return -1;
+        }
+        accessor.AddMember("componentType", rapidjson::Value(kComponentFloat), alloc());
+        accessor.AddMember("type", rapidjson::Value(element == 8 ? "VEC2" : "VEC3", alloc()), alloc());
+    }
+    accessor.AddMember("count", rapidjson::Value(static_cast<std::uint64_t>(count)), alloc());
+    accessor.AddMember("bufferView",
+                       rapidjson::Value(add_buffer_view(append_bytes(data.data_pointer(), bytes), bytes,
+                                                        indices ? kTargetElementArrayBuffer : kTargetArrayBuffer)),
+                       alloc());
+
+    // POSITION 必须带 `min`/`max`（规范要求）⇒ vec3 顶点属性一律算（对 NORMAL/TEXCOORD 无害）。
+    if (!indices && element == 12)
+    {
+        const auto* values = static_cast<const float*>(data.data_pointer());
+        float lo[3] = {values[0], values[1], values[2]};
+        float hi[3] = {values[0], values[1], values[2]};
+        for (std::size_t i = 1; i < count; ++i)
+        {
+            for (int c = 0; c < 3; ++c)
+            {
+                const float v = values[i * 3 + static_cast<std::size_t>(c)];
+                if (v < lo[c])
+                {
+                    lo[c] = v;
+                }
+                if (v > hi[c])
+                {
+                    hi[c] = v;
+                }
+            }
+        }
+        rapidjson::Value min_value(rapidjson::kArrayType);
+        rapidjson::Value max_value(rapidjson::kArrayType);
+        for (int c = 0; c < 3; ++c)
+        {
+            min_value.PushBack(rapidjson::Value(static_cast<double>(lo[c])), alloc());
+            max_value.PushBack(rapidjson::Value(static_cast<double>(hi[c])), alloc());
+        }
+        accessor.AddMember("min", min_value, alloc());
+        accessor.AddMember("max", max_value, alloc());
+    }
+
+    array("accessors").PushBack(accessor, alloc());
+    accessors_.push_back(AccessorKey{&data, indices});
+    return static_cast<int>(doc_["accessors"].Size()) - 1;
+}
+
+int Builder::build_material(const Material& material)
+{
+    for (std::size_t i = 0; i < materials_.size(); ++i)
+    {
+        if (materials_[i] == &material)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    if (!warned_texture_
+        && (material.base_color_image || material.emissive_image || material.metallic_roughness_image))
+    {
+        warn("write_gltf: 首期不出纹理（`*_image` 需 PNG/JPEG 编码）—— 只写因子，纹理被忽略");
+        warned_texture_ = true;
+    }
+    if (!warned_shader_ && !material.shader.empty())
+    {
+        warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
+        warned_shader_ = true;
+    }
+
+    const auto* base_color = reinterpret_cast<const float*>(&material.base_color_factor);
+    const auto* emissive = reinterpret_cast<const float*>(&material.emissive_factor);
+
+    rapidjson::Value pbr(rapidjson::kObjectType);
+    rapidjson::Value base_color_factor(rapidjson::kArrayType);
+    for (int i = 0; i < 4; ++i)
+    {
+        base_color_factor.PushBack(rapidjson::Value(static_cast<double>(base_color[i])), alloc());
+    }
+    pbr.AddMember("baseColorFactor", base_color_factor, alloc());
+    pbr.AddMember("metallicFactor", rapidjson::Value(static_cast<double>(material.metallic_factor)), alloc());
+    pbr.AddMember("roughnessFactor", rapidjson::Value(static_cast<double>(material.roughness_factor)), alloc());
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    value.AddMember("pbrMetallicRoughness", pbr, alloc());
+
+    rapidjson::Value emissive_factor(rapidjson::kArrayType);
+    for (int i = 0; i < 3; ++i)
+    {
+        emissive_factor.PushBack(rapidjson::Value(static_cast<double>(emissive[i])), alloc());
+    }
+    value.AddMember("emissiveFactor", emissive_factor, alloc());
+    if (material.double_sided)
+    {
+        value.AddMember("doubleSided", rapidjson::Value(true), alloc());
+    }
+    add_extras(value, material);
+
+    array("materials").PushBack(value, alloc());
+    materials_.push_back(&material);
+    return static_cast<int>(doc_["materials"].Size()) - 1;
+}
+
+int Builder::build_mesh(const Geometry& geometry)
+{
+    const Data* position = geometry.vertex_array.get();
+    if (position == nullptr || position->value_size() != 12)
+    {
+        warn("write_gltf: Geometry 缺有效顶点位置数组（需 vec3 / 12 字节），该节点已跳过");
+        return -1;
+    }
+
+    const MeshKey key{position,
+                      geometry.normal_array.get(),
+                      geometry.tex_coord_array.get(),
+                      geometry.color_array.get(),
+                      geometry.indices.get(),
+                      geometry.material.get()};
+    for (std::size_t i = 0; i < meshes_.size(); ++i)
+    {
+        if (meshes_[i] == key)
+        {
+            return static_cast<int>(i); // 共享几何 ⇒ 复用同一 mesh
+        }
+    }
+
+    const int position_accessor = build_accessor(*position, false);
+    if (position_accessor < 0)
+    {
+        return -1;
+    }
+
+    rapidjson::Value attributes(rapidjson::kObjectType);
+    attributes.AddMember("POSITION", rapidjson::Value(position_accessor), alloc());
+    if (const Data* normal = geometry.normal_array.get(); normal != nullptr && normal->value_size() == 12)
+    {
+        const int index = build_accessor(*normal, false);
+        if (index >= 0)
+        {
+            attributes.AddMember("NORMAL", rapidjson::Value(index), alloc());
+        }
+    }
+    if (const Data* tex_coord = geometry.tex_coord_array.get(); tex_coord != nullptr && tex_coord->value_size() == 8)
+    {
+        const int index = build_accessor(*tex_coord, false);
+        if (index >= 0)
+        {
+            attributes.AddMember("TEXCOORD_0", rapidjson::Value(index), alloc());
+        }
+    }
+    if (const Data* color = geometry.color_array.get(); color != nullptr && color->value_size() == 12)
+    {
+        const int index = build_accessor(*color, false);
+        if (index >= 0)
+        {
+            attributes.AddMember("COLOR_0", rapidjson::Value(index), alloc());
+        }
+    }
+
+    rapidjson::Value primitive(rapidjson::kObjectType);
+    primitive.AddMember("attributes", attributes, alloc());
+    if (const Data* indices = geometry.indices.get(); indices != nullptr)
+    {
+        const int index = build_accessor(*indices, true);
+        if (index >= 0)
+        {
+            primitive.AddMember("indices", rapidjson::Value(index), alloc());
+        }
+    }
+    if (const Material* material = geometry.material.get(); material != nullptr)
+    {
+        const int index = build_material(*material);
+        if (index >= 0)
+        {
+            primitive.AddMember("material", rapidjson::Value(index), alloc());
+        }
+    }
+
+    rapidjson::Value primitives(rapidjson::kArrayType);
+    primitives.PushBack(primitive, alloc());
+    rapidjson::Value mesh(rapidjson::kObjectType);
+    mesh.AddMember("primitives", primitives, alloc());
+    add_extras(mesh, geometry);
+
+    array("meshes").PushBack(mesh, alloc());
+    meshes_.push_back(key);
+    return static_cast<int>(doc_["meshes"].Size()) - 1;
+}
+
+void Builder::add_extras(rapidjson::Value& object, const Object& source)
+{
+    const Metadata* metadata = source.metadata();
+    if (metadata == nullptr || metadata->empty())
+    {
+        return;
+    }
+    rapidjson::Value extras;
+    write_extras(*metadata, extras, alloc()); // D94 通道（含保留键 `_pls_kinds` ⇒ 往返保真）
+    object.AddMember("extras", extras, alloc());
+}
+
+int Builder::build_node(const Node& node)
+{
+    const auto* geometry = dynamic_cast<const Geometry*>(&node);
+    const auto* group = dynamic_cast<const Group*>(&node);
+    const auto* transform = dynamic_cast<const MatrixTransform*>(&node);
+
+    // 不支持的节点类型（Light / Camera / 自研）：warn + 整棵子树跳过（不静默产出空节点）。
+    if (group == nullptr && geometry == nullptr)
+    {
+        warn("write_gltf: 节点类型 '{}' 暂不支持导出，其子树已跳过", node.class_name());
+        return -1;
+    }
+
+    // 先序占位（glTF 的 node 索引自由编排 ⇒ 先占位便于子节点回填）。
+    array("nodes").PushBack(rapidjson::Value(rapidjson::kObjectType), alloc());
+    const std::size_t index = doc_["nodes"].Size() - 1;
+
+    // 局部变换：**列主序 16 个 float 原样落**（`MatrixTransform` 是 `Group` 派生，先判它）。
+    if (transform != nullptr && !is_identity(transform->matrix))
+    {
+        rapidjson::Value matrix(rapidjson::kArrayType);
+        const auto* v = reinterpret_cast<const float*>(&transform->matrix);
+        for (int i = 0; i < 16; ++i)
+        {
+            matrix.PushBack(rapidjson::Value(static_cast<double>(v[i])), alloc());
+        }
+        node_at(index).AddMember("matrix", matrix, alloc());
+    }
+
+    // 几何叶子 ⇒ `mesh`；几何不可导出则连节点一起撤（PopBack 撤回占位）。
+    if (geometry != nullptr)
+    {
+        const int mesh = build_mesh(*geometry);
+        if (mesh < 0)
+        {
+            doc_["nodes"].PopBack();
+            return -1;
+        }
+        node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
+    }
+
+    // 子节点（`Group` 派生，含 `MatrixTransform`）。
+    if (group != nullptr)
+    {
+        rapidjson::Value children(rapidjson::kArrayType);
+        for (const auto& child : group->children())
+        {
+            if (child == nullptr)
+            {
+                continue;
+            }
+            const int child_index = build_node(*child);
+            if (child_index >= 0)
+            {
+                children.PushBack(rapidjson::Value(child_index), alloc());
+            }
+        }
+        if (children.Size() > 0)
+        {
+            // ⚠️ 空数组**不写**：规范各数组字段均 `minItems: 1`（空数组非法）。
+            node_at(index).AddMember("children", children, alloc());
+        }
+    }
+
+    add_extras(node_at(index), node);
+    return static_cast<int>(index);
+}
+
+bool Builder::build(const ref_ptr<Object>& root)
+{
+    doc_.SetObject();
+
+    rapidjson::Value asset(rapidjson::kObjectType);
+    asset.AddMember("version", rapidjson::Value(kVersionCompat, alloc()), alloc());
+    asset.AddMember("generator", rapidjson::Value(kGenerator, alloc()), alloc());
+    doc_.AddMember("asset", asset, alloc());
+
+    const auto* node = root != nullptr ? dynamic_cast<const Node*>(root.get()) : nullptr;
+    if (node == nullptr)
+    {
+        warn("write_gltf: 根对象必须是场景节点（Node 派生），当前为 '{}'",
+             root != nullptr ? root->class_name() : "<空>");
+        return false;
+    }
+
+    const int root_index = build_node(*node);
+    if (root_index < 0)
+    {
+        warn("write_gltf: 根节点不可导出，已中止（无任何节点写出）");
+        return false;
+    }
+
+    rapidjson::Value scene_nodes(rapidjson::kArrayType);
+    scene_nodes.PushBack(rapidjson::Value(root_index), alloc());
+    rapidjson::Value scene(rapidjson::kObjectType);
+    scene.AddMember("nodes", scene_nodes, alloc());
+    rapidjson::Value scenes(rapidjson::kArrayType);
+    scenes.PushBack(scene, alloc());
+    doc_.AddMember("scenes", scenes, alloc());
+    doc_.AddMember("scene", rapidjson::Value(0), alloc());
+
+    // `buffers` 在**遍历结束后**才加：此刻才知道二进制载荷是否为空
+    //（空则整段省略 —— 规范 `minItems: 1` 不允许空数组）。
+    if (!bin_.empty())
+    {
+        // 末尾补齐到 4 字节：`append_bytes` 只保证**每次追加的起始**对齐，末段长度可能不是
+        // 4 的倍数；整体补齐可让 `byteLength` 与"按 4 对齐"的读法都无歧义（GLB 的 BIN chunk
+        // 本身也要求 4 对齐 ⇒ 同一份载荷两处通用）。
+        while (bin_.size() % 4 != 0)
+        {
+            bin_.push_back(0);
+        }
+        rapidjson::Value buffer(rapidjson::kObjectType);
+        buffer.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bin_.size())), alloc());
+        buffer.AddMember("uri", rapidjson::Value(bin_uri_.c_str(), alloc()), alloc());
+        array("buffers").PushBack(buffer, alloc());
+    }
+    return true;
+}
+
+std::string Builder::json() const
+{
+    rapidjson::StringBuffer buffer;
+    if (options_.pretty_json)
+    {
+        rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buffer);
+        writer.SetIndent(' ', 2);
+        doc_.Accept(writer);
+    }
+    else
+    {
+        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+        doc_.Accept(writer);
+    }
+    return std::string(buffer.GetString(), buffer.GetSize());
+}
+
+bool write_file(const Path& path, const void* data, std::size_t size)
+{
+    std::ofstream out(std::filesystem::path(path.native()), std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        warn("write_gltf: 无法写入文件 '{}'", path.string());
+        return false;
+    }
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    if (!out)
+    {
+        warn("write_gltf: 写入文件 '{}' 时出错", path.string());
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWriteOptions& options)
+{
+    if (options.profile != GltfProfile::Compat)
+    {
+        warn("write_gltf: 目前只实现 Compat+External 组合（profile=Native 尚未实现）");
+        return false;
+    }
+    if (options.container != GltfContainer::External)
+    {
+        warn("write_gltf: 目前只实现 Compat+External 组合（其余容器姿态尚未实现）");
+        return false;
+    }
+
+    // `.bin` = 同目录同名、仅换扩展名（`External` 姿态）；JSON 里的 `uri` 用**相对文件名**
+    //（只留文件名部分、**保留**扩展名 —— `simple_filename` 会连扩展名一起去掉，故补回）。
+    const Path bin_path = remove_extension(filename) + Path(".bin");
+    const std::string bin_uri = (simple_filename(bin_path) + file_extension(bin_path)).string();
+
+    Builder builder(options, bin_uri);
+    if (!builder.build(root))
+    {
+        return false;
+    }
+
+    const std::string text = builder.json();
+    if (!write_file(filename, text.data(), text.size()))
+    {
+        return false;
+    }
+    const auto& bin = builder.bin();
+    if (!bin.empty() && !write_file(bin_path, bin.data(), bin.size()))
+    {
+        return false;
+    }
+    return true;
+}
+
+} // namespace pls
