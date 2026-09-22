@@ -12,6 +12,15 @@
 // 此后写场景时 texture 不内嵌进序列化流，读场景时经外部文件恢复，且引用该
 // 对象的其它位置（写为同一 object_id）能重新解析到同一内存对象。
 //
+// ⚠️ **上述用法自 D93（2026-09-18）起已不可编译**（2026-09-22 核对）：
+//   `Object::set_object` 已**整体撤出**（元数据操作改为显式经 `Metadata`），且值域
+//   只收 `Value` 家族（`External` 是 `Object`）⇒ 本类**当前没有任何挂载点**。
+//   叠加"**零消费者**"（`git grep` 只命中自身 + 前向声明 + `apply(const External&)` 注册）
+//   ⇒ 处境见 `audit/core/core_different.md` 族 7 与 `planning/gltf_export_modes.md` §7 #2
+//   （**TF13**：是否改用 glTF 2.1 的 External Assets —— 那边形态是
+//   顶层 `files` + `externalAssets` + node.`externalAsset` 索引，与本类的"ID 区间表 +
+//   双文件往返"**不同构**，仓内已判"很可能重写"）。
+//
 // 与 VSG 原版的差异（记录于 08_io_mapping.md「Data 体系」段扩展条目）：
 //   - 不提供 traverse(RecordTraversal&)：PLS backend 域自研 RecordTraversal
 //     非 Visitor 体系，External 是序列化期元数据，无渲染遍历需求。
