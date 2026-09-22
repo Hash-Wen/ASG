@@ -45,6 +45,56 @@ option(PLS_BUILD_TESTS "Build unit tests" ON)
 option(PLS_BUILD_DATA_BRIDGE "Build pls_data_bridge (external data bridge, depends on assimp)" ON)
 
 # ---------------------------------------------------------------------------
+# 外部 glTF 规范校验器（官方 Khronos glTF-Validator；**可选**门禁）
+# ---------------------------------------------------------------------------
+# 为何要它：`docs/planning/gltf_export_modes.md` §8 验收项 2「**可被第三方读**」是唯一真判据；
+# 官方校验器是**独立第三方实现**（Dart AOT 编译的单文件 exe，**零运行时依赖**，Apache-2.0），
+# 对 `{Compat,*}`（`asset.version="2.0"` 输出）是权威判据（2.1 档它不认，另议）。
+#
+# 指定方式（优先级从高到低）：
+#   1) `-DPLS_GLTF_VALIDATOR=<gltf_validator.exe 路径>`（CI 显式指定，最稳）
+#   2) 自动搜索：PATH + 下方 HINTS
+#   3) 找不到 ⇒ **不注册**外部校验用例（本地没这工具也能全量跑绿）
+# `-DPLS_REQUIRE_GLTF_VALIDATOR=ON` ⇒ 找不到时 **configure 直接失败**（CI 用：防静默漏跑）。
+#
+# 下载（官方 Releases；实测 2.0.0-dev.3.10，win64.zip 内即 gltf_validator.exe）：
+#   https://github.com/KhronosGroup/glTF-Validator/releases/download/2.0.0-dev.3.10/gltf_validator-2.0.0-dev.3.10-win64.zip
+set(PLS_GLTF_VALIDATOR "" CACHE FILEPATH
+    "官方 glTF-Validator 可执行文件（空 = 自动搜索；只影响外部校验用例是否注册）")
+option(PLS_REQUIRE_GLTF_VALIDATOR "找不到 glTF-Validator 时 configure 报错（CI 用）" OFF)
+
+# 缓存值失效（文件被删/移动）⇒ 当作未指定并重新搜索，而不是让整个构建卡住
+if(PLS_GLTF_VALIDATOR AND NOT EXISTS "${PLS_GLTF_VALIDATOR}")
+    message(STATUS "PLS_GLTF_VALIDATOR 指向的文件不存在，改为自动搜索：${PLS_GLTF_VALIDATOR}")
+    set(PLS_GLTF_VALIDATOR "" CACHE FILEPATH
+        "官方 glTF-Validator 可执行文件（空 = 自动搜索）" FORCE)
+endif()
+if(NOT PLS_GLTF_VALIDATOR)
+    # NO_CACHE：每次 configure 重新搜索（否则删除工具后仍命中旧缓存结果）
+    find_program(_pls_gltf_validator
+        NAMES gltf_validator gltf_validator.exe
+        HINTS
+            "${PROJECT_SOURCE_DIR}/.tools/gltf_validator"   # 约定的稳定工具位（随仓库忽略）
+            "${PROJECT_SOURCE_DIR}/.ai_scratch/gltfval"     # 临时下载位（见 .gitignore）
+        NO_CACHE
+        DOC "官方 glTF-Validator 可执行文件")
+    if(_pls_gltf_validator)
+        set(PLS_GLTF_VALIDATOR "${_pls_gltf_validator}" CACHE FILEPATH
+            "官方 glTF-Validator 可执行文件（空 = 自动搜索）" FORCE)
+    endif()
+endif()
+
+if(PLS_GLTF_VALIDATOR)
+    message(STATUS "glTF-Validator: ${PLS_GLTF_VALIDATOR} ⇒ 注册外部校验用例 gltf_external_validate")
+elseif(PLS_REQUIRE_GLTF_VALIDATOR)
+    message(FATAL_ERROR
+        "PLS_REQUIRE_GLTF_VALIDATOR=ON 但未找到 gltf_validator；"
+        "请用 -DPLS_GLTF_VALIDATOR=<路径> 指定（下载见 cmake/validate_gltf.cmake 注释）")
+else()
+    message(STATUS "glTF-Validator: 未找到 ⇒ 跳过外部校验用例（-DPLS_GLTF_VALIDATOR=<路径> 可指定）")
+endif()
+
+# ---------------------------------------------------------------------------
 # CTest 开关（必须在**源码根**启用）
 # ---------------------------------------------------------------------------
 # include(CTest) 定义 BUILD_TESTING 选项，并在其为 ON 时于**本目录**调用 enable_testing()。

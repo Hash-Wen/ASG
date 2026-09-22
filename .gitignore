@@ -57,6 +57,10 @@ Thumbs.db
 # AI 暂存区：AI 助手产出的、与代码无关的临时文件（验证日志、测试输出等）统一放这里，不纳入版本控制
 .ai_scratch/
 
+# 本地外部工具位：如官方 glTF-Validator（gltf_validator.exe，见顶层 CMakeLists 的
+# PLS_GLTF_VALIDATOR）——二进制工具，不纳入版本控制
+.tools/
+
 # AI 工具工作区：CodeBuddy 的项目级数据（记忆/自动化/会话状态等）——**工具数据、非源码**，不纳入版本控制
 .codebuddy/
 

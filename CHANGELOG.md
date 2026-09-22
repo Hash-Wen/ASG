@@ -1107,3 +1107,37 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 - **并发核查（用户提问，非凭印象）**：rapidjson **无进程级可变状态** —— 38 个包头里唯一的非 const 静态量是 `document.h` 的 `thread_local`／`__declspec(thread)` 解析缓冲（源码注释原文 "Use thread-local storage to prevent races between threads"）；风险只在"共享同一个 `Document`（含其 allocator）"。本桥每次调用只建**局部** Document/Writer，元数据走 `snapshot()` **持锁快照** ⇒ 零共享，已加**并发用例**（发射 vs 并发写入 2000 轮）。
 
 **验收（读侧补后）**：`ctest -LE gpu` **5/5**；`[extras]` **139 断言 / 8 用例**。
+
+---
+
+## [v5 G2 前置] glTF 写出器首期：`{Compat, External}`（`.gltf` + `.bin`）/ First glTF Writer Slice
+
+**日期**：2026-09-22 ｜ **依据**：`decisions.md` **D90**（双档）+ **D94**（JSON 层 = rapidjson）+ **D95**（模式 = 两轴自由组合）+ `planning/gltf_export_modes.md`。
+
+**新增**（`include/pls/io/gltf.h` + `src/io/gltf.cpp`）
+- API：`GltfProfile{Compat,Native}` × `GltfContainer{External,Embedded,Binary,Packaged}` + `GltfWriteOptions` + `write_gltf(root, filename, options)`；**首期只实现 `{Compat, External}`**，其余组合**显式 warn + `false`**（不产半成品）。
+- 覆盖：`asset`（`version="2.0"`）/ `scene`+`scenes` / `nodes`（`MatrixTransform` 的**列主序 16 数** `matrix`；单位矩阵省略）/ `meshes`（POSITION/NORMAL/TEXCOORD_0/COLOR_0 + `indices`，POSITION 带 **`min`/`max`**）/ `materials`（`pbrMetallicRoughness` 因子 + `emissiveFactor` + `doubleSided`）/ **`extras`**（复用 D94 通道 ⇒ 元数据往返保真，含保留键 `_pls_kinds`）。
+- **跳过项全部 warn（不静默）**：纹理（`*_image` 需 PNG/JPEG 编码）· `Light`/`Camera`/自研节点（整棵子树）· 自定义 shader · 空数组键（规范 `minItems:1`）· 不受支持的元素宽（索引非 2/4 字节、顶点属性非 float vec2/vec3）。
+- **去重与对齐**：同源数组复用同一 `mesh`/accessor；`bufferView` 起始 **4 字节对齐**；`.bin` 末尾补齐到 4（GLB 的 BIN chunk 同要求，一份载荷两处通用）。
+- **确定性**：同场景两次导出**逐字节一致**（键序 = 遍历序、dtoa 最短往返、无指针序容器参与输出）；⚠️ **不自动生成任何身份信息**（否则破坏逐字节对拍）。
+
+**验收**：`ctest -LE gpu` **5/5**；新增 `tests/io/gltf_test.cpp`：`[gltf]` **60 断言 / 2 用例**（结构 / `min`-`max` / `extras`+`_pls_kinds` / `bufferView` 对齐 / `.bin` 大小 == `byteLength` / **确定性** / `pretty_json` / 未实现组合与非节点根返回 `false`）。
+
+**下一步**：①「**可被第三方读**」的外部验证（§8 的真判据：需最小场景样本 + 外部加载器）；② `{Compat, Binary}`（`.glb`，容器布局已从 three.js 双侧核实）；③ `{Native, *}`（UUIDv7 in `Asset` + 2.1 语义）。
+
+---
+
+## [v5 G2 前置] glTF 外部校验门禁：官方 Khronos 校验器进 CTest / External glTF Validation Gate
+
+**日期**：2026-09-22 ｜ **兑现上一步的「下一步 ①」**（`planning/gltf_export_modes.md` §8 验收项 2「**可被第三方读**」）。
+
+**新增**
+- CTest 用例 **`gltf_external_validate`**（label `external`）：清工作目录 → 跑 `[io][gltf]` 产样本（新增 `PLS_TEST_OUTPUT_DIR` 令测试**保留**产物）→ **解析报告断言 `numErrors == 0`**（不只信退出码）。实现 = `cmake/validate_gltf.cmake`（fail-closed：产物缺失 / 报告解析不出 ⇒ 红）。
+- **元用例 `gltf_external_validate_negative`**：把产物 `POSITION` 索引改越界 ⇒ **必须报错**，反证"判据非空转"（对齐 `gpu_t1_params_identity` 思路）。
+- CMake 开关（顶层 `CMakeLists.txt`）：`PLS_GLTF_VALIDATOR`（路径；空 = 自动搜 `PATH` / `.tools/gltf_validator/` / `.ai_scratch/gltfval/`）+ `PLS_REQUIRE_GLTF_VALIDATOR`（CI：找不到即 configure 失败）。**未找到 ⇒ 不注册该用例**（本地无此工具也能全绿）。
+
+**工具**：官方 **Khronos glTF-Validator `2.0.0-dev.3.10`**（Windows 官方预编译 `win64.zip`，解压即 `gltf_validator.exe`；Dart AOT ⇒ **零运行时依赖**；**Apache-2.0**）。⚠️ 它**只校 glTF 2.0 + GLBv2** ⇒ 2.1 档不适用，届时另设判据。
+
+**验收**：`gltf_external_validate` + 元用例均 **Passed**；`ctest -LE gpu` **5/5 → 6/6**；判据留档 `numErrors=0 / numWarnings=0 / numInfos=1`（`UNUSED_OBJECT` @ `/meshes/0/primitives/0/attributes/TEXCOORD_0`）。
+
+**边界**：① 只覆盖 `{Compat, External}`（`.glb` 待 `{Compat,Binary}` 落地并入）；② 样本场景暂无灯；③ `numInfos` 不作门禁（当前 1 条属设计选择：无贴图仍导 UV）。

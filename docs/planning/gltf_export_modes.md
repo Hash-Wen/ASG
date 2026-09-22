@@ -1,7 +1,8 @@
 # glTF 导出模式设计（现行 · 待拍板）
 
-> **状态**：**设计稿（2026-09-22 建立）**。命名口径已按用户倾向定为 `Native` / `Compat`（备选见 §2）；
-> 轴 / 开关 / §7 的两处阻塞项**待拍板**后才登总账（拟 **D95**）。
+> **状态**：**现行（2026-09-22 建立；命名、UUID 口径与首期已定 → 总账 `decisions.md` **D95**）**。
+> 两条轴**不命名组合、自由组合**（用户拍板）；§7.1 UUID 口径已定；**首期 `{Compat, External}` 已落地**
+> （见 §8 / `CHANGELOG.md`）。§7 仍待拍板：`External` 机制（**TF13**，挡 `{Native, Packaged}`）。
 >
 > **上游依据**：`decisions.md` **D90**（目标格式 = glTF 2.1：「2.1 优先的内部模型 + **双档输出**」）、
 > **D94**（JSON 层 = rapidjson）；`planning/target_format_mapping.md` §11（2.1 特性清单）/ §16（三提案与双档）；
@@ -132,8 +133,20 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 | # | 验收项 | 判据 |
 |---|---|---|
 | 1 | **extras 往返** | `Metadata` → 各实体 `extras` → 读回，`Metadata::compare == 0`（底座已在 `io/extras.h`） |
-| 2 | **可被第三方读**（唯一真判据） | 导出的 `.glb` / `.gltf` 能被 Blender（或 three.js loader）打开 ⇒ 需一件**最小场景样本**（建议 `geometry_builder::create_box` + 一个 PBR 材质 + 一盏灯） |
+| 2 | **可被第三方读**（唯一真判据） | ✅ **已落成 CTest 门禁（2026-09-22）**：产物交**官方 Khronos glTF-Validator** 判卷 —— `{Compat, External}` 实测 **`numErrors=0 / numWarnings=0 / numInfos=1`**（唯一 Info = `UNUSED_OBJECT` @ `/meshes/0/primitives/0/attributes/TEXCOORD_0`）。原始形态仍保留：由 Blender / three.js loader 打开 |
 | 3 | **二进制布局** | GLB 头 / 两 chunk / 4 字节对齐 **逐字节断言**；`asset.version` 与 `extensionsUsed` 字段断言 |
+
+> **验收项 2 的执行方式（2026-09-22 落地）**：`ctest -L external` 两条用例 ——
+> ① `gltf_external_validate`：清工作目录 → 跑 `[io][gltf]` 产样本（新增 `PLS_TEST_OUTPUT_DIR`
+> 令测试**保留**产物 ⇒ 不另造"样本导出 API"）→ **解析报告断言 `numErrors == 0`**（不只信退出码）；
+> ② `gltf_external_validate_negative`（**元用例**）：把产物 `POSITION` 索引改越界 ⇒ **必须报错**，
+> 反证"判据非空转"（对齐仓内 `gpu_t1_params_identity` 的做法）。
+> 实现 = `cmake/validate_gltf.cmake`（fail-closed：产物缺失 / 报告解析不出 / 改坏未生效 ⇒ 红）；
+> CMake 开关 = `PLS_GLTF_VALIDATOR`（路径，空=自动搜索）+ `PLS_REQUIRE_GLTF_VALIDATOR`（CI 防漏跑）；
+> **未装工具的机器不注册该用例**（照常 `ctest` 全绿）。
+> **工具**：官方预编译 `gltf_validator-2.0.0-dev.3.10-win64.zip`（Apache-2.0，Dart AOT ⇒ 零运行时依赖）；
+> ⚠️ 它**只校 glTF 2.0 + GLBv2** ⇒ `{Native, *}`（2.1）**不适用**，届时另设判据。
+> ⚠️ 当前只覆盖 `{Compat, External}`（`.gltf`）；`{Compat, Binary}`（`.glb`）落地后并入同一门禁。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），
 > 再补 `{Compat, Binary}`。
