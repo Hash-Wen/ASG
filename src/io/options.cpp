@@ -10,9 +10,10 @@ namespace pls
 
 Options::Options()
 {
-    // 与 VSG 原版一致：Options 创建即带 Auxiliary 容器，后续 set_object 等
-    // 元数据操作可直接使用，无需判空。
-    or_create_auxiliary();
+    // ⚠️ D93（2026-09-18）：**不再预建元数据容器** —— `Options` 是 io 运行时配置、
+    // **不进 glTF**（`target_format_mapping.md` §16.2），故不在"需要 extras 的资产对象"清单内
+    // ⇒ 它没有 `metadata()`/`get_or_create_metadata()`（那套只在 `Asset` 派生类型上）。
+    //（M2 期间这里曾 `get_or_create_metadata()`，是本库唯一预建容器的类型 —— 随清单位置化而撤。）
 
     // 各格式假定的坐标系约定默认表（VSG 原版同款）：
     // glTF / glb / Collada 约定为 Y 轴向上，STL / OBJ 无强约定（模型自带朝向）。
@@ -37,9 +38,8 @@ Options::Options(const Options& options, const CopyOp& copyop) :
 {
     // reader_writers 浅拷贝：共享插件实例（VSG 同款，插件按全局单例注册）。
     //
-    // Auxiliary 元数据（user_objects_）不复制：PLS 的 Auxiliary 无整表拷贝接口，
-    // 且 Options 元数据当前无消费者；将来需要时再给 Auxiliary 加 copy 接口。
-    or_create_auxiliary();
+    // 元数据：`Options` 不参与（D93 —— 它是 io 运行时配置、不进 glTF，不在"需要 extras
+    // 的资产对象"清单内）⇒ 无容器可复制、也无"整表拷贝接口"问题。
 }
 
 Options::~Options() = default;

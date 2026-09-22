@@ -67,12 +67,11 @@ public:
         _data(_allocate(num_elements)),
         _size(num_elements) { dirty(); }
 
-    Array(uint32_t num_elements, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array(uint32_t num_elements, value_type* data, const Properties& in_properties = {}) :
         Data(in_properties, sizeof(value_type)),
         _data(data),
         _size(num_elements)
     {
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
@@ -85,10 +84,10 @@ public:
         dirty();
     }
 
-    Array(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t num_elements, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t num_elements, const Properties& in_properties = {}) :
         _size(0)
     {
-        assign(storage, offset, stride, num_elements, in_properties, mipmap_layout);
+        assign(storage, offset, stride, num_elements, in_properties);
     }
 
     explicit Array(std::initializer_list<value_type> l) :
@@ -193,7 +192,7 @@ public:
     }
 
     // 接管外部内存：num_elements 个元素，data 为外部指针（本对象不负责释放）。
-    void assign(uint32_t num_elements, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(uint32_t num_elements, value_type* data, const Properties& in_properties = {})
     {
         _delete();
 
@@ -203,12 +202,11 @@ public:
         _data = data;
         _storage = nullptr;
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
     // 引用其它 Data 的存储子区间：offset 字节偏移，stride 字节步长。
-    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t num_elements, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t num_elements, const Properties& in_properties = {})
     {
         _delete();
 
@@ -226,7 +224,6 @@ public:
             _size = 0;
         }
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 

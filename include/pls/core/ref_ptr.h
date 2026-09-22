@@ -10,8 +10,8 @@ namespace pls
 
 // 引用计数接口约束（C++20 concept，duck-typing）：
 // ref_ptr 的侵入式引用计数要求 T 提供 ref()/unref()。注意 T **不必**继承
-// Object——Auxiliary 即独立实现该接口的非 Object 类型（observer_ptr 持
-// ref_ptr<Auxiliary>，见 auxiliary.h「独立侵入式引用计数」）。
+// Object——ObserverHook 即独立实现该接口的非 Object 类型（observer_ptr 持
+// ref_ptr<ObserverHook>，见 observer_hook.h「独立侵入式引用计数」）。
 //
 // 该概念不挂在类/成员声明上（requires-clause 会在「转换/候选探测」阶段对
 // 不完整 T 求值而失败，破坏 ref_ptr<IncompleteT> 成员声明模式，如
@@ -30,10 +30,31 @@ concept ReferenceCounted = requires(T& t)
 //
 // 侵入式引用计数智能指针，参考 vsg::ref_ptr<T> 设计。支持显式所有权转移
 // （move）以及 ref_ptr 类型之间的隐式向上转型。T 须满足 ReferenceCounted
-// （通常为 Object 派生，或独立实现 ref()/unref() 的类型如 Auxiliary）。
+// （通常为 Object 派生，或独立实现 ref()/unref() 的类型如 ObserverHook）。
 //
 // 注意：模板类在实例化时由调用方生成，不参与 DLL 导出，因此无需导出宏。
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// `ref_ptr` 类型判别（供**重载约束**用，D93）。
+//
+// 用途：`Metadata` 同时提供 `add_entry(key, const ref_ptr<Data>&)` 与裸值便利模板
+// `add_entry<T>(key, const T&)`。若不加约束，传 `ref_ptr<Value<int>>` 时**模板会以
+// `T = ref_ptr<Value<int>>` 精确匹配**、盖过需要派生→基类转换的非模板重载 ⇒ 模板体
+// 内又构造 `ref_ptr<Value<ref_ptr<...>>>` 调回自己 ⇒ **无限实例化**（实测报
+// C1202「递归类型或函数依赖项上下文太复杂」，不是运行期死循环而是编译期爆栈）。
+// 故裸值模板一律约束 `!is_ref_ptr_v<T>`。
+// ---------------------------------------------------------------------------
+template<typename T>
+struct is_ref_ptr : std::false_type
+{
+};
+template<typename T>
+struct is_ref_ptr<ref_ptr<T>> : std::true_type
+{
+};
+template<typename T>
+inline constexpr bool is_ref_ptr_v = is_ref_ptr<T>::value;
+
 template<typename T>
 class ref_ptr
 {

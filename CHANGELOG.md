@@ -902,3 +902,183 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 `FAIL 判据 = 成片度超限（局部剧烈差异，肉眼可见）`。
 
 **详见**：`docs/verification/backends_diff.md`「多视角扫描与成片度判据」**§3**（新增节）。
+
+---
+
+## [v5 G2] `ComputeBounds` 落地（glTF 2.1 `boundingVolume` 的标准落点）
+
+**日期**：2026-09-16 ｜ **影响**：LOD / 延迟加载 / 可见性剔除三者的**公共前置**（2.1 把它标准化为节点级 `boundingVolume`），也是 glTF 写出器的必需件。
+
+**变更**
+- 新增 `include/pls/nodes/compute_bounds.h` + `src/nodes/compute_bounds.cpp`：`ComputeBounds : ConstVisitor`，遍历场景图算出**世界空间**包围盒（`dbox bounds`）。落 **nodes 域** —— VSG 在 `utils` 域，而 PLS 无 utils 域（既定口径），同 `create_box` 的先例。
+- **与渲染路径逐位同源**（包围盒可用的前提）：`world = parent_world * mt.matrix`、`p_world = world * p` —— 与 `backend/scene_collect.h` 的 `collect_draw_children`、`backend/geometry_cache.cpp` 的顶点烘焙**同一算法**；顶点按 `value_size()` 步长取 12 字节，与打包顶点**同一写法**。
+- **有 `indices` 时只计被索引到的顶点**（= `DrawIndexed` 画出的集合，孤立顶点不得撑大盒）；索引宽度按 16/32 位判定，越界索引跳过（守 UB）。
+- **坐标系语义（消费方必读）**：`visit<ComputeBounds>(N)` 已含 N 自身矩阵 ⇒ 结果是 **N 的子树在 N 的父系**；故"父包住后代"的精确形式是 `M_N * visit(C).bounds ⊆ visit(N).bounds`（经子矩阵抬升后成立）。
+- 裁剪（等消费者出现再补）：`useNodeBounds` / `add(const dbox&)` / `add(const dsphere&)` / 实例化路径 / `Transform` / `Text` —— PLS 尚无 LOD / CullGroup / PagedLOD 等节点。
+
+**验收**：`tests/nodes/compute_bounds_test.cpp`（6 用例 / **36 断言**）全绿；CTest 新增 **`pls_nodes`** 组；非 GPU 全量 **5/5**（含 `doc_changelog_length`）。
+
+**详见**：`docs/audit/nodes/nodes_mapping.md`（PLS 扩展表）；`docs/planning/target_format_mapping.md` §11.6 / §15（落地顺序第 3 项）/ §16.7 **TF14**。
+
+---
+
+## [v5 G2 前置] 删除休眠件 `MipmapLayout` / Remove Dormant MipmapLayout
+
+**日期**：2026-09-18 ｜ **影响**：清掉"**能力在、用户零**"的半搬件 —— 它是 `decisions.md` **D92**（元数据值域收窄为只 `Value`）的**第一步**，与 `Auxiliary` 拆分（`planning/auxiliary_split.md`）正交。
+
+**变更**
+- **删除全链路**：`core/mipmap_layout.h` / `.cpp`（类型 + 序列化）、`ObjectFactory` 的 `add<MipmapLayout>()`、`tests/core/mipmap_layout_test.cpp` + `rtti_test.cpp` 的相关断言；`Data` 的 `set_mipmap_layout` / `get_mipmap_layout` 以及 `compute_value_count_including_mipmaps` / `pixel_extents` 里的 layout 分支；`Array` / `Array2D` / `Array3D` 的构造函数与 `assign` 的 `MipmapLayout*` 尾参（**皆为默认参数 ⇒ 调用方零影响**）。
+- **删除依据 = 零消费者**（**不是**"能力不需要"）：`MipmapLayout::create` 全仓**仅出现在 `tests/`**（生产代码无人能造出 layout）⇒ `data.cpp` 两个 `if (get_mipmap_layout())` 分支**永不执行**；且 `Object::read/write` 为空 ⇒ 即便挂了也不落盘（**潜在缺陷**，随删除一并消失）。
+- **登记为"与 VSG 的有意偏离"**：VSG 有该类且真在用（`TransferTask` 读它算各级 mip / 压缩块偏移）⇒ 已记入 `audit/core/core_different.md` §3.2 末条与 `reference/vsg_migration/01_core_mapping.md`；**重引入触发条件** = 采用"预生成 mip 的压缩纹理资产"（KTX2 / DDS）时按届时需求重建。
+
+**验收**：`ctest -LE gpu` **5/5 全绿**（`doc_changelog_length` + `pls_all` / `pls_core` / `pls_io` / `pls_nodes`）；构建零错误（`mipmap_layout.cpp` 已不在编译列表）。
+
+**详见**：`decisions.md` **D92**；`planning/auxiliary_split.md` §4.2（"零作用"三条证据）/ §4.3（定档与触发条件）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M1：新增 `Metadata` 容器类型 / Add Metadata Container
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D92** 的第 2 步。M1 = **只加不改** —— 新类型与成员就位，`Object` 的旧转发（`set_object` 等）**仍走 `Auxiliary`** ⇒ **零行为变化**。
+
+**变更**
+- 新增 `include/pls/core/metadata.h` + `src/core/metadata.cpp`：`Metadata : Inherit<Object, Metadata>` —— 元数据容器（`map<string, ref_ptr<Object>>` + **自带锁**）。头注释写死两条硬约束：① **持有方式**（宿主独占 ⇒ 裸指针 + **复用 `Object` 自带计数**）；与 `Auxiliary` 的**手写计数相反**，因为后者必须**活得比宿主久**；② **锁的语义边界**（只保证"已持强引用"下容器完整，**不是生命周期锁**）。
+- `Object` 新增 `Metadata* metadata_{nullptr}`（**+8B/对象**）、`get_or_create_metadata()`（**惰性**：不写元数据不分配）、`metadata()` 及其 const 版；`~Object()` 释放宿主那份引用。
+- **API 重命名（同日，纯重命名、零行为变化，9 处调用点）**：`Object::or_create_auxiliary()` → **`get_or_create_auxiliary()`**、`or_create_metadata()` → **`get_or_create_metadata()`**。**依据**：原"去 `get_` 前缀"整改对 `getOrCreate` 类**不适用**（去掉 `get` 后动词也没了、只剩连词 ⇒ `or_create_auxiliary` 读作句子碎片；而 `getAuxiliary`→`auxiliary` 去掉后还剩名词 ⇒ 成立）⇒ 与 VSG 原版 `getOrCreateAuxiliary` 同名。`reference/vsg_migration/01_core_mapping.md` 命名整改条已**追加更正**（原文留痕）。
+- `Metadata` 是**新增可遍历类型** ⇒ 按 `visitor.h:65-67` 的明文约定同步注册 `apply(Metadata&)` / `apply(const Metadata&)`（`visitor.h` / `const_visitor.h` / `visitor.cpp` 降级转调）—— 否则该类型无法被派发。
+- ⚠️ `Metadata::compare` **不调用** `Object::compare`：M2 起后者会回调 `metadata_->compare`，互相调用将**无限递归** ⇒ 改为自行做类型定序，该约束已写进注释。
+
+**验收**：`ctest -LE gpu` **5/5**；新增 `tests/core/metadata_test.cpp`（5 用例：惰性分配 / **"旧转发仍走 Auxiliary"**（M1 零变化的关键断言）/ 容器行为 / 三态比较 / accept 精确派发），`[metadata]` 过滤 **45 断言 / 6 用例**全绿。
+
+**顺带发现（未修，已入待办）**：`Object::object<T>(key)` / `ref_object<T>(key)` 的**模板形式在 MSVC 下不可用**（重载集里 `<` 被当比较运算符 ⇒ C3867 / C2275）；全仓**零调用点**故从未暴露 ⇒ 记入 `audit/core/core_todo_list.md` 第 10 项（附等价写法 `object(key)->cast<T>()`）。
+
+**详见**：`planning/auxiliary_split.md`（A1/A2 已定 + M1~M5 计划）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M2：元数据转发切换到 `Metadata` / Switch Metadata Forwarding
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D92** 的第 3 步。**真行为变更**：`Object` 的元数据不再挂在 `Auxiliary` 上 —— 两职责正式解耦。
+
+**变更**
+- **转发切换**（`src/core/object.cpp`）：`set_object` / `object` / `ref_object` / `remove_object` / `compare` / 拷贝构造 / 拷贝赋值 全部改走 `metadata_`；`compare` 改比 `Metadata`（`Auxiliary::compare` 随之失去唯一调用方，M3 一并删）。
+- **整表接口**：新增 `Metadata::snapshot()`（**持锁**取全表副本）与 `assign()`（**持锁**整表替换）⇒ 取代拆分前"直接读 `auxiliary_->user_objects_`（**绕过锁**）"的做法。同时**删掉"宿主独有"守卫** —— 那是为 `Auxiliary` 的 `connected_object` 断链态准备的，`Metadata` 恒为宿主独占、无该状态。
+- **连带改动（不做就是 bug）**：`Data::_clear()` 由 `auxiliary()->clear()` 改为 `metadata()->clear()` —— 元数据端点已迁走，不跟着迁会导致"数据清空后元数据**残留**"。
+- **`Options` 解耦**（`src/io/options.cpp`）：构造由 `get_or_create_auxiliary()` 改为 `get_or_create_metadata()` ⇒ 现在 `metadata() != nullptr` 且 `auxiliary() == nullptr`（库内**唯一**预建容器的类型，其余保持惰性）。
+- **旧限制消除**：`Options` / `Data` 注释里"PLS 的 Auxiliary 无整表拷贝接口 ⇒ 不复制元数据"**不再成立** ⇒ `Options` 拷贝构造现在**整表复制**元数据（经基类 `Object(rhs, copyop)`）；`Data::_copy` 仍不复制，但改为**语义选择**而非接口限制。
+
+**验收**：`ctest -LE gpu` **5/5**（含 `value_test` / `copy_op_test` / `data_test` / `objects_*` / `observer_ptr_test` —— "旧行为保持"的证据）；`[metadata]` **77 断言 / 10 用例**（M1 时 45 / 6）。新增 `tests/io/options_test.cpp`（io 域第 2 个测试文件），并在 `metadata_test.cpp` 补 3 个用例：**转发已切换**（`metadata() != nullptr && auxiliary() == nullptr`，即 M1 那条断言的**翻转**）、**整表接口**（snapshot 是副本 / assign 是替换）、**宿主克隆**（元数据整表复制且**容器不共享**）。
+
+**本步修掉一个覆盖盲区**：`copy_op_test` 里的克隆对象**全无元数据** ⇒ 拆分前那条拷贝路径**从未被测过**；M2 新增的克隆用例是它第一次被执行。
+
+**详见**：`planning/auxiliary_split.md` §6（M3 = `Auxiliary` 瘦身：元数据方法转死代码待删）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M3：瘦身为 `ObserverHook` / Rename to ObserverHook
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D92** 的第 4 步 —— 拆分**收口**：两个类型各自只干一件事，名字也分开。
+
+**变更**
+- **删元数据职责**：`Auxiliary` 移除 `user_objects_` 与 `set_object` / `object` / `ref_object` / `remove_object` / `clear` / `compare`（M2 后它们已是**死代码**；`Auxiliary::compare` 的唯一调用方 M2 已改用 `Metadata::compare`）。
+- **改名 `Auxiliary` → `ObserverHook`**（D92 / 设计稿 §2 明文）：文件 `core/auxiliary.h`/`.cpp` → `core/observer_hook.h`/`.cpp`（**旧文件删除**）；符号 `Object::auxiliary()` → `observer_hook()`、`get_or_create_auxiliary()` → `get_or_create_observer_hook()`、`set_auxiliary()` → `set_observer_hook()`、成员 `auxiliary_` → `observer_hook_`；`observer_ptr` 内部成员同步。
+- **⚠️ 与 VSG 的同构关系到此终结**：VSG 的 `vsg::Auxiliary` 是**一个**类型兼任两职（`userObjects` 容器 + 断链钩子，且被 `Object::read/write` 序列化）；PLS 侧是 **`Metadata`（容器）+ `ObserverHook`（钩子）两个**类型。已登记 `core_different.md` 族 2 与 `01_core_mapping.md`。
+- **逐行未动**：`_attempt_delete` ↔ `signal_connected_object_to_be_deleted` 的**竞态协商逻辑**（设计稿 §6 明令 M1~M5 全程不得触碰）。
+
+**验收**：`ctest -LE gpu` **5/5**；`[observer_ptr],[metadata]` **98 断言 / 12 用例**；`observer_ptr_test`（断链语义）全绿。
+
+**⚠️ 顺带更正一处失实的验收措辞**：设计稿 §6 把 M3 验收写作"`observer_ptr_test` 绿（**含竞态用例**）"—— **该竞态用例并不存在**：全仓测试 `thread|竞态|race|atomic` **零命中**，`observer_ptr_test` 只有 2 个**顺序**用例，`core_test.md` 亦自记"锁并发竞态 ⬜ 待多线程环境"。**连带影响**：`decisions.md` **D91** 的论据 ③ 引用"`observer_ptr_test` 的（竞态）用例"作对照 —— 该**引用不成立**（删除协商**能力**确实存在且是真障碍，但**没有测试**在守它）。两处均已追加更正、**原文不动**。
+
+**详见**：`planning/auxiliary_split.md` §6（M4 = 值域收窄 + `kind` 标签 + `External` 正式字段；M5 = 公开面收口 + 文档回写）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M3.5：`Metadata` 锁纪律修复 / Lock-Discipline Fixes
+
+**日期**：2026-09-18 ｜ **性质**：**纯内部实现修复**（无 API 变化、单线程逐位等价）。**起因**：M3 后复核"`user_objects_` 全程锁"这条优化（`core_different.md` 族 2）—— 查出**锁装对了、边界没盖住**的两处漏洞。
+
+**H1 · `ref_object` 的 `+1` 在锁外（真 UAF 窗口）**
+- 旧写法 `return ref_ptr<Object>{object(key)};`：`object()` 在**锁内**取裸指针 → **出锁** → 构造 `ref_ptr` 时才 `ref()`。该窗口内另一线程 `remove_object` / 覆写 ⇒ 在**已释放对象**上自增引用计数。
+- **修**：查找与 `+1` 放进**同一临界区**（`ref_ptr{itr->second}` 在锁内构造），两版（含 const）同修。
+- **来源**：从 `Auxiliary::ref_object` **原样继承**（一字不差）—— 但 M2 把它搬进了"自称线程安全"的类型 ⇒ 性质变了。
+
+**H2 · 四条"删值"路径在锁内析构值对象**
+- `set_object`（覆写）/ `remove_object` / `clear` / `assign` 都在**持锁期间**析构旧 `ref_ptr` ⇒ 可能归零删除 ⇒ **持锁跑任意析构函数**（可能回调本容器 ⇒ 自死锁；也可能去拿别的锁 ⇒ 锁顺序不可枚举）。
+- **修**：四条路径统一为「**锁内摘出旧值 → 出锁后再析构**」。
+- **⚠️ 反证（实测，非推理）**：把 `remove_object` 改回旧的"锁内 `objects_.erase(key)`"后，本文件的删值回调用例让进程**异常终止**（只输出 Catch2 头、无结果无摘要）—— 值的析构发生在 `erase` **进行中**，而析构回调 `set_object` **改写同一张 map** ⇒ 结构破坏（UB），**比"自死锁"更糟**（自死锁至少不破坏内存）。该结论已写进 `metadata.cpp` 注释留痕。
+
+**新增测试**（`tests/core/metadata_test.cpp`，+2 用例 / +14 断言）
+1. **删值路径不在持锁期间跑析构**：探针值（`Value<int>` 派生）**析构时回调本容器** ⇒ 旧实现下**跑不完**，新实现下四条路径全过（**确定性，不需要多线程**）。
+2. **并发**：写者反复覆写/删除 + 读者只经 `ref_object` 取强引用（2000 轮）⇒ 旧实现下 UAF 可崩，新实现下终态自洽。⚠️ 属**概率性**用例：价值是"**有真 bug 时可能失败**"，而非"能稳定复现"。
+
+**验收**：`ctest -LE gpu` **5/5**；`[metadata]` **91 断言 / 12 用例**（M3 时 77/10），**连跑 5 次稳定**。
+
+**顺带更正两处结论**：① `planning/auxiliary_split.md` §3.1 原写"拆分后**不存在'同时持两把锁'的路径**"—— M2 的 `Metadata::compare` 正是（用 `std::scoped_lock` 防死锁算法 ⇒ **安全**，但结论句已不准确）；② `core_test.md` 的"族 2 锁并发竞态 ⬜ 待多线程环境"改为**已部分覆盖**（容器锁这一面已补；**断链协商的竞态分支仍无测试**，两者是两件事）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M4：值域收窄 + `kind` 标签 + extras round-trip / Value-Domain Narrowing
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D92** 的第 5 步（**A2 落地点**）。**目标**：元数据**可无损 JSON 化** = glTF `extras` 的前置。
+
+**变更**
+- **值域收窄（A2）**：`Metadata` 只接受 **`Value<T>` 家族** —— 判据 = 「`Data` 派生」**且**「`Data::value_kind() != nullptr`」同时成立（后者排除 `Array*`，前者排除任意 `Object`）。域外一律**拒绝**（`set_object` 返 false / `assign` 剔除 / `read` 丢弃），且**被拒时不创建容器**（不破"惰性分配"）。存储类型收窄为 `ref_ptr<Data>`。
+- **`kind` 标签（A5 / 提案 1 约束①③）**：`Data::value_kind()` 默认 `nullptr`；`Value<T>` 覆写为 **EXT_structural_metadata 风格**的 `type/componentType`（`SCALAR/INT32`、`VEC3/FLOAT32`、`STRING`…），由 `ValueKindTraits<T>` 提供 ⇒ **显式、稳定、不依赖 C++ 类型名**（跨语言/跨版本可映射）。**扩展槽**：自定义 `T` 特化 `ValueKindTraits` 返回 `"JSON"` 即入域（已有实测用例）。
+- **内容比较（修 TF8 / A6）**：`Metadata::compare` 由「指针值比较」升级为「**kind 序 + 内容比较**」（`Data::compare_value`；`std::string` 走字典序，`memcmp` 对它是错的）⇒ round-trip 可直接断言 `compare() == 0`。
+- **落盘（extras 通道）**：`Metadata::read/write` = `entry_count` + 逐条 `{key, kind, value}`；**`kind` 显式写入**且读回做**一致性校验**（不符则丢弃该条 + `warn`）。`ObjectFactory` 默认注册 `Metadata` + **值域全集 19 个**。
+- ⚠️ **域外处理用 `warn()` 而非 `assert`**：域外输入是**契约内**的（返回值 / 剔除 / 丢弃），Debug 下 abort 会与"返回 false"自相矛盾，也让"故意的负例测试"无法存在；仓库既有先例 = `ObjectFactory::create` 对未知类型也是 `warn`。
+
+**验收**：`ctest -LE gpu` **5/5**；`[metadata]` **153 断言 / 17 用例**（M3.5 时 91 / 12）。新增/改写 5 个用例：**值域收窄**（三处边界 + `assign` 剔除）、**`kind` 表**（9 标签 + 扩展槽）、**内容比较（TF8）**、**extras round-trip**（ascii 往返 + kind 校验 + 类型化读回 + 整表 `compare()==0`）、**已知陷阱钉桩**。
+
+**⚠️ 实测踩到一个隐藏陷阱（已登记 M5 / A8）**：`Metadata` **自己也是 `Object`** ⇒ 它用容器 API **遮蔽**了基类同名成员，而 `Object::get_value<T>` 内部走的是**基类** `Object::object()`（**宿主语义**：查"该 Metadata 作为宿主"的容器）⇒ **对 `Metadata` 调用 `get_value` 会静默返回 false**。正确用法：读表用 `object()` / `kind()` / `cast<Value<T>>()`。已写进 `metadata.h` 头注释 + 专门用例钉住（改语义时会立刻显形），去留归 **M5**。
+
+**⏸ 未做（已拍板推迟）**：**A4「`External` 正式字段」**。现值域收窄**确实断了它的挂载路**（VSG 用法 = `scene->set_object("external", external)`，就挂在元数据上），但 ① PLS 侧**零消费者**（"零消费者不补" —— D92 删 `MipmapLayout` 用的正是这条）；② 它是 **glTF 2.1 External Assets / 顶层 `files` 数组**的对应物，而 PLS 现形态（主文件写**区间** + 外文件写本体）与 2.1 形态**未必一致** ⇒ 很可能**重写**。详见 `core_different.md` 族 7 新增两条。
+
+**详见**：`planning/auxiliary_split.md` §5 / §6（M5 = 公开面收口 A8 + 文档回写）。
+
+---
+
+## [v5 G2 前置] `Auxiliary` 拆分 M5（部分）：删除不可用的类型化取回模板 / Remove Unusable `object<T>` Templates
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D92** 第 6 步（**A8 公开面收口**）的**第一件**；A8 的实质决定见下「⏸ 待拍板」。
+
+**变更**
+- **删除** `Object::object<T>(key)` / `ref_object<T>(key)`（含 const 版，`object.h`）。两条理由：
+  ① **入口实际不可用** —— 它们与同名**非模板**重载构成重载集 ⇒ MSVC 把 `obj->object<T>(key)` 解析成 `(obj->object) < T > (key)`（**C3867 / C2275**）；
+  ② **全仓零调用点**（自 2026-09「完整 core」落地起从未被使用）⇒ **无迁移成本**。
+- **等价替代**：类型化读回走 **`get_value<T>(key, value)`**（值域 M4 已收窄为只 `Value` 家族 ⇒ 该入口足以覆盖）；确需任意向下转型时用 `obj->object(key)->cast<T>()`。**删除处保留理由注释**（不静默丢接口），`01_core_mapping.md` 已追加更正（VSG 的 `getObject<T>` / `getRefObject<T>` 在 PLS 侧**无对应入口**）。
+
+**验收**：`ctest -LE gpu` **5/5**（零调用点 ⇒ 预期零行为变化，实测一致）。
+
+**⏸ 同属 M5、待拍板（A8 的实质决定）**：`Metadata` **自己也是 `Object`** ⇒ 它用容器 API 遮蔽了基类同名成员，而 `Object::get_value<T>` 内部走**基类** `Object::object()`（宿主语义）⇒ **`md->get_value<T>(k, v)` 静默返回 false**（M4 实测踩到；已登记 `metadata.h` 头注释 + 用例钉桩 + `core_todo_list` 第 11 项）。两条路：
+
+| | 做法 | 结果 | 代价 |
+|---|---|---|---|
+| **(a) 容器语义** | `Object::object/set_object/...` 改 **`virtual`**，`Metadata` 覆写 | `md->get_value` **读表**（直觉友好） | 引入若干虚函数；`remove_object` 的 **const 签名要抹平**（基类 const / 派生非 const） |
+| **(b) 宿主语义** | `Metadata` 的逐条访问器**收为 private + `friend class Object`** | 外部**一律宿主语义**（无例外、无歧义）；逐条读表改用公开的 `snapshot()` / `kind()` | 不能再从 `Metadata*` 直接取单条（须 `snapshot()`/宿主转发） |
+
+**倾向 (b)**：不引入虚函数、无 const 签名冲突、**歧义从根上消失**（(a) 仍留"Metadata 作为宿主时它自己的元数据去向"的边角语义）。但这是**公开面语义**决定 ⇒ 拍板后落定并回写全部文档。
+
+> ⚠️ **上述 (a)/(b)/(c) 三选项已作废**（同日）：用户提出「**对 metadata 的操作必须显式**（`node->metadata()->xxx`）」⇒ 从根上消解了"宿主 API 与容器 API 同名遮蔽"这一前提。**现行口径见下条 M5（D93）**。
+
+---
+
+## [v5 G2 前置] M5：元数据挂载点下移 + `Asset` 层 + 显式容器 API / Metadata as a Plain Part
+
+**日期**：2026-09-18 ｜ **影响**：`decisions.md` **D93**（**推翻 D92 的 A3**）。**M1~M5 至此收官。**
+
+**起因（用户两问推翻了我两轮论证）**：「**元数据自己也要背一份元数据, 这没必要吧?**」＋「**只有真正需要输出的类才要加 metadata 吧? 肯定不是 Object 加**」⇒ 我此前的"挂 `Object`（覆盖面对）"论证作废。
+
+**① `Metadata` 去 `Object` 化**：不再是 `Object` ⇒ 无"自己的元数据"成员、无**恒为 1 的空转计数**、不进工厂、不被遍历（`apply(Metadata&)` 双向注册删除）；宿主 `Asset` 用 `std::unique_ptr<Metadata>` **独占**（**独占性由类型系统保证** ⇒ 旧注释那条「拷贝构造不得复制容器指针，否则双 unref ⇒ 双释放」**消失**）；落盘改**非虚普通方法** `write/read`（值对象仍是 `Object`，逐条走 io）。
+**② 新增 `Asset` 基类**（`core/asset.h`）：判据 =「**会不会作为 glTF 实体被写出**」⇒ `Node`（含 **`Light` 及 4 派生**）+ `Material`/`Image`/`Sampler` 派生；`Value<T>`/`Array*`/`Data`/`Objects`/`Options`/`Window`/`Viewer` **不派生**。**覆盖率钉进类型系统**：`footprint_test.cpp` 用 `static_assert(is_base_of_v<Asset, T>)` 治"新增可导出类型忘加成员"。
+**③ 挂载点下移**：`Object` 只留 **1 个虚只读** `metadata()`（**不增加 sizeof** —— vptr 已在）；`Asset` 持容器 + **非虚** `get_or_create_metadata()` ⇒ 经 `Object*` 只能**读**，**写必须知道具体类型**。
+**④ 公开面显式化**：`Object` 上 `set_object`/`object`/`ref_object`/`remove_object`/`set_value`/`get_value` **全部撤出**；容器 API 按用户清单落地 —— `keys()`（字典序）/ `has_key()` / `size()` / `empty()` / `entry()` / `ref_entry()`（**锁内强引用**，承 M3.5 纪律①）/ `kind()` / `get_entry<T>()` / **`add_entry()`（仅新增）** / **`set_entry()`（upsert）** / `remove(key)` / `remove(keys)`（返回删除数）/ `clear()` / `snapshot()` / `assign()`。
+- 裸值便利重载必须 `requires(!is_ref_ptr_v<T>)` —— **不加会无限实例化**（实测 `C1202`：模板以 `T = ref_ptr<...>` 精确匹配盖过 `ref_ptr<Data>` 重载 ⇒ 模板体内又构造 `ref_ptr<Value<ref_ptr<...>>>` 调回自己）。`is_ref_ptr_v` 因此落在 `ref_ptr.h`。
+
+**验收**：`ctest -LE gpu` **5/5**；`[metadata]` **180 断言 / 12 用例** + `[footprint]` 2 断言（含台账）。
+
+**⑥ 体积账实测（x64 Debug）**：`Object=24B` → **`Asset=32B`（+8B = 一个指针）** · `Node=32B` · `Group=64B` · `Material=168B` · **`Value<int>=56B`（不变）** · `Vec3Array=72B` · **`Metadata=104B`（map 24B + `std::mutex` **80B**）** ⇒ **"内嵌容器"的真实代价 = +104B × 每个对象**（`Value<int>` 会 56→160B，+186%），比设计稿早先估算（+24B）**高 4 倍** ⇒ 下移决定由实测强力支持（差 13 倍）。
+
+**连带简化（都是 ① 的利息）**：`Data::_clear()` 退化为空操作；`Options` 撤出预建容器（不进 glTF ⇒ 不在清单内）；`Metadata::compare` 变普通成员（不再需 typeid 自判防递归）。
+
+**两处编译期教训（已写进注释留痕）**：`unique_ptr<Incomplete>` **与** `map<..., ref_ptr<Incomplete>>` 都要求**构造/析构 out-of-line**（否则每个包含该头的 TU 都实例化成员清理路径 ⇒ `C2338`/`C2027`）；便利模板与 `ref_ptr` 重载并存时**必须约束**（见上 `C1202`）。

@@ -11,8 +11,8 @@
 //     face_depth_and_count 用枚举分支而非 Vulkan 宏。
 //   - Origin / DataVariance 改 enum class（AGENTS.md 6.1-7 纯分类标记约定）。
 //   - 不迁移 operator new/delete：PLS Object 无自定义 operator new，保持一致。
-//   - _copy 不复制 Auxiliary 元数据：PLS Auxiliary 无整表拷贝接口且元数据
-//     无消费者（同 Options 阶段 5 先例）。
+//   - _copy 不复制元数据（`Metadata`，D92/M2）：容器侧现已提供整表接口
+//     （`snapshot`/`assign`），故此处是**语义选择而非接口限制**（见 data.cpp）。
 //   - read()/write() 推迟到 io 阶段 6（Input/Output 落地后回补，同 Options 先例）。
 // ---------------------------------------------------------------------------
 
@@ -29,9 +29,6 @@
 
 namespace pls
 {
-
-// 前向声明：Data::set/get_mipmap_layout 以指针使用（完整定义见 mipmap_layout.h）。
-class MipmapLayout;
 
 // 数据修改计数：记录 Data 内容被修改的次数，渲染端据此做增量更新判断。
 struct ModifiedCount
@@ -213,6 +210,20 @@ public:
     virtual const void* data_pointer(size_t index) const noexcept = 0;
     virtual void* data_release() = 0;                 // 移交数据所有权（返回裸指针）
 
+    // --- 元数据值域（D92 / M4）---------------------------------------------
+    // 能否作 glTF `extras` 落盘的值，取决于它**是否自带显式类型标签** —— JSON 原生类型
+    // 无法区分 `int`/`float`、`vec3`/`array`，**靠形状推断必脆**（提案 1 约束①）。
+    // `Data` 默认返回 **nullptr = 不是元数据值**（`Array*` 家族即如此）；`Value<T>` 家族
+    // 覆写为 EXT_structural_metadata 风格的 `type/componentType` 标签（见 value.h）。
+    virtual const char* value_kind() const noexcept { return nullptr; }
+
+    // 值内容三态比较（M4：使 `Metadata::compare` 由"指针值比较"升级为**内容比较**，TF8）。
+    // 基类默认 = 「`data_size()` 序 + `memcmp`」⇒ 对 POD 单值与数组都给出**一致的全序**：
+    // ⚠️ **顺序语义是字节序**（不跨端可移植），但**等值语义 = 内容相等** ✓ —— 调用方主要
+    // 判 `== 0`（round-trip 断言即如此）；`Value<std::string>` 覆写为字符串字典序
+    //（`sizeof(std::string)` 不含内容语义，memcmp 会比对到指针/SSO 缓冲）。
+    virtual int compare_value(const Data& rhs) const;
+
     virtual uint32_t dimensions() const noexcept = 0; // 数据维数（1/2/3）
     virtual uint32_t width() const noexcept = 0;
     virtual uint32_t height() const noexcept = 0;
@@ -253,16 +264,12 @@ public:
     // 数据修改计数是否与 mc 不同。
     bool different_modified_count(const ModifiedCount& mc) const noexcept { return _modified_count != mc; }
 
-    // 设置 mipmap 布局（仅当数据含 mipmap 且块压缩像素尺寸不整除块尺寸时需要）。
-    void set_mipmap_layout(MipmapLayout* mipmap_layout);
-    const MipmapLayout* get_mipmap_layout() const;
-
 protected:
     ~Data() override = default;
 
-    // 复制数据属性（不含 Auxiliary 元数据，见头注释）。
+    // 复制数据属性（`Data` 不携带元数据 —— D93：元数据只挂 `Asset` 派生类型）。
     void _copy(const Data& rhs);
-    // 清空关联元数据。
+    // `Array*::_delete()` 的收尾钩子；D93 后元数据不再挂 `Data` ⇒ 目前为空操作（见 data.cpp）。
     void _clear();
 
     ModifiedCount _modified_count;

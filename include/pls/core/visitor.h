@@ -15,6 +15,7 @@ class Object;
 class Data;
 class External;
 class Objects;
+class Asset;
 class Node;
 class Group;
 class Geometry;
@@ -75,6 +76,9 @@ public:
     virtual void apply(Data&);
     virtual void apply(External&);
     virtual void apply(Objects&);
+    // 资产对象层（D93）：`Node` 系与 `Material` / `Image` / `Sampler` 的共同基类。
+    // 增删可遍历类型时必须同步此处 + const_visitor.h + visitor.cpp（见类注释末段）。
+    virtual void apply(Asset&);
     virtual void apply(Node&);
     virtual void apply(Group&);
     virtual void apply(Geometry&);

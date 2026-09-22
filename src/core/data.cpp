@@ -1,6 +1,4 @@
-#include <pls/core/auxiliary.h>
 #include <pls/core/data.h>
-#include <pls/core/mipmap_layout.h>
 #include <pls/io/input.h>
 #include <pls/io/output.h>
 
@@ -64,17 +62,37 @@ int Data::compare(const Object& rhs_object) const
     return std::memcmp(data_pointer(), rhs.data_pointer(), data_size());
 }
 
+int Data::compare_value(const Data& rhs) const
+{
+    // 默认策略（M4）：先比长度，再逐字节 = 「`data_size()` 序 + `memcmp`」。
+    // 对 POD 单值（`Value<T>`）与数组都能给出**一致的全序**；等值语义 = 内容相等。
+    // ⚠️ 顺序是**字节序**（不跨端可移植）；需要内容语义的类型（如 `std::string`）自行覆写。
+    const size_t lhs_size = data_size();
+    const size_t rhs_size = rhs.data_size();
+    if (lhs_size != rhs_size)
+    {
+        return lhs_size < rhs_size ? -1 : 1;
+    }
+    if (lhs_size == 0)
+    {
+        return 0;
+    }
+    const int result = std::memcmp(data_pointer(), rhs.data_pointer(), lhs_size);
+    return result < 0 ? -1 : (result > 0 ? 1 : 0);
+}
+
 void Data::_copy(const Data& rhs)
 {
     properties = rhs.properties;
-    // 不复制 Auxiliary 元数据（含 mipmap 布局引用）：PLS Auxiliary 无整表
-    // 拷贝接口且元数据当前无消费者；需要时再给 Auxiliary 加 copy 接口（同
-    // Options 阶段 5 先例，记录于 08_io_mapping.md）。
+    // 元数据不在复制范围内 —— `Data` 本来就不携带元数据（D93：只挂 `Asset` 派生类型）。
 }
 
 void Data::_clear()
 {
-    if (auxiliary()) auxiliary()->clear();
+    // D93（2026-09-18）：`Data` **不再持有元数据**（元数据只挂在 `Asset` 派生类型上；
+    // `Data` / `Array*` / `Value<T>` 都不是）⇒ 本函数**退化为空操作**。
+    // 保留它是为了不打断 `Array` / `Array2D` / `Array3D` 在 `_delete()` 收尾处的调用点。
+    //（M2 期间这里曾是 `if (metadata()) metadata()->clear();` —— 随挂载点下移而消失。）
 }
 
 // 序列化（io 阶段 6 回补）：读写 Properties 元数据。PLS 无历史版本，故无
@@ -108,20 +126,6 @@ void Data::write(Output& output) const
     output.write_value<uint32_t>("data_variance", properties.data_variance);
 }
 
-void Data::set_mipmap_layout(MipmapLayout* mipmap_layout)
-{
-    if (mipmap_layout)
-        set_object("mipmapLayout", ref_ptr<MipmapLayout>(mipmap_layout));
-    else if (auxiliary())
-        remove_object("mipmapLayout");
-}
-
-const MipmapLayout* Data::get_mipmap_layout() const
-{
-    if (auto obj = object("mipmapLayout")) return obj->cast<MipmapLayout>();
-    return nullptr;
-}
-
 std::pair<uint32_t, uint32_t> Data::face_depth_and_count() const
 {
     // 依据 image_view_type 计算面深度与面数
@@ -145,41 +149,25 @@ std::size_t Data::compute_value_count_including_mipmaps() const
 
     auto [face_depth, face_count] = face_depth_and_count();
 
-    if (auto mipmap_layout = get_mipmap_layout())
+    std::size_t x = width() * properties.block_width;
+    std::size_t y = height() * properties.block_height;
+    std::size_t z = face_depth * properties.block_depth;
+
+    auto mip_levels = std::max(properties.mip_levels, uint8_t(1));
+    for (uint8_t level = 0; level < mip_levels; ++level)
     {
-        for (const auto& mipmap : *mipmap_layout)
-        {
-            // 向上取整到压缩块尺寸。
-            std::size_t w = (mipmap.x + properties.block_width - 1) / properties.block_width;
-            std::size_t h = (mipmap.y + properties.block_height - 1) / properties.block_height;
-            std::size_t d = (mipmap.z + properties.block_depth - 1) / properties.block_depth;
+        std::size_t w = (x + properties.block_width - 1) / properties.block_width;
+        std::size_t h = (y + properties.block_height - 1) / properties.block_height;
+        std::size_t d = (z + properties.block_depth - 1) / properties.block_depth;
 
-            count += w * h * d;
-        }
-        count *= face_count;
+        count += w * h * d;
+
+        if (x > 1) x = x / 2;
+        if (y > 1) y = y / 2;
+        if (z > 1) z = z / 2;
     }
-    else
-    {
-        std::size_t x = width() * properties.block_width;
-        std::size_t y = height() * properties.block_height;
-        std::size_t z = face_depth * properties.block_depth;
 
-        auto mip_levels = std::max(properties.mip_levels, uint8_t(1));
-        for (uint8_t level = 0; level < mip_levels; ++level)
-        {
-            std::size_t w = (x + properties.block_width - 1) / properties.block_width;
-            std::size_t h = (y + properties.block_height - 1) / properties.block_height;
-            std::size_t d = (z + properties.block_depth - 1) / properties.block_depth;
-
-            count += w * h * d;
-
-            if (x > 1) x = x / 2;
-            if (y > 1) y = y / 2;
-            if (z > 1) z = z / 2;
-        }
-
-        count *= face_count;
-    }
+    count *= face_count;
 
     return count;
 }
@@ -191,14 +179,6 @@ std::tuple<uint32_t, uint32_t, uint32_t, uint32_t> Data::pixel_extents() const
     uint32_t w = width() * properties.block_width;
     uint32_t h = height() * properties.block_height;
     uint32_t d = face_depth * properties.block_depth;
-
-    if (auto mipmap_layout = get_mipmap_layout())
-    {
-        auto mipmap = mipmap_layout->at(0);
-        w = mipmap.x;
-        h = mipmap.y;
-        d = mipmap.z;
-    }
 
     return {w, h, d, face_count};
 }

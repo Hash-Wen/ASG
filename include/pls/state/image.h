@@ -11,16 +11,17 @@
 // 详见 docs/reference/vsg_migration/04_state_mapping.md。
 // ---------------------------------------------------------------------------
 
+#include <pls/core/asset.h>
 #include <pls/core/copy_op.h>
 #include <pls/core/data.h>
-#include <pls/core/inherit.h>
 
 #include <cstdint>
 
 namespace pls
 {
 
-class PLS_API Image : public Inherit<Object, Image>
+// 基类为 `Asset`（D93）：贴图是 glTF 实体（`images[]`/`textures[]`，有自己的 `extras`）。
+class PLS_API Image : public Inherit<Asset, Image>
 {
 public:
     ref_ptr<Data> data;  // 像素数据（CPU 侧）

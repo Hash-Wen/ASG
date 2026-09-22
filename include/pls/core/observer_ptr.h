@@ -2,7 +2,7 @@
 
 #include <mutex>
 
-#include <pls/core/auxiliary.h>
+#include <pls/core/observer_hook.h>
 #include <pls/core/object.h>
 #include <pls/core/ref_ptr.h>
 
@@ -12,15 +12,15 @@ namespace pls
 // ---------------------------------------------------------------------------
 // observer_ptr
 //
-// 弱引用智能指针（参考 vsg::observer_ptr 设计），与 ref_ptr<Object>/Auxiliary
+// 弱引用智能指针（参考 vsg::observer_ptr 设计），与 ref_ptr<Object>/ObserverHook
 // 协同提供接近 std::weak_ptr 的能力：不持有宿主的强引用，但能感知宿主是否
 // 仍存活（场景图父子互指、回调持有等防循环引用的惯用手段）。
 //
 // 机制：
-//   1. 构造/赋值时经 ptr->or_create_auxiliary() 取宿主的附加对象并持有一份
-//      引用（auxiliary_）；宿主引用计数归零时（object.cpp _attempt_delete）
-//      Auxiliary 断链（connected_object_ 置空），valid() 据此变 false。
-//   2. 需要安全访问时经 operator pls::ref_ptr<T>() 转出强引用：锁 auxiliary
+//   1. 构造/赋值时经 ptr->get_or_create_observer_hook() 取宿主的附加对象并持有一份
+//      引用（observer_hook_）；宿主引用计数归零时（object.cpp _attempt_delete）
+//      ObserverHook 断链（connected_object_ 置空），valid() 据此变 false。
+//   2. 需要安全访问时经 operator pls::ref_ptr<T>() 转出强引用：锁 observer_hook_
 //      的互斥锁检查断链状态后再临时 ref，杜绝"检查与使用之间宿主被销毁"。
 //
 // 注意：模板类在实例化时由调用方生成，不参与 DLL 导出，无需导出宏。
@@ -36,23 +36,23 @@ public:
 
     constexpr observer_ptr() noexcept : ptr_(nullptr) {}
 
-    observer_ptr(const observer_ptr& rhs) noexcept : ptr_(rhs.ptr_), auxiliary_(rhs.auxiliary_) {}
+    observer_ptr(const observer_ptr& rhs) noexcept : ptr_(rhs.ptr_), observer_hook_(rhs.observer_hook_) {}
 
     // 从裸指针观察（R 为实际派生类型，允许向上转型）。
     template<typename R>
-    explicit observer_ptr(R* ptr) : ptr_(ptr), auxiliary_(ptr ? ptr->or_create_auxiliary() : nullptr)
+    explicit observer_ptr(R* ptr) : ptr_(ptr), observer_hook_(ptr ? ptr->get_or_create_observer_hook() : nullptr)
     {
     }
 
     template<typename R>
-    explicit observer_ptr(const observer_ptr<R>& ptr) noexcept : ptr_(ptr.ptr_), auxiliary_(ptr.auxiliary_)
+    explicit observer_ptr(const observer_ptr<R>& ptr) noexcept : ptr_(ptr.ptr_), observer_hook_(ptr.observer_hook_)
     {
     }
 
     // 从强引用观察（ref_ptr 的 or_create 路径与裸指针一致）。
     template<typename R>
     explicit observer_ptr(const pls::ref_ptr<R>& ptr) : ptr_(ptr.get()),
-                                                        auxiliary_(ptr ? ptr->or_create_auxiliary() : nullptr)
+                                                        observer_hook_(ptr ? ptr->get_or_create_observer_hook() : nullptr)
     {
     }
 
@@ -60,7 +60,7 @@ public:
     void reset() noexcept
     {
         ptr_ = nullptr;
-        auxiliary_.reset();
+        observer_hook_.reset();
     }
 
     template<typename R>
@@ -68,16 +68,16 @@ public:
     {
         ptr_ = ptr;
         // 注意：PLS ref_ptr::reset 为所有权转移语义（不 ref 新指针），不能直接
-        // reset(or_create_auxiliary()) 接管宿主的引用；先构造临时 ref_ptr 使
+        // reset(get_or_create_observer_hook()) 接管宿主的引用；先构造临时 ref_ptr 使
         // 引用计数 +1（独立持有一份），再 move 赋值。
-        auxiliary_ = pls::ref_ptr<Auxiliary>{ptr ? ptr->or_create_auxiliary() : nullptr};
+        observer_hook_ = pls::ref_ptr<ObserverHook>{ptr ? ptr->get_or_create_observer_hook() : nullptr};
         return *this;
     }
 
     observer_ptr& operator=(const observer_ptr& rhs) noexcept
     {
         ptr_ = rhs.ptr_;
-        auxiliary_ = rhs.auxiliary_;
+        observer_hook_ = rhs.observer_hook_;
         return *this;
     }
 
@@ -85,7 +85,7 @@ public:
     observer_ptr& operator=(const observer_ptr<R>& rhs) noexcept
     {
         ptr_ = rhs.ptr_;
-        auxiliary_ = rhs.auxiliary_;
+        observer_hook_ = rhs.observer_hook_;
         return *this;
     }
 
@@ -93,7 +93,7 @@ public:
     observer_ptr& operator=(const pls::ref_ptr<R>& rhs)
     {
         ptr_ = rhs.get();
-        auxiliary_ = pls::ref_ptr<Auxiliary>{rhs ? rhs->or_create_auxiliary() : nullptr};
+        observer_hook_ = pls::ref_ptr<ObserverHook>{rhs ? rhs->get_or_create_observer_hook() : nullptr};
         return *this;
     }
 
@@ -101,19 +101,19 @@ public:
     template<typename R>
     bool operator<(const observer_ptr<R>& rhs) const noexcept
     {
-        return (rhs.ptr_ < ptr_) || (rhs.ptr_ == ptr_ && rhs.auxiliary_ < auxiliary_);
+        return (rhs.ptr_ < ptr_) || (rhs.ptr_ == ptr_ && rhs.observer_hook_ < observer_hook_);
     }
 
     template<typename R>
     bool operator==(const observer_ptr<R>& rhs) const noexcept
     {
-        return rhs.auxiliary_ == auxiliary_;
+        return rhs.observer_hook_ == observer_hook_;
     }
 
     template<typename R>
     bool operator!=(const observer_ptr<R>& rhs) const noexcept
     {
-        return rhs.auxiliary_ != auxiliary_;
+        return rhs.observer_hook_ != observer_hook_;
     }
 
     template<typename R>
@@ -127,7 +127,7 @@ public:
         {
             return false;
         }
-        return rhs->auxiliary() < auxiliary_.get();
+        return rhs->observer_hook() < observer_hook_.get();
     }
 
     template<typename R>
@@ -141,7 +141,7 @@ public:
         {
             return true;
         }
-        return rhs->auxiliary() == auxiliary_.get();
+        return rhs->observer_hook() == observer_hook_.get();
     }
 
     template<typename R>
@@ -155,7 +155,7 @@ public:
         {
             return false;
         }
-        return rhs->auxiliary() != auxiliary_.get();
+        return rhs->observer_hook() != observer_hook_.get();
     }
 
     template<typename R>
@@ -169,7 +169,7 @@ public:
         {
             return false;
         }
-        return rhs->auxiliary() < auxiliary_.get();
+        return rhs->observer_hook() < observer_hook_.get();
     }
 
     template<typename R>
@@ -183,7 +183,7 @@ public:
         {
             return true;
         }
-        return rhs->auxiliary() == auxiliary_.get();
+        return rhs->observer_hook() == observer_hook_.get();
     }
 
     template<typename R>
@@ -197,11 +197,11 @@ public:
         {
             return false;
         }
-        return rhs->auxiliary() != auxiliary_.get();
+        return rhs->observer_hook() != observer_hook_.get();
     }
 
     // 宿主是否仍存活（bool 谓词；沿用 ref_ptr::valid 生态命名）。
-    bool valid() const noexcept { return auxiliary_ != nullptr && auxiliary_->connected_object() != nullptr; }
+    bool valid() const noexcept { return observer_hook_ != nullptr && observer_hook_->connected_object() != nullptr; }
 
     explicit operator bool() const noexcept { return valid(); }
 
@@ -211,13 +211,13 @@ public:
     template<typename R>
     operator pls::ref_ptr<R>() const
     {
-        if (!auxiliary_)
+        if (!observer_hook_)
         {
             return pls::ref_ptr<R>();
         }
         // 锁互斥后再检查断链状态并转强引用，避免"检查与使用之间宿主被销毁"。
-        std::scoped_lock<std::mutex> guard(auxiliary_->mutex());
-        if (auxiliary_->connected_object() != nullptr)
+        std::scoped_lock<std::mutex> guard(observer_hook_->mutex());
+        if (observer_hook_->connected_object() != nullptr)
         {
             return pls::ref_ptr<R>(ptr_);
         }
@@ -232,7 +232,7 @@ protected:
     friend class observer_ptr;
 
     T* ptr_;
-    pls::ref_ptr<Auxiliary> auxiliary_;
+    pls::ref_ptr<ObserverHook> observer_hook_;
 };
 
 } // namespace pls

@@ -69,14 +69,13 @@ public:
         _height(height),
         _depth(depth) { dirty(); }
 
-    Array3D(uint32_t width, uint32_t height, uint32_t depth, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array3D(uint32_t width, uint32_t height, uint32_t depth, value_type* data, const Properties& in_properties = {}) :
         Data(in_properties, sizeof(value_type)),
         _data(data),
         _width(width),
         _height(height),
         _depth(depth)
     {
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
@@ -91,12 +90,12 @@ public:
         dirty();
     }
 
-    Array3D(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, uint32_t depth, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array3D(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, uint32_t depth, const Properties& in_properties = {}) :
         _width(0),
         _height(0),
         _depth(0)
     {
-        assign(storage, offset, stride, width, height, depth, in_properties, mipmap_layout);
+        assign(storage, offset, stride, width, height, depth, in_properties);
     }
 
     template<typename... Args>
@@ -173,7 +172,7 @@ public:
     }
 
     // 接管外部内存：width × height × depth 个元素，data 为外部指针（本对象不负责释放）。
-    void assign(uint32_t width, uint32_t height, uint32_t depth, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(uint32_t width, uint32_t height, uint32_t depth, value_type* data, const Properties& in_properties = {})
     {
         _delete();
 
@@ -185,12 +184,11 @@ public:
         _data = data;
         _storage = nullptr;
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
     // 引用其它 Data 的存储子区间：offset 字节偏移，stride 字节步长。
-    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, uint32_t depth, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, uint32_t depth, const Properties& in_properties = {})
     {
         _delete();
 
@@ -212,7 +210,6 @@ public:
             _depth = 0;
         }
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 

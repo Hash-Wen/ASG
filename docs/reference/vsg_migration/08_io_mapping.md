@@ -167,19 +167,22 @@ VSG `io` 模块的迁移档案。
   | `instanceNodeHint` | ReaderWriter 实例化节点提示 | 无消费者；assimp 加载有自己的实例化策略 |
   | `readOptions(CommandLine&)` | 从命令行解析参数（utils 域） | 依赖整个 `utils/CommandLine` 解析体系，PLS 无；examples 用简单 argc/argv 判断 |
 
-- **拷贝构造不复制 Auxiliary 元数据**：VSG 原版 `getAuxiliary()->userObjects = ...` 整表复制；PLS 的 `Auxiliary` 元数据容器为私有且无整表拷贝接口，且 Options 元数据无消费者，故跳过（需要时再给 Auxiliary 加 copy 接口）。
+- **拷贝构造不复制 Auxiliary 元数据**：VSG 原版 `getAuxiliary()->userObjects = ...` 整表复制；PLS 的 `Auxiliary` 元数据容器为私有且无整表拷贝接口，且 Options 元数据无消费者，故跳过（需要时再给 Auxiliary 加 copy 接口）。**⚠️ 更正（2026-09-18，M2）**：**本限制已消除** —— 容器拆到 **`Metadata`** 后提供整表接口（`snapshot()`/`assign()`），`Options` 拷贝构造**现整表复制**元数据（`tests/io/options_test.cpp` 有断言）。
 
 ### Data 体系（core 域，阶段 6 前置）
 
 迁移 VSG `core/Data.h` + `core/Array.h` + `core/MipmapLayout.h` 为 PLS `core/data.h` + `core/array.h` + `core/mipmap_layout.h`（`data.cpp`/`mipmap_layout.cpp` out-of-line，`Array` 为 header-only 模板）。这是 io 阶段 6（Input/Output 序列化）与里程碑 C（Geometry 分离数组 / Image 像素）的公共地基，故先于 io 落地。
 
+> ⚠️ **`core/mipmap_layout.h` 已于 2026-09-18 删除**（`decisions.md` **D92**，零消费者 ⇒ 连类型一起删，属与 VSG 的有意偏离）。
+> **本段起凡涉及 `MipmapLayout` 的条目均为历史记录**，保留以留下"当初为什么那样迁"的痕迹；现行口径见上表与 `planning/auxiliary_split.md` §4.2 / §4.3。
+
 - **`format` 用 `uint32_t` 存 Vulkan VkFormat 数值**（0 = `VK_FORMAT_UNDEFINED`）：core 域零外部依赖，不引 `vk/vulkan.h`；backend 域负责与 VkFormat 互转（AGENTS.md 数学约定 5 同款）。C2 Image 落地时再评估是否建 PLS 格式枚举。
 - **`imageViewType` 改 `enum class ImageViewType : int8_t`**（值对齐 VkImageViewType：Undefined=-1, Type1D=0…CubeArray=6）：`face_depth_and_count` 用枚举分支而非 Vulkan 宏，backend 互转 1:1 数值映射。
 - **`Origin`/`DataVariance` 改 `enum class`**（AGENTS.md 6.1-7 纯分类标记约定）：值保留 VSG 数值（TopLeft=0, BottomLeft=2；StaticData=0…），序列化兼容。
 - **不迁移 `operator new`/`delete`**：VSG Data 用 `vsg::allocate` 定制分配；PLS Object 无自定义 operator new，保持一致性（简单分配 + 显式 allocator_type 三态策略在 `Array::_allocate/_delete`）。
-- **`_copy` 不复制 Auxiliary 元数据**（含 mipmap 布局引用）：同 Options 先例，PLS Auxiliary 无整表拷贝接口且元数据无消费者。
-- **`read()`/`write()` 推迟到 io 阶段 6**：Data/Array/MipmapLayout 的序列化虚函数届时回补（Input/Output 落地后，同 Options 先例）。
-- **`MipmapLayout` 用自定 `Mipmap { x, y, z }` 结构**：VSG 用 `vsg::uivec4`（w 分量无消费者）；PLS maths 无 uivec4，裁剪 w。
+- **`_copy` 不复制 Auxiliary 元数据**（含 mipmap 布局引用）：同 Options 先例，PLS Auxiliary 无整表拷贝接口且元数据无消费者。**⚠️ 更正（2026-09-18，D92/M2）**：① `MipmapLayout` 已整件删除（D92）；② 容器 = **`Metadata`**，已提供整表接口 ⇒ "不复制"**是语义选择而非接口限制**（`data.cpp` 注释同）。
+- **`read()`/`write()` 推迟到 io 阶段 6**：Data/Array 的序列化虚函数届时回补（Input/Output 落地后，同 Options 先例）。
+- ~~**`MipmapLayout` 用自定 `Mipmap { x, y, z }` 结构**~~：**该类型已于 2026-09-18 删除**（D92）—— 本条为历史记录（VSG 用 `vsg::uivec4`，当年 PLS 裁掉 w 分量）。
 - **`class_name()` 用函数内 static 缓存 `type_name`**：PLS `type_name<T>()` 是运行时 demangle（返回 `std::string` 临时量），不能直接返回 c_str()。序列化类名形如 `"Array<vec3>"`（去 `pls::` 前缀），与 `ObjectFactory::add<T>()` 的注册 key 同源，round-trip 一致。
 - **`Array::accept` 派发到 `Visitor::apply(Data&)` 兜底重载**：PLS Visitor/ConstVisitor 各补一个 `apply(Data&)`/`apply(const Data&)`（数组元素类型不参与双重派发，数据访问者以 Data 基类统一处理）；不迁移 VSG Visitor.h 的逐数组类型模板重载机制。
 - **数组别名 PascalCase + 仅 PLS maths 现有类型**：`Vec3Array` 等 18 个别名；砍 VSG 的 dvec/bvec/ivec 等 PLS 无对应类型的变体。
@@ -187,7 +190,7 @@ VSG `io` 模块的迁移档案。
 - **分配三态**：`Array::_allocate`/`_delete` 按 `allocator_type` 分流——NewDelete（new[]/delete[]）、MallocFree（malloc/free）、VsgAllocator（`pls::allocate(Data)`/`pls::deallocate`）、NoDelete（分配但不释放，静态数据）。
 - **`face_depth_and_count` 的 Cube 面数分支**（`depth()/6`）语义留待 Array2D/Image（C2）验证：1D Array 的 `depth()` 恒 1。
 - **`Array2D`/`Array3D` 同范式扩展（C5 / 2026-09「完整 core」第三项）**：`Array2D<T>`（dimensions()=2，棋盘格等 2D 像素容器）与 `Array3D<T>`（dimensions()=3，体素等 3D 数据容器）与 Array 同构，差异约定全部一致（accept 类内派发兜底 / class_name static 缓存 / clone 无默认参数 / read/write 简化不搬 VSG storage 分支 / 别名照 PLS 现有类型）。注意 `block64`/`block128` 为纯字节 struct（无 `==`/`<`），其数组/2D/3D 变体的 `compare()` 逐元素比较无法实例化（与 Array 相同，库测试不实例化 block 变体）。
-- **测试**：25 用例覆盖创建/访问/迭代（stride_iterator）、拷贝/clone/赋值、assign（外部内存 + storage 子区间）、data_release、分配策略、compare、修改计数（dirty/get_modified_count）、MipmapLayout（set/get + 元素计数 + pixel_extents）、face_depth_and_count、class_name 与 ObjectFactory 注册。注意 `Vec3{1,2,3}` 字面量会推导为 `Vec3<int>`，测试须用 `vec3`（`Vec3<float>` 别名）。
+- **测试**：25 用例覆盖创建/访问/迭代（stride_iterator）、拷贝/clone/赋值、assign（外部内存 + storage 子区间）、data_release、分配策略、compare、修改计数（dirty/get_modified_count）、元素计数（含 mip 级）、pixel_extents、face_depth_and_count、class_name 与 ObjectFactory 注册。注意 `Vec3{1,2,3}` 字面量会推导为 `Vec3<int>`，测试须用 `vec3`（`Vec3<float>` 别名）。
 
 ### Input/Output（阶段 6）
 
@@ -197,11 +200,11 @@ VSG `io` 模块的迁移档案。
 - **机制**：纯虚函数族定义每种基础类型的批量读写通道（int8…double/string/Path）；模板族 `read_value`/`write_value`（W→T 窄化/放宽，枚举互转）、`read_object`/`write_object`（`ObjectFactory` 按类名创建 + `cast<T>`）、可变参数 `read`/`write`（fold 展开，属性名匹配成功才读写）；`objectIDMap`/`object_id_map` 去重（0 号 ID 保留给 nullptr，VSG 同款）——同一对象多次引用只创建/写盘一次。
 - **回调链**：读端 `read_object` → `read()` 纯虚（阶段 8 实现）→ `ObjectFactory::create(class_name)` → `object->read(*this)`；写端 `write_object` → `write(const Object*)` 纯虚 → `object->write(*this)`。
 - **回补 `read`/`write` 虚函数**（本阶段核心动作）：
-  - `Object`（object.h）：`read(Input&)`/`write(Output&) const` **新增虚函数，空默认实现**（Object 自身无序列化状态；VSG 默认读 userObjects，PLS Auxiliary 元数据无消费者故跳过）。core 公共头仅**前向声明** io 类型，保持零依赖。
+  - `Object`（object.h）：`read(Input&)`/`write(Output&) const` **新增虚函数，空默认实现**（Object 自身无序列化状态；VSG 默认读 userObjects，PLS Auxiliary 元数据无消费者故跳过）。**⚠️ 更正（2026-09-18）**：容器现为 **`Metadata`**；`Object::read/write` **至今仍为空** —— 元数据落盘 = **M5** 的 glTF `extras` 工作（`planning/auxiliary_split.md` §6）。core 公共头仅**前向声明** io 类型，保持零依赖。
   - `Data`（data.cpp）：覆写读写 9 个 Properties 字段（format/stride/mip_levels/block_width/block_height/block_depth/origin/image_view_type/data_variance）。**无 VSG 的 0.6.1 版本分支**（PLS 无历史版本）；allocator_type 为分配策略不落盘（VSG 同款）。
   - `Array<T>`（array.h，模板 header）：Data 元数据后读写 `count` + 实际存储元素（mipmap 由 properties 承载，读回后 `compute_value_count_including_mipmaps` 恢复语义）。元素走模板 `read(size_t, T*)`：POD（vec3 等）按原始字节，自定义结构体（有 read/write 成员）逐元素。
   - `Options`（options.cpp）：只序列化 `extension_hint`（对齐 VSG 只写 extension_hints 的先例，其余成员为运行时配置不落盘）。
-  - `MipmapLayout` **未回补**：布局引用无序列化消费者，阶段 9 按需。
+  - ~~`MipmapLayout` **未回补**~~：**该类型已于 2026-09-18 删除**（D92，零消费者 ⇒ 连类型一起删，不再是"未回补"）。
 - **裁剪项**：`long double`/`wstring` 通道（PLS 无消费者）；`VsgVersion`/`version_less`/`version_greater_equal`（无历史版本包袱，AGENTS.md「不保留向后兼容」）；vec/mat/quat/box/plane/sphere 显式便捷重载（模板 `read(size_t, T*)` 原始字节通道对 POD 覆盖同等效果，`HasReadWrite` 检测分发；⚠️ **阶段 9 已回补 vec3**——Geometry 顶点 / `Array<vec3>` 逐分量读写、ascii 坐标可读，其余 vec2/vec4/mat/quat/box/plane/sphere 无消费者仍裁，见「引爆全库（阶段 9）」）；`readValues`/`readObjects` 容器模板（Group 显式循环替代，未回补容器模板本身）；拷贝构造/赋值（delete，VSG 同款）。
 - **`HasReadWrite<T>` trait 在 input.h 唯一定义**（检测成员 read(Input&)/write(Output&)），output.h include input.h 复用——两文件各自定义会在同 TU 重复定义（构建期抓出）。
 - **域间唯一反向依赖（核心架构决策）**：`Array<T>::read/write` 是模板，必须 header 定义且需完整 Input/Output 类型 → `core/array.h` include `pls/io/input.h`/`output.h`（VSG 原版 Array.h 同款做法）。`Data`/`Options` 的 read/write 定义在各自 cpp（include io 头），公共头仅前向声明，core 公共头保持零依赖。
@@ -245,7 +248,7 @@ VSG `io` 模块的迁移档案。
 - **修复 `Input::read_object` 裸指针转换(阶段 6 潜伏,阶段 9 首用暴露)**：`Object::cast<T>()` 返回裸指针 `T*`(object.h,VSG 同款),`arg = obj->cast<T>()` 赋给 `ref_ptr<T>&` 编译失败(explicit 构造)。阶段 6 无 read_object 消费者,模板懒实例化未暴露;Group 首个使用触发。改 `arg = ref_ptr<T>(obj->cast<T>())`。
 - **修复 `type_name` 的 MSVC 嵌套模板空格(构建期抓出,根因在类型名规范化)**：MSVC `typeid` 名对嵌套模板产生 `> >`(带空格),`type_name<Array<Vec3<float>>>()` 返回 `Array<Vec3<float> >`(内部含空格)——ascii 格式按 `istream >>` 分词把类名截断成 `Array<Vec3<float>`,ObjectFactory::create 未命中(binary 长度前缀无此问题,仅 ascii 失败)。修复:`strip_qualifiers` 规范化 `> >` → `>>`(对 GCC/Clang demangle 幂等安全)。这是**平台可移植性陷阱**:模板类序列化类名必须是无空格 token。
 - **Node 零改动**：无成员,read/write 走 Object 空实现、compare 走 Object 类型比较。
-- **裁剪记录**：`MipmapLayout` read/write 仍裁(Data::read/write 不碰 auxiliary,布局引用无序列化消费者);app 域(View/Camera/LookAt 等)序列化裁(场景持久化无消费者,属里程碑 D 决策点);ui 事件类不序列化(纯事件数据,见 13_ui_mapping);vec2/vec4/Quat/Mat 便捷重载裁(无消费者,里程碑 C 按需)。
+- **裁剪记录**：~~`MipmapLayout` read/write 仍裁~~（**已随类型删除**，2026-09-18 D92）(Data::read/write 不碰 auxiliary);app 域(View/Camera/LookAt 等)序列化裁(场景持久化无消费者,属里程碑 D 决策点);ui 事件类不序列化(纯事件数据,见 13_ui_mapping);vec2/vec4/Quat/Mat 便捷重载裁(无消费者,里程碑 C 按需)。
 - **测试**（5 用例 27 断言）：vec3 便捷通道 round-trip（ascii/binary 逐位一致）、Ascii 树级 round-trip（Group{Geometry, Geometry, Group{共享 Geometry}} → compare 相等 + 共享引用去重读回同一实例）、Binary 树级 round-trip、树 compare 内容差异（顶点内容 / 子节点数量）、`Vec3Array` 真格式 round-trip（阶段 6 只以 Stub 验证回调链,这里用 ascii/binary 真格式验证 Data + count + 逐元素 vec3 通道完整往返）。
 
 ## 阶段 1 遗留待补（依赖后续阶段）

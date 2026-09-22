@@ -66,13 +66,12 @@ public:
         _width(width),
         _height(height) { dirty(); }
 
-    Array2D(uint32_t width, uint32_t height, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array2D(uint32_t width, uint32_t height, value_type* data, const Properties& in_properties = {}) :
         Data(in_properties, sizeof(value_type)),
         _data(data),
         _width(width),
         _height(height)
     {
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
@@ -86,11 +85,11 @@ public:
         dirty();
     }
 
-    Array2D(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr) :
+    Array2D(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, const Properties& in_properties = {}) :
         _width(0),
         _height(0)
     {
-        assign(storage, offset, stride, width, height, in_properties, mipmap_layout);
+        assign(storage, offset, stride, width, height, in_properties);
     }
 
     template<typename... Args>
@@ -165,7 +164,7 @@ public:
     }
 
     // 接管外部内存：width × height 个元素，data 为外部指针（本对象不负责释放）。
-    void assign(uint32_t width, uint32_t height, value_type* data, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(uint32_t width, uint32_t height, value_type* data, const Properties& in_properties = {})
     {
         _delete();
 
@@ -176,12 +175,11 @@ public:
         _data = data;
         _storage = nullptr;
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 
     // 引用其它 Data 的存储子区间：offset 字节偏移，stride 字节步长。
-    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, const Properties& in_properties = {}, MipmapLayout* mipmap_layout = nullptr)
+    void assign(ref_ptr<Data> storage, uint32_t offset, uint32_t stride, uint32_t width, uint32_t height, const Properties& in_properties = {})
     {
         _delete();
 
@@ -201,7 +199,6 @@ public:
             _height = 0;
         }
 
-        set_mipmap_layout(mipmap_layout);
         dirty();
     }
 

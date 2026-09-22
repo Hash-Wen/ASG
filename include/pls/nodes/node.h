@@ -1,7 +1,6 @@
 #pragma once
 
-#include <pls/core/inherit.h>
-#include <pls/core/object.h>
+#include <pls/core/asset.h>
 
 #include <pls/export.h>
 
@@ -19,8 +18,13 @@ namespace pls
 // 与 VSG 原版差异（M1 裁剪）：
 //   - 暂缓 read/write 序列化（依赖 io 域，尚未实现）；
 //   - 暂缓 compare 覆写（依赖容器比较工具，尚未实现）。
+//
+// 基类为 `Asset`（D93，2026-09-18）：节点是**会被写出到 glTF 的资产对象** ⇒ 需要
+// 携带元数据（glTF `extras`）⇒ 由 `Asset` 提供 `metadata()` / `get_or_create_metadata()`。
+// 覆盖范围：`Group` / `Geometry` / `MatrixTransform` / `Camera` / **`Light`（及 4 派生）**
+// 全部经本类自动获得（`View` 亦获得，但它不进 glTF，多 8B 无妨）。
 // ---------------------------------------------------------------------------
-class PLS_API Node : public Inherit<Object, Node>
+class PLS_API Node : public Inherit<Asset, Node>
 {
 public:
     Node() = default;

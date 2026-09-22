@@ -14,7 +14,8 @@ namespace pls
 // 从而避免与 visitor.h / const_visitor.h 形成循环包含。
 class Visitor;
 class ConstVisitor;
-class Auxiliary;
+class ObserverHook;
+class Metadata;
 class CopyOp;
 
 // 前向声明 ref_ptr 模板：仅作参数/返回值声明用，实现在调用点实例化。
@@ -54,8 +55,8 @@ public:
     // --- 侵入式引用计数 ---------------------------------------------------
     void ref() const noexcept { ++ref_count_; }
 
-    // 计数归零后经 _attempt_delete 协商再删除：若存在观察者（Auxiliary）且
-    // 竞态下引用被重新拉起，则放弃删除保安全（见 auxiliary.cpp 断链协商）。
+    // 计数归零后经 _attempt_delete 协商再删除：若存在观察者（ObserverHook）且
+    // 竞态下引用被重新拉起，则放弃删除保安全（见 observer_hook.cpp 断链协商）。
     void unref() const noexcept
     {
         if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1)
@@ -108,7 +109,8 @@ public:
     bool is_same_object(const Object& rhs) const noexcept { return this == &rhs; }
 
     // 三态比较（对齐 VSG Object::compare）：先按动态类型 type_index 字典序比较，
-    // 类型相同再比较附加数据（Auxiliary::compare）。返回 -1 / 0 / 1。
+    // 类型相同再比较**元数据**（经虚只读 `metadata()`；无容器的一方视为较小）。
+    // 返回 -1 / 0 / 1。
     virtual int compare(const Object& rhs) const;
 
     // --- 序列化（io 阶段 6 回补）--------------------------------------------
@@ -118,46 +120,27 @@ public:
     virtual void read(Input& input) { (void)input; }
     virtual void write(Output& output) const { (void)output; }
 
-    // --- 附加数据（Auxiliary）与元数据 ------------------------------------
+    // --- 附加数据（ObserverHook）与元数据 ------------------------------------
     // 获取或创建附加对象（首次调用创建并持有一份引用）。
-    Auxiliary* or_create_auxiliary();
+    ObserverHook* get_or_create_observer_hook();
     // 获取已有附加对象，未创建时为 nullptr。
-    Auxiliary* auxiliary() noexcept { return auxiliary_; }
-    const Auxiliary* auxiliary() const noexcept { return auxiliary_; }
+    ObserverHook* observer_hook() noexcept { return observer_hook_; }
+    const ObserverHook* observer_hook() const noexcept { return observer_hook_; }
 
-    // 元数据容器转发（key -> ref_ptr<Object>），首次 set 时自动创建 auxiliary。
-    void set_object(const std::string& key, const ref_ptr<Object>& object);
-    Object* object(const std::string& key);
-    const Object* object(const std::string& key) const;
-    ref_ptr<Object> ref_object(const std::string& key);
-    ref_ptr<const Object> ref_object(const std::string& key) const;
-    void remove_object(const std::string& key) const;
-
-    // --- 类型化元数据（单值 Value<T> 承载） ---------------------------------
-    // 以 Value<T> Data 对象存储标量/字符串/vec 等元数据。模板 set_value<T>/
-    // get_value<T> 声明在 object.h、定义在 value.h（需 Value<T> 完整定义）；
-    // const char* 便捷重载定义在 object.cpp（Object 类级 PLS_API 下头内
-    // inline 无法在 DLL emit，见 value.h 注释）。使用 set_value/get_value 的
-    // TU 需同时包含 <pls/core/value.h>（与 VSG Object.h 声明 / Value.h 定义
-    // 同构）。
-    template<typename T>
-    void set_value(const std::string& key, const T& value);
-    // const char* 便捷重载：按 std::string 存入（Value<std::string>）。
-    void set_value(const std::string& key, const char* value);
-    // 读回单值：键不存在或动态类型非 Value<T> 时返回 false 且不改动 value。
-    template<typename T>
-    bool get_value(const std::string& key, T& value) const;
-
-    // 键对应对象的安全向下转型（dynamic_cast 封装，失败返回 nullptr），
-    // 等价于 object(key)->cast<T>()。dynamic_cast 不依赖 Value，故内联于此。
-    template<typename T>
-    T* object(const std::string& key) { return dynamic_cast<T*>(object(key)); }
-    template<typename T>
-    const T* object(const std::string& key) const { return dynamic_cast<const T*>(object(key)); }
-    template<typename T>
-    ref_ptr<T> ref_object(const std::string& key) { return ref_ptr<T>(dynamic_cast<T*>(object(key))); }
-    template<typename T>
-    ref_ptr<const T> ref_object(const std::string& key) const { return ref_ptr<const T>(dynamic_cast<const T*>(object(key))); }
+    // --- 元数据（extras）只读入口（D93，2026-09-18）---------------------------
+    // **对象上是空的；只有 `Asset` 派生类型（= 会被写出到 glTF 的资产对象）覆写它。**
+    // 默认返回 nullptr = 本类型不携带 extras。
+    //
+    // 为什么只有 1 个**虚只读**访问器、且不再有 set_object/object/remove_object 等转发：
+    //   ① **显式**（用户拍板"A8 收口"）：元数据操作一律经宿主拿到容器 ——
+    //      `asset->metadata()->keys()/entry()/...`、写路径 `asset->get_or_create_metadata()`；
+    //   ② **写路径收紧**：通过 `Object*` 只能**读**；要**写**必须拿到 `Asset*`
+    //     （写 extras 本来就该知道对象是什么）；
+    //   ③ 旧的 `set_object`/`object`/`ref_object`/`remove_object`/`set_value`/`get_value`
+    //      转发**全部撤出**（它们既遮蔽容器 API，又让"任何 Object 都能塞元数据"泛滥）；
+    //      `object<T>` / `ref_object<T>` 模板更早已删除（MSVC 下不可用 + 零调用点）。
+    // 落盘端据 `metadata() != nullptr` 判断"要不要写 extras"。
+    virtual const Metadata* metadata() const noexcept { return nullptr; }
 
 protected:
     // 析构函数设为 protected（与 VSG 一致）：禁止栈上声明对象与裸 delete，
@@ -166,14 +149,17 @@ protected:
     virtual ~Object();
 
     // 引用计数归零后的删除协商钩子（见 unref）：默认直接删除；观察者机制
-    // （Auxiliary）可经 signal_connected_object_to_be_deleted 拦截此路径。
+    // （ObserverHook）可经 signal_connected_object_to_be_deleted 拦截此路径。
     virtual void _attempt_delete() const noexcept;
-    // 替换附加对象（供内部使用）。
-    void set_auxiliary(Auxiliary* auxiliary);
+    // 替换断链钩子（供内部使用）。
+    void set_observer_hook(ObserverHook* observer_hook);
 
 private:
     mutable std::atomic<std::size_t> ref_count_{0};
-    Auxiliary* auxiliary_{nullptr};
+    ObserverHook* observer_hook_{nullptr};
+    // 元数据容器**不在本类**（D93）：只有 `Asset` 派生（会被写出到 glTF 的资产对象）
+    // 才持有它（`unique_ptr<Metadata>`）⇒ 数据载体（`Value<T>` / `Array<T>` / `Data`）
+    // 一个字节都不付。见 `asset.h` 与 `metadata.h`。
 };
 
 // 辅助函数：将 Object 裸指针安全向下转型（对齐 VSG 类外 cast，R 由参数自动推导）。

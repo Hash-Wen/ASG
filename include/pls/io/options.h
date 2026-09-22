@@ -19,8 +19,11 @@
 //     落地）：ref_ptr<ReaderWriter> 作成员需完整类型才能编译（析构调用
 //     unref()），阶段 5 无 ReaderWriter.h 故不保留；阶段 7 局部补回（成员 +
 //     两个 add + 变参构造 + 拷贝/compare 各一行），接口形态不变。
-//   - 拷贝构造不复制 Auxiliary 元数据：PLS Auxiliary 无整表拷贝接口且 Options
-//     元数据无消费者（需要时再给 Auxiliary 加 copy 接口）。
+//   - 元数据（D93，2026-09-18）：**`Options` 不携带元数据** —— 元数据只挂在
+//     `Asset` 派生类型（会被写出到 glTF 的资产对象）上，而 `Options` 是 io 运行时
+//     配置、明文"不进 glTF"（`target_format_mapping.md` §16.2）。故它没有
+//     `metadata()` / `get_or_create_metadata()`，也不预建任何容器。
+//     （与 VSG 的差异：VSG 的 `Options` 构造即 `getOrCreateAuxiliary()`；PLS 不跟。）
 // ---------------------------------------------------------------------------
 
 #include <pls/core/contains.h>

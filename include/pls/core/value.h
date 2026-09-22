@@ -19,6 +19,7 @@
 
 #include <pls/core/const_visitor.h>
 #include <pls/core/data.h>
+#include <pls/core/metadata.h>
 #include <pls/core/type_name.h>
 #include <pls/core/visitor.h>
 #include <pls/io/input.h>
@@ -37,6 +38,49 @@
 
 namespace pls
 {
+
+// ---------------------------------------------------------------------------
+// ValueKindTraits —— 元数据值域的**显式类型标签**（D92 / M4）
+//
+// 标签必须**显式**且**稳定**：JSON 原生类型无法区分 `int`/`float`、`vec3`/`array`，
+// 靠形状推断必脆（提案 1 约束①）；同时**不能**用 C++ 类型名（`type_name<Value<T>>()`
+// 随编译器/版本变，无法跨语言映射）。故采用 **EXT_structural_metadata** 的
+// `type/componentType` 命名（A5：参照其类型系统，不照搬其存储形态）。
+//
+// 未列出的 `T` ⇒ 返回 **nullptr** ⇒ **不可作元数据值**（`Metadata` 会拒绝；`Array*`
+// 家族同理，见 `Data::value_kind()` 默认实现）。
+//
+// **扩展位**（提案 1 约束③）：自定义 `T` 可**特化本模板**返回 `"JSON"`，由 `T` 自己
+// 提供 `to_json`/`from_json` —— 既保可映射，又不憋死上层。
+// ---------------------------------------------------------------------------
+template<typename T>
+struct ValueKindTraits
+{
+    static constexpr const char* kind() noexcept
+    {
+        // PLS 侧为 `_FLOAT32` 家族（`vec2/3/4`、`quat`、`mat4` 均为 float 分量）。
+        if constexpr (std::is_same_v<T, bool>) return "BOOLEAN";
+        else if constexpr (std::is_same_v<T, std::string>) return "STRING";
+        else if constexpr (std::is_same_v<T, int8_t>) return "SCALAR/INT8";
+        else if constexpr (std::is_same_v<T, uint8_t>) return "SCALAR/UINT8";
+        else if constexpr (std::is_same_v<T, int16_t>) return "SCALAR/INT16";
+        else if constexpr (std::is_same_v<T, uint16_t>) return "SCALAR/UINT16";
+        else if constexpr (std::is_same_v<T, int32_t>) return "SCALAR/INT32";
+        else if constexpr (std::is_same_v<T, uint32_t>) return "SCALAR/UINT32";
+        else if constexpr (std::is_same_v<T, int64_t>) return "SCALAR/INT64";
+        else if constexpr (std::is_same_v<T, uint64_t>) return "SCALAR/UINT64";
+        else if constexpr (std::is_same_v<T, float>) return "SCALAR/FLOAT32";
+        else if constexpr (std::is_same_v<T, double>) return "SCALAR/FLOAT64";
+        else if constexpr (std::is_same_v<T, vec2>) return "VEC2/FLOAT32";
+        else if constexpr (std::is_same_v<T, vec3>) return "VEC3/FLOAT32";
+        else if constexpr (std::is_same_v<T, vec4>) return "VEC4/FLOAT32";
+        else if constexpr (std::is_same_v<T, quat>) return "QUAT/FLOAT32";   // EXT 无 QUAT ⇒ PLS 扩展
+        else if constexpr (std::is_same_v<T, mat4>) return "MAT4/FLOAT32";
+        else if constexpr (std::is_same_v<T, block64>) return "BLOB/64";     // 非 JSON 原生 ⇒ base64
+        else if constexpr (std::is_same_v<T, block128>) return "BLOB/128";
+        else return nullptr;
+    }
+};
 
 // 单值数据封装：以 Data 统一接口承载一个 T 类型值（元数据/材质参数等）。
 template<typename T>
@@ -94,6 +138,32 @@ public:
     // 派发到 Visitor::apply(Data&)：单值类型不参与双重派发（同 Array）。
     void accept(Visitor& visitor) override { visitor.apply(*this); }
     void accept(ConstVisitor& visitor) const override { visitor.apply(*this); }
+
+    // --- 元数据值域（D92 / M4）--------------------------------------------
+    // 类型标签（nullptr = 本 T 不支持作元数据值，见文件头 ValueKindTraits）。
+    const char* value_kind() const noexcept override { return ValueKindTraits<value_type>::kind(); }
+
+    // 值内容三态比较（M4：`Metadata::compare` 由指针比较升级为**内容比较**，TF8）。
+    // 同 kind 才可比（上层先比 kind）；`Data::compare_value` 的「长度 + memcmp」对 POD
+    // 单值已足够，只有 `std::string` 需要内容语义（`sizeof(std::string)` 会比对到
+    // 指针/SSO 缓冲，不是字符串内容）。
+    int compare_value(const Data& rhs) const override
+    {
+        const auto* other = dynamic_cast<const Value*>(&rhs);
+        if (other == nullptr)
+        {
+            return 1; // 非同类型：上层用 kind 定序，走到这里说明调用序有误（保守返回非零）
+        }
+        if constexpr (std::is_same_v<value_type, std::string>)
+        {
+            const int result = _value.compare(other->_value);
+            return result < 0 ? -1 : (result > 0 ? 1 : 0);
+        }
+        else
+        {
+            return Data::compare_value(rhs);
+        }
+    }
 
     // 序列化：Data 元数据后读写单值本身。
     void read(Input& input) override
@@ -174,29 +244,39 @@ using Mat4Value = Value<mat4>;
 using Block64Value = Value<block64>;
 using Block128Value = Value<block128>;
 
-// --- Object 元数据模板 -------------------------------------------------------
-// 声明见 object.h；定义需 Value<T> 完整，故放此处（与 VSG Object.h 声明 /
-// Value.h 定义同构）。set_value(key, v) 等价于 set_object(key, Value<T>::create(v))，
-// 以单值 Data 对象承载标量/字符串/vec 等元数据。
+// --- Metadata 值域模板 -------------------------------------------------------
+// 声明见 metadata.h；定义需 `Value<T>` 完整，故放此处（与旧 `Object::set_value`
+// 同款约定）。**裸值便利重载**：`md->add_entry("k", 42)` 内部即 `Value<int>::create(42)`。
+// ⚠️ `Object` 上**不再有** `set_value` / `get_value`（D93：元数据面整体撤出宿主）⇒
+//    所有元数据操作都显式经宿主拿到容器（`asset->get_or_create_metadata()` / `metadata()`）。
 template<typename T>
-void Object::set_value(const std::string& key, const T& value)
+    requires(!is_ref_ptr_v<T>)
+bool Metadata::add_entry(const std::string& key, const T& value)
 {
-    set_object(key, Value<T>::create(value));
+    return add_entry(key, Value<T>::create(value));
 }
 
-// const char* 便捷重载（声明 object.h）：函数体需实例化 Value<std::string>，
-// 但 Object 类级 PLS_API 下使用方以 dllimport 链接，头内 out-of-class inline
-// 定义不会在 DLL 内 emit（库内无调用点）→ 客户端 LNK2019。故实现移入
-// src/core/object.cpp（include 本头后定义并随类导出）。此重载必要：模板
-// set_value 的参数 T 若推导为 const char[N]/const char* 不匹配 string 语义。
-
-// 读回单值元数据：键不存在或动态类型非 Value<T> 时返回 false（不改动 value）。
 template<typename T>
-bool Object::get_value(const std::string& key, T& value) const
+    requires(!is_ref_ptr_v<T>)
+bool Metadata::set_entry(const std::string& key, const T& value)
 {
-    const Object* obj = object(key);
-    if (!obj || typeid(*obj) != typeid(Value<T>)) return false;
-    value = static_cast<const Value<T>*>(obj)->value();
+    return set_entry(key, Value<T>::create(value));
+}
+
+// 类型化读回：键不存在、或动态类型非 `Value<T>` 时返回 false（不改动 value）。
+// ⚠️ 经 `ref_entry()`（**锁内 +1**）取强引用后再取值 ⇒ 读值期间对象必然存活
+//（锁纪律①；写成 `entry(key)` + 裸指针会留下 UAF 窗口）。
+// 想区分"键不存在"与"类型不符"：`has_key()` + `kind()`。
+template<typename T>
+bool Metadata::get_entry(const std::string& key, T& value) const
+{
+    const ref_ptr<Data> held = ref_entry(key);
+    const auto* typed = held ? dynamic_cast<const Value<T>*>(held.get()) : nullptr;
+    if (typed == nullptr)
+    {
+        return false;
+    }
+    value = typed->value();
     return true;
 }
 

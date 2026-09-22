@@ -38,7 +38,7 @@ TEST_CASE("core/observer_ptr.h 弱引用观察与比较", "[core][observer_ptr]"
     REQUIRE_FALSE(static_cast<bool>(empty));
     REQUIRE(empty == static_cast<pls::Object*>(nullptr));
     REQUIRE(empty == pls::observer_ptr<pls::Object>{});
-    // 空观察者 ≠ 正观察非空宿主的观察者（auxiliary 身份不同）。
+    // 空观察者 ≠ 正观察非空宿主的观察者（断链钩子实例不同）。
     REQUIRE_FALSE(empty == obs);
 }
 

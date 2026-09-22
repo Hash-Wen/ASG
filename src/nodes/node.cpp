@@ -6,7 +6,7 @@
 namespace pls
 {
 
-Node::Node(const Node& rhs, const CopyOp& copyop) : Inherit<Object, Node>(rhs, copyop)
+Node::Node(const Node& rhs, const CopyOp& copyop) : Inherit<Asset, Node>(rhs, copyop)
 {
 }
 

@@ -10,8 +10,8 @@
 // （v5 G2）** 语义与通用着色参数槽。PBR 参数走 glTF 2.0 `pbrMetallicRoughness` 约定。
 // ---------------------------------------------------------------------------
 
+#include <pls/core/asset.h>
 #include <pls/core/copy_op.h>
-#include <pls/core/inherit.h>
 #include <pls/maths/vec4.h>
 #include <pls/state/image.h>
 #include <pls/state/sampler.h>
@@ -21,7 +21,9 @@
 namespace pls
 {
 
-class PLS_API Material : public Inherit<Object, Material>
+// 基类为 `Asset`（D93）：材质是 glTF **实体**（`materials[]`，有自己的 `extras`）
+// ⇒ 需要携带元数据。同类还有 `Image`（→ `images[]`/`textures[]`）与 `Sampler`。
+class PLS_API Material : public Inherit<Asset, Material>
 {
 public:
     // 主色贴图（base color/diffuse）。空 = 无贴图，用 base_color_factor 纯色。

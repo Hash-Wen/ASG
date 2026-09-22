@@ -21,7 +21,7 @@ int compare_enum(Enum lhs, Enum rhs)
 } // namespace
 
 Sampler::Sampler(const Sampler& rhs, const CopyOp& copyop)
-    : Inherit<Object, Sampler>(rhs, copyop),
+    : Inherit<Asset, Sampler>(rhs, copyop),
       mag_filter(rhs.mag_filter),
       min_filter(rhs.min_filter),
       address_mode_u(rhs.address_mode_u),

@@ -2,8 +2,8 @@
 
 #include <pls/core/array.h>
 #include <pls/core/external.h>
-#include <pls/core/mipmap_layout.h>
 #include <pls/core/objects.h>
+#include <pls/core/value.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 
@@ -31,9 +31,33 @@ ObjectFactory::ObjectFactory()
     add<Group>();
     add<Geometry>();
     add<External>();
-    add<MipmapLayout>();
     add<Objects>();
     add<Vec3Array>();
+
+    // 元数据值域（D92 / M4）：**值域全集**（`Value` 家族）。与 `Vec3Array` 同理属
+    // "公共数据面" ⇒ 默认注册，避免每个消费方各自注册 19 个值类型（那是陷阱不是自由）。
+    // 值域是**闭集**（`ValueKindTraits` 决定），故可一次注册全。
+    // ⚠️ D93：`Metadata` **自身不再注册** —— 它已不是 `Object`（宿主独占的普通部件，
+    //    由 `Asset` 用 `unique_ptr` 持有），故不进对象图、不经工厂创建。
+    add<StringValue>();
+    add<BoolValue>();
+    add<ByteValue>();
+    add<UByteValue>();
+    add<ShortValue>();
+    add<UShortValue>();
+    add<IntValue>();
+    add<UIntValue>();
+    add<Int64Value>();
+    add<UInt64Value>();
+    add<FloatValue>();
+    add<DoubleValue>();
+    add<QuatValue>();
+    add<Vec2Value>();
+    add<Vec3Value>();
+    add<Vec4Value>();
+    add<Mat4Value>();
+    add<Block64Value>();
+    add<Block128Value>();
 }
 
 void ObjectFactory::add(const std::string& class_name, CreateFunction function)

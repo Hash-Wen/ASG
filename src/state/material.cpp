@@ -75,7 +75,7 @@ int compare_float(float lhs, float rhs)
 } // namespace
 
 Material::Material(const Material& rhs, const CopyOp& copyop)
-    : Inherit<Object, Material>(rhs, copyop),
+    : Inherit<Asset, Material>(rhs, copyop),
       base_color_image(copyop(rhs.base_color_image)),
       sampler(copyop(rhs.sampler)),
       base_color_factor(rhs.base_color_factor),

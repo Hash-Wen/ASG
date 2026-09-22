@@ -10,6 +10,7 @@ class Object;
 class Data;
 class External;
 class Objects;
+class Asset;
 class Node;
 class Group;
 class Geometry;
@@ -41,6 +42,8 @@ public:
     virtual void apply(const Data&);
     virtual void apply(const External&);
     virtual void apply(const Objects&);
+    // 资产对象层（D93）：同 Visitor::apply(Asset&)。
+    virtual void apply(const Asset&);
     virtual void apply(const Node&);
     virtual void apply(const Group&);
     virtual void apply(const Geometry&);

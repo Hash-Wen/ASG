@@ -11,8 +11,8 @@
 // 详见 docs/reference/vsg_migration/04_state_mapping.md。
 // ---------------------------------------------------------------------------
 
+#include <pls/core/asset.h>
 #include <pls/core/copy_op.h>
-#include <pls/core/inherit.h>
 
 #include <cstdint>
 
@@ -35,7 +35,8 @@ enum class AddressMode : uint8_t
     ClampToEdge = 2,
 };
 
-class PLS_API Sampler : public Inherit<Object, Sampler>
+// 基类为 `Asset`（D93）：采样器是 glTF 实体（`samplers[]`，有自己的 `extras`）。
+class PLS_API Sampler : public Inherit<Asset, Sampler>
 {
 public:
     Filter mag_filter = Filter::Linear;                // 放大过滤

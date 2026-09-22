@@ -11,6 +11,7 @@
 
 #include <pls/core/visitor.h>
 #include <pls/core/const_visitor.h>
+#include <pls/core/asset.h>
 #include <pls/core/data.h>
 #include <pls/core/objects.h>
 
@@ -51,7 +52,9 @@ void Visitor::apply(External& external) { apply(static_cast<Object&>(external));
 
 void Visitor::apply(Objects& objects) { apply(static_cast<Object&>(objects)); }
 
-void Visitor::apply(Node& node) { apply(static_cast<Object&>(node)); }
+void Visitor::apply(Asset& asset) { apply(static_cast<Object&>(asset)); }
+
+void Visitor::apply(Node& node) { apply(static_cast<Asset&>(node)); }
 
 void Visitor::apply(Group& group) { apply(static_cast<Node&>(group)); }
 
@@ -107,7 +110,9 @@ void ConstVisitor::apply(const External& external) { apply(static_cast<const Obj
 
 void ConstVisitor::apply(const Objects& objects) { apply(static_cast<const Object&>(objects)); }
 
-void ConstVisitor::apply(const Node& node) { apply(static_cast<const Object&>(node)); }
+void ConstVisitor::apply(const Asset& asset) { apply(static_cast<const Object&>(asset)); }
+
+void ConstVisitor::apply(const Node& node) { apply(static_cast<const Asset&>(node)); }
 
 void ConstVisitor::apply(const Group& group) { apply(static_cast<const Node&>(group)); }
 

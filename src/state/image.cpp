@@ -42,7 +42,7 @@ Image::Image(ref_ptr<Data> in_data) : data(std::move(in_data))
 }
 
 Image::Image(const Image& rhs, const CopyOp& copyop)
-    : Inherit<Object, Image>(rhs, copyop),
+    : Inherit<Asset, Image>(rhs, copyop),
       data(copyop(rhs.data)),
       format(rhs.format)
 {
