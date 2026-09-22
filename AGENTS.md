@@ -253,9 +253,10 @@ clang-format -i <file>
 | 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
 | 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
-| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D85 + P 待定） | 决策落定 / 状态演进时 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D90 + P 待定） | 决策落定 / 状态演进时 |
+| **对外概览**（里程碑 / 能力 / 目标格式 / 依赖） | `README.md`（根） | 每个里程碑结束 + 对外能力或目标格式变更时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
-| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**四库拆分**，进行中、§3 六项待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
+| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**五大目标 G1~G5**，进行中；其中 G5 = 四库拆分，见 §0~§8 详案、§3 六项待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
 | 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |
 | 未决方向 / 想法 | `docs/decisions/backlog.md` | 有想法即记档 |
 | 运行期开关 | `docs/reference/env_variables.md` | 新增 / 删除开关时 |
@@ -274,7 +275,9 @@ clang-format -i <file>
 5. `docs/troubleshooting/gl_backend.md`：新的后端能力边界结论；
 6. `docs/verification/README.md`：新增验证证据登记；
 7. `docs/reference/vsg_migration/`：仅当与 VSG 的差异决策变化时；
-8. 文档增删 / 性质变化 → 更新 `docs/README.md` 文档地图。
+8. 文档增删 / 性质变化 → 更新 `docs/README.md` 文档地图；
+9. **`README.md`（根）**：里程碑状态行、**对外能力**（新后端能力 / PBR / IBL 等）、**目标模型格式**与第三方依赖表。
+   ⚠️ 本清单此前**漏了本项** ⇒ README 无触发点、结构性过期（2026-09-16 补入）。
 
 **证据留存规则**：
 

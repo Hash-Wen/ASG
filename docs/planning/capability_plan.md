@@ -50,7 +50,7 @@
 
 ### 0.5 本表的「状态权威源」列
 
-该列是**将来回填完成度证据的位置**（`→ audit/nodes/（待建）` 表示"证据将落在这里"），**不是状态本身**。
+该列是**将来回填完成度证据的位置**（`audit/nodes/nodes_mapping.md` 表示"证据将落在这里"），**不是状态本身**。
 
 ---
 
@@ -68,13 +68,13 @@
 
 | 能力项（可观测行为） | 参照来源 | 状态权威源 |
 |---|---|---|
-| 变换族补全：绝对变换 / 坐标系（层级变换已具备） | ① VSG `AbsoluteTransform` / `CoordinateFrame` | `→ audit/nodes/`（待建） |
-| 条件可见性切换（同一棵树按开关显示不同子树） | ① VSG `Switch` | `→ audit/nodes/` |
-| **可见性剪枝（机制）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask；③ `pls::Mask` **已存在但零使用** | `→ audit/nodes/` + `backlog.md` 2026-09-12 P1 第 3 项 |
-| 节点级显式剔除组 / 感兴趣区域（**声明式机制**，非自动策略） | ① VSG `CullGroup` / `CullNode` / `RegionOfInterest` | `→ audit/nodes/` |
-| LOD（按屏幕占比/距离选子节点；morph 另行评估） | ① VSG `LOD` | `→ audit/nodes/` |
-| 合并/批组几何（同材质多网格一次提交） | ① VSG `QuadGroup` / `Bin` | `→ audit/nodes/` |
-| 几何表达评估：独立顶点/索引绘制与现有 `Geometry` 分离数组的**并存或收敛** | ① VSG `VertexDraw` / `VertexIndexDraw` | `→ audit/nodes/` |
+| 变换族补全：绝对变换 / 坐标系（层级变换已具备） | ① VSG `AbsoluteTransform` / `CoordinateFrame` | `audit/nodes/nodes_mapping.md`（待建） |
+| 条件可见性切换（同一棵树按开关显示不同子树） | ① VSG `Switch` | `audit/nodes/nodes_mapping.md` |
+| **可见性剪枝（机制）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask；③ `pls::Mask` **已存在但零使用** | `audit/nodes/nodes_mapping.md` + `backlog.md` 2026-09-12 P1 第 3 项 |
+| 节点级显式剔除组 / 感兴趣区域（**声明式机制**，非自动策略） | ① VSG `CullGroup` / `CullNode` / `RegionOfInterest` | `audit/nodes/nodes_mapping.md` |
+| LOD（按屏幕占比/距离选子节点；morph 另行评估） | ① VSG `LOD` | `audit/nodes/nodes_mapping.md` |
+| 合并/批组几何（同材质多网格一次提交） | ① VSG `QuadGroup` / `Bin` | `audit/nodes/nodes_mapping.md` |
+| 几何表达评估：独立顶点/索引绘制与现有 `Geometry` 分离数组的**并存或收敛** | ① VSG `VertexDraw` / `VertexIndexDraw` | `audit/nodes/nodes_mapping.md` |
 
 ### 1.3 状态与材质（state）
 

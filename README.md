@@ -14,9 +14,20 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 > 分叉为两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；
 > `GlCompatPath` attribute 折入 + `Texture2DArray`），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
 >
-> **v5 已立项（2026-09-12）**：五大目标按序推进 ——
+> **v5 进行中（2026-09-12 立项）**：五大目标按序推进 ——
 > **G1 能力清单** → **G2 glTF + PBR + 域真迁移** → **G3 View 挂载 / ImGui / Qt5** →
 > **G4 远期拆解（GIS / 模型查看器 / LLM Agent）** → **G5 建仓拆仓（排在最后）**。
+> - **已落地（截至 2026-09-15）**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，D86）、
+>   多光源 `LightArray`（D87）、灯改为场景图节点（D88）、**split-sum IBL + 天空盒 + HDR 环境图**
+>   （D89）；全量门禁 **33/33**（含多视角扫描与成片度判据）。
+> - **未开始**：**glTF 文件读写**（G2 的 "glTF" 目前只指**材质语义**；文件级实现仍未排期）、
+>   `io` / `nodes` 域真迁移、`View` 挂载 / ImGui / Qt5 集成。
+>
+> **目标模型格式 = glTF 2.1（D90，2026-09-16 拍板）**：放弃自造模型格式（D12），**率先以 glTF 2.1
+> （Complex Scenes）为目标**；落地形态 = **2.1 优先的内部模型 + 双档输出** ——
+> 档 A（2.1 完整：External Assets / Packaging / UID / `boundingVolume` / Shapes / GLB v3）供自身往返，
+> 档 B（2.0 + GLB v2 兼容降级）供 Blender / Cesium 等现有工具链读。
+> 计划项逐条对应表见 [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
 > 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
 > [docs/planning/capability_plan.md](docs/planning/capability_plan.md)（能力项 × 1/2/3 期）。
 
