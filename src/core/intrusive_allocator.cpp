@@ -832,6 +832,10 @@ void IntrusiveAllocator::report(std::ostream& out) const
     }
 
     out << "    largeAllocations.size() = " << large_allocations_.size() << std::endl;
+    // 顺带报出结构一致性（2026-09-15 补；族 4·调试完备）：report() 是**诊断调用**（低频），
+    // 借这次只读遍历把"块索引损坏"从"事后崩溃"变成"当次报表可见"。
+    // 放在持锁区内安全：validate() 是只读遍历、**不加锁**（见本文件 IntrusiveAllocator::validate）。
+    out << "    validate() = " << (validate() ? "OK" : "FAILED") << std::endl;
 }
 
 void* IntrusiveAllocator::allocate(std::size_t size, AllocatorAffinity allocator_affinity)

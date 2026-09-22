@@ -52,11 +52,13 @@ public:
 
     // 删除所有已空的内存块，返回释放的可用字节数。
     size_t delete_empty_memory_blocks() override;
+    // 三个 total_*_size() 的**口径与恒等式见基类 `Allocator` 的注释**（用户空间口径；不含每槽 4B 槽头；
+    // `total_memory_size()` 随碎片度变化）。此处只列声明，避免两处注释漂移。
     // 所有内存块当前可用的总字节数。
     [[nodiscard]] size_t total_available_size() const override;
     // 所有内存块已保留（分配出去但未归还）的总字节数。
     [[nodiscard]] size_t total_reserved_size() const override;
-    // 所有内存块占用的总字节数（含记账开销）。
+    // 所有内存块的总载荷字节数（用户空间口径，见基类注释）。
     [[nodiscard]] size_t total_memory_size() const override;
     // 设置指定亲和性池的块大小（影响后续新块的分配）。
     void set_block_size(AllocatorAffinity allocator_affinity, size_t block_size) override;

@@ -63,16 +63,29 @@ public:
     // 释放 ptr 指向的内存（size 供池记账），归还到池中。成功返回 true。
     virtual bool deallocate(void* ptr, std::size_t size) = 0;
 
-    // 删除所有已空的内存块，返回删除数量（释放闲置内存）。
+    // 删除所有已空的内存块（释放闲置内存）。**返回释放掉的内存总字节数**
+    //（= 各被删块的 `total_memory_size()` 之和；无空块则返回 0）。
+    // ⚠️ 原注释误写"返回删除数量"——与 `IntrusiveAllocator` 的实现矛盾（2026-09-15 核对，
+    //    实现见 `intrusive_allocator.cpp` 的 `MemoryBlocks::delete_empty_memory_blocks`：
+    //    `total_memory_freed += block->total_memory_size()`）。
     virtual size_t delete_empty_memory_blocks() = 0;
 
-    // 所有内存块当前可用的总字节数。
+    // ⚠️ 三个 `total_*_size()` 的口径（2026-09-15 核对后明确，原注释有误）：
+    //   它们统计的是**用户空间**（各槽位 `next_ - 1` 个 Element），**不含每个槽位自己的 4 字节槽头**
+    //   ⇒ 这是"**用户可用/已用载荷**"口径，**不是**真实内存足迹（真实足迹还要加上槽头与块对齐余量）。
+    //   恒等式（由实现保证）：`total_memory_size() == total_available_size() + total_reserved_size()`。
+    //   ⚠️ 且 `total_memory_size()` **随碎片度变化**：释放触发相邻空槽合并 ⇒ 槽数减少 ⇒ 被回收的槽头
+    //   计入用户空间 ⇒ 该值会**变大**（实测同一块：释放前 262124 → 删空块返回 262128，差 4 = 一个 Element）。
+    //   历史：原注释写"占用的总字节数（**含内部记账开销**）"，与实现不符 —— 处置见
+    //   `docs/audit/core/core_todo_list.md`（P2 第 10 项，按"改注释 + 文档化"结案，**不改实现**）。
+
+    // 所有内存块当前可用的总字节数（用户空间口径，见上）。
     [[nodiscard]] virtual size_t total_available_size() const = 0;
 
-    // 所有内存块已保留（分配出去但未归还）的总字节数。
+    // 所有内存块已保留（分配出去但未归还）的总字节数（用户空间口径，见上）。
     [[nodiscard]] virtual size_t total_reserved_size() const = 0;
 
-    // 所有内存块占用的总字节数（含内部记账开销）。
+    // 所有内存块的总载荷字节数（用户空间口径，见上；**非**真实内存足迹、且随碎片度变化）。
     [[nodiscard]] virtual size_t total_memory_size() const = 0;
 
     // 设置指定亲和性池的块大小（影响后续块分配）。
