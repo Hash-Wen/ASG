@@ -1140,4 +1140,21 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 
 **验收**：`gltf_external_validate` + 元用例均 **Passed**；`ctest -LE gpu` **5/5 → 6/6**；判据留档 `numErrors=0 / numWarnings=0 / numInfos=1`（`UNUSED_OBJECT` @ `/meshes/0/primitives/0/attributes/TEXCOORD_0`）。
 
-**边界**：① 只覆盖 `{Compat, External}`（`.glb` 待 `{Compat,Binary}` 落地并入）；② 样本场景暂无灯；③ `numInfos` 不作门禁（当前 1 条属设计选择：无贴图仍导 UV）。
+**边界**：① 只覆盖 `{Compat, External}`（`.glb` 待 `{Compat,Binary}` 落地并入 —— **当日已补，见下节**）；② 样本场景暂无灯；③ `numInfos` 不作门禁（当前 1 条属设计选择：无贴图仍导 UV）。
+
+---
+
+## [v5 G2 前置] `{Compat, Binary}`：GLB v2 落盘 + 并入外部校验门禁 / GLB v2 Container
+
+**日期**：2026-09-22 ｜ **依据**：`decisions.md` D95 + `planning/gltf_export_modes.md` §3/§8（首期 = `{Compat, External}` + `{Compat, Binary}`）。
+
+**新增**（`src/io/gltf.cpp` / `include/pls/io/gltf.h`）
+- `GltfContainer::Binary` ⇒ `.glb`：12 B 头（magic `glTF` / **容器**版本 2 / 总长）+ JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐）；`buffers[0]` **不写 `uri`**（规范：无 `uri` ⇒ GLB MUST 含 BIN chunk）。**单文件**，不再产旁路 `.bin`。
+- `generator` 带模式后缀（`(Compat/External)` / `(Compat/Binary)`）⇒ 外部校验报告里可确认产物来源。
+- `GlbVersion::V3` 在 `Compat` 档**显式拒绝**（+warn）：v3 = 64 位容器属 2.1 形态，不产"容器版本与 JSON 版本自相矛盾"的文件；`Auto` → V2。
+
+**验收**：`[gltf]` **95 断言 / 3 用例**（新增 GLB 用例：头 12 B / chunk 类型与 4 字节对齐 / `buffers[0]` 无 `uri` / 空格补齐无 NUL / **BIN 载荷与 `External` 侧 `.bin` 逐字节一致** / 确定性 / V3 拒绝）；`ctest -L external` **3/3** —— **两档产物均 `numErrors=0 / numWarnings=0 / numInfos=1`** ✅（`.gltf` + `.glb`），元用例报 `numErrors=1`（判据非空转）。
+
+**口径（用户拍板，同日）**：glTF **2.1（`Native` 档）不引入任何第三方校验** ——「2.1 别人也读不了」⇒ 自研轻量校验即可、**甚至可以不校验**。⇒ 原"2.1 校验选型核实"（`sourcemeta/jsonschema` / `microsoft/glTF-SDK` / `cgltf_validate`）**全部作废**；2.1 侧判据改为自身 round-trip（+ 需要时自研）。
+
+**边界**：① `{Compat, Embedded}`（Data URI）与 `{Native, *}` 仍未实现（显式 `false` + warn）；② 仍未出纹理 / 灯 / 相机（warn）。

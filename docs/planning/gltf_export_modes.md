@@ -1,8 +1,9 @@
 # glTF 导出模式设计（现行 · 待拍板）
 
 > **状态**：**现行（2026-09-22 建立；命名、UUID 口径与首期已定 → 总账 `decisions.md` **D95**）**。
-> 两条轴**不命名组合、自由组合**（用户拍板）；§7.1 UUID 口径已定；**首期 `{Compat, External}` 已落地**
-> （见 §8 / `CHANGELOG.md`）。§7 仍待拍板：`External` 机制（**TF13**，挡 `{Native, Packaged}`）。
+> 两条轴**不命名组合、自由组合**（用户拍板）；§7.1 UUID 口径已定；**首期 `{Compat, External}` +
+> `{Compat, Binary}` 均已落地，且两档产物都过官方校验器**（见 §8 / `CHANGELOG.md`）。
+> §7 仍待拍板：`External` 机制（**TF13**，挡 `{Native, Packaged}`）。
 >
 > **上游依据**：`decisions.md` **D90**（目标格式 = glTF 2.1：「2.1 优先的内部模型 + **双档输出**」）、
 > **D94**（JSON 层 = rapidjson）；`planning/target_format_mapping.md` §11（2.1 特性清单）/ §16（三提案与双档）；
@@ -49,7 +50,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 |---|---|---|---|
 | `{Compat, External}` | `.gltf` + `.bin` | ✅ | **调试默认**：JSON 可肉眼核对，可直接比对 `extras` 桥输出 |
 | `{Compat, Embedded}` | `.gltf` 自包含（Data URI） | ✅ | 单文件但纯文本（**+33%**）⇒ 低优先（被 `Binary` 覆盖） |
-| `{Compat, Binary}` | `.glb` **v2** | ✅ | **分发默认**（今天工具链唯一能读的单文件） |
+| `{Compat, Binary}` | `.glb` **v2** | ✅ **已落地（2026-09-22）** | **分发默认**（今天工具链唯一能读的单文件）；已并入外部校验门禁 |
 | `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 差 UID 载体 | 自身往返调试（UID / `boundingVolume`） |
 | `{Native, Binary}` | `.glb` **v3** | 🟡 差 UID 载体 + ⚠️ GLB 章未核 | 大场景 / 点云分发 |
 | `{Native, Packaged}` | `.gltf` + `files` 虚拟文件系统 | ⛔ 阻塞（§7 #2） | 有"真正共享的整棵子树"时的单文件分发 |
@@ -136,17 +137,19 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 | 2 | **可被第三方读**（唯一真判据） | ✅ **已落成 CTest 门禁（2026-09-22）**：产物交**官方 Khronos glTF-Validator** 判卷 —— `{Compat, External}` 实测 **`numErrors=0 / numWarnings=0 / numInfos=1`**（唯一 Info = `UNUSED_OBJECT` @ `/meshes/0/primitives/0/attributes/TEXCOORD_0`）。原始形态仍保留：由 Blender / three.js loader 打开 |
 | 3 | **二进制布局** | GLB 头 / 两 chunk / 4 字节对齐 **逐字节断言**；`asset.version` 与 `extensionsUsed` 字段断言 |
 
-> **验收项 2 的执行方式（2026-09-22 落地）**：`ctest -L external` 两条用例 ——
-> ① `gltf_external_validate`：清工作目录 → 跑 `[io][gltf]` 产样本（新增 `PLS_TEST_OUTPUT_DIR`
-> 令测试**保留**产物 ⇒ 不另造"样本导出 API"）→ **解析报告断言 `numErrors == 0`**（不只信退出码）；
-> ② `gltf_external_validate_negative`（**元用例**）：把产物 `POSITION` 索引改越界 ⇒ **必须报错**，
-> 反证"判据非空转"（对齐仓内 `gpu_t1_params_identity` 的做法）。
-> 实现 = `cmake/validate_gltf.cmake`（fail-closed：产物缺失 / 报告解析不出 / 改坏未生效 ⇒ 红）；
-> CMake 开关 = `PLS_GLTF_VALIDATOR`（路径，空=自动搜索）+ `PLS_REQUIRE_GLTF_VALIDATOR`（CI 防漏跑）；
+> **验收项 2 的执行方式（2026-09-22 落地，已扩到两档）**：`ctest -L external` **三条**用例 ——
+> ① `gltf_external_validate`（`.gltf` / `{Compat, External}`）与 ② `…_glb`（`.glb` / `{Compat, Binary}`）：
+> 清工作目录 → 跑 `[io][gltf]` 产样本（`PLS_TEST_OUTPUT_DIR` 令测试**保留**产物 ⇒ 不另造"样本导出 API"）→
+> **解析报告断言 `numErrors == 0`**（不只信退出码）。**两档产物均 0 error**（`numInfos=1` = 无贴图仍导 UV）。
+> ③ `gltf_external_validate_negative`（**元用例**）：把 `.gltf` 产物 `POSITION` 索引改越界 ⇒ **必须报错**，
+> 反证"判据非空转"（对齐 `gpu_t1_params_identity` 做法；GLB 内改文本会破坏 chunk 长度 ⇒ 变异只在纯文本形态做）。
+> 实现 = `cmake/validate_gltf.cmake`（fail-closed）；开关 = `PLS_GLTF_VALIDATOR` + `PLS_REQUIRE_GLTF_VALIDATOR`；
 > **未装工具的机器不注册该用例**（照常 `ctest` 全绿）。
 > **工具**：官方预编译 `gltf_validator-2.0.0-dev.3.10-win64.zip`（Apache-2.0，Dart AOT ⇒ 零运行时依赖）；
-> ⚠️ 它**只校 glTF 2.0 + GLBv2** ⇒ `{Native, *}`（2.1）**不适用**，届时另设判据。
-> ⚠️ 当前只覆盖 `{Compat, External}`（`.gltf`）；`{Compat, Binary}`（`.glb`）落地后并入同一门禁。
+> ⚠️ 它**只校 glTF 2.0 + GLBv2** —— 这恰好是 Compat 两档的形态。
+> **2.1（`Native` 档）的判据 —— 用户拍板（2026-09-22）**：**不引入任何第三方校验**（原话「2.1 别人也读不了」）
+> ⇒ 自研轻量校验即可、**甚至可以不校验**；2.1 侧判据 = 自身 round-trip（`Metadata`/几何 `compare() == 0`）
+> + 需要时自研检查。⇒ 原"2.1 校验选型核实"（`sourcemeta/jsonschema` / `microsoft/glTF-SDK` / `cgltf_validate`）**全部作废**。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），
 > 再补 `{Compat, Binary}`。

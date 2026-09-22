@@ -11,8 +11,10 @@
 //   **版本号写进文件、不写进标识符**：`asset.version`（Compat → `"2.0"` / Native → `"2.1"`）
 //   与 `GlbVersion{Auto,V2,V3}`（那才是容器版本）。
 //
-// ⚠️ **首期只实现 `{Compat, External}`**（`planning/gltf_export_modes.md` §8）：其余组合
-//   **显式 warn + 返回 false**（不静默产出半成品）。
+// ⚠️ **首期实现 `{Compat, External}` + `{Compat, Binary}`（GLB v2）**
+//   （`planning/gltf_export_modes.md` §8）：其余组合 **显式 warn + 返回 false**
+//   （不静默产出半成品）。`{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+
+//   BIN chunk（**0** 补齐），且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）。
 //
 // 首期覆盖范围与**明确的跳过项**（全部 warn，不静默）：
 //   出：`asset` / `scene`+`scenes` / `nodes`（`MatrixTransform` 的 `matrix`）· `meshes`
@@ -56,7 +58,9 @@ enum class GltfContainer
     Packaged  // 2.1：顶层 `files` 作虚拟文件系统
 };
 
-// GLB 容器版本（**真版本号**，故此处出现数字是应当的）；Auto = 按内容大小自动选
+// GLB 容器版本（**真版本号**，故此处出现数字是应当的）。
+// 首期：`Auto` → **V2**；`V3`（64 位容器）属 glTF 2.1 形态 ⇒ `Compat` 档**显式拒绝**
+//（不产"容器版本与 JSON 版本自相矛盾"的文件；`{Native, Binary}` 落地时再开）。
 enum class GlbVersion
 {
     Auto,
@@ -82,7 +86,7 @@ enum class GltfSharedSubtrees
 struct GltfWriteOptions
 {
     GltfProfile profile = GltfProfile::Compat;        // 默认：今天有人能读
-    GltfContainer container = GltfContainer::External; // 默认（首期唯一实现）：.gltf + .bin
+    GltfContainer container = GltfContainer::External; // 默认：.gltf + .bin（另有 Binary = .glb）
     GlbVersion glb_version = GlbVersion::Auto;
     bool pretty_json = false; // true = 缩进美化（调试/对拍用）
     GltfImageStorage images = GltfImageStorage::BufferView;
@@ -91,7 +95,9 @@ struct GltfWriteOptions
 };
 
 // 把场景（`Node` / `Group` / `MatrixTransform` / `Geometry` 组成的树）写出为 glTF。
-// - `filename`：`.gltf` 路径；`External` 模式下 `.bin` 写为**同目录同名**（仅换扩展名）。
+// - `filename`：`.gltf`（`External`）或 `.glb`（`Binary`）。`External` 下 `.bin` 写为
+//   **同目录同名**（仅换扩展名）；`Binary` **只产一个 `.glb`**（载荷在 BIN chunk 内，
+//   `buffers[0]` 无 `uri`）。
 // - 返回 false + warn 表示失败（未实现的组合 / 根不是场景节点 / 文件不可写）；
 //   ⚠️ 部分节点不可导出时**不**整体失败：该节点跳过 + warn（其余照常写出）。
 PLS_API bool write_gltf(const ref_ptr<Object>& root,

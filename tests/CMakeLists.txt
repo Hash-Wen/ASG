@@ -58,22 +58,33 @@ if(BUILD_TESTING)
     if(PLS_GLTF_VALIDATOR)
         set(_gltf_ext_common
             -DVALIDATOR=${PLS_GLTF_VALIDATOR}
-            -DTEST_EXE=$<TARGET_FILE:pls_tests>
-            -DASSET=pls_gltf_test.gltf)
-        # 正例：产物**必须** 0 error
+            -DTEST_EXE=$<TARGET_FILE:pls_tests>)
+        # 正例 ①`.gltf`（`{Compat, External}`）：产物**必须** 0 error
         add_test(NAME gltf_external_validate
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_test.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external
+                         -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ②`.glb`（`{Compat, Binary}` / GLB v2，单文件容器）：同一官方校验器同样校
+        # GLBv2 容器本身（头 / chunk / 载荷）⇒「已落地的两档都在第三方判卷下」。
+        add_test(NAME gltf_external_validate_glb
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_test.glb
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-glb
                          -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 元用例：**故意写坏**（POSITION 索引越界）⇒ 校验器**必须报错** ⇒ 反证判据非空转。
         # 若判据哪天退化成恒真（校验器没真跑 / 报告解析恒真），本用例会主动报警 ——
         # 与仓内 `gpu_t1_params_identity`（用"应当失败"的输入反证）同一思路。
+        # ⚠️ 变异只做在**纯文本** `.gltf` 上：GLB 里直接改 JSON 文本会破坏 chunk 长度，
+        #    要变异 GLB 得重算容器（收益低，故不做）。
         add_test(NAME gltf_external_validate_negative
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_test.gltf
                          -DMUTATE=BOGUS_POSITION
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-neg
                          -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
-        set_tests_properties(gltf_external_validate gltf_external_validate_negative
+        set_tests_properties(gltf_external_validate gltf_external_validate_glb
+                             gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()
 endif()

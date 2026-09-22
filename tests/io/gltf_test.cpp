@@ -10,7 +10,10 @@
 //      `.bin` 的 `byteLength` 与实际文件大小一致；
 //   4. **确定性**：同一场景两次导出**逐字节一致**（`.gltf` 与 `.bin` 都比）；
 //   5. `pretty_json` 开关：产出可解析且有缩进；
-//   6. **未实现的组合**（`{Compat,Binary}` / `{Native,External}`）⇒ `false` + warn（不产半成品）。
+//   6. **未实现的组合**（`{Compat,Embedded}` / `{Native,External}`）⇒ `false` + warn（不产半成品）。
+//   7. **`{Compat,Binary}`（`.glb`）**：12 B 头（magic / 容器版本 2 / 总长 == 文件大小）+
+//      JSON chunk（**空格**补齐、`buffers[0]` **无 `uri`**）+ BIN chunk（0 补齐；载荷与
+//      `External` 侧的 `.bin` **逐字节一致**）；确定性；`GlbVersion::V3` 显式拒绝。
 //
 // 产物去向（`PLS_TEST_OUTPUT_DIR`）：默认写系统临时目录、用例结束即删（单测本色：零残留）；
 // 设该 env 为某目录 ⇒ 改写到那里且**不删**，供 **CTest 的 `gltf_external_validate`**（官方
@@ -82,6 +85,16 @@ std::vector<std::uint8_t> read_bytes(const std::filesystem::path& path)
     std::ifstream in(path, std::ios::binary);
     REQUIRE(in.good());
     return std::vector<std::uint8_t>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+// GLB 容器是**小端** u32（头 12 B 与 chunk 头 8 B 都是）
+std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes, std::size_t offset)
+{
+    REQUIRE(offset + 4u <= bytes.size());
+    return static_cast<std::uint32_t>(bytes[offset])
+           | (static_cast<std::uint32_t>(bytes[offset + 1]) << 8)
+           | (static_cast<std::uint32_t>(bytes[offset + 2]) << 16)
+           | (static_cast<std::uint32_t>(bytes[offset + 3]) << 24);
 }
 
 // 场景：`MatrixTransform`（平移 4.0）→ `Group` → `Geometry`(create_box) + `Material`(带元数据)
@@ -222,9 +235,10 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     REQUIRE(parse_file(pretty_path).IsObject());
 
     // 未实现的组合：显式 false + warn（不产半成品）
-    pls::GltfWriteOptions binary_mode;
-    binary_mode.container = pls::GltfContainer::Binary;
-    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.glb").string(), binary_mode));
+    // ⚠️ `{Compat, Binary}`（`.glb`）**已实现**，其容器布局与载荷一致性见下一个用例。
+    pls::GltfWriteOptions embedded_mode;
+    embedded_mode.container = pls::GltfContainer::Embedded;
+    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), embedded_mode));
 
     pls::GltfWriteOptions native_mode;
     native_mode.profile = pls::GltfProfile::Native;
@@ -236,4 +250,70 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
 
     cleanup(pretty_path);
     cleanup(temp_path("pls_gltf_pretty.bin"));
+}
+
+TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确定性", "[io][gltf]")
+{
+    const auto glb_path = temp_path("pls_gltf_test.glb");
+    const auto ref_path = temp_path("pls_gltf_glbref.gltf");
+    const auto ref_bin_path = temp_path("pls_gltf_glbref.bin");
+    std::filesystem::remove(glb_path);
+    std::filesystem::remove(ref_path);
+    std::filesystem::remove(ref_bin_path);
+
+    const auto scene = make_scene();
+
+    // 同一场景同时导出 External（作载荷对照）与 Binary（GLB）
+    REQUIRE(pls::write_gltf(scene, ref_path.string()));
+    pls::GltfWriteOptions binary;
+    binary.container = pls::GltfContainer::Binary;
+    REQUIRE(pls::write_gltf(scene, glb_path.string(), binary));
+
+    const std::vector<std::uint8_t> glb = read_bytes(glb_path);
+
+    // --- 1. 头（12 B）：magic 'glTF' / **容器**版本 2 / 总长 == 实际文件大小 ---------
+    REQUIRE(glb.size() > 20u);
+    REQUIRE(glb[0] == 'g');
+    REQUIRE(glb[1] == 'l');
+    REQUIRE(glb[2] == 'T');
+    REQUIRE(glb[3] == 'F');
+    REQUIRE(read_u32(glb, 4) == 2u);         // GLB 容器版本（与 `asset.version` 无关）
+    REQUIRE(read_u32(glb, 8) == glb.size()); // 头部总长 == 文件大小
+
+    // --- 2. chunk 0 = JSON：类型 / 4 字节对齐 / `buffers[0]` **无 `uri`** -----------
+    const std::uint32_t json_length = read_u32(glb, 12);
+    REQUIRE(read_u32(glb, 16) == 0x4E4F534Au); // 'JSON'
+    REQUIRE(json_length % 4u == 0u);
+    const std::string json_text(reinterpret_cast<const char*>(glb.data()) + 20, json_length);
+    rapidjson::Document doc;
+    doc.Parse(json_text.c_str(), json_text.size());
+    REQUIRE_FALSE(doc.HasParseError());
+    REQUIRE(std::string(doc["asset"]["version"].GetString()) == "2.0");
+    // 规范：`buffers[0]` 无 `uri` ⇒ GLB MUST 含 BIN chunk（载荷即该 chunk）
+    REQUIRE_FALSE(doc["buffers"][0].HasMember("uri"));
+    // 补齐必须用**空格**（用 0 补会让尾部出现 NUL ⇒ 本断言会先报警）
+    REQUIRE(json_text.find('\0') == std::string::npos);
+
+    // --- 3. chunk 1 = BIN：载荷与 External 侧的 `.bin` **逐字节一致** ---------------
+    const std::size_t bin_offset = 20u + json_length;
+    const std::uint32_t bin_length = read_u32(glb, bin_offset);
+    REQUIRE(read_u32(glb, bin_offset + 4) == 0x004E4942u); // 'BIN\0'
+    REQUIRE(bin_length % 4u == 0u);
+    REQUIRE(bin_offset + 8u + bin_length == glb.size()); // 两 chunk 恰好覆盖到文件尾
+    const std::vector<std::uint8_t> payload(glb.begin() + static_cast<std::ptrdiff_t>(bin_offset + 8u),
+                                            glb.end());
+    REQUIRE(payload == read_bytes(ref_bin_path)); // 一份载荷两处通用
+    REQUIRE(doc["buffers"][0]["byteLength"].GetUint64() == payload.size());
+
+    // --- 4. 确定性（同路径两次逐字节一致）+ V3 显式拒绝 ---------------------------
+    REQUIRE(pls::write_gltf(scene, glb_path.string(), binary));
+    REQUIRE(read_bytes(glb_path) == glb);
+
+    pls::GltfWriteOptions v3 = binary;
+    v3.glb_version = pls::GlbVersion::V3;
+    REQUIRE_FALSE(pls::write_gltf(scene, glb_path.string(), v3)); // v3 属 2.1 形态 ⇒ 拒绝
+
+    cleanup(glb_path);
+    cleanup(ref_path);
+    cleanup(ref_bin_path);
 }

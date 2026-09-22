@@ -34,7 +34,77 @@ constexpr int kTargetArrayBuffer = 34962;        // ARRAY_BUFFER
 constexpr int kTargetElementArrayBuffer = 34963; // ELEMENT_ARRAY_BUFFER
 
 constexpr const char* kVersionCompat = "2.0"; // Compat 档写 2.0（Native 档将写 "2.1"）
-constexpr const char* kGenerator = "PLS glTF writer (Compat/External)";
+
+// --- GLB 容器（v2；规范：12 B 头 + 若干 chunk，chunk = 长度(4) + 类型(4) + 数据）-----------
+// ⚠️ GLB 头的版本号是**容器版本**、与 glTF JSON 版本无关 ⇒「GLB v2 容器 + glTF 2.0 JSON」
+//    合法，正是 Compat 档的形态（JSON 版本看 `asset.version`）。
+constexpr std::uint32_t kGlbMagic = 0x46546C67u;     // 'glTF'（小端字节序：g,l,T,F）
+constexpr std::uint32_t kGlbVersion2 = 2u;
+constexpr std::uint32_t kGlbChunkJson = 0x4E4F534Au; // 'JSON'
+constexpr std::uint32_t kGlbChunkBin = 0x004E4942u;  // 'BIN\0'
+constexpr std::uint8_t kJsonPadding = 0x20;          // JSON chunk 用**空格**补齐（规范）
+constexpr std::uint8_t kBinPadding = 0x00;           // BIN chunk 用 **0** 补齐（规范）
+
+const char* container_name(GltfContainer container)
+{
+    switch (container)
+    {
+    case GltfContainer::External: return "External";
+    case GltfContainer::Embedded: return "Embedded";
+    case GltfContainer::Binary: return "Binary";
+    case GltfContainer::Packaged: return "Packaged";
+    }
+    return "Unknown";
+}
+
+// `generator` 带模式后缀：写进文件，也是外部校验报告里能看到的那一行（便于确认是谁产的）。
+std::string generator_for(const GltfWriteOptions& options)
+{
+    const char* profile = options.profile == GltfProfile::Compat ? "Compat" : "Native";
+    return std::string("PLS glTF writer (") + profile + "/" + container_name(options.container) + ")";
+}
+
+void append_u32(std::vector<std::uint8_t>& out, std::uint32_t value)
+{
+    out.push_back(static_cast<std::uint8_t>(value & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFFu));
+    out.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFFu));
+}
+
+// GLB 打包：12 B 头 + JSON chunk + BIN chunk（BIN **可缺** —— 无几何时载荷为空）。
+// 补齐规则**不同**（规范分别规定）：JSON 用空格、BIN 用 0。
+// 两处 `chunkLength` 均为补齐后长度 ⇒ 头部 `length` == 文件大小（可逐字节断言）。
+std::vector<std::uint8_t> pack_glb(const std::string& json_text, const std::vector<std::uint8_t>& bin)
+{
+    std::vector<std::uint8_t> json_chunk(json_text.begin(), json_text.end());
+    while (json_chunk.size() % 4 != 0)
+    {
+        json_chunk.push_back(kJsonPadding);
+    }
+    std::vector<std::uint8_t> bin_chunk = bin;
+    while (bin_chunk.size() % 4 != 0)
+    {
+        bin_chunk.push_back(kBinPadding);
+    }
+
+    const std::size_t total = 12u + 8u + json_chunk.size() + (bin_chunk.empty() ? 0u : 8u + bin_chunk.size());
+    std::vector<std::uint8_t> out;
+    out.reserve(total);
+    append_u32(out, kGlbMagic);
+    append_u32(out, kGlbVersion2);
+    append_u32(out, static_cast<std::uint32_t>(total));
+    append_u32(out, static_cast<std::uint32_t>(json_chunk.size()));
+    append_u32(out, kGlbChunkJson);
+    out.insert(out.end(), json_chunk.begin(), json_chunk.end());
+    if (!bin_chunk.empty())
+    {
+        append_u32(out, static_cast<std::uint32_t>(bin_chunk.size()));
+        append_u32(out, kGlbChunkBin);
+        out.insert(out.end(), bin_chunk.begin(), bin_chunk.end());
+    }
+    return out;
+}
 
 // 缓存键：同一 `Data` 既可能作顶点也可能作索引 ⇒ 含 target 维度。
 struct AccessorKey
@@ -85,9 +155,12 @@ bool is_identity(const mat4& m)
 class Builder
 {
 public:
-    Builder(const GltfWriteOptions& options, std::string bin_uri) :
+    // `bin_uri` 为空 = **Binary（GLB）**：`buffers[0]` **不写 `uri`**
+    //（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk，载荷即该 chunk）。
+    Builder(const GltfWriteOptions& options, std::string bin_uri, std::string generator) :
         options_(options),
-        bin_uri_(std::move(bin_uri))
+        bin_uri_(std::move(bin_uri)),
+        generator_(std::move(generator))
     {
     }
 
@@ -124,6 +197,7 @@ private:
 
     GltfWriteOptions options_;
     std::string bin_uri_;
+    std::string generator_;
     rapidjson::Document doc_;
     std::vector<std::uint8_t> bin_;
     std::vector<AccessorKey> accessors_;
@@ -479,7 +553,7 @@ bool Builder::build(const ref_ptr<Object>& root)
 
     rapidjson::Value asset(rapidjson::kObjectType);
     asset.AddMember("version", rapidjson::Value(kVersionCompat, alloc()), alloc());
-    asset.AddMember("generator", rapidjson::Value(kGenerator, alloc()), alloc());
+    asset.AddMember("generator", rapidjson::Value(generator_.c_str(), alloc()), alloc());
     doc_.AddMember("asset", asset, alloc());
 
     const auto* node = root != nullptr ? dynamic_cast<const Node*>(root.get()) : nullptr;
@@ -519,7 +593,11 @@ bool Builder::build(const ref_ptr<Object>& root)
         }
         rapidjson::Value buffer(rapidjson::kObjectType);
         buffer.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bin_.size())), alloc());
-        buffer.AddMember("uri", rapidjson::Value(bin_uri_.c_str(), alloc()), alloc());
+        if (!bin_uri_.empty())
+        {
+            // External：指向外部 `.bin`。Binary（GLB）**不写 `uri`** ⇒ 载荷即 BIN chunk。
+            buffer.AddMember("uri", rapidjson::Value(bin_uri_.c_str(), alloc()), alloc());
+        }
         array("buffers").PushBack(buffer, alloc());
     }
     return true;
@@ -565,27 +643,48 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 {
     if (options.profile != GltfProfile::Compat)
     {
-        warn("write_gltf: 目前只实现 Compat+External 组合（profile=Native 尚未实现）");
+        warn("write_gltf: 目前只实现 Compat 档（profile=Native / glTF 2.1 尚未实现）");
         return false;
     }
-    if (options.container != GltfContainer::External)
+    const bool binary = options.container == GltfContainer::Binary;
+    if (!binary && options.container != GltfContainer::External)
     {
-        warn("write_gltf: 目前只实现 Compat+External 组合（其余容器姿态尚未实现）");
+        warn("write_gltf: 容器 '{}' 尚未实现（当前支持 External / Binary）",
+             container_name(options.container));
+        return false;
+    }
+    if (binary && options.glb_version == GlbVersion::V3)
+    {
+        // GLB v3 = 64 位容器（glTF 2.1 形态）⇒ Compat 档显式拒绝，不产"容器版本与
+        // JSON 版本自相矛盾"的文件（fail-closed；`{Native, Binary}` 落地时再开）。
+        warn("write_gltf: GLB v3 属 glTF 2.1 形态，Compat 档拒绝（请用 Auto / V2）");
         return false;
     }
 
     // `.bin` = 同目录同名、仅换扩展名（`External` 姿态）；JSON 里的 `uri` 用**相对文件名**
     //（只留文件名部分、**保留**扩展名 —— `simple_filename` 会连扩展名一起去掉，故补回）。
+    // Binary（GLB）：`uri` **留空** ⇒ Builder 不写该键 ⇒ 载荷进 BIN chunk。
     const Path bin_path = remove_extension(filename) + Path(".bin");
-    const std::string bin_uri = (simple_filename(bin_path) + file_extension(bin_path)).string();
+    std::string bin_uri;
+    if (!binary)
+    {
+        bin_uri = (simple_filename(bin_path) + file_extension(bin_path)).string();
+    }
 
-    Builder builder(options, bin_uri);
+    Builder builder(options, bin_uri, generator_for(options));
     if (!builder.build(root))
     {
         return false;
     }
 
     const std::string text = builder.json();
+    if (binary)
+    {
+        // 单文件：头 + JSON chunk + BIN chunk 一次写盘（不再产任何旁路 `.bin`）
+        const std::vector<std::uint8_t> glb = pack_glb(text, builder.bin());
+        return write_file(filename, glb.data(), glb.size());
+    }
+
     if (!write_file(filename, text.data(), text.size()))
     {
         return false;
