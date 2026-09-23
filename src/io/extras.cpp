@@ -3,6 +3,8 @@
 #include <pls/core/value.h>
 #include <pls/io/logger.h>
 
+#include "base64.h" // 共享 base64（与 glTF 的 Data URI 同一实现）
+
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
@@ -18,70 +20,9 @@ namespace
 {
 
 // --- base64（`BLOB/64|128` 的 JSON 表示；口径见 value.h 的 BLOB 注释）------------
-// 自实现而非引库：只有"标准字母表 + `=` 补齐"这一种形态、无 URL-safe/无 MIME 换行需求。
-constexpr char kBase64Chars[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-std::string base64_encode(const void* data, std::size_t size)
-{
-    const auto* bytes = static_cast<const std::uint8_t*>(data);
-    std::string out;
-    out.reserve(((size + 2) / 3) * 4);
-    for (std::size_t i = 0; i < size; i += 3)
-    {
-        const std::uint32_t b0 = bytes[i];
-        const std::uint32_t b1 = (i + 1 < size) ? bytes[i + 1] : 0u;
-        const std::uint32_t b2 = (i + 2 < size) ? bytes[i + 2] : 0u;
-        const std::uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push_back(kBase64Chars[(triple >> 18) & 0x3Fu]);
-        out.push_back(kBase64Chars[(triple >> 12) & 0x3Fu]);
-        out.push_back((i + 1 < size) ? kBase64Chars[(triple >> 6) & 0x3Fu] : '=');
-        out.push_back((i + 2 < size) ? kBase64Chars[triple & 0x3Fu] : '=');
-    }
-    return out;
-}
-
-int base64_value(char c)
-{
-    if (c >= 'A' && c <= 'Z') return c - 'A';
-    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
-    if (c >= '0' && c <= '9') return c - '0' + 52;
-    if (c == '+') return 62;
-    if (c == '/') return 63;
-    return -1;
-}
-
-bool base64_decode(const char* text, std::size_t size, std::vector<std::uint8_t>& out)
-{
-    out.clear();
-    if (size == 0 || size % 4 != 0) return false; // 只接受我们写出的"补齐到 4 的倍数"形态
-    out.reserve((size / 4) * 3);
-    for (std::size_t i = 0; i < size; i += 4)
-    {
-        int values[4] = {0, 0, 0, 0};
-        int pad = 0;
-        for (int j = 0; j < 4; ++j)
-        {
-            const char c = text[i + static_cast<std::size_t>(j)];
-            if (c == '=')
-            {
-                ++pad;
-            }
-            else
-            {
-                values[j] = base64_value(c);
-                if (values[j] < 0) return false;
-            }
-        }
-        const std::uint32_t triple = (static_cast<std::uint32_t>(values[0]) << 18)
-                                     | (static_cast<std::uint32_t>(values[1]) << 12)
-                                     | (static_cast<std::uint32_t>(values[2]) << 6)
-                                     | static_cast<std::uint32_t>(values[3]);
-        out.push_back(static_cast<std::uint8_t>((triple >> 16) & 0xFFu));
-        if (pad < 2) out.push_back(static_cast<std::uint8_t>((triple >> 8) & 0xFFu));
-        if (pad < 1) out.push_back(static_cast<std::uint8_t>(triple & 0xFFu));
-    }
-    return true;
-}
+// 实现在 "base64.h"（与 glTF 的 **Data URI 缓冲区**共用同一份 —— 避免两套编码悄悄不一致）。
+using detail::base64_decode;
+using detail::base64_encode;
 
 // --- 类型 ↔ JSON（表驱动；`kind` 已保证类型，故无运行期类型判断）----------------
 template<typename T>

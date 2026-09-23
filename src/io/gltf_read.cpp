@@ -6,7 +6,8 @@
 //
 // 与写出器的共享契约（改一侧必须同步另一侧）：
 //   - GLB 容器：12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐）
-//   - `buffers[0]`：有 `uri` ⇒ 外部 `.bin`（相对产物目录）；无 `uri` ⇒ GLB 的 BIN chunk
+//   - `buffers[0]`：`uri` 以 `data:` 开头 ⇒ **Data URI**（`{Compat, Embedded}`，base64 内联）；
+//     其它 `uri` ⇒ 外部 `.bin`（相对产物目录）；无 `uri` ⇒ GLB 的 BIN chunk
 //   - `extras`：几何的 extras 挂在 **mesh** 上、节点的挂在 **node** 上（写出器如此）
 //   - 保留键：`_pls_kinds`（由 `io/extras.h` 处理）+ `_pls_uuid`（本文件取出后**必须移除**，
 //     否则它会变成一条元数据、破坏往返）
@@ -18,6 +19,7 @@
 
 #include <pls/io/gltf.h>
 
+#include <pls/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
 #include <pls/core/array.h>
 #include <pls/core/asset.h>
 #include <pls/io/extras.h>
@@ -28,6 +30,8 @@
 #include <pls/nodes/matrix_transform.h>
 #include <pls/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
 #include <pls/state/material.h>
+
+#include "base64.h" // Data URI（`{Compat, Embedded}`）解码；与 extras 的 BLOB 共用同一实现
 
 #include <rapidjson/document.h>
 
@@ -57,6 +61,13 @@ constexpr int kComponentUnsignedInt = 5125;   // UNSIGNED_INT
 
 // 灯扩展（与写出器同名同义 —— 契约两侧必须同步；形态与取值域见 `io/gltf.cpp` 常量区注释）
 constexpr const char* kLightsExtension = "KHR_lights_punctual";
+
+// Data URI 缓冲区（`{Compat, Embedded}`：`data:[<mime>];base64,<载荷>`；形态与实测见 `io/gltf.cpp`）
+constexpr const char* kDataUriPrefix = "data:";
+constexpr const char* kBase64Marker = ";base64,";
+
+// 相机（glTF 核心 `cameras[]`；本侧只读**对称透视** —— 投影反解口径见 `io/gltf.cpp` 常量区注释）
+constexpr const char* kCameraPerspective = "perspective";
 
 bool read_file_bytes(const Path& path, std::vector<std::uint8_t>& out)
 {
@@ -161,6 +172,10 @@ private:
     void build_lights();
     // 取节点的灯引用（返回模板；无扩展 / 索引坏 ⇒ nullptr，已 warn）。
     ref_ptr<Light> light_reference(const rapidjson::Value& value);
+    // 顶层 `cameras[]` ⇒ 相机模板（同上：投影参数共享，位姿属节点 ⇒ 每个引用节点 clone 一份）。
+    void build_cameras();
+    // 取节点的相机引用（`node.camera`；缺 / 索引坏 ⇒ nullptr，已 warn）。
+    ref_ptr<Camera> camera_reference(const rapidjson::Value& value);
     void apply_extras(Asset& asset, const rapidjson::Value& object);
 
     rapidjson::Document doc_;
@@ -170,6 +185,10 @@ private:
     std::vector<ref_ptr<Geometry>> meshes_;
     std::vector<ref_ptr<Node>> nodes_;
     std::vector<ref_ptr<Light>> lights_; // 灯模板（索引与文件里 `lights[]` 一一对应）
+    std::vector<ref_ptr<Camera>> cameras_; // 相机模板（索引与文件里 `cameras[]` 一一对应）
+    // 遍历期的祖先世界变换：相机的视图矩阵是**世界空间**的，而文件里的 `matrix` 是**局部**的
+    // ⇒ 要把祖先乘回去；同时写出器也是按同一口径除去祖先的（两侧对称，往返才逐字节一致）。
+    mat4 ancestor_world_;
     std::vector<std::uint8_t> building_; // 防环：1 = 正在建
     bool warned_trs_ = false;            // 非灯节点的 TRS 只提示一次（避免外来文件刷屏）
 };
@@ -542,6 +561,76 @@ void Reader::build_lights()
     }
 }
 
+void Reader::build_cameras()
+{
+    if (!doc_.HasMember("cameras"))
+    {
+        return; // 无相机（合法）
+    }
+    if (!doc_["cameras"].IsArray())
+    {
+        warn("read_gltf: `cameras` 不是数组 ⇒ 已忽略");
+        return;
+    }
+    const rapidjson::Value& list = doc_["cameras"];
+    cameras_.assign(list.Size(), nullptr);
+    for (rapidjson::SizeType i = 0; i < list.Size(); ++i)
+    {
+        const rapidjson::Value& value = list[i];
+        if (!value.IsObject() || !value.HasMember("type") || !value["type"].IsString())
+        {
+            warn("read_gltf: 相机 {} 缺 `type` ⇒ 已忽略", i);
+            continue;
+        }
+        const std::string type = value["type"].GetString();
+        if (type != kCameraPerspective)
+        {
+            // ⚠️ 正交（`orthographic`）本引擎无对应表达（`Camera` 只有投影矩阵，且本侧用
+            //    `set_perspective` 重建）⇒ **不猜**
+            warn("read_gltf: 相机 {} 的类型 '{}' 不受支持（本侧只读 perspective）⇒ 已忽略", i, type);
+            continue;
+        }
+        if (!value.HasMember("perspective") || !value["perspective"].IsObject())
+        {
+            warn("read_gltf: 相机 {} 缺 `perspective` 对象 ⇒ 已忽略", i);
+            continue;
+        }
+        const rapidjson::Value& p = value["perspective"];
+        // 规范里 `yfov` / `znear` 必填，`aspectRatio` / `zfar` 可选；但本引擎的 `perspective()`
+        // 四参数都是**确定值** ⇒ 缺任一就跳过（不猜"默认宽高比"或"无限远平面"）
+        if (!p.HasMember("yfov") || !p["yfov"].IsNumber() || !p.HasMember("znear") || !p["znear"].IsNumber()
+            || !p.HasMember("aspectRatio") || !p["aspectRatio"].IsNumber() || !p.HasMember("zfar")
+            || !p["zfar"].IsNumber())
+        {
+            warn("read_gltf: 相机 {} 的 `yfov`/`aspectRatio`/`znear`/`zfar` 不全（后两者规范里可选，"
+                 "但本引擎的投影构造需要确定值）⇒ 已忽略",
+                 i);
+            continue;
+        }
+        auto camera = Camera::create();
+        camera->set_perspective(static_cast<float>(p["yfov"].GetDouble()),
+                                static_cast<float>(p["aspectRatio"].GetDouble()),
+                                static_cast<float>(p["znear"].GetDouble()),
+                                static_cast<float>(p["zfar"].GetDouble()));
+        cameras_[i] = camera;
+    }
+}
+
+ref_ptr<Camera> Reader::camera_reference(const rapidjson::Value& value)
+{
+    if (!value.HasMember("camera") || !value["camera"].IsUint())
+    {
+        return nullptr;
+    }
+    const rapidjson::SizeType index = value["camera"].GetUint();
+    if (index >= cameras_.size() || cameras_[index] == nullptr)
+    {
+        warn("read_gltf: 相机索引 {} 越界或该相机不可用 ⇒ 已忽略", index);
+        return nullptr;
+    }
+    return cameras_[index];
+}
+
 ref_ptr<Light> Reader::light_reference(const rapidjson::Value& value)
 {
     if (!value.HasMember("extensions") || !value["extensions"].IsObject())
@@ -596,7 +685,52 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     //（根级 `lights[]`）⇒ 每个引用节点 clone 一份；位置 / 朝向由**该节点**的 `translation` /
     // `rotation` 反解（规范：灯位置 = 节点原点、灯方向 = 节点本地 −Z）。
     // ⚠️ 必须**先于** matrix/mesh 分支：灯节点是没有 `mesh` 的叶子，但它可以带 TRS。
-    if (const ref_ptr<Light> template_light = light_reference(value); template_light != nullptr)
+    if (const ref_ptr<Camera> template_camera = camera_reference(value); template_camera != nullptr)
+    {
+        // ⚠️ `Camera::clone` **没有**默认参数（与 `Light` 不同）⇒ 必须显式给 `CopyOp`
+        auto camera = template_camera->clone(CopyOp{}).cast<Camera>();
+        if (camera == nullptr)
+        {
+            warn("read_gltf: 相机节点 {} 克隆失败 ⇒ 已忽略", index);
+        }
+        else
+        {
+            // 节点 `matrix` = **相机→世界**（写出器口径，对齐 glTF：相机看本地 −Z）⇒ 引擎的视图矩阵是
+            // **世界空间**（world→view）⇒ 先把祖先乘回去得世界矩阵，再由 eye/center/up 三要素表达。
+            mat4 local;
+            if (value.HasMember("matrix") && value["matrix"].IsArray() && value["matrix"].Size() == 16u)
+            {
+                auto* out = reinterpret_cast<float*>(&local);
+                for (rapidjson::SizeType m = 0; m < 16u; ++m)
+                {
+                    out[m] = static_cast<float>(value["matrix"][m].GetDouble());
+                }
+            }
+            else if (value.HasMember("matrix"))
+            {
+                warn("read_gltf: 相机节点 {} 的 `matrix` 不是 16 个数 ⇒ 按「相机在原点看 −Z」处理", index);
+            }
+            const mat4 world = ancestor_world_ * local;
+            const vec3 eye(world[3][0], world[3][1], world[3][2]);
+            const vec3 backward(world[2][0], world[2][1], world[2][2]); // 本地 +Z 在世界里的方向
+            const vec3 up(world[1][0], world[1][1], world[1][2]);       // 本地 +Y
+            const float backward_length = length(backward);
+            const float up_length = length(up);
+            if (backward_length > 0.0f && up_length > 0.0f)
+            {
+                camera->set_view_matrix(LookAt::create(
+                    eye,
+                    eye - backward * (1.0f / backward_length), // 看本地 −Z ⇒ center = eye − normalize(+Z)
+                    up * (1.0f / up_length)));
+            }
+            else
+            {
+                warn("read_gltf: 相机节点 {} 的 `matrix` 退化（轴长为 0）⇒ 视图矩阵用默认值", index);
+            }
+            node = camera;
+        }
+    }
+    else if (const ref_ptr<Light> template_light = light_reference(value); template_light != nullptr)
     {
         auto light = template_light->clone().cast<Light>();
         if (light == nullptr)
@@ -727,6 +861,19 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         }
         else
         {
+            // 祖先世界变换累积：相机视图矩阵要用它把**局部** `matrix` 还原成**世界**矩阵
+            //（`matrix` 缺省即恒等 ⇒ 值不变）。
+            const mat4 saved_ancestor = ancestor_world_;
+            mat4 local;
+            if (value.HasMember("matrix") && value["matrix"].IsArray() && value["matrix"].Size() == 16u)
+            {
+                auto* out = reinterpret_cast<float*>(&local);
+                for (rapidjson::SizeType m = 0; m < 16u; ++m)
+                {
+                    out[m] = static_cast<float>(value["matrix"][m].GetDouble());
+                }
+            }
+            ancestor_world_ = saved_ancestor * local;
             for (const auto& child : value["children"].GetArray())
             {
                 if (auto child_node = build_node(child.GetUint()); child_node != nullptr)
@@ -734,6 +881,7 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
                     group->add_child(child_node);
                 }
             }
+            ancestor_world_ = saved_ancestor;
         }
     }
 
@@ -747,7 +895,8 @@ ref_ptr<Object> Reader::build()
 {
     const rapidjson::SizeType node_count =
         (doc_.HasMember("nodes") && doc_["nodes"].IsArray()) ? doc_["nodes"].Size() : 0u;
-    build_lights(); // 灯资源先建：节点侧按索引取模板（clone 一份）
+    build_lights();  // 灯资源先建：节点侧按索引取模板（clone 一份）
+    build_cameras(); // 相机同理（投影参数共享，位姿属节点）
     nodes_.assign(node_count, nullptr);
     building_.assign(node_count, 0u);
     if (doc_.HasMember("meshes") && doc_["meshes"].IsArray())
@@ -862,18 +1011,48 @@ ref_ptr<Object> read_gltf(const Path& filename)
         }
     }
 
-    // 二进制载荷：`buffers[0].uri` 有 ⇒ 外部文件（相对**产物目录**）；无 ⇒ GLB 的 BIN chunk
-    //（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk）
+    // 二进制载荷：`buffers[0].uri` 有 ⇒ **Data URI**（内联）或外部文件（相对**产物目录**）；
+    // 无 ⇒ GLB 的 BIN chunk（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk）
     std::vector<std::uint8_t> bin;
     if (doc.HasMember("buffers") && doc["buffers"].IsArray() && doc["buffers"].Size() > 0u)
     {
         const rapidjson::Value& buffer = doc["buffers"][0];
         if (buffer.HasMember("uri"))
         {
-            const Path bin_path = file_path(filename) / Path(buffer["uri"].GetString());
-            if (!read_file_bytes(bin_path, bin))
+            if (!buffer["uri"].IsString())
             {
+                warn("read_gltf: `buffers[0].uri` 不是字符串");
                 return nullptr;
+            }
+            const std::string uri = buffer["uri"].GetString();
+            if (uri.rfind(kDataUriPrefix, 0) == 0)
+            {
+                // `{Compat, Embedded}`：`data:[<mime>];base64,<载荷>`。
+                // ⚠️ 只读 `;base64,` 形态 —— 我们只产这一种；百分号编码的 data URI 虽合法但不读
+                //   （fail-closed，不猜）。媒体类型不校验（`application/octet-stream` 与
+                //   `application/gltf-buffer` 实测都被官方校验器接受）。
+                const std::size_t marker = uri.find(kBase64Marker);
+                if (marker == std::string::npos)
+                {
+                    warn("read_gltf: `buffers[0].uri` 是 Data URI 但缺 `{}` 标记 ⇒ 拒绝读取",
+                         kBase64Marker);
+                    return nullptr;
+                }
+                const std::size_t payload = marker + std::strlen(kBase64Marker);
+                if (!detail::base64_decode(uri.data() + payload, uri.size() - payload, bin))
+                {
+                    warn("read_gltf: `buffers[0].uri` 的 base64 载荷不合法（长度 / 字符表 / 填充位）"
+                         "⇒ 拒绝读取");
+                    return nullptr;
+                }
+            }
+            else
+            {
+                const Path bin_path = file_path(filename) / Path(uri);
+                if (!read_file_bytes(bin_path, bin))
+                {
+                    return nullptr;
+                }
             }
         }
         else if (!bin_chunk.empty())

@@ -1,11 +1,13 @@
 #include <pls/io/gltf.h>
 
+#include <pls/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
 #include <pls/core/array.h>
 #include <pls/core/asset.h> // `Asset`：extras 里稳定身份 `_pls_uuid` 的来源
 #include <pls/io/extras.h>
 #include <pls/io/logger.h>
 #include <pls/maths/mat4.h>
 #include <pls/maths/quat.h> // 灯方向 ⇒ 节点旋转（`quat(本地 −Z, 方向)`，见 build_node）
+#include <pls/maths/transform.h> // `inverse(mat4)`：相机视图矩阵 → 相机世界矩阵
 #include <pls/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
@@ -13,12 +15,15 @@
 #include <pls/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
 #include <pls/state/material.h>
 
+#include "base64.h" // Data URI（`{Compat, Embedded}`）内联载荷；与 extras 的 BLOB 共用同一实现
+
 #include <rapidjson/document.h>
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
 #include <array>
+#include <cmath> // std::atan（相机投影反解）
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -55,6 +60,30 @@ constexpr const char* kVersionNative = "2.1"; // Native 档（2.1 完整；仍�
 // ⚠️ 该扩展**只有** directional / point / spot（**无环境光**）⇒ `AmbientLight` 无落点。
 constexpr const char* kLightsExtension = "KHR_lights_punctual";
 constexpr float kHalfPi = 1.5707964f; // π/2：spot 外锥半角上限
+
+// --- Data URI（`{Compat, Embedded}`：载荷 base64 内联 ⇒ 单文件自足、不产旁路 `.bin`）----------
+// 形态（**已用官方校验器 2.0.0-dev.3.10 实测**）：
+//   - 媒体类型 `application/octet-stream` 与 `application/gltf-buffer` **实测都判 0 error**
+//     ⇒ 取规范 Buffers 章推荐写法（octet-stream）；
+//   - `buffers[0].byteLength` 必须等于**解码后**的字节数（实测：不一致 ⇒ 1 error）——
+//     本实现内联的就是最终载荷（已 4 字节补齐）、`byteLength` 与它同源 ⇒ 天然一致；
+//   - 非法 base64 ⇒ 1 error；缺 `;base64,` 的 data URI 形式（如百分号编码）本实现**不产**，
+//     读侧遇到也 **fail-closed**（warn + 拒绝，不猜）。
+constexpr const char* kEmbeddedUriPrefix = "data:application/octet-stream;base64,";
+
+// --- Camera（glTF **核心** `cameras[]` + 节点级 `camera` 索引 —— 无需任何扩展）------------------
+// glTF 相机 = 「投影参数（顶层 `cameras[]`，可被多节点共享）+ 节点变换（相机在世界里的位姿）」：
+//   - 相机看**节点本地 −Z**、+Y 为上（与灯同一约定 ⇒ 朝向不必额外编码）；
+//   - 投影只表达**对称透视**（`yfov` / `aspectRatio` / `znear` / `zfar`），**没有**偏心 / 抖动。
+// 本引擎的 `maths::perspective()` 是**反深度**列主序（`maths/transform.h`），元素为
+//（`p[i]` = `reinterpret_cast<const float*>(&mat4)[i]`，列主序 `m[col][row]` ⇒ `p[4*col+row]`）：
+//   `p[0] = m00 = f/aspect` · `p[5] = m11 = f = 1/tan(fovy/2)` · `p[10] = m22 = znear·r` ·
+//   `p[11] = m23 = −1` · `p[14] = m32 = znear·zfar·r`（`r = 1/(zfar−znear)`）· `p[15] = m33 = 0`
+//   ⇒ **反解**：`yfov = 2·atan(1/p[5])` · `aspect = p[5]/p[0]` · `zfar = p[14]/p[10]` ·
+//     `znear = p[10]·zfar/(1+p[10])`（由 `p[10] = znear/(zfar−znear)` 解出）。
+// ⚠️ 上述六个位置之外**必须全为 0**（`p[11]` 必须恰为 −1）—— 否则说明矩阵是正交 / 偏心
+//（`perspective(l,r,b,t,…)`）/ 抖动过 / 根本不是投影 ⇒ **warn + 跳过**（不产"看着对"的错相机）。
+constexpr const char* kCameraPerspective = "perspective";
 
 // --- GLB 容器（v2；规范：12 B 头 + 若干 chunk，chunk = 长度(4) + 类型(4) + 数据）-----------
 // ⚠️ GLB 头的版本号是**容器版本**、与 glTF JSON 版本无关 ⇒「GLB v2 容器 + glTF 2.0 JSON」
@@ -262,10 +291,13 @@ class Builder
 public:
     // `bin_uri` 为空 = **Binary（GLB）**：`buffers[0]` **不写 `uri`**
     //（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk，载荷即该 chunk）。
-    Builder(const GltfWriteOptions& options, std::string bin_uri, std::string generator) :
+    // `embedded`：`{Compat, Embedded}` ⇒ buffer 的 `uri` 是 **Data URI**（在 build() 里生成，
+    // 因为"内联"必须有**完整载荷**才谈得上 —— 载荷要到遍历结束才定稿）。
+    Builder(const GltfWriteOptions& options, std::string bin_uri, std::string generator, bool embedded) :
         options_(options),
         bin_uri_(std::move(bin_uri)),
-        generator_(std::move(generator))
+        generator_(std::move(generator)),
+        embedded_(embedded)
     {
     }
 
@@ -301,6 +333,8 @@ private:
     // `extensions.KHR_lights_punctual.lights[]` 索引（按灯的**自身参数**去重 —— 位置/朝向属
     // 节点本地 TRS、不属灯资源 ⇒ 同参数、不同位置的灯**共享**一条资源）。-1 = 无法表达（已 warn）。
     int build_light(const Light& light);
+    // 顶层 `cameras[]` 索引（按**投影参数**去重 —— 位姿属节点）；-1 = 投影无法表达（已 warn）。
+    int build_camera(const Camera& camera);
     // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_pls_uuid`。
     // 参数取 `const Asset&`（编译期保证调用方传的确实是"会被写出的资产对象"）。
     void add_extras(rapidjson::Value& object, const Asset& source);
@@ -310,6 +344,7 @@ private:
     GltfWriteOptions options_;
     std::string bin_uri_;
     std::string generator_;
+    bool embedded_ = false; // `{Compat, Embedded}`：buffer 的 `uri` 走 Data URI（不产旁路 `.bin`）
     rapidjson::Document doc_;
     std::vector<std::uint8_t> bin_;
     std::vector<AccessorKey> accessors_;
@@ -317,6 +352,10 @@ private:
     std::vector<std::array<float, 3>> shapes_; // 去重键：box 尺寸三元组
     // 去重键：{类型码, r, g, b, intensity, 内锥, 外锥}（类型码 0=平行 1=点 2=聚光）
     std::vector<std::array<float, 7>> lights_;
+    std::vector<std::array<float, 4>> cameras_; // 去重键：{yfov, aspectRatio, znear, zfar}
+    // 遍历期的**祖先世界变换**：相机的视图矩阵是**世界空间**的 ⇒ 要除去祖先变换才是 glTF 需要的
+    // **局部**矩阵（否则祖先会被施加两次）。灯不受它影响（灯的 position/direction 本就是局部量）。
+    mat4 ancestor_world_;
     std::vector<const Material*> materials_;
     bool warned_texture_ = false;
     bool warned_shader_ = false;
@@ -727,15 +766,69 @@ int Builder::build_light(const Light& light)
     return static_cast<int>(list.Size()) - 1;
 }
 
+int Builder::build_camera(const Camera& camera)
+{
+    const float* p = reinterpret_cast<const float*>(&camera.projection_matrix());
+    // 形态校验：只认 `maths::perspective()` 的对称透视（六个元素位置见本文件常量区注释）
+    const bool plain = p[0] > 0.0f && p[5] > 0.0f && p[10] > 0.0f && p[14] > 0.0f && p[11] == -1.0f
+                       && p[1] == 0.0f && p[2] == 0.0f && p[3] == 0.0f && p[4] == 0.0f && p[6] == 0.0f
+                       && p[7] == 0.0f && p[8] == 0.0f && p[9] == 0.0f && p[12] == 0.0f && p[13] == 0.0f
+                       && p[15] == 0.0f;
+    if (!plain)
+    {
+        warn("write_gltf: 相机 '{}' 的投影不是 `maths::perspective()` 的对称透视形态"
+             "（正交 / 偏心 / 抖动过 / 未设置投影）⇒ glTF 相机无法表达，已跳过",
+             camera.class_name());
+        return -1;
+    }
+
+    // 反解（推导见本文件常量区注释）+ glTF 取值域守卫（`yfov`/`aspectRatio`/`znear` > 0、`zfar` > `znear`）
+    const float focal = p[5];                            // f = 1/tan(yfov/2)
+    const float yfov = 2.0f * std::atan(1.0f / focal);
+    const float aspect = focal / p[0];
+    const float zfar = p[14] / p[10];                    // p[14] = p[10] · zfar
+    const float znear = (p[10] * zfar) / (1.0f + p[10]); // 由 p[10] = znear/(zfar−znear) 解出
+    if (!(yfov > 0.0f) || !(aspect > 0.0f) || !(znear > 0.0f) || !(zfar > znear))
+    {
+        warn("write_gltf: 相机 '{}' 反解出的投影参数越界（yfov={} aspect={} znear={} zfar={}）⇒ 已跳过",
+             camera.class_name(), yfov, aspect, znear, zfar);
+        return -1;
+    }
+
+    const std::array<float, 4> key{yfov, aspect, znear, zfar};
+    for (std::size_t i = 0; i < cameras_.size(); ++i)
+    {
+        if (cameras_[i] == key)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    rapidjson::Value perspective_value(rapidjson::kObjectType);
+    perspective_value.AddMember("yfov", rapidjson::Value(static_cast<double>(yfov)), alloc());
+    perspective_value.AddMember("aspectRatio", rapidjson::Value(static_cast<double>(aspect)), alloc());
+    perspective_value.AddMember("znear", rapidjson::Value(static_cast<double>(znear)), alloc());
+    perspective_value.AddMember("zfar", rapidjson::Value(static_cast<double>(zfar)), alloc());
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    value.AddMember("type", rapidjson::Value(kCameraPerspective, alloc()), alloc());
+    value.AddMember("perspective", perspective_value, alloc());
+
+    array("cameras").PushBack(value, alloc());
+    cameras_.push_back(key);
+    return static_cast<int>(doc_["cameras"].Size()) - 1;
+}
+
 int Builder::build_node(const Node& node)
 {
     const auto* geometry = dynamic_cast<const Geometry*>(&node);
     const auto* group = dynamic_cast<const Group*>(&node);
     const auto* transform = dynamic_cast<const MatrixTransform*>(&node);
     const auto* light = dynamic_cast<const Light*>(&node);
+    const auto* camera = dynamic_cast<const Camera*>(&node);
 
-    // 不支持的节点类型（Camera / 自研）：warn + 整棵子树跳过（不静默产出空节点）。
-    if (group == nullptr && geometry == nullptr && light == nullptr)
+    // 不支持的节点类型（自研）：warn + 整棵子树跳过（不静默产出空节点）。
+    if (group == nullptr && geometry == nullptr && light == nullptr && camera == nullptr)
     {
         warn("write_gltf: 节点类型 '{}' 暂不支持导出，其子树已跳过", node.class_name());
         return -1;
@@ -828,6 +921,38 @@ int Builder::build_node(const Node& node)
         node_at(index).AddMember("extensions", node_extensions, alloc());
     }
 
+    // 相机叶子 ⇒ 节点级 `camera` 索引 + **相机→世界**矩阵：
+    // glTF 相机看节点本地 −Z ⇒ `inverse(视图矩阵)` 就是"相机在世界里的位姿"；但引擎的视图矩阵是
+    // **世界空间**的（见 `app/view_matrix.h`）⇒ 相机挂在变换之下时要**除去祖先变换**，才是 glTF
+    // 需要的**局部**矩阵（否则祖先会被施加两次 —— 静默错位，比拒绝更糟）。
+    if (camera != nullptr)
+    {
+        const int camera_index = build_camera(*camera);
+        const ref_ptr<ViewMatrix> view = camera->view_matrix();
+        if (camera_index < 0 || view == nullptr)
+        {
+            if (view == nullptr)
+            {
+                warn("write_gltf: 相机 '{}' 的视图矩阵为空（`ViewMatrix` 策略未设置）⇒ 该相机已跳过",
+                     camera->class_name());
+            }
+            doc_["nodes"].PopBack();
+            return -1;
+        }
+        const mat4 local = inverse(ancestor_world_) * inverse(view->transform());
+        if (!is_identity(local))
+        {
+            rapidjson::Value matrix(rapidjson::kArrayType);
+            const auto* v = reinterpret_cast<const float*>(&local);
+            for (int i = 0; i < 16; ++i)
+            {
+                matrix.PushBack(rapidjson::Value(static_cast<double>(v[i])), alloc());
+            }
+            node_at(index).AddMember("matrix", matrix, alloc());
+        }
+        node_at(index).AddMember("camera", rapidjson::Value(camera_index), alloc());
+    }
+
     // 几何叶子 ⇒ `mesh`；几何不可导出则连节点一起撤（PopBack 撤回占位）。
     if (geometry != nullptr)
     {
@@ -843,6 +968,10 @@ int Builder::build_node(const Node& node)
     // 子节点（`Group` 派生，含 `MatrixTransform`）。
     if (group != nullptr)
     {
+        // 祖先世界变换累积：把本层的 `matrix`（缺省即恒等）乘进去 —— 相机的局部矩阵要用它
+        // 除去祖先变换（灯用自己的局部 position/direction ⇒ 不受影响）。
+        const mat4 saved_ancestor = ancestor_world_;
+        ancestor_world_ = saved_ancestor * (transform != nullptr ? transform->matrix : mat4());
         rapidjson::Value children(rapidjson::kArrayType);
         for (const auto& child : group->children())
         {
@@ -861,6 +990,7 @@ int Builder::build_node(const Node& node)
             // ⚠️ 空数组**不写**：规范各数组字段均 `minItems: 1`（空数组非法）。
             node_at(index).AddMember("children", children, alloc());
         }
+        ancestor_world_ = saved_ancestor; // 还原（兄弟子树互不影响）
     }
 
     // --- `Native`（2.1）：节点级 `boundingVolume`（几何叶子**与组节点**）------------
@@ -972,10 +1102,15 @@ bool Builder::build(const ref_ptr<Object>& root)
         }
         rapidjson::Value buffer(rapidjson::kObjectType);
         buffer.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bin_.size())), alloc());
-        if (!bin_uri_.empty())
+        // `uri` 三形态：
+        //   External ⇒ 旁路 `.bin` 的相对文件名；Embedded ⇒ **Data URI**（此处才生成：需要完整
+        //   载荷；内联的就是这份载荷、与上面的 `byteLength` **同源** ⇒ 满足实测到的
+        //   "`byteLength` 必须等于解码字节数"约束）；Binary（GLB）⇒ 不写 `uri`（即 BIN chunk）。
+        const std::string uri =
+            embedded_ ? kEmbeddedUriPrefix + detail::base64_encode(bin_.data(), bin_.size()) : bin_uri_;
+        if (!uri.empty())
         {
-            // External：指向外部 `.bin`。Binary（GLB）**不写 `uri`** ⇒ 载荷即 BIN chunk。
-            buffer.AddMember("uri", rapidjson::Value(bin_uri_.c_str(), alloc()), alloc());
+            buffer.AddMember("uri", rapidjson::Value(uri.c_str(), alloc()), alloc());
         }
         array("buffers").PushBack(buffer, alloc());
     }
@@ -1021,9 +1156,11 @@ bool write_file(const Path& path, const void* data, std::size_t size)
 bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWriteOptions& options)
 {
     const bool binary = options.container == GltfContainer::Binary;
-    if (!binary && options.container != GltfContainer::External)
+    const bool embedded = options.container == GltfContainer::Embedded;
+    if (!binary && !embedded && options.container != GltfContainer::External)
     {
-        warn("write_gltf: 容器 '{}' 尚未实现（当前支持 External / Binary）",
+        // `Packaged` 仍缺：需要 2.1 的 `files` 虚拟文件系统 + External Assets 机制（TF13 未决）
+        warn("write_gltf: 容器 '{}' 尚未实现（当前支持 External / Embedded / Binary）",
              container_name(options.container));
         return false;
     }
@@ -1043,15 +1180,16 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 
     // `.bin` = 同目录同名、仅换扩展名（`External` 姿态）；JSON 里的 `uri` 用**相对文件名**
     //（只留文件名部分、**保留**扩展名 —— `simple_filename` 会连扩展名一起去掉，故补回）。
+    // Embedded：`uri` 由 Builder 写成 **Data URI** ⇒ 这里留空、且**不产旁路 `.bin`**。
     // Binary（GLB）：`uri` **留空** ⇒ Builder 不写该键 ⇒ 载荷进 BIN chunk。
     const Path bin_path = remove_extension(filename) + Path(".bin");
     std::string bin_uri;
-    if (!binary)
+    if (!binary && !embedded)
     {
         bin_uri = (simple_filename(bin_path) + file_extension(bin_path)).string();
     }
 
-    Builder builder(options, bin_uri, generator_for(options));
+    Builder builder(options, bin_uri, generator_for(options), embedded);
     if (!builder.build(root))
     {
         return false;
@@ -1068,6 +1206,11 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
     if (!write_file(filename, text.data(), text.size()))
     {
         return false;
+    }
+    if (embedded)
+    {
+        // 载荷已 base64 内联进 JSON ⇒ **不产旁路 `.bin`**（单文件自足正是 Embedded 的意义）
+        return true;
     }
     const auto& bin = builder.bin();
     if (!bin.empty() && !write_file(bin_path, bin.data(), bin.size()))

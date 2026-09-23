@@ -29,11 +29,13 @@
 
 #include <pls/io/gltf.h>
 
+#include <pls/app/camera.h>    // 相机节点（`cameras[]` 用例）
 #include <pls/core/asset.h>    // 稳定身份 `uuid`（`{Native,External}` 用例）
 #include <pls/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/geometry_builder.h>
 #include <pls/nodes/group.h>
+#include <pls/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
 #include <pls/nodes/matrix_transform.h>
 #include <pls/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
 #include <pls/state/material.h>
@@ -243,15 +245,18 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     REQUIRE(pretty_text.find('\n') != std::string::npos);
     REQUIRE(parse_file(pretty_path).IsObject());
 
-    // 未实现的组合：显式 false + warn（不产半成品）
-    // ⚠️ `{Compat, Binary}`（`.glb`）**已实现**，其容器布局与载荷一致性见下一个用例。
-    pls::GltfWriteOptions embedded_mode;
-    embedded_mode.container = pls::GltfContainer::Embedded;
-    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), embedded_mode));
+    // 仍未实现的组合：显式 false + warn（不产半成品）
+    // ⚠️ `{Compat, Binary}`（`.glb`）· `{Compat, Embedded}`（Data URI）· `{Native, External}`
+    //    **均已实现** ⇒ 各自的容器布局 / 载荷断言见对应用例（同一事实不两处钉，避免又演变成
+    //    "功能落地但旧断言还留着"）。本块只留仍未实现者。
+    pls::GltfWriteOptions packaged;
+    packaged.container = pls::GltfContainer::Packaged; // 2.1 Packaging（`files`）：TF13 未决
+    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), packaged));
 
-    // ⚠️ 这里原先还断言 `{Native, External}` **不可导出** —— 该组合**已实现**
-    //（2026-09-23，2.1 写侧首步）⇒ 其版本 / 身份 / 拒绝断言全部移到第 4 个用例，
-    // 本块只留**仍未实现**的容器组合（同一事实不两处钉，避免又演变成"功能落地但旧断言还在"）。
+    pls::GltfWriteOptions native_binary;
+    native_binary.profile = pls::GltfProfile::Native;
+    native_binary.container = pls::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3（64 位，未实现）
+    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.glb").string(), native_binary));
 
 
     // 根不是场景节点 ⇒ false + warn
@@ -764,6 +769,209 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     }
     REQUIRE(pls::read_gltf(used_path.string()) != nullptr);
     cleanup(used_path);
+
+    cleanup(path);
+    cleanup(bin_path);
+}
+
+TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .bin）+ 确定性 + 往返", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_embedded.gltf");
+    const auto bin_path = temp_path("pls_gltf_embedded.bin");
+
+    auto transform = pls::MatrixTransform::create();
+    reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
+    auto group = pls::Group::create();
+    auto geometry = pls::create_box();
+    auto material = pls::Material::create();
+    material->metallic_factor = 0.75f;
+    material->roughness_factor = 0.125f;
+    geometry->material = material;
+    group->add_child(geometry);
+    transform->add_child(group);
+
+    pls::GltfWriteOptions options;
+    options.container = pls::GltfContainer::Embedded;
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+
+    // **不产旁路 `.bin`** —— 单文件自足正是 Embedded 的意义
+    REQUIRE_FALSE(std::filesystem::exists(bin_path));
+
+    const auto doc = parse_file(path);
+    REQUIRE(doc.HasMember("buffers"));
+    REQUIRE(doc["buffers"].Size() == 1u);
+    const rapidjson::Value& buffer = doc["buffers"][0];
+    REQUIRE(buffer.HasMember("uri"));
+    REQUIRE(buffer["uri"].IsString());
+    const std::string uri = buffer["uri"].GetString();
+    const std::string prefix = "data:application/octet-stream;base64,";
+    REQUIRE(uri.rfind(prefix, 0) == 0); // Data URI（媒体类型实测两种都可 ⇒ 取规范推荐写法）
+    // 编码侧自洽：载荷字符数 = 4·ceil(byteLength/3)（实测：`byteLength` 必须等于**解码**字节数，
+    // 否则官方校验器 1 error ⇒ 这里先钉编码侧，解码侧由往返与门禁覆盖）
+    const std::uint64_t byte_length = buffer["byteLength"].GetUint64();
+    REQUIRE(byte_length > 0u);
+    REQUIRE(byte_length % 4u == 0u); // 载荷 4 字节对齐（既有约定）
+    REQUIRE(uri.size() - prefix.size() == 4u * ((byte_length + 2u) / 3u));
+
+    // 确定性：同场景两次导出**逐字节一致**
+    const std::vector<std::uint8_t> bytes = read_bytes(path);
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    REQUIRE(read_bytes(path) == bytes);
+    REQUIRE_FALSE(std::filesystem::exists(bin_path));
+
+    // 往返：读回（Data URI 解码）⇒ 结构一致 + 同路径重写逐字节一致
+    const auto reread = pls::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto root = reread.cast<pls::MatrixTransform>();
+    REQUIRE(root != nullptr);
+    const auto read_group = root->children()[0].cast<pls::Group>();
+    REQUIRE(read_group != nullptr);
+    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->compare(*geometry) == 0);
+    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(read_bytes(path) == bytes);
+
+    // 档 × 容器**正交**：`{Native, Embedded}` 同样落盘 + 读回（2.1 无第三方校验器 ⇒ 判据 = 自身往返）
+    pls::GltfWriteOptions native;
+    native.profile = pls::GltfProfile::Native;
+    native.container = pls::GltfContainer::Embedded;
+    const auto native_path = temp_path("pls_gltf_native_embedded.gltf");
+    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    REQUIRE(pls::read_gltf(native_path.string()) != nullptr);
+    cleanup(native_path);
+
+    cleanup(path);
+}
+
+TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖先变换）+ 往返", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_camera.gltf");
+    const auto bin_path = temp_path("pls_gltf_camera.bin");
+
+    // 场景：MatrixTransform(平移 4) → Group → [几何, 相机]
+    // ⚠️ 相机刻意挂在**变换之下**：引擎的视图矩阵是**世界空间**的、而 glTF 节点矩阵要的是**局部**的
+    // ⇒ 写出器必须除去祖先变换（否则祖先被施加两次 = 静默错位）。
+    auto transform = pls::MatrixTransform::create();
+    reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
+    auto group = pls::Group::create();
+
+    auto camera = pls::Camera::create();
+    camera->set_perspective(0.9f, 1.5f, 0.1f, 100.0f);
+    camera->set_look_at(pls::vec3(2.0f, 3.0f, 4.0f), pls::vec3(0.0f, 1.0f, 0.0f), pls::vec3(0.0f, 1.0f, 0.0f));
+
+    group->add_child(pls::create_box());
+    group->add_child(camera);
+    transform->add_child(group);
+
+    pls::GltfWriteOptions options;
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+
+    const auto doc = parse_file(path);
+    REQUIRE(doc.HasMember("cameras"));
+    REQUIRE(doc["cameras"].Size() == 1u);
+    const rapidjson::Value& entry = doc["cameras"][0];
+    REQUIRE(std::string(entry["type"].GetString()) == "perspective");
+    const rapidjson::Value& p = entry["perspective"];
+    // 反解出的四个参数应回到 `set_perspective` 的**输入**（float 精度内）
+    REQUIRE(std::abs(p["yfov"].GetDouble() - 0.9f) < 1e-5);
+    REQUIRE(std::abs(p["aspectRatio"].GetDouble() - 1.5f) < 1e-5);
+    REQUIRE(std::abs(p["znear"].GetDouble() - 0.1f) < 1e-4);
+    REQUIRE(std::abs(p["zfar"].GetDouble() - 100.0f) < 1e-2);
+    // glTF 取值域（`znear` > 0、`zfar` > `znear`、`yfov`/`aspectRatio` > 0）
+    REQUIRE(p["znear"].GetDouble() > 0.0);
+    REQUIRE(p["zfar"].GetDouble() > p["znear"].GetDouble());
+    REQUIRE(p["yfov"].GetDouble() > 0.0);
+    REQUIRE(p["aspectRatio"].GetDouble() > 0.0);
+
+    // 节点：先序 0=transform 1=group 2=几何 3=相机
+    REQUIRE(doc["nodes"].Size() == 4u);
+    REQUIRE(doc["nodes"][3]["camera"].GetUint() == 0u);
+    REQUIRE(doc["nodes"][3].HasMember("matrix"));
+
+    // **语义核对**（这一步才是真判据）：文件里 [祖先变换] × [相机局部矩阵] 必须等于
+    // `inverse(视图矩阵)` —— 即"相机在世界里的位姿"（glTF 相机看本地 −Z）
+    pls::mat4 file_local;
+    for (int i = 0; i < 16; ++i)
+    {
+        reinterpret_cast<float*>(&file_local)[i] =
+            static_cast<float>(doc["nodes"][3]["matrix"][i].GetDouble());
+    }
+    const pls::mat4 file_world = transform->matrix * file_local;
+    const pls::mat4 expected_world = inverse(camera->view_transform());
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("相机世界矩阵元素 " << i);
+        REQUIRE(std::abs(reinterpret_cast<const float*>(&file_world)[i]
+                         - reinterpret_cast<const float*>(&expected_world)[i]) < 1e-5f);
+    }
+
+    // --- 读回：投影矩阵与视图矩阵都要回到原值（float 精度内）------------------
+    const auto reread = pls::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto root = reread.cast<pls::MatrixTransform>();
+    REQUIRE(root != nullptr);
+    const auto read_group = root->children()[0].cast<pls::Group>();
+    REQUIRE(read_group != nullptr);
+    REQUIRE(read_group->children().size() == 2u);
+    const auto read_camera = read_group->children()[1].cast<pls::Camera>();
+    REQUIRE(read_camera != nullptr);
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("投影矩阵元素 " << i);
+        REQUIRE(std::abs(reinterpret_cast<const float*>(&read_camera->projection_matrix())[i]
+                         - reinterpret_cast<const float*>(&camera->projection_matrix())[i]) < 1e-5f);
+    }
+    const pls::mat4 read_view = read_camera->view_transform();
+    const pls::mat4 view = camera->view_transform();
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("视图矩阵元素 " << i);
+        REQUIRE(std::abs(reinterpret_cast<const float*>(&read_view)[i]
+                         - reinterpret_cast<const float*>(&view)[i]) < 1e-5f);
+    }
+
+    // 确定性：**同一场景**两次导出逐字节一致（相机参数由矩阵反解 ⇒ 只有同源输入才谈得上逐字节）
+    const std::vector<std::uint8_t> bytes = read_bytes(path);
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    REQUIRE(read_bytes(path) == bytes);
+
+    // 往返**闭环**：把读回的结果再写出、再读一次 ⇒ 投影与视图矩阵仍在容差内。
+    // ⚠️ 这里**不**主张逐字节一致：投影参数是**反解**来的（`tan/atan` + 矩阵求逆），末位漂移是
+    //    float 的本性、不是往返缺陷 —— 判据只能是"数值等价"；"同一场景重写逐字节一致"已由上行守住。
+    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    const auto reread2 = pls::read_gltf(path.string());
+    REQUIRE(reread2 != nullptr);
+    const auto root2 = reread2.cast<pls::MatrixTransform>();
+    REQUIRE(root2 != nullptr);
+    const auto group2 = root2->children()[0].cast<pls::Group>();
+    REQUIRE(group2 != nullptr);
+    const auto camera2 = group2->children()[1].cast<pls::Camera>();
+    REQUIRE(camera2 != nullptr);
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("投影矩阵（二代）元素 " << i);
+        REQUIRE(std::abs(reinterpret_cast<const float*>(&camera2->projection_matrix())[i]
+                         - reinterpret_cast<const float*>(&camera->projection_matrix())[i]) < 1e-5f);
+    }
+    const pls::mat4 view2 = camera2->view_transform();
+    for (int i = 0; i < 16; ++i)
+    {
+        INFO("视图矩阵（二代）元素 " << i);
+        REQUIRE(std::abs(reinterpret_cast<const float*>(&view2)[i]
+                         - reinterpret_cast<const float*>(&view)[i]) < 1e-5f);
+    }
+
+    // --- fail-closed：偏心投影（glTF 相机表达不了）⇒ 该相机跳过（不产"看着对"的错相机）--------
+    auto off_center = pls::Camera::create();
+    off_center->set_projection_matrix(pls::perspective(-0.1f, 1.1f, -0.5f, 0.5f, 0.1f, 100.0f));
+    auto scene2 = pls::Group::create();
+    scene2->add_child(off_center);
+    REQUIRE(pls::write_gltf(scene2, temp_path("pls_gltf_offcenter.gltf").string(), options));
+    const auto off_doc = parse_file(temp_path("pls_gltf_offcenter.gltf"));
+    REQUIRE_FALSE(off_doc.HasMember("cameras")); // 相机被跳过 ⇒ 不产 `cameras[]`
+    cleanup(temp_path("pls_gltf_offcenter.gltf"));
+    cleanup(temp_path("pls_gltf_offcenter.bin"));
 
     cleanup(path);
     cleanup(bin_path);

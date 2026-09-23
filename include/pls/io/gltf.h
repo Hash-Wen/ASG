@@ -12,12 +12,15 @@
 //   与 `GlbVersion{Auto,V2,V3}`（那才是容器版本）。
 //
 // ⚠️ **已实现**：`{Compat, External}`（`.gltf` + `.bin`）· `{Compat, Binary}`（GLB v2）·
-//   `{Native, External}`（2.1 写侧首步：`asset.version = "2.1"` + 稳定身份 `extras._pls_uuid`）。
-//   其余组合 **显式 warn + 返回 false**（不静默产出半成品）：
-//   `{Compat, Embedded}`（Data URI）· `{Native, Binary}`（需 **GLB v3** / 64 位容器）·
-//   `{Native, Packaged}`（需 `files` + External Assets 机制，**TF13** 未决）。
-//   `{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐），
-//   且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）。
+//   `{Compat, Embedded}`（`.gltf` 自足：`buffers[0].uri` = **Data URI**，**不产旁路 `.bin`**）·
+//   `{Native, External}` / `{Native, Embedded}`（2.1 写侧：`asset.version = "2.1"` + 稳定身份
+//   `extras._pls_uuid`）。
+//   其余组合 **显式 warn + 返回 false**（不静默产出半成品）：`{Native, Binary}`（需 **GLB v3** /
+//   64 位容器）· `Packaged` 两档（需 `files` + External Assets 机制，**TF13** 未决）。
+//   容器形态：`{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐），
+//   且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）；`Embedded` 的 `uri` =
+//   `data:application/octet-stream;base64,<载荷>`（载荷 4 字节补齐 ⇒ `byteLength` **等于**
+//   **解码后**字节数 —— 实测不符即 1 error，故两者同源生成）。
 //
 // 首期覆盖范围与**明确的跳过项**（全部 warn，不静默）：
 //   出：`asset` / `scene`+`scenes` / `nodes`（`MatrixTransform` 的 `matrix`）· `meshes`
@@ -34,13 +37,20 @@
 //         ⚠️ `range` **不写**（本引擎的灯没有该字段：衰减是 shader 约定 ⇒ 省略 = 无截断）；
 //         ⚠️ 取值域守卫（`color` 各分量 ∈[0,1] / `intensity` ≥ 0 / 0 ≤ 内锥 < 外锥 ≤ π/2，
 //         域值已实测）：越界 ⇒ 跳过 + warn，**不**产非法产物。
+//       · **相机**（glTF **核心** `cameras[]`，无需扩展）：顶层 `cameras[]` 只放**投影参数**
+//         （`type: "perspective"` + `yfov`/`aspectRatio`/`znear`/`zfar`，按参数去重），位姿属**节点**：
+//         节点 `matrix` = **相机→世界** = `inverse(视图矩阵)`，且**除去祖先变换**（引擎的视图矩阵是
+//         **世界空间**的 ⇒ 不除会让祖先被施加两次）。投影参数由 `maths::perspective()` 的矩阵**反解**
+//         （反深度列主序的六个固定元素位置 ⇒ 公式见 `src/io/gltf.cpp` 常量区）。
+//         ⚠️ 只支持**对称透视**：正交 / 偏心（`perspective(l,r,b,t,…)`）/ 抖动过 / 未设投影
+//         ⇒ **warn + 跳过**（glTF 相机表达不了 ⇒ 不产"看着对"的错相机）。
 //   `Native`（2.1）档另有：**`shapes[]`**（`type: "box"`，轴对齐 / 居中原点 / 各轴尺寸 > 0）
 //       ＋ **每个节点的 `node.boundingVolume`**（= `shape` 索引 + `translation` 盒心；TRS 在
 //       **节点本地空间**）：几何叶子取顶点 AABB，组节点取**各子节点子树盒的并集** ⇒
 //       "父包住后代"由构造保证（⚠️ 2.1 的 `boundingVolume` **不含几何** ⇒ 与 `shapes` 耦合）。
-//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· `Camera` / 其它自研
-//       节点类型 · 其它 `KHR_*` 扩展 · 动画 / 蒙皮 · 另四种 shape（`sphere`/`capsule`/`cylinder`/
-//       `plane` —— box 已够表达 AABB）。
+//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· 其它自研节点类型 ·
+//       其它 `KHR_*` 扩展 · 动画 / 蒙皮 · 另四种 shape（`sphere`/`capsule`/`cylinder`/
+//       `plane` —— box 已够表达 AABB）· 正交相机。
 //
 // **确定性**：同一场景两次导出**逐字节一致** —— 键序按遍历序（无指针序容器参与输出）、
 //   数值走 rapidjson 最短往返 dtoa、`.bin` 按遍历序紧凑打包并 4 字节对齐。
@@ -133,11 +143,14 @@ PLS_API bool write_gltf(const ref_ptr<Object>& root,
 // primitive）· `accessors` + `bufferViews`（FLOAT vec2/vec3、USHORT/UINT 索引）· `materials`
 // （PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_pls_kinds`）· **稳定身份**
 // （`extras._pls_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
-// 容器：`.gltf`（外部 `.bin`，按 `buffers[0].uri` 相对**产物目录**解析）与 `.glb`（**GLB v2** 的 BIN chunk）。
+// 容器：`.gltf`（按 `buffers[0].uri` 解析：外部 `.bin` 相对**产物目录**；**Data URI**
+// （`data:...;base64,`）就地解码 ⇒ `{Compat, Embedded}` 的自足形态）与 `.glb`（**GLB v2** 的 BIN chunk）。
 // ⚠️ **派生字段不读回**：`shapes` / `boundingVolume` 由场景图**算出**、不是输入（往返判据里由重算覆盖）。
 // 已读：几何 / 材质 / `extras` / **灯**（`KHR_lights_punctual`：根级资源 + 节点 `light` 索引；
 //    节点 `translation` / `rotation` ⇒ 灯的 `position` / `direction`；资源是共享的 ⇒ 每个引用
-//    节点各 clone 一份）。
+//    节点各 clone 一份）/ **相机**（核心 `cameras[]`：`perspective` 四参数经 `set_perspective`
+//    重建；节点 `matrix`（相机→世界）**乘回祖先变换**后反解成 `LookAt` 的 eye/center/up，
+//    于是引擎侧的视图矩阵仍是**世界空间**的 —— 与写出器对称）。
 // ⚠️ 未读（写出器当前也不出）：纹理 / 相机 / 动画 / 蒙皮 / 其它扩展；`sparse` / `byteStride` /
 //    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）；
 //    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）；非灯节点的

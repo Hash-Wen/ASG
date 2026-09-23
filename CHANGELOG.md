@@ -1250,3 +1250,43 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程中两处自纠**：① 断言用 `0.9`（double 字面量）比 float 落盘值 ⇒ 假红（正确基准是 `0.9f`）；② 用例的嵌套变换取**单位矩阵** ⇒ 写出器按既有约定不写 `matrix` ⇒ 读回退化成 `Group`、`cast<MatrixTransform>` 为 null ⇒ 改用非单位变换。
 
 **边界**：环境图（IBL）不落盘（待纹理那一步的 `images` / `files` 落点）；`range` / 阴影 / 动画仍无；`Camera` 与其它 `KHR_*` 扩展未做。
+
+---
+
+## [v5 G2 前置] glTF `{Compat, Embedded}`：Data URI 自足单文件 / Embedded Container
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + `io/gltf.h` 的模式表（`GltfContainer::Embedded` = `.gltf` 自包含）。
+
+**新增**
+- **写**（`src/io/gltf.cpp`）：`{Compat, Embedded}` ⇒ `buffers[0].uri` = **Data URI**（`data:application/octet-stream;base64,<载荷>`）、**不产旁路 `.bin`**（单文件自足）。Data URI 在 `build()` 末尾生成 —— 需要**完整载荷**，且与 `byteLength` **同源**（实测：`byteLength` 必须等于**解码**字节数，不符即 1 error）。`{Native, Embedded}` 同样可用（档 × 容器正交）。
+- **读**（`src/io/gltf_read.cpp`）：`buffers[0].uri` 以 `data:` 开头 ⇒ 就地 base64 解码；只接受 `;base64,` 形态，缺标记 / 载荷非法 ⇒ **warn + 拒绝**（fail-closed：百分号编码那种合法但我们不产的形态不猜）。
+- **抽出共享 base64**：新增内部头 `src/io/base64.h`（`pls::detail`，`inline`）—— 原为 `extras.cpp` 匿名命名空间的实现，现与 **Data URI** **共用同一份**（避免"两套编码悄悄不一致"）。⚠️ 与 `core/asset.cpp` 的 **base64url**（uuid）**不可互换**（字母表 / 补齐不同）。
+- `Packaged` 两档仍 **warn + false**；容器拒绝文案更新为 External / Embedded / Binary。
+
+**判据（外部证据）**：新增门禁用例 `gltf_external_validate_embedded` ⇒ **`numErrors=0 / numWarnings=0 / numInfos=1`**，报告 `resources[0].storage = "data-uri"`、`byteLength = 552` ⇒ 官方校验器**解码了我们的 Data URI 并校了资源**。
+**形态与约束的实测**（先证后用）：`application/octet-stream` 与 `application/gltf-buffer` **都判 0 error**（取前者）；`byteLength` 与解码长度不符 ⇒ 1 error；非法 base64 ⇒ 1 error。
+
+**验收**：`[io][gltf]` **269 → 297 断言 / 8 → 9 用例**；外部校验组 **4 → 5 条**、全量非 GPU **9 → 10 条**（100% passed）。
+🧭 **过程中一处自纠**：既有用例断言"`{Compat, Embedded}` 未实现 ⇒ false" —— 功能落地后该断言必须迁走（改为只钉仍未实现的 `Packaged` 与 `{Native, Binary}`），否则会重演"功能有了、旧断言还留着"。
+
+**边界**：`Packaged`（2.1 `files` + External Assets，TF13 未决）与 `{Native, Binary}`（GLB v3）未做；纹理 / 环境图仍不落盘（Data URI 通道已就位 ⇒ 将来纹理内联的路径已通）。
+
+---
+
+## [v5 G2 前置] glTF 相机：核心 `cameras[]`（投影反解 + 节点位姿）/ Cameras
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + `target_format_mapping.md` §5.6（glTF **核心** `cameras[]`，多相机可；无需扩展）。
+
+**新增**
+- **写**（`src/io/gltf.cpp`）：顶层 `cameras[]` 只放**投影参数**（`type: "perspective"` + `yfov`/`aspectRatio`/`znear`/`zfar`，按参数去重）；位姿属**节点**：`node.camera` 索引 + 节点 `matrix` = **相机→世界** = `inverse(视图矩阵)`，并**除去祖先变换**（引擎的视图矩阵是**世界空间**的 ⇒ 不除会让祖先被施加两次 = 静默错位，比拒绝更糟）。
+- **反解**：`maths::perspective()` 是**反深度**列主序 ⇒ 由固定元素位置反解（`yfov = 2·atan(1/p[5])`、`aspect = p[5]/p[0]`、`zfar = p[14]/p[10]`、`znear = p[10]·zfar/(1+p[10])`）；这六个位置之外必须全 0、`p[11]` 必须恰为 −1。
+- **读**（`src/io/gltf_read.cpp`）：`cameras[]` ⇒ `set_perspective(...)` 重建（`aspectRatio` / `zfar` 规范里可选，但本引擎的投影构造需要**确定值** ⇒ 缺则跳过，不猜"默认宽高比 / 无限远平面"）；节点 `matrix` **乘回祖先变换**后由 eye/center/up 表达成 `LookAt` ⇒ 引擎侧视图矩阵仍是**世界空间**（与写出器对称）。
+- **fail-closed**：正交 / 偏心（`perspective(l,r,b,t,…)`）/ 抖动过 / 未设投影 / 视图矩阵为空 ⇒ **warn + 跳过**（不产"看着对"的错相机）。
+
+**判据（外部证据）**：新增门禁用例 `gltf_external_validate_camera` ⇒ **`numErrors=0 / numWarnings=0 / numInfos=1`**（glTF **核心**字段 ⇒ 校验器原生覆盖，无需扩展声明）。
+**探针实测**（先证后用）：合法透视 ⇒ 0 error；`znear = −0.1` / `yfov = 0` ⇒ 各 1 error；**正交相机是合法 glTF（0 error）** ⇒ 读侧跳过它属**覆盖缺口**而非合法性问题（已在 `gltf.h` 边界写明）。
+
+**验收**：`[io][gltf]` **297 → 412 断言 / 9 → 10 用例**；外部校验组 **5 → 6 条**、全量非 GPU **10 → 11 条**（100% passed）。
+🧭 **过程中两处自纠**：① `Camera::clone` **没有**默认参数（与 `Light` 不同）⇒ 读侧必须显式传 `CopyOp`；② "读回再写出逐字节一致"对相机**不成立**（投影参数是 `tan/atan` + 矩阵求逆**反解**来的，末位漂移是 float 的本性）⇒ 判据改为"同一场景重写逐字节一致 + 往返闭环数值等价（1e-5）"，并在测试注释里写明理由。
+
+**边界**：正交相机 / 偏心投影不表达（跳过 + warn）；缺 `aspectRatio` / `zfar` 的 glTF 相机不读；Packaged（TF13）/ GLB v3 / 纹理仍未做。

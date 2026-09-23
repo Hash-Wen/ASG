@@ -91,8 +91,23 @@ if(BUILD_TESTING)
                          -DMUTATE=BOGUS_POSITION
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-neg
                          -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ④Embedded（`{Compat, Embedded}`：载荷 base64 内联成 Data URI ⇒ **单文件自足**）
+        # ⇒ 校验器会**解码 Data URI 并校资源**（`byteLength` 与解码字节数不一致即 1 error，已实测）。
+        add_test(NAME gltf_external_validate_embedded
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_embedded.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-embedded
+                         -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑤相机（glTF **核心** `cameras[]`：投影参数 + 节点位姿；无扩展 ⇒ 校验器原生覆盖）
+        add_test(NAME gltf_external_validate_camera
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_camera.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-camera
+                         -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
+                             gltf_external_validate_embedded
+                             gltf_external_validate_camera
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()
