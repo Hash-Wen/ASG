@@ -86,6 +86,9 @@ public:
     bool has_uuid() const noexcept; // 全 0 = 未设置（v7 的版本半字节非 0 ⇒ 不会与真实 uuid 撞车）
     const block128& uuid() const noexcept; // 未设置时返回全 0
     void set_uuid(const block128& id) noexcept;
+    // 从 `uuid_text()` 的文本形态还原（读侧用；与写入构成往返）。非法输入 ⇒ false 且**不改动**
+    //（fail-closed：宁可没身份，不要错身份）。
+    bool set_uuid_text(const std::string& text);
     void clear_uuid() noexcept;   // 置全 0
     void generate_uuid();         // **version 7**（时间有序 + 随机；`thread_local` 生成器）
     std::string uuid_text() const; // base64url 无补齐 = **22 字符**（extras / 日志；`uuid()` 才是本体）

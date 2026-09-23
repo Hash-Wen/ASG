@@ -49,6 +49,11 @@
 namespace pls
 {
 
+// `Native` 档写进 `extras` 的**稳定身份**保留键（值 = `Asset::uuid_text()`，base64url 22 字符）。
+// ⚠️ 与 `io/extras.h` 的 `kExtrasKindsKey` 同性质：**它不是元数据条目** ⇒ 读侧取出身份后必须
+//    把它从 extras 里移除，否则它会变成一条元数据、破坏往返（`Metadata::compare` 多一个键）。
+inline constexpr char kExtrasUuidKey[] = "_pls_uuid";
+
 // 语义档（= `planning/gltf_export_modes.md` 的档 A / 档 B）
 enum class GltfProfile
 {
@@ -112,5 +117,17 @@ struct GltfWriteOptions
 PLS_API bool write_gltf(const ref_ptr<Object>& root,
                         const Path& filename,
                         const GltfWriteOptions& options = {});
+
+// 读回（**"自身往返"判据的另一半**，`planning/gltf_export_modes.md` §8）：把产物重建为场景图。
+// 覆盖 = 写出器的覆盖面：`scenes` / `nodes`（`matrix` / `children` / `mesh`）· `meshes`（取首个
+// primitive）· `accessors` + `bufferViews`（FLOAT vec2/vec3、USHORT/UINT 索引）· `materials`
+// （PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_pls_kinds`）· **稳定身份**
+// （`extras._pls_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
+// 容器：`.gltf`（外部 `.bin`，按 `buffers[0].uri` 相对**产物目录**解析）与 `.glb`（**GLB v2** 的 BIN chunk）。
+// ⚠️ **派生字段不读回**：`shapes` / `boundingVolume` 由场景图**算出**、不是输入（往返判据里由重算覆盖）。
+// ⚠️ 未读（写出器当前也不出）：纹理 / 灯 / 相机 / 动画 / 蒙皮 / 扩展；`sparse` / `byteStride` /
+//    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）。
+// 返回根节点；失败（文件/JSON/容器/版本不符）返回 nullptr + warn。
+PLS_API ref_ptr<Object> read_gltf(const Path& filename);
 
 } // namespace pls

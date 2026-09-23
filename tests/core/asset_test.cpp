@@ -133,6 +133,23 @@ TEST_CASE("core/asset.h 稳定身份：哨兵 / base64url 往返 / v7 / 克隆�
         REQUIRE_FALSE(same(first->uuid(), second->uuid())); // 随机段 ⇒ 不会相同
     }
 
+    SECTION("set_uuid_text 往返（读侧还原）与非法输入 fail-closed")
+    {
+        const pls::block128 id = make_id();
+        const auto source = pls::Material::create();
+        source->set_uuid(id);
+
+        const auto target = pls::Material::create();
+        REQUIRE(target->set_uuid_text(source->uuid_text()));
+        REQUIRE(same(target->uuid(), id));
+
+        // 非法输入 ⇒ false 且**不改动**（"宁可没身份，不要错身份"）
+        REQUIRE_FALSE(target->set_uuid_text("!!!!"));                // 字符表外
+        REQUIRE_FALSE(target->set_uuid_text("AAA"));                 // 只解出 2 字节
+        REQUIRE_FALSE(target->set_uuid_text(std::string(24, 'A'))); // 24 字符 ⇒ 18 字节（超长）
+        REQUIRE(same(target->uuid(), id));                           // 仍保持原值
+    }
+
     SECTION("克隆保留身份（导出据此去重）")
     {
         const pls::block128 id = make_id();

@@ -1211,4 +1211,22 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 
 **验收**：`[io][gltf]` **128 → 145 断言 / 4 → 5 用例**。关键断言：组节点**有** `boundingVolume`；根 `MatrixTransform`（含 4.0 平移）的**盒心仍为原点**（= "盒在节点本地空间"的判据：平移体现在**父**盒）；三节点同尺寸 ⇒ **共享同一 shape**。新增嵌套用例（组 → 变换 → 几何）：组的盒心 = **(4,0,0)** ⇒ 出 `translation`，而**变换节点与几何节点的盒心仍为原点** ⇒ 局部空间口径自洽。
 
-**边界**：shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。
+**边界**：shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。**（→ 读侧当日已补，见下节）**
+
+---
+
+## [v5 G2 前置] glTF 读入 `read_gltf`：**自身往返判据兑现** / glTF Reader & Round-Trip
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + `planning/gltf_export_modes.md` §8（**2.1 判据 = 自身往返**；用户拍板"2.1 不引入任何第三方校验"）。
+
+**新增**（`include/pls/io/gltf.h` + `src/io/gltf_read.cpp`）
+- `read_gltf(filename)`：把产物重建为场景图。容器 **`.gltf`**（外部 `.bin`，按 `buffers[0].uri` 相对**产物目录**解析）与 **`.glb`**（**GLB v2** 的 BIN chunk）；覆盖 `scenes` / `nodes`（`matrix` / `children` / `mesh`）· `meshes`（首 primitive）· `accessors` + `bufferViews`（FLOAT vec2/vec3、USHORT/UINT 索引）· `materials` · `extras`（D94 通道）· **稳定身份**（`extras._pls_uuid`）。
+- 新增保留键常量 **`kExtrasUuidKey`**（写侧改用；读侧取出身份后**必须从 extras 移除** ⇒ 否则它会变成一条元数据、破坏往返）。
+- `Asset::set_uuid_text()`：base64url → uuid（**fail-closed**：字符表 / 长度 / 非零填充位 ⇒ false 且不改动）。
+- **不猜**：`sparse` / `byteStride` / 非 0 号 buffer / 多 primitive / 文件不存在 / `asset.version ∉ {2.0,2.1}` ⇒ **warn + nullptr**。
+- ⚠️ 派生字段（`shapes` / `boundingVolume`）**不读回** —— 它们由场景图**算出**、不是输入（往返判据里由**重算**覆盖）。
+
+**验收**：`[io][gltf]` **145 → 199 断言 / 5 → 7 用例**；`[core][asset]` 34 → **40 断言**。判据取**最强形式**：写出 → 读回 → 结构 / `extras` 元数据 /（Native 档）身份一致 → **同路径重写逐字节一致**（`.gltf`+`.bin` 与 `.glb` 各一条）；几何用 `Geometry::compare`（递归比较四个数组内容）。
+🧭 **过程中一处自纠**：该用例最初用默认 **Compat** 档却断言"身份被保留" ✗ —— 按 D95 §7.1 **2.0 不写身份**，读回没有身份才是**正确行为** ⇒ 断言改为"Compat 无身份 / Native 有身份"两条 ✓。
+
+**边界**：纹理 / 灯 / 相机 / 动画 / 蒙皮 / 扩展未读（写出器当前也不出）；`{Native, Binary}`（GLB v3）/ Packaging 未做。

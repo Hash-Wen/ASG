@@ -598,7 +598,8 @@ void Builder::add_extras(rapidjson::Value& object, const Asset& source)
             has_extras = true;
         }
         const std::string id_text = source.uuid_text();
-        extras.AddMember("_pls_uuid", rapidjson::Value(id_text.c_str(), alloc()), alloc());
+        extras.AddMember(rapidjson::Value(kExtrasUuidKey, alloc()),
+                         rapidjson::Value(id_text.c_str(), alloc()), alloc());
     }
 
     if (has_extras)

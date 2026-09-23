@@ -124,6 +124,68 @@ void Asset::generate_uuid()
     uuid_.value[15] = static_cast<std::uint8_t>((random_b >> 8) & 0xFFu);
 }
 
+bool Asset::set_uuid_text(const std::string& text)
+{
+    // base64url（无补齐）→ 16 字节。**fail-closed**：字符表外、长度不符、解出的字节数 ≠ 16
+    // ⇒ 一律 false 且不改动本对象（"宁可没身份，不要错身份"）。
+    block128 decoded{};
+    std::uint32_t buffer = 0;
+    int bits = 0;
+    std::size_t written = 0;
+    for (const char c : text)
+    {
+        std::uint32_t value = 0;
+        if (c >= 'A' && c <= 'Z')
+        {
+            value = static_cast<std::uint32_t>(c - 'A');
+        }
+        else if (c >= 'a' && c <= 'z')
+        {
+            value = static_cast<std::uint32_t>(c - 'a') + 26u;
+        }
+        else if (c >= '0' && c <= '9')
+        {
+            value = static_cast<std::uint32_t>(c - '0') + 52u;
+        }
+        else if (c == '-')
+        {
+            value = 62u;
+        }
+        else if (c == '_')
+        {
+            value = 63u;
+        }
+        else
+        {
+            return false; // 含 padding 或表外字符
+        }
+
+        buffer = ((buffer << 6) | value) & 0xFFFFu;
+        bits += 6;
+        if (bits >= 8)
+        {
+            bits -= 8;
+            if (written >= 16u)
+            {
+                return false; // 解出的字节数超过 16 ⇒ 输入过长
+            }
+            decoded.value[written] = static_cast<std::uint8_t>((buffer >> bits) & 0xFFu);
+            ++written;
+        }
+    }
+    // 余下的位必须是**补零**（否则输入有非零填充位 ⇒ 非规范编码）
+    if (bits > 0 && (buffer & ((1u << bits) - 1u)) != 0u)
+    {
+        return false;
+    }
+    if (written != 16u)
+    {
+        return false;
+    }
+    uuid_ = decoded;
+    return true;
+}
+
 std::string Asset::uuid_text() const
 {
     // 每 3 字节 → 4 字符；128 位 = 21×6 + 2 ⇒ **22 字符**（末组左移补零，不补 `=`）。

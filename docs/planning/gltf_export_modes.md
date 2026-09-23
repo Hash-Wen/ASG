@@ -51,7 +51,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 | `{Compat, External}` | `.gltf` + `.bin` | ✅ | **调试默认**：JSON 可肉眼核对，可直接比对 `extras` 桥输出 |
 | `{Compat, Embedded}` | `.gltf` 自包含（Data URI） | ✅ | 单文件但纯文本（**+33%**）⇒ 低优先（被 `Binary` 覆盖） |
 | `{Compat, Binary}` | `.glb` **v2** | ✅ **已落地（2026-09-22）** | **分发默认**（今天工具链唯一能读的单文件）；已并入外部校验门禁 |
-| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 **写侧两块已落地（2026-09-23）** | 自身往返调试（UID ✅ / `shapes`+`boundingVolume` ✅（几何叶子）/ 组节点盒·读侧待做） |
+| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | ✅ **写侧 + 读侧均落地（2026-09-23）** | **自身往返调试**（UID ✅ / `shapes`+`boundingVolume` ✅ / `read_gltf` 往返 ✅ / Packaging 待做） |
 | `{Native, Binary}` | `.glb` **v3** | 🟡 差 UID 载体 + ⚠️ GLB 章未核 | 大场景 / 点云分发 |
 | `{Native, Packaged}` | `.gltf` + `files` 虚拟文件系统 | ⛔ 阻塞（§7 #2） | 有"真正共享的整棵子树"时的单文件分发 |
 
@@ -161,8 +161,10 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 > **居中原点**、各轴尺寸 `> 0`）⇒ 与 `Shapes` **耦合**；`Compat`（2.0）档两者都不出。
 > 已落地范围 = **每个节点**（几何叶子取顶点 AABB；**组节点取各子节点子树盒的并集** ⇒ "父包住后代"
 > 由构造保证；平面子树某轴尺寸 0 ⇒ fail-closed 跳过；子树内无几何 ⇒ 静默省略）。
-> ⚠️ shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）；
-> 读侧 round-trip（自身往返判据）仍待做。
+> ⚠️ shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）。
+> ✅ **`read_gltf` 已落地（2026-09-23）⇒ "2.1 判据 = 自身往返"兑现**：写出 → 读回（`.gltf` / `.glb` 两容器）
+> → 结构 / `extras` 元数据 /（Native 档）身份一致 → **同路径重写逐字节一致**；派生字段
+> （`shapes` / `boundingVolume`）**不读回**、由重算覆盖。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），
 > 再补 `{Compat, Binary}`。

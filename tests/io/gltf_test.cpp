@@ -43,6 +43,7 @@
 
 #include <cstdint>
 #include <cstdlib> // std::getenv（PLS_TEST_OUTPUT_DIR）
+#include <cstring>  // std::memcmp（往返：矩阵逐位比较）
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -460,4 +461,140 @@ TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translati
 
     cleanup(path);
     cleanup(temp_path("pls_gltf_native_nested.bin"));
+}
+
+TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写逐字节一致", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_rt.gltf");
+    const auto bin_path = temp_path("pls_gltf_rt.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(bin_path);
+
+    // 场景：MatrixTransform(平移 (4,0,0)) → Group → Geometry(create_box) + Material（因子 + 元数据 + 身份）
+    auto transform = pls::MatrixTransform::create();
+    reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
+    auto group = pls::Group::create();
+    auto geometry = pls::create_box();
+    auto material = pls::Material::create();
+    material->metallic_factor = 0.75f;
+    material->roughness_factor = 0.125f;
+    material->double_sided = true;
+    REQUIRE(material->get_or_create_metadata()->add_entry("author", "pls-round-trip"));
+    REQUIRE(material->get_or_create_metadata()->add_entry("revision", 7));
+    pls::block128 id{};
+    for (int i = 0; i < 16; ++i)
+    {
+        id.value[i] = static_cast<std::uint8_t>(0x10 + i);
+    }
+    material->set_uuid(id);
+    geometry->material = material;
+    group->add_child(geometry);
+    transform->add_child(group);
+
+    pls::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    const std::vector<std::uint8_t> json_bytes = read_bytes(path);
+    const std::vector<std::uint8_t> payload_bytes = read_bytes(bin_path);
+
+    // --- 读回 ---------------------------------------------------------------
+    const auto reread = pls::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto root = reread.cast<pls::MatrixTransform>();
+    REQUIRE(root != nullptr);
+    REQUIRE(std::memcmp(&root->matrix, &transform->matrix, sizeof(pls::mat4)) == 0);
+    REQUIRE(root->children().size() == 1u);
+    const auto read_group = root->children()[0].cast<pls::Group>();
+    REQUIRE(read_group != nullptr);
+    REQUIRE(read_group->children().size() == 1u);
+    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+
+    // 几何：**真正的结构相等**（`Geometry::compare` 会递归比较四个数组的内容）
+    REQUIRE(read_geometry->compare(*geometry) == 0);
+
+    // 材质：因子 + 元数据（`extras` 往返）+ **稳定身份**（`_pls_uuid` 往返）
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->double_sided);
+    REQUIRE(read_geometry->material->metallic_factor == 0.75f);
+    REQUIRE(read_geometry->material->roughness_factor == 0.125f);
+    REQUIRE(read_geometry->material->metadata() != nullptr);
+    REQUIRE(read_geometry->material->metadata()->compare(*material->metadata()) == 0);
+    // 身份：**Compat（2.0）档不写**（D95 §7.1：2.0 不需要身份）⇒ 读回**没有**身份才是正确行为
+    REQUIRE_FALSE(read_geometry->material->has_uuid());
+
+    // --- 再写一遍（**同路径**）⇒ 逐字节一致（往返稳定性的最强形式）-----------
+    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(read_bytes(path) == json_bytes);
+    REQUIRE(read_bytes(bin_path) == payload_bytes);
+
+    // --- fail-closed：文件不存在 ⇒ nullptr（而非"空场景"）------------------
+    REQUIRE(pls::read_gltf(temp_path("pls_gltf_rt_missing.gltf").string()) == nullptr);
+
+    // --- `Native`（2.1）档：身份**才**落盘（`extras._pls_uuid`）-----------------
+    pls::GltfWriteOptions native;
+    native.profile = pls::GltfProfile::Native;
+    const auto native_path = temp_path("pls_gltf_rt_native.gltf");
+    std::filesystem::remove(native_path);
+    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    const std::vector<std::uint8_t> native_bytes = read_bytes(native_path);
+
+    const auto native_reread = pls::read_gltf(native_path.string());
+    REQUIRE(native_reread != nullptr);
+    const auto native_root = native_reread.cast<pls::MatrixTransform>();
+    REQUIRE(native_root != nullptr);
+    const auto native_group = native_root->children()[0].cast<pls::Group>();
+    REQUIRE(native_group != nullptr);
+    const auto native_geometry = native_group->children()[0].cast<pls::Geometry>();
+    REQUIRE(native_geometry != nullptr);
+    REQUIRE(native_geometry->material != nullptr);
+    REQUIRE(native_geometry->material->has_uuid());
+    REQUIRE(native_geometry->material->uuid_text() == material->uuid_text());
+    // ⚠️ 保留键**不混进元数据**：读侧取出 `_pls_uuid` 后必须移除，否则这里会多一个键、比较失败
+    REQUIRE(native_geometry->material->metadata() != nullptr);
+    REQUIRE(native_geometry->material->metadata()->compare(*material->metadata()) == 0);
+
+    REQUIRE(pls::write_gltf(native_reread, native_path.string(), native));
+    REQUIRE(read_bytes(native_path) == native_bytes);
+
+    cleanup(native_path);
+    cleanup(temp_path("pls_gltf_rt_native.bin"));
+
+    cleanup(path);
+    cleanup(bin_path);
+}
+
+TEST_CASE("io/gltf.h 自身往返（GLB）：读回一致 + 同路径重写逐字节一致", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_rt.glb");
+    std::filesystem::remove(path);
+
+    auto group = pls::Group::create();
+    auto geometry = pls::create_box();
+    auto material = pls::Material::create();
+    material->double_sided = true;
+    REQUIRE(material->get_or_create_metadata()->add_entry("kind", "glb-round-trip"));
+    geometry->material = material;
+    group->add_child(geometry);
+
+    pls::GltfWriteOptions options;
+    options.container = pls::GltfContainer::Binary;
+    REQUIRE(pls::write_gltf(group, path.string(), options));
+    const std::vector<std::uint8_t> bytes = read_bytes(path);
+
+    const auto reread = pls::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto read_group = reread.cast<pls::Group>();
+    REQUIRE(read_group != nullptr);
+    REQUIRE(read_group->children().size() == 1u);
+    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->compare(*geometry) == 0); // GLB 的 BIN chunk 载荷读回一致
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->metadata() != nullptr);
+    REQUIRE(read_geometry->material->metadata()->compare(*material->metadata()) == 0);
+
+    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(read_bytes(path) == bytes);
+
+    cleanup(path);
 }
