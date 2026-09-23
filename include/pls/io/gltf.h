@@ -24,9 +24,12 @@
 //       （POSITION/NORMAL/TEXCOORD_0/COLOR_0 + 索引，带 `min`/`max`）· `materials`
 //       （`pbrMetallicRoughness` 的 baseColor/metallic/roughness + `emissiveFactor` +
 //       `doubleSided`）· **`extras`**（复用 `io/extras.h` 的 D94 通道 ⇒ 元数据往返保真）。
+//   `Native`（2.1）档另有：**`shapes[]`**（`type: "box"`，轴对齐 / 居中原点 / 各轴尺寸 > 0）
+//       ＋ 几何叶子的 **`node.boundingVolume`**（= `shape` 索引 + `translation` 盒心；
+//       TRS 在**节点本地空间**；⚠️ 2.1 的 `boundingVolume` **不含几何** ⇒ 与 `shapes` 耦合）。
 //   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· `Light`（需
 //       `KHR_lights_punctual`）· `Camera` / 其它自研节点类型 · `KHR_*` 扩展声明 ·
-//       动画 / 蒙皮 · `boundingVolume`（2.1，属 `Native`）。
+//       动画 / 蒙皮 · **组节点（子树）的 `boundingVolume`**（需"子树盒抬升到父系"，单独一步）。
 //
 // **确定性**：同一场景两次导出**逐字节一致** —— 键序按遍历序（无指针序容器参与输出）、
 //   数值走 rapidjson 最短往返 dtoa、`.bin` 按遍历序紧凑打包并 4 字节对齐。
@@ -49,8 +52,9 @@ namespace pls
 enum class GltfProfile
 {
     Compat, // 2.0 降级档：今天工具链能读（`asset.version = "2.0"`）
-    Native  // 2.1 完整档（`asset.version = "2.1"`）+ 稳定身份落 `extras._pls_uuid`
-            // ⚠️ 写侧首步已落地；**`boundingVolume` / Packaging / 读侧 round-trip 待续**
+    Native  // 2.1 完整档（`asset.version = "2.1"`）+ `extras._pls_uuid` + `shapes[]`
+            // + 几何叶子的 `node.boundingVolume`
+            // ⚠️ **Packaging / 读侧 round-trip / 组节点 boundingVolume 待续**
 };
 
 // 容器姿态（规范用词：external resources / Data URI / GLB binary / Packaging）

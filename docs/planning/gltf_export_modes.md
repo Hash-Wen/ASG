@@ -51,7 +51,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 | `{Compat, External}` | `.gltf` + `.bin` | ✅ | **调试默认**：JSON 可肉眼核对，可直接比对 `extras` 桥输出 |
 | `{Compat, Embedded}` | `.gltf` 自包含（Data URI） | ✅ | 单文件但纯文本（**+33%**）⇒ 低优先（被 `Binary` 覆盖） |
 | `{Compat, Binary}` | `.glb` **v2** | ✅ **已落地（2026-09-22）** | **分发默认**（今天工具链唯一能读的单文件）；已并入外部校验门禁 |
-| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 **写侧首步已落地（2026-09-23）** | 自身往返调试（UID ✅ / `boundingVolume` 待核规范 / 读侧待做） |
+| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 **写侧两块已落地（2026-09-23）** | 自身往返调试（UID ✅ / `shapes`+`boundingVolume` ✅（几何叶子）/ 组节点盒·读侧待做） |
 | `{Native, Binary}` | `.glb` **v3** | 🟡 差 UID 载体 + ⚠️ GLB 章未核 | 大场景 / 点云分发 |
 | `{Native, Packaged}` | `.gltf` + `files` 虚拟文件系统 | ⛔ 阻塞（§7 #2） | 有"真正共享的整棵子树"时的单文件分发 |
 
@@ -155,8 +155,13 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 > `extras._pls_uuid`（保留键，base64url 22 字符；`Asset` 新增 16 B `block128` 载体 —— **绝不自动生成**、
 > **拷贝保留** ⇒ 导出可据此把多份拷贝映射到同一实体）。`{Native, Binary}`（需 GLB v3）与
 > `{Native, Packaged}`（需 `files` + External Assets）仍**显式拒绝**。
-> ⚠️ **`boundingVolume` 未做**：2.1 draft 的 JSON 形态**仓库内无记载** ⇒ 先核 `draft-2.1` 分支规范原文
-> （`node.schema.json`）再落，**不臆造字段**；读侧 round-trip（自身往返判据）待做。
+> ✅ **`boundingVolume` 已落（2026-09-23）**，且**原文实核**推翻了"内联盒"的预期：2.1 的
+> `node.boundingVolume` = `{shape:<索引>, rotation?, scale?, translation?}`（TRS 在**节点本地空间**、
+> 默认恒等、仅 `shape` 必填），几何在**顶层 `shapes[]`**（`{type:"box", box:{size:[3]}}`：轴对齐、
+> **居中原点**、各轴尺寸 `> 0`）⇒ 与 `Shapes` **耦合**；`Compat`（2.0）档两者都不出。
+> 已落地范围 = **几何叶子**（局部 AABB → box + `translation` = 盒心；平面几何某轴尺寸 0 ⇒ fail-closed 跳过）。
+> ⚠️ **组节点（子树盒）待做** —— 需"子树盒抬升到父系"的语义（`nodes/compute_bounds.h` 口径）；
+> 读侧 round-trip（自身往返判据）仍待做。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），
 > 再补 `{Compat, Binary}`。

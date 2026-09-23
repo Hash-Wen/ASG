@@ -1174,4 +1174,25 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **验收（实测，2026-09-23）**：`ctest -LE gpu` **8/8**；全量 `pls_tests` **962 断言 / 75 用例**、`[gltf]` **114 断言 / 4 用例**；体积台账实测 **`Asset=48B` / `Node=48B` / `Group=80B` / `Material=184B`**（各 +16 B；`Object=24B` 不变）。新增 `tests/core/asset_test.cpp`（哨兵 / base64url 往返 / v7 位域 / **克隆保留**）+ `[gltf]` 第 4 个用例（版本 / 身份只挂设了的实体 / 2.0 不写 / 两个 Native 容器拒绝 / 确定性）。
 ⚠️ **实现过程中被抓到的两处（记一笔）**：① `Asset::~Asset` 是 **protected** ⇒ 测试不能栈上实例化，改用**具象派生类 + `clone()`**（仓内惯用法）；② 首版**漏了拷贝构造/赋值复制 uuid**（D95 §7.1 要求"拷贝保留"）⇒ 已修。两处 `read_lints` 都报**零诊断** ⇒ **它不能替代编译**（教训）。
 
-**边界**：**`boundingVolume` 未做** —— 2.1 draft 的 JSON 形态**仓库内无记载** ⇒ 不臆造字段，下一步先核 `draft-2.1` 规范原文再落；Packaging / 读侧 round-trip 未做。
+**边界**：**`boundingVolume` 未做** —— 2.1 draft 的 JSON 形态**仓库内无记载** ⇒ 不臆造字段，下一步先核 `draft-2.1` 规范原文再落；Packaging / 读侧 round-trip 未做。**（→ 当日已补，见下节）**
+
+---
+
+## [v5 G2 前置] `shapes[]` + 几何叶子 `boundingVolume` / Shapes & Node Bounding Volumes
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + **2.1 draft 原文实核**（`draft-2.1` 分支的 `specification/2.1/schema/`：`node` / `boundingVolume` / `shape` / `shape.box`）。
+
+**⚠️ 实核推翻了一条仓库既记判断**：`boundingVolume` **不是**内联 box/min-max，而是
+`{shape:<索引>, rotation?, scale?, translation?}`（TRS **相对节点本地坐标系**，均默认恒等，**仅 `shape` 必填**）；几何外置到**顶层 `shapes[]`**（`{type:"box", box:{size:[3]}}`：轴对齐、**居中原点**、各轴尺寸 `> 0`）⇒ **`boundingVolume` 与 `Shapes` 耦合**（`target_format_mapping.md` §11.6 / §2.7 已按原文回写更正）。⚠️ 另更正路径：2.1 的 schema 在 **`specification/2.1/`**（`2.0/` 目录在该分支仍是 2.0 内容）。
+
+**新增（`Native` 档；`src/io/gltf.cpp`）**
+- 顶层 **`shapes[]`**：`type:"box"` + `box.size`（按尺寸三元组去重，与 mesh/accessor 同口径）。
+- **几何叶子的 `node.boundingVolume`**：`shape` 索引 + `translation` = 盒心（盒心为 0 时省略）。
+  顶点数据本就在**节点本地空间** ⇒ 直接取局部 AABB，**无需逆变换**、也**不需要 `ComputeBounds`**；
+  `min`/`max` 与包围体**共用同一份计算**（`local_bounds`）⇒ 两处不会打架。
+- **fail-closed**：某轴尺寸为 0 的平面几何 ⇒ box 形状非法（`exclusiveMinimum: 0`）⇒ **跳过 + warn**。
+- `Compat`（2.0）档**一个都不出**（`shapes` / `boundingVolume` 皆 2.1 新增）。
+
+**验收**：`[io][gltf]` **114 → 128 断言 / 4 用例**（新增：`shapes[0].type == "box"`、`box.size == [1,1,1]`、`nodes[2].boundingVolume.shape == 0`、恒等 TRS 省略、组节点**不出**、2.0 档两者皆无）；全量 `pls_tests` 全绿。
+
+**边界**：**组节点（子树盒）的 `boundingVolume` 未做**（需"子树盒抬升到父系"语义 = `ComputeBounds` 口径）；`sphere`/`capsule`/`cylinder`/`plane` 四种形状未做（box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。

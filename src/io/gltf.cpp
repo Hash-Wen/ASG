@@ -15,6 +15,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -138,6 +139,42 @@ struct MeshKey
     }
 };
 
+// 顶点数组的**局部空间** AABB：`Geometry` 的顶点数据本就写在**节点本地空间**里
+//（节点矩阵在它之上）⇒ 直接取 min/max 即局部空间盒，**不需要任何逆变换**。
+// 返回 false = 数组不可用（空 / 非 vec3 / 无数据）。
+// ⚠️ 与 `build_accessor` 的 `min`/`max` 同一份计算 —— 二者必须同口径（pos 属性与包围体不能打架）。
+bool local_bounds(const Data& positions, float lo[3], float hi[3])
+{
+    if (positions.value_size() != 12 || positions.value_count() == 0
+        || positions.data_pointer() == nullptr)
+    {
+        return false;
+    }
+    const auto* values = static_cast<const float*>(positions.data_pointer());
+    const std::size_t count = positions.value_count();
+    for (int c = 0; c < 3; ++c)
+    {
+        lo[c] = values[c];
+        hi[c] = values[c];
+    }
+    for (std::size_t i = 1; i < count; ++i)
+    {
+        for (int c = 0; c < 3; ++c)
+        {
+            const float v = values[i * 3 + static_cast<std::size_t>(c)];
+            if (v < lo[c])
+            {
+                lo[c] = v;
+            }
+            if (v > hi[c])
+            {
+                hi[c] = v;
+            }
+        }
+    }
+    return true;
+}
+
 // `mat4` 在 PLS 是**内存连续的 16 个 float**（列主序，与 glTF `matrix` 同序）
 // ⇒ 直接按 float 展开即规范要求的列主序，**无需转置**。
 bool is_identity(const mat4& m)
@@ -192,6 +229,9 @@ private:
     // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
     int build_accessor(const Data& data, bool indices);
     int add_buffer_view(std::size_t offset, std::size_t length, int target);
+    // 顶层 `shapes[]` 索引（按 box 尺寸三元组去重）。
+    // 2.1 的 `boundingVolume` **不含几何**（`shape` 索引 + TRS）⇒ 几何必须落在 `shapes[]`。
+    int build_box_shape(const float size[3]);
     // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_pls_uuid`。
     // 参数取 `const Asset&`（编译期保证调用方传的确实是"会被写出的资产对象"）。
     void add_extras(rapidjson::Value& object, const Asset& source);
@@ -205,6 +245,7 @@ private:
     std::vector<std::uint8_t> bin_;
     std::vector<AccessorKey> accessors_;
     std::vector<MeshKey> meshes_;
+    std::vector<std::array<float, 3>> shapes_; // 去重键：box 尺寸三元组
     std::vector<const Material*> materials_;
     bool warned_texture_ = false;
     bool warned_shader_ = false;
@@ -295,24 +336,9 @@ int Builder::build_accessor(const Data& data, bool indices)
     // POSITION 必须带 `min`/`max`（规范要求）⇒ vec3 顶点属性一律算（对 NORMAL/TEXCOORD 无害）。
     if (!indices && element == 12)
     {
-        const auto* values = static_cast<const float*>(data.data_pointer());
-        float lo[3] = {values[0], values[1], values[2]};
-        float hi[3] = {values[0], values[1], values[2]};
-        for (std::size_t i = 1; i < count; ++i)
-        {
-            for (int c = 0; c < 3; ++c)
-            {
-                const float v = values[i * 3 + static_cast<std::size_t>(c)];
-                if (v < lo[c])
-                {
-                    lo[c] = v;
-                }
-                if (v > hi[c])
-                {
-                    hi[c] = v;
-                }
-            }
-        }
+        float lo[3] = {0.0f, 0.0f, 0.0f};
+        float hi[3] = {0.0f, 0.0f, 0.0f};
+        local_bounds(data, lo, hi); // 与 `boundingVolume` 同口径（同一份 min/max）
         rapidjson::Value min_value(rapidjson::kArrayType);
         rapidjson::Value max_value(rapidjson::kArrayType);
         for (int c = 0; c < 3; ++c)
@@ -470,6 +496,35 @@ int Builder::build_mesh(const Geometry& geometry)
     return static_cast<int>(doc_["meshes"].Size()) - 1;
 }
 
+int Builder::build_box_shape(const float size[3])
+{
+    const std::array<float, 3> key{size[0], size[1], size[2]};
+    for (std::size_t i = 0; i < shapes_.size(); ++i)
+    {
+        if (shapes_[i] == key)
+        {
+            return static_cast<int>(i); // 同尺寸 ⇒ 复用同一 shape（与 mesh/accessor 同口径）
+        }
+    }
+
+    // `shape.box.schema.json`：**轴对齐**、**居中于局部空间原点**、`size` = 各轴整边长（> 0）。
+    rapidjson::Value sizes(rapidjson::kArrayType);
+    for (int c = 0; c < 3; ++c)
+    {
+        sizes.PushBack(rapidjson::Value(static_cast<double>(size[c])), alloc());
+    }
+    rapidjson::Value box(rapidjson::kObjectType);
+    box.AddMember("size", sizes, alloc());
+
+    rapidjson::Value shape(rapidjson::kObjectType);
+    shape.AddMember("type", rapidjson::Value("box", alloc()), alloc());
+    shape.AddMember("box", box, alloc());
+
+    array("shapes").PushBack(shape, alloc());
+    shapes_.push_back(key);
+    return static_cast<int>(doc_["shapes"].Size()) - 1;
+}
+
 void Builder::add_extras(rapidjson::Value& object, const Asset& source)
 {
     rapidjson::Value extras;
@@ -542,6 +597,49 @@ int Builder::build_node(const Node& node)
             return -1;
         }
         node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
+
+        // --- `Native`（2.1）：节点级 `boundingVolume`（**几何叶子**）-------------------
+        // 2.1 的 `boundingVolume` **不含几何**：它是 `shape` 索引 + TRS（**节点本地空间**），
+        // 几何落在顶层 `shapes[]`（见 `build_box_shape`）。
+        // 几何叶子的局部 AABB 恰可**无损**表达：轴对齐 box（居中原点）+ `translation` = 盒心
+        //（两者都轴对齐 ⇒ 不需要 rotation/scale）；顶点数据本就在节点本地空间 ⇒ 无需逆变换。
+        // ⚠️ box 要求各轴尺寸 **> 0**（`shape.box.schema.json` 的 `exclusiveMinimum: 0`）
+        //    ⇒ 平面几何（某轴尺寸 0）**跳过 + warn**（不产非法字段）。
+        // ⚠️ 组节点（**子树盒**）暂不出：那需要"子树盒抬升到父系"的语义（口径见
+        //    `nodes/compute_bounds.h`）⇒ 单独一步，不在本步范围。
+        if (options_.profile == GltfProfile::Native && geometry->vertex_array != nullptr)
+        {
+            float lo[3] = {0.0f, 0.0f, 0.0f};
+            float hi[3] = {0.0f, 0.0f, 0.0f};
+            if (local_bounds(*geometry->vertex_array, lo, hi))
+            {
+                const float size[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+                const float center[3] = {
+                    (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+                if (size[0] > 0.0f && size[1] > 0.0f && size[2] > 0.0f)
+                {
+                    const int shape = build_box_shape(size);
+                    rapidjson::Value volume(rapidjson::kObjectType);
+                    volume.AddMember("shape", rapidjson::Value(shape), alloc());
+                    if (center[0] != 0.0f || center[1] != 0.0f || center[2] != 0.0f)
+                    {
+                        rapidjson::Value translation(rapidjson::kArrayType);
+                        for (int c = 0; c < 3; ++c)
+                        {
+                            translation.PushBack(rapidjson::Value(static_cast<double>(center[c])),
+                                                 alloc());
+                        }
+                        volume.AddMember("translation", translation, alloc());
+                    }
+                    node_at(index).AddMember("boundingVolume", volume, alloc());
+                }
+                else
+                {
+                    warn("write_gltf: 几何存在尺寸为 0 的轴（平面）⇒ 2.1 box 形状要求各轴尺寸 > 0，"
+                         "该节点的 boundingVolume 已跳过");
+                }
+            }
+        }
     }
 
     // 子节点（`Group` 派生，含 `MatrixTransform`）。

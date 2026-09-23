@@ -364,11 +364,35 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE_FALSE(doc["meshes"][0].HasMember("extras"));
     REQUIRE_FALSE(doc["nodes"][0].HasMember("extras"));
 
+    // --- 1.5 `shapes[]` + 几何叶子的 `node.boundingVolume`（2.1 写侧第二块）----------
+    // ⚠️ 2.1 的 `boundingVolume` **不含几何** —— 它是 `shape` 索引 + TRS（**节点本地空间**），
+    //    几何在顶层 `shapes[]`（`shape.box.schema.json`：轴对齐、**居中原点**、`size` = 整边长 > 0）。
+    // `create_box` = [-0.5,0.5]³ ⇒ 尺寸 [1,1,1]、盒心 = 原点 ⇒ 只需 `shape`（无 `translation`）。
+    REQUIRE(doc["shapes"].Size() == 1u);
+    REQUIRE(std::string(doc["shapes"][0]["type"].GetString()) == "box");
+    const auto& box_size = doc["shapes"][0]["box"]["size"];
+    REQUIRE(box_size.Size() == 3u);
+    REQUIRE(box_size[0].GetDouble() == 1.0);
+    REQUIRE(box_size[1].GetDouble() == 1.0);
+    REQUIRE(box_size[2].GetDouble() == 1.0);
+    // 节点 2 = Geometry（0 = MatrixTransform → 1 = Group → 2 = Geometry）
+    const auto& volume = doc["nodes"][2]["boundingVolume"];
+    REQUIRE(volume.IsObject());
+    REQUIRE(volume["shape"].GetInt() == 0);
+    REQUIRE_FALSE(volume.HasMember("translation")); // 单位立方体居中 ⇒ 省略（恒等 TRS）
+    REQUIRE_FALSE(volume.HasMember("rotation"));
+    REQUIRE_FALSE(volume.HasMember("scale"));
+    // 组节点（子树盒）本步**不出**：那需要"子树盒抬升到父系"的语义（见 gltf.h 覆盖清单）
+    REQUIRE_FALSE(doc["nodes"][1].HasMember("boundingVolume"));
+
     // --- 2. Compat（2.0）：同一场景**不写**身份（D95 §7.1：2.0 不需要）------------
     REQUIRE(pls::write_gltf(transform, compat_path.string())); // 默认 Compat
     const rapidjson::Document compat_doc = parse_file(compat_path);
     REQUIRE(std::string(compat_doc["asset"]["version"].GetString()) == "2.0");
     REQUIRE_FALSE(compat_doc["materials"][0].HasMember("extras"));
+    // 2.1 专属字段在 2.0 里**一个都不出**（`shapes` / `boundingVolume` 都是 2.1 新增）
+    REQUIRE_FALSE(compat_doc.HasMember("shapes"));
+    REQUIRE_FALSE(compat_doc["nodes"][2].HasMember("boundingVolume"));
 
     // --- 3. Native 的其余容器组合：显式 false + warn（不产半成品）---------------
     pls::GltfWriteOptions native_binary = native;
