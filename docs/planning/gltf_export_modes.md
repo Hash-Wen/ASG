@@ -159,8 +159,9 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 > `node.boundingVolume` = `{shape:<索引>, rotation?, scale?, translation?}`（TRS 在**节点本地空间**、
 > 默认恒等、仅 `shape` 必填），几何在**顶层 `shapes[]`**（`{type:"box", box:{size:[3]}}`：轴对齐、
 > **居中原点**、各轴尺寸 `> 0`）⇒ 与 `Shapes` **耦合**；`Compat`（2.0）档两者都不出。
-> 已落地范围 = **几何叶子**（局部 AABB → box + `translation` = 盒心；平面几何某轴尺寸 0 ⇒ fail-closed 跳过）。
-> ⚠️ **组节点（子树盒）待做** —— 需"子树盒抬升到父系"的语义（`nodes/compute_bounds.h` 口径）；
+> 已落地范围 = **每个节点**（几何叶子取顶点 AABB；**组节点取各子节点子树盒的并集** ⇒ "父包住后代"
+> 由构造保证；平面子树某轴尺寸 0 ⇒ fail-closed 跳过；子树内无几何 ⇒ 静默省略）。
+> ⚠️ shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）；
 > 读侧 round-trip（自身往返判据）仍待做。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），

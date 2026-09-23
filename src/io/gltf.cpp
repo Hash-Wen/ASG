@@ -5,6 +5,7 @@
 #include <pls/io/extras.h>
 #include <pls/io/logger.h>
 #include <pls/maths/mat4.h>
+#include <pls/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/matrix_transform.h>
@@ -173,6 +174,54 @@ bool local_bounds(const Data& positions, float lo[3], float hi[3])
         }
     }
     return true;
+}
+
+// 节点的**局部空间**盒（glTF 2.1 `boundingVolume` 要的正是它）：
+//   - 几何叶子：顶点 AABB（顶点数据本就写在节点本地空间）
+//   - 组节点：**各子节点子树盒的并集** —— `child->accept(ComputeBounds)` 给出的正是
+//     "C 的子树在 **C 的父系 = 本节点本地空间**"里的盒（`ComputeBounds` 进入 C 时压入 C 自己的矩阵）
+// ⇒ **"父包住后代"由构造保证**：父盒 = 子盒并集 ⊇ 每一项 `M_C * V_C`，更深层逐级成立 ✓
+// （规范硬要求见 `nodes/compute_bounds.h` 的坐标系语义段）。
+// 返回 false = 子树内没有任何带位置数据的几何（`boundingVolume` 本就可选 ⇒ 静默省略）。
+bool node_local_box(const Node& node, dbox& out)
+{
+    out.reset();
+    if (const auto* geometry = dynamic_cast<const Geometry*>(&node); geometry != nullptr)
+    {
+        if (geometry->vertex_array == nullptr)
+        {
+            return false;
+        }
+        float lo[3] = {0.0f, 0.0f, 0.0f};
+        float hi[3] = {0.0f, 0.0f, 0.0f};
+        if (!local_bounds(*geometry->vertex_array, lo, hi))
+        {
+            return false;
+        }
+        out.add(static_cast<double>(lo[0]), static_cast<double>(lo[1]), static_cast<double>(lo[2]));
+        out.add(static_cast<double>(hi[0]), static_cast<double>(hi[1]), static_cast<double>(hi[2]));
+        return out.valid();
+    }
+
+    const auto* group = dynamic_cast<const Group*>(&node);
+    if (group == nullptr)
+    {
+        return false;
+    }
+    for (const auto& child : group->children())
+    {
+        if (child == nullptr)
+        {
+            continue;
+        }
+        ComputeBounds visitor;
+        child->accept(visitor);
+        if (visitor.bounds.valid())
+        {
+            out.add(visitor.bounds);
+        }
+    }
+    return out.valid();
 }
 
 // `mat4` 在 PLS 是**内存连续的 16 个 float**（列主序，与 glTF `matrix` 同序）
@@ -597,49 +646,6 @@ int Builder::build_node(const Node& node)
             return -1;
         }
         node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
-
-        // --- `Native`（2.1）：节点级 `boundingVolume`（**几何叶子**）-------------------
-        // 2.1 的 `boundingVolume` **不含几何**：它是 `shape` 索引 + TRS（**节点本地空间**），
-        // 几何落在顶层 `shapes[]`（见 `build_box_shape`）。
-        // 几何叶子的局部 AABB 恰可**无损**表达：轴对齐 box（居中原点）+ `translation` = 盒心
-        //（两者都轴对齐 ⇒ 不需要 rotation/scale）；顶点数据本就在节点本地空间 ⇒ 无需逆变换。
-        // ⚠️ box 要求各轴尺寸 **> 0**（`shape.box.schema.json` 的 `exclusiveMinimum: 0`）
-        //    ⇒ 平面几何（某轴尺寸 0）**跳过 + warn**（不产非法字段）。
-        // ⚠️ 组节点（**子树盒**）暂不出：那需要"子树盒抬升到父系"的语义（口径见
-        //    `nodes/compute_bounds.h`）⇒ 单独一步，不在本步范围。
-        if (options_.profile == GltfProfile::Native && geometry->vertex_array != nullptr)
-        {
-            float lo[3] = {0.0f, 0.0f, 0.0f};
-            float hi[3] = {0.0f, 0.0f, 0.0f};
-            if (local_bounds(*geometry->vertex_array, lo, hi))
-            {
-                const float size[3] = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
-                const float center[3] = {
-                    (lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
-                if (size[0] > 0.0f && size[1] > 0.0f && size[2] > 0.0f)
-                {
-                    const int shape = build_box_shape(size);
-                    rapidjson::Value volume(rapidjson::kObjectType);
-                    volume.AddMember("shape", rapidjson::Value(shape), alloc());
-                    if (center[0] != 0.0f || center[1] != 0.0f || center[2] != 0.0f)
-                    {
-                        rapidjson::Value translation(rapidjson::kArrayType);
-                        for (int c = 0; c < 3; ++c)
-                        {
-                            translation.PushBack(rapidjson::Value(static_cast<double>(center[c])),
-                                                 alloc());
-                        }
-                        volume.AddMember("translation", translation, alloc());
-                    }
-                    node_at(index).AddMember("boundingVolume", volume, alloc());
-                }
-                else
-                {
-                    warn("write_gltf: 几何存在尺寸为 0 的轴（平面）⇒ 2.1 box 形状要求各轴尺寸 > 0，"
-                         "该节点的 boundingVolume 已跳过");
-                }
-            }
-        }
     }
 
     // 子节点（`Group` 派生，含 `MatrixTransform`）。
@@ -662,6 +668,52 @@ int Builder::build_node(const Node& node)
         {
             // ⚠️ 空数组**不写**：规范各数组字段均 `minItems: 1`（空数组非法）。
             node_at(index).AddMember("children", children, alloc());
+        }
+    }
+
+    // --- `Native`（2.1）：节点级 `boundingVolume`（几何叶子**与组节点**）------------
+    // 2.1 的 `boundingVolume` **不含几何**：它是 `shape` 索引 + TRS（**节点本地空间**），
+    // 几何落在顶层 `shapes[]`（见 `build_box_shape`）。
+    // 盒 = 节点**局部空间**的 AABB：几何叶子 = 顶点 AABB；组节点 = 各子节点子树盒的并集
+    //（见 `node_local_box`）⇒ 全轴对齐 ⇒ 恰可**无损**表达为「轴对齐 box（居中原点）+
+    // `translation` = 盒心」；"父包住后代"由并集构造保证。
+    // ⚠️ box 要求各轴尺寸 **> 0**（`shape.box.schema.json` 的 `exclusiveMinimum: 0`）
+    //    ⇒ 平面子树（某轴尺寸 0）**跳过 + warn**（不产非法字段）。
+    // ⚠️ 子树内没有几何（空组 / 纯变换）⇒ **静默省略**（`boundingVolume` 本就是可选项）。
+    if (options_.profile == GltfProfile::Native)
+    {
+        dbox local_box;
+        if (node_local_box(node, local_box))
+        {
+            const double size[3] = {local_box.max.x - local_box.min.x,
+                                    local_box.max.y - local_box.min.y,
+                                    local_box.max.z - local_box.min.z};
+            const double center[3] = {(local_box.min.x + local_box.max.x) * 0.5,
+                                      (local_box.min.y + local_box.max.y) * 0.5,
+                                      (local_box.min.z + local_box.max.z) * 0.5};
+            if (size[0] > 0.0 && size[1] > 0.0 && size[2] > 0.0)
+            {
+                const float size_f[3] = {static_cast<float>(size[0]), static_cast<float>(size[1]),
+                                         static_cast<float>(size[2])};
+                const int shape = build_box_shape(size_f);
+                rapidjson::Value volume(rapidjson::kObjectType);
+                volume.AddMember("shape", rapidjson::Value(shape), alloc());
+                if (center[0] != 0.0 || center[1] != 0.0 || center[2] != 0.0)
+                {
+                    rapidjson::Value translation(rapidjson::kArrayType);
+                    for (const double value : center)
+                    {
+                        translation.PushBack(rapidjson::Value(value), alloc());
+                    }
+                    volume.AddMember("translation", translation, alloc());
+                }
+                node_at(index).AddMember("boundingVolume", volume, alloc());
+            }
+            else
+            {
+                warn("write_gltf: 包围体在某个轴上尺寸为 0（平面子树）⇒ 2.1 box 形状要求各轴尺寸 > 0，"
+                     "该节点的 boundingVolume 已跳过");
+            }
         }
     }
 

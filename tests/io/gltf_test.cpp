@@ -382,8 +382,14 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE_FALSE(volume.HasMember("translation")); // 单位立方体居中 ⇒ 省略（恒等 TRS）
     REQUIRE_FALSE(volume.HasMember("rotation"));
     REQUIRE_FALSE(volume.HasMember("scale"));
-    // 组节点（子树盒）本步**不出**：那需要"子树盒抬升到父系"的语义（见 gltf.h 覆盖清单）
-    REQUIRE_FALSE(doc["nodes"][1].HasMember("boundingVolume"));
+    // **组节点也出**（子树盒 = 子节点盒的并集 ⇒ "父包住后代"由构造保证）
+    REQUIRE(doc["nodes"][1]["boundingVolume"]["shape"].GetInt() == 0);
+    REQUIRE_FALSE(doc["nodes"][1]["boundingVolume"].HasMember("translation"));
+    // 根 `MatrixTransform`（含 4.0 平移）：盒在**它自己的局部空间**里 ⇒ 盒心仍是原点
+    //（这也正是"局部空间"口径的判据：平移**不**体现在该节点自己的盒心，而体现在**父**盒）
+    REQUIRE(doc["nodes"][0]["boundingVolume"]["shape"].GetInt() == 0);
+    REQUIRE_FALSE(doc["nodes"][0]["boundingVolume"].HasMember("translation"));
+    REQUIRE(doc["shapes"].Size() == 1u); // 三个节点同尺寸 ⇒ **共享同一个 shape**（去重）
 
     // --- 2. Compat（2.0）：同一场景**不写**身份（D95 §7.1：2.0 不需要）------------
     REQUIRE(pls::write_gltf(transform, compat_path.string())); // 默认 Compat
@@ -412,4 +418,46 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     cleanup(temp_path("pls_gltf_native.bin"));
     cleanup(compat_path);
     cleanup(temp_path("pls_gltf_native_compat.bin"));
+}
+
+TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translation 即盒心）", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_native_nested.gltf");
+    std::filesystem::remove(path);
+
+    // 组(0) → MatrixTransform(1，平移 (4,0,0)) → 几何(2，单位立方体)
+    // ⇒ 在**组**的局部空间里几何被推到 x∈[3.5,4.5] ⇒ 组盒 = 盒心 (4,0,0)、尺寸 (1,1,1)
+    //   （= "父包住后代"：`M_子 * 子盒 ⊆ 父盒`，此处恰好相等）
+    auto root = pls::Group::create();
+    auto transform = pls::MatrixTransform::create();
+    reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
+    auto geometry = pls::create_box();
+    transform->add_child(geometry);
+    root->add_child(transform);
+
+    pls::GltfWriteOptions native;
+    native.profile = pls::GltfProfile::Native;
+    REQUIRE(pls::write_gltf(root, path.string(), native));
+
+    const rapidjson::Document doc = parse_file(path);
+
+    // 组(0)：盒心 (4,0,0) ⇒ **出** `translation`（尺寸仍是 1³ ⇒ 复用同一个 shape）
+    const auto& root_volume = doc["nodes"][0]["boundingVolume"];
+    REQUIRE(root_volume["shape"].GetInt() == 0);
+    REQUIRE(root_volume["translation"].Size() == 3u);
+    REQUIRE(root_volume["translation"][0].GetDouble() == 4.0);
+    REQUIRE(root_volume["translation"][1].GetDouble() == 0.0);
+    REQUIRE(root_volume["translation"][2].GetDouble() == 0.0);
+
+    // 变换节点(1) 与 几何节点(2)：盒在**各自局部空间**里都以原点为中心 ⇒ 无 `translation`
+    //（"平移体现在父盒、不体现在自己" —— 这条就是"盒在节点本地空间"的判据）
+    REQUIRE(doc["nodes"][1]["boundingVolume"]["shape"].GetInt() == 0);
+    REQUIRE_FALSE(doc["nodes"][1]["boundingVolume"].HasMember("translation"));
+    REQUIRE(doc["nodes"][2]["boundingVolume"]["shape"].GetInt() == 0);
+    REQUIRE_FALSE(doc["nodes"][2]["boundingVolume"].HasMember("translation"));
+
+    REQUIRE(doc["shapes"].Size() == 1u); // 三个盒同尺寸 ⇒ 一个 shape（去重）
+
+    cleanup(path);
+    cleanup(temp_path("pls_gltf_native_nested.bin"));
 }

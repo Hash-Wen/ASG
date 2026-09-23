@@ -1195,4 +1195,20 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 
 **验收**：`[io][gltf]` **114 → 128 断言 / 4 用例**（新增：`shapes[0].type == "box"`、`box.size == [1,1,1]`、`nodes[2].boundingVolume.shape == 0`、恒等 TRS 省略、组节点**不出**、2.0 档两者皆无）；全量 `pls_tests` 全绿。
 
-**边界**：**组节点（子树盒）的 `boundingVolume` 未做**（需"子树盒抬升到父系"语义 = `ComputeBounds` 口径）；`sphere`/`capsule`/`cylinder`/`plane` 四种形状未做（box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。
+**边界**：**组节点（子树盒）的 `boundingVolume` 未做**（需"子树盒抬升到父系"语义 = `ComputeBounds` 口径）；`sphere`/`capsule`/`cylinder`/`plane` 四种形状未做（box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。**（→ 组节点盒当日已补，见下节）**
+
+---
+
+## [v5 G2 前置] 组节点 boundingVolume（子树盒 = 子盒并集）/ Subtree Bounding Volumes
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + `nodes/compute_bounds.h` 的坐标系语义段。
+
+**新增**（`Native` 档；`src/io/gltf.cpp`）
+- **每个节点**都出 `boundingVolume`（原先只出几何叶子）：盒 = 节点**局部空间**的 AABB —— 几何叶子取顶点 AABB；组节点取**各子节点子树盒的并集**（`child->accept(ComputeBounds)` 给出的正是"子树在**本节点本地空间**"的盒）⇒ **不需要逆变换**，也不需要手工推导"盒抬升"。
+- **"父包住后代"由构造保证**：父盒 = 子盒并集 ⊇ 每一项 `M_C * V_C`，更深层逐级成立（正是 `compute_bounds.h` 记录的 `M_N * visit<C>.bounds ⊆ visit<N>.bounds`）。
+- 盒以 `dbox`（double）累加（与 visitor 同口径）；尺寸转回 `float` 后按三元组去重 ⇒ 同尺寸节点**共享同一个 shape**。
+- 子树内无几何（空组 / 纯变换）⇒ **静默省略**（`boundingVolume` 本就是可选项）。
+
+**验收**：`[io][gltf]` **128 → 145 断言 / 4 → 5 用例**。关键断言：组节点**有** `boundingVolume`；根 `MatrixTransform`（含 4.0 平移）的**盒心仍为原点**（= "盒在节点本地空间"的判据：平移体现在**父**盒）；三节点同尺寸 ⇒ **共享同一 shape**。新增嵌套用例（组 → 变换 → 几何）：组的盒心 = **(4,0,0)** ⇒ 出 `translation`，而**变换节点与几何节点的盒心仍为原点** ⇒ 局部空间口径自洽。
+
+**边界**：shape 只做 `box`（`sphere` / `capsule` / `cylinder` / `plane` 未做 —— box 已够表达 AABB）；Packaging / 读侧 round-trip 未做。
