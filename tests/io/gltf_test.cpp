@@ -35,12 +35,14 @@
 #include <pls/nodes/geometry_builder.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/matrix_transform.h>
+#include <pls/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
 #include <pls/state/material.h>
 
 #include <rapidjson/document.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath> // std::abs / std::sqrt（灯方向往返的容差比较）
 #include <cstdint>
 #include <cstdlib> // std::getenv（PLS_TEST_OUTPUT_DIR）
 #include <cstring>  // std::memcmp（往返：矩阵逐位比较）
@@ -558,6 +560,210 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
 
     cleanup(native_path);
     cleanup(temp_path("pls_gltf_rt_native.bin"));
+
+    cleanup(path);
+    cleanup(bin_path);
+}
+
+TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extensionsUsed）+ 往返", "[io][gltf]")
+{
+    const auto path = temp_path("pls_gltf_lights.gltf");
+    const auto bin_path = temp_path("pls_gltf_lights.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(bin_path);
+
+    // 场景：MatrixTransform → Group → [几何 + 平行光 + 点光 + 聚光 + 环境光 + 嵌套变换[第二盏平行光]]
+    // ⇒ 节点先序：0=transform 1=group 2=几何 3=平行光 4=点光 5=聚光 6=嵌套 7=第二盏平行光
+    //   （环境光**无落点** ⇒ 跳过 ⇒ 不占节点索引、不产资源）
+    auto transform = pls::MatrixTransform::create();
+    reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
+    auto group = pls::Group::create();
+
+    auto sun = pls::DirectionalLight::create();
+    sun->color = pls::vec3(1.0f, 0.9f, 0.8f);
+    sun->intensity = 2.0f;
+    sun->direction = pls::normalize(pls::vec3(-0.5f, -1.0f, -0.25f));
+
+    auto lamp = pls::PointLight::create();
+    lamp->color = pls::vec3(0.2f, 0.4f, 1.0f);
+    lamp->intensity = 3.0f;
+    lamp->position = pls::vec3(1.5f, 2.5f, -3.5f);
+
+    auto spot = pls::SpotLight::create();
+    spot->intensity = 1.25f;
+    spot->position = pls::vec3(0.0f, 4.0f, 0.0f);
+    spot->direction = pls::vec3(0.0f, -1.0f, 0.0f);
+    spot->inner_angle = 0.3f;
+    spot->outer_angle = 0.6f;
+
+    auto ambient = pls::AmbientLight::create(); // `KHR_lights_punctual` 无环境光类型 ⇒ 跳过 + warn
+
+    auto nested = pls::MatrixTransform::create();
+    // ⚠️ 用**非单位**变换：恒等矩阵写出器不写（`is_identity` 门）⇒ 读回会退化成普通 `Group`
+    //    （这是既有约定：契约里 `matrix` 缺省即恒等）。
+    reinterpret_cast<float*>(&nested->matrix)[12] = -2.0f;
+    auto sun2 = pls::DirectionalLight::create(); // 与 sun **同参数** ⇒ 灯资源应去重（位置/朝向属节点）
+    sun2->color = sun->color;
+    sun2->intensity = sun->intensity;
+    sun2->direction = sun->direction;
+    nested->add_child(sun2);
+
+    group->add_child(pls::create_box());
+    group->add_child(sun);
+    group->add_child(lamp);
+    group->add_child(spot);
+    group->add_child(ambient);
+    group->add_child(nested);
+    transform->add_child(group);
+
+    pls::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(pls::write_gltf(transform, path.string(), options));
+
+    const auto doc = parse_file(path);
+
+    // --- 扩展声明 -----------------------------------------------------------
+    // 用到扩展 ⇒ `extensionsUsed` **必须**声明（实测：缺声明 ⇒ 官方校验器报 2 个 error）
+    REQUIRE(doc.HasMember("extensionsUsed"));
+    REQUIRE(doc["extensionsUsed"].Size() == 1u);
+    REQUIRE(std::string(doc["extensionsUsed"][0].GetString()) == "KHR_lights_punctual");
+    // ⚠️ 灯是"可忽略扩展" ⇒ **不**进 `extensionsRequired`（否则不支持它的 viewer 必须拒绝整个文件）
+    REQUIRE_FALSE(doc.HasMember("extensionsRequired"));
+    // 灯资源落在**根级扩展对象**里（不是根级 `lights` 键 —— 实测形态如此）
+    REQUIRE_FALSE(doc.HasMember("lights"));
+    REQUIRE(doc.HasMember("extensions"));
+    REQUIRE(doc["extensions"].HasMember("KHR_lights_punctual"));
+    const rapidjson::Value& lights = doc["extensions"]["KHR_lights_punctual"]["lights"];
+    REQUIRE(lights.IsArray());
+    REQUIRE(lights.Size() == 3u); // 环境光无落点 + 第二盏平行光去重 ⇒ 恰好 3 条资源
+    REQUIRE(lights[0].IsObject());
+    REQUIRE(std::string(lights[0]["type"].GetString()) == "directional");
+    // ⚠️ 比较基准写 `0.9f`（**float** 字面量）：仓库里 `color` 是 float，落盘时 double(0.9f)
+    //    = 0.899999976158142089 ≠ double(0.9) ⇒ 用 double 字面量会假红。
+    REQUIRE(lights[0]["color"][0].GetDouble() == 1.0f);
+    REQUIRE(lights[0]["color"][1].GetDouble() == 0.9f);
+    REQUIRE(lights[0]["color"][2].GetDouble() == 0.8f);
+    REQUIRE(lights[0]["intensity"].GetDouble() == 2.0f);
+    REQUIRE(std::string(lights[1]["type"].GetString()) == "point");
+    REQUIRE(std::string(lights[2]["type"].GetString()) == "spot");
+    // 锥角就是**半角**（与 `SpotLight::inner_angle` / `outer_angle` 同语义 ⇒ 无换算）
+    REQUIRE(lights[2]["spot"]["innerConeAngle"].GetDouble() == 0.3f);
+    REQUIRE(lights[2]["spot"]["outerConeAngle"].GetDouble() == 0.6f);
+
+    // --- 节点侧：扩展引用 + 由灯参数反解的 TRS ---------------------------------
+    REQUIRE(doc["nodes"].Size() == 8u); // 环境光不占索引
+    auto light_ref = [&doc](rapidjson::SizeType index) -> unsigned {
+        const rapidjson::Value& node = doc["nodes"][index];
+        if (!node.HasMember("extensions"))
+        {
+            return 999u;
+        }
+        const rapidjson::Value& extensions = node["extensions"];
+        if (!extensions.HasMember("KHR_lights_punctual"))
+        {
+            return 999u;
+        }
+        const rapidjson::Value& extension = extensions["KHR_lights_punctual"];
+        return extension.HasMember("light") && extension["light"].IsUint() ? extension["light"].GetUint()
+                                                                          : 999u;
+    };
+    REQUIRE(light_ref(3) == 0u); // 平行光 ⇒ 资源 0
+    REQUIRE(light_ref(4) == 1u); // 点光
+    REQUIRE(light_ref(5) == 2u); // 聚光
+    REQUIRE(light_ref(7) == 0u); // 第二盏平行光 ⇒ **同一条资源**（去重：位置/朝向属节点）
+
+    // 平行光：无位置 ⇒ **只出 `rotation`**（本地 −Z → 方向），且是**单位**四元数
+    REQUIRE_FALSE(doc["nodes"][3].HasMember("translation"));
+    REQUIRE(doc["nodes"][3].HasMember("rotation"));
+    REQUIRE(doc["nodes"][3]["rotation"].Size() == 4u);
+    double norm = 0.0;
+    for (rapidjson::SizeType c = 0; c < 4u; ++c)
+    {
+        const double q = doc["nodes"][3]["rotation"][c].GetDouble();
+        norm += q * q;
+    }
+    // 容差按 **float** 定（四元数分量是 float ⇒ 单位性只在 float 精度内成立；实测偏差 ~3e-9）
+    REQUIRE(std::abs(std::sqrt(norm) - 1.0) < 1e-6);
+
+    // 点光：位置 ⇒ `translation`；**无** `rotation`（点光没有朝向）
+    REQUIRE(doc["nodes"][4].HasMember("translation"));
+    REQUIRE_FALSE(doc["nodes"][4].HasMember("rotation"));
+    REQUIRE(doc["nodes"][4]["translation"][0].GetDouble() == 1.5);
+    REQUIRE(doc["nodes"][4]["translation"][1].GetDouble() == 2.5);
+    REQUIRE(doc["nodes"][4]["translation"][2].GetDouble() == -3.5);
+
+    // 聚光：位置 + 朝向都要
+    REQUIRE(doc["nodes"][5].HasMember("translation"));
+    REQUIRE(doc["nodes"][5].HasMember("rotation"));
+    REQUIRE(doc["nodes"][5]["translation"][1].GetDouble() == 4.0);
+
+    // --- 读回（往返）--------------------------------------------------------
+    const auto reread = pls::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto root = reread.cast<pls::MatrixTransform>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 1u);
+    const auto read_group = root->children()[0].cast<pls::Group>();
+    REQUIRE(read_group != nullptr);
+    // 环境光未写出 ⇒ 读回少一个子节点（几何 + 3 灯 + 嵌套 = 5）
+    REQUIRE(read_group->children().size() == 5u);
+    REQUIRE(read_group->children()[0].cast<pls::Geometry>() != nullptr);
+
+    const auto read_sun = read_group->children()[1].cast<pls::DirectionalLight>();
+    REQUIRE(read_sun != nullptr);
+    REQUIRE(read_sun->color.x == 1.0f);
+    REQUIRE(read_sun->color.y == 0.9f);
+    REQUIRE(read_sun->color.z == 0.8f);
+    REQUIRE(read_sun->intensity == 2.0f);
+    // 方向经"方向 ⇄ 节点旋转"双程 ⇒ 按**浮点容差**比较（旋转构造必然引入舍入）
+    REQUIRE(std::abs(read_sun->direction.x - sun->direction.x) < 1e-6f);
+    REQUIRE(std::abs(read_sun->direction.y - sun->direction.y) < 1e-6f);
+    REQUIRE(std::abs(read_sun->direction.z - sun->direction.z) < 1e-6f);
+
+    // 点光：位置只走 `translation`（double 数组）⇒ **精确**往返 ⇒ 可直接用 `compare`
+    const auto read_lamp = read_group->children()[2].cast<pls::PointLight>();
+    REQUIRE(read_lamp != nullptr);
+    REQUIRE(read_lamp->compare(*lamp) == 0);
+
+    const auto read_spot = read_group->children()[3].cast<pls::SpotLight>();
+    REQUIRE(read_spot != nullptr);
+    REQUIRE(read_spot->inner_angle == 0.3f);
+    REQUIRE(read_spot->outer_angle == 0.6f);
+    REQUIRE(read_spot->position.y == 4.0f);
+    REQUIRE(std::abs(read_spot->direction.y + 1.0f) < 1e-6f);
+    REQUIRE(std::abs(read_spot->direction.x) < 1e-6f);
+    REQUIRE(std::abs(read_spot->direction.z) < 1e-6f);
+
+    const auto read_nested = read_group->children()[4].cast<pls::MatrixTransform>();
+    REQUIRE(read_nested != nullptr);
+    REQUIRE(read_nested->children().size() == 1u);
+    const auto read_sun2 = read_nested->children()[0].cast<pls::DirectionalLight>();
+    REQUIRE(read_sun2 != nullptr);
+    REQUIRE(read_sun2->intensity == 2.0f);
+
+    // --- fail-closed：`extensionsRequired` 含不支持的扩展 ⇒ **拒绝读取**（规范语义）----
+    const auto required_path = temp_path("pls_gltf_required.gltf");
+    {
+        std::ofstream out(required_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},)"
+               R"("extensionsUsed":["KHR_materials_clearcoat"],)"
+               R"("extensionsRequired":["KHR_materials_clearcoat"],)"
+               R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
+    }
+    REQUIRE(pls::read_gltf(required_path.string()) == nullptr);
+    cleanup(required_path);
+
+    // 对照：同文件**只**在 `extensionsUsed` 里出现（非必需）⇒ 可读（几何照读、扩展语义丢失 + warn）
+    const auto used_path = temp_path("pls_gltf_used_only.gltf");
+    {
+        std::ofstream out(used_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},)"
+               R"("extensionsUsed":["KHR_materials_clearcoat"],)"
+               R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
+    }
+    REQUIRE(pls::read_gltf(used_path.string()) != nullptr);
+    cleanup(used_path);
 
     cleanup(path);
     cleanup(bin_path);

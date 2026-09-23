@@ -1230,3 +1230,23 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程中一处自纠**：该用例最初用默认 **Compat** 档却断言"身份被保留" ✗ —— 按 D95 §7.1 **2.0 不写身份**，读回没有身份才是**正确行为** ⇒ 断言改为"Compat 无身份 / Native 有身份"两条 ✓。
 
 **边界**：纹理 / 灯 / 相机 / 动画 / 蒙皮 / 扩展未读（写出器当前也不出）；`{Native, Binary}`（GLB v3）/ Packaging 未做。
+
+---
+
+## [v5 G2 前置] glTF 灯：`KHR_lights_punctual`（写 + 读 + 门禁）/ Punctual Lights
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90 + `planning/target_format_mapping.md` §3.8/3.9（灯的标准落点 = `KHR_lights_punctual`，"结构同构：灯挂 node 上"）。
+
+**新增**（写侧 `src/io/gltf.cpp` + 读侧 `src/io/gltf_read.cpp`）
+- **写**：`DirectionalLight` / `PointLight` / `SpotLight` ⇒ 根级 **`extensions.KHR_lights_punctual.lights[]`**（`type` / `color` / `intensity` / spot 的 `spot.{inner,outer}ConeAngle`）＋ 节点级 `light` 索引；**位置/朝向属节点**（规范：灯方向 = 节点本地 −Z）⇒ `position` 落 `translation`、`direction` 落 `rotation` = `quat(−Z, 方向)`（复用 `pls::quat` 的方向对构造，自带平行 / 反平行退化处理）；同参数的灯**共享**一条资源。
+- **读**：根级资源 → **模板**（每个引用节点 `clone` 一份 —— 本引擎 `Light` 是场景图节点、单父，无法一处挂两处）；`translation` → `position`、`rotation` → `direction`（按范数归一）。
+- **`extensionsUsed` 声明**该扩展、**不**写 `extensionsRequired`（灯是**可忽略扩展**：写进 required 会让不支持它的 viewer **必须拒绝整个文件** ⇒ 反而更不可读）。读侧：`extensionsRequired` 含不支持扩展 ⇒ **拒绝读取**；只在 `extensionsUsed` 里 ⇒ warn（几何照读）。
+- **取值域守卫**（域值**实测**）：`color` 各分量 ∈[0,1] / `intensity` ≥ 0 / 0 ≤ 内锥 < 外锥 ≤ π/2 —— 越界 ⇒ 跳过 + warn，**不**产非法产物；零向量方向等退化输入同样 fail-closed。⚠️ 环境光（`AmbientLight` / 环境图）在该扩展**无落点** ⇒ 跳过 + warn；`range` **不写**（本引擎的灯无该字段，衰减是 shader 约定）。
+
+**判据（外部证据）**：新增门禁用例 `gltf_external_validate_lights`（灯样本进**官方 Khronos 校验器**）= **`numErrors=0 / numWarnings=0 / numInfos=1`**，报告 `info.extensionsUsed: ["KHR_lights_punctual"]` ⇒ **扩展被校验器识别并判过**。
+**形态与约束的实测**（`2.0.0-dev.3.10`，先证后用）：合法灯 ⇒ 0 error；`color=[2,0,0]` / `intensity=-1` / 内锥 > 外锥 各 ⇒ 1 error；缺 `extensionsUsed` ⇒ **2 error**。
+
+**验收**：`[io][gltf]` **199 → 269 断言 / 7 → 8 用例**；外部校验组 **3 → 4 条**、全量非 GPU **8 → 9 条**（100% passed）。
+🧭 **过程中两处自纠**：① 断言用 `0.9`（double 字面量）比 float 落盘值 ⇒ 假红（正确基准是 `0.9f`）；② 用例的嵌套变换取**单位矩阵** ⇒ 写出器按既有约定不写 `matrix` ⇒ 读回退化成 `Group`、`cast<MatrixTransform>` 为 null ⇒ 改用非单位变换。
+
+**边界**：环境图（IBL）不落盘（待纹理那一步的 `images` / `files` 落点）；`range` / 阴影 / 动画仍无；`Camera` 与其它 `KHR_*` 扩展未做。

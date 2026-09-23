@@ -60,9 +60,9 @@
 | 3.5 | **网格量化** | — | **▲晋升 `KHR_mesh_quantization`** | 2.1 合规必需 ⇒ 省带宽 |
 | 3.6 | 纹理压缩（KTX2 / Basis） | — | **★扩展 `KHR_texture_basisu`** | 未晋升（2.1 未列） |
 | 3.7 | **半透明：alpha 混合 + 排序键由消费方** | ❌ | **★扩展 `alphaMode`（OPAQUE/MASK/BLEND）+ `alphaCutoff`**；**排序 —** | 现状（`audit/state`）：材质 opacity **值存了、渲染层丢**（PS 只取 `.rgb`，alpha 恒 1.0）；`alphaMode`/`alphaCutoff`/blend/排序**全仓 0 命中** |
-| 3.8 | **灯光可放置（`Light : Node`）** | ✅ 已落地 | **★扩展 `KHR_lights_punctual`** | **结构同构**：该扩展就是"灯挂 node 上" ⇒ 与 PLS `Light : Node` 天然对齐 |
-| 3.9 | **光照扩展：点/聚光 + 多光源** | ✅ 上限 4/8/4 | **★扩展 `KHR_lights_punctual`**（`directional`/`point`+`range`/`spot`+内外锥角） | 字段级几乎一一对应 |
-| 3.10 | **环境光 + 环境图（IBL）** | ✅ 已落地 | **○extras**（2.1 核心无 ambient；`KHR_lights_punctual` 也无） | 环境图随 `AmbientLight` 携带是 **PLS 扩展** ⇒ 只能 extras（另有提案分支 `KHR_lights_environment`，**未批准**） |
+| 3.8 | **灯光可放置（`Light : Node`）** | ✅ 已落地 | **★扩展 `KHR_lights_punctual`** | **结构同构**：该扩展就是"灯挂 node 上" ⇒ 与 PLS `Light : Node` 天然对齐。**✅ 已落地（2026-09-23，写 + 读）**：灯资源落根级 `extensions.KHR_lights_punctual.lights[]`、节点只放索引 —— 正是"灯挂 node 上" |
+| 3.9 | **光照扩展：点/聚光 + 多光源** | ✅ 上限 4/8/4 | **★扩展 `KHR_lights_punctual`**（`directional`/`point`+`range`/`spot`+内外锥角） | 字段级几乎一一对应。**✅ 已落地（2026-09-23）**：三型 + `color`/`intensity` + spot 内外锥角（**半角，无换算**）；⚠️ `range` **不写**（PLS 的灯无该字段 ⇒ 省略 = 无截断，与引擎行为一致）；取整域外参数 ⇒ 跳过 + warn（不产非法产物） |
+| 3.10 | **环境光 + 环境图（IBL）** | ✅ 已落地 | **○extras**（2.1 核心无 ambient；`KHR_lights_punctual` 也无） | 环境图随 `AmbientLight` 携带是 **PLS 扩展** ⇒ 只能 extras（另有提案分支 `KHR_lights_environment`，**未批准**）。**导出侧现状（2026-09-23）**：**跳过 + warn**（暂未落 extras —— 环境图是二进制资产、需纹理那一步的 `images`/`files` 落点，届时再回填） |
 | 3.11 | 材质参数带宽（GL 折入成本 1 标量=+16B/顶点） | ⚠️ 约束 | **—** | 渲染实现 |
 | 3.12 | 阴影（`ShadowSettings`/`SoftShadows`，VSG 有） | 计划中 | **—**（glTF 核心无阴影） | 渲染期概念 |
 

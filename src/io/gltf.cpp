@@ -5,10 +5,12 @@
 #include <pls/io/extras.h>
 #include <pls/io/logger.h>
 #include <pls/maths/mat4.h>
+#include <pls/maths/quat.h> // 灯方向 ⇒ 节点旋转（`quat(本地 −Z, 方向)`，见 build_node）
 #include <pls/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
 #include <pls/nodes/matrix_transform.h>
+#include <pls/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
 #include <pls/state/material.h>
 
 #include <rapidjson/document.h>
@@ -38,6 +40,21 @@ constexpr int kTargetElementArrayBuffer = 34963; // ELEMENT_ARRAY_BUFFER
 
 constexpr const char* kVersionCompat = "2.0"; // Compat 档（2.0 降级）
 constexpr const char* kVersionNative = "2.1"; // Native 档（2.1 完整；仍为 draft）
+
+// --- `KHR_lights_punctual`（灯的唯一标准落点）-------------------------------------
+// 形态（**已用官方校验器 2.0.0-dev.3.10 实测坐实**，见 CHANGELOG 的核验命令）：
+//   - 灯资源在**根级扩展对象**里：`extensions.KHR_lights_punctual.lights[]`
+//     （⚠️ **不是**根级 `lights` 键）—— 每项 `type` / `color` / `intensity` / spot 的 `spot`；
+//   - 节点级 `node.extensions.KHR_lights_punctual.light` = 资源索引；
+//   - 两处用到扩展 ⇒ `extensionsUsed` **必须**声明（实测缺声明报 2 个 error）。
+// 位置 / 朝向**不属灯资源**、由**节点自身 TRS** 承载（规范：灯方向 = 节点本地 **−Z**、灯位置 =
+// 节点原点）⇒ 写侧由 `position` / `direction` 反解 translation / rotation，读侧反之。
+// 取值域（实测：越界各报 1 个 error ⇒ 写出前按域校验，不符则跳过而非产非法文件）：
+//   `color` 各分量 ∈ [0,1] · `intensity` ≥ 0 · spot 满足 0 ≤ `innerConeAngle` <
+//   `outerConeAngle` ≤ π/2。
+// ⚠️ 该扩展**只有** directional / point / spot（**无环境光**）⇒ `AmbientLight` 无落点。
+constexpr const char* kLightsExtension = "KHR_lights_punctual";
+constexpr float kHalfPi = 1.5707964f; // π/2：spot 外锥半角上限
 
 // --- GLB 容器（v2；规范：12 B 头 + 若干 chunk，chunk = 长度(4) + 类型(4) + 数据）-----------
 // ⚠️ GLB 头的版本号是**容器版本**、与 glTF JSON 版本无关 ⇒「GLB v2 容器 + glTF 2.0 JSON」
@@ -281,6 +298,9 @@ private:
     // 顶层 `shapes[]` 索引（按 box 尺寸三元组去重）。
     // 2.1 的 `boundingVolume` **不含几何**（`shape` 索引 + TRS）⇒ 几何必须落在 `shapes[]`。
     int build_box_shape(const float size[3]);
+    // `extensions.KHR_lights_punctual.lights[]` 索引（按灯的**自身参数**去重 —— 位置/朝向属
+    // 节点本地 TRS、不属灯资源 ⇒ 同参数、不同位置的灯**共享**一条资源）。-1 = 无法表达（已 warn）。
+    int build_light(const Light& light);
     // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_pls_uuid`。
     // 参数取 `const Asset&`（编译期保证调用方传的确实是"会被写出的资产对象"）。
     void add_extras(rapidjson::Value& object, const Asset& source);
@@ -295,6 +315,8 @@ private:
     std::vector<AccessorKey> accessors_;
     std::vector<MeshKey> meshes_;
     std::vector<std::array<float, 3>> shapes_; // 去重键：box 尺寸三元组
+    // 去重键：{类型码, r, g, b, intensity, 内锥, 外锥}（类型码 0=平行 1=点 2=聚光）
+    std::vector<std::array<float, 7>> lights_;
     std::vector<const Material*> materials_;
     bool warned_texture_ = false;
     bool warned_shader_ = false;
@@ -608,14 +630,112 @@ void Builder::add_extras(rapidjson::Value& object, const Asset& source)
     }
 }
 
+int Builder::build_light(const Light& light)
+{
+    // 派生类型判定：`KHR_lights_punctual` 只定义平行 / 点 / 聚光三种，**没有环境光**
+    //（`AmbientLight` 及其环境图无标准落点）⇒ warn + 跳过，不静默丢灯。
+    const auto* directional = dynamic_cast<const DirectionalLight*>(&light);
+    const auto* point = dynamic_cast<const PointLight*>(&light);
+    const auto* spot = dynamic_cast<const SpotLight*>(&light);
+    if (directional == nullptr && point == nullptr && spot == nullptr)
+    {
+        warn("write_gltf: 光源 '{}' 在扩展 `{}` 无落点（该扩展只有 directional/point/spot）⇒ 已跳过",
+             light.class_name(), kLightsExtension);
+        return -1;
+    }
+
+    const char* type = spot != nullptr ? "spot" : (point != nullptr ? "point" : "directional");
+    const auto* rgb = reinterpret_cast<const float*>(&light.color);
+    const float inner = spot != nullptr ? spot->inner_angle : 0.0f;
+    const float outer = spot != nullptr ? spot->outer_angle : 0.0f;
+
+    // 取值域守卫（域值已实测：越界各报 1 个 error）⇒ 宁可跳过 + warn，也不写非法产物。
+    // ⚠️ 用 `!(x >= 0)` 形式：NaN 也判为越界（普通 `x < 0` 会漏过 NaN）。
+    bool in_range = light.intensity >= 0.0f;
+    for (int c = 0; c < 3; ++c)
+    {
+        in_range = in_range && rgb[c] >= 0.0f && rgb[c] <= 1.0f;
+    }
+    if (spot != nullptr)
+    {
+        in_range = in_range && inner >= 0.0f && outer > inner && outer <= kHalfPi;
+    }
+    if (!in_range)
+    {
+        warn("write_gltf: 光源 '{}' 超出扩展 `{}` 的取值域"
+             "（color 各分量 ∈[0,1] / intensity ≥ 0 / 0 ≤ 内锥 < 外锥 ≤ π/2）⇒ 已跳过",
+             light.class_name(), kLightsExtension);
+        return -1;
+    }
+
+    const std::array<float, 7> key{spot != nullptr ? 2.0f : (point != nullptr ? 1.0f : 0.0f),
+                                   rgb[0],
+                                   rgb[1],
+                                   rgb[2],
+                                   light.intensity,
+                                   inner,
+                                   outer};
+    for (std::size_t i = 0; i < lights_.size(); ++i)
+    {
+        if (lights_[i] == key)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    value.AddMember("type", rapidjson::Value(type, alloc()), alloc());
+    rapidjson::Value color(rapidjson::kArrayType);
+    for (int c = 0; c < 3; ++c)
+    {
+        color.PushBack(rapidjson::Value(static_cast<double>(rgb[c])), alloc());
+    }
+    value.AddMember("color", color, alloc());
+    value.AddMember("intensity", rapidjson::Value(static_cast<double>(light.intensity)), alloc());
+    if (spot != nullptr)
+    {
+        // 这两个角就是**半角**（与 `SpotLight::inner_angle` / `outer_angle` 同语义 ⇒ 无换算）
+        rapidjson::Value cone(rapidjson::kObjectType);
+        cone.AddMember("innerConeAngle", rapidjson::Value(static_cast<double>(inner)), alloc());
+        cone.AddMember("outerConeAngle", rapidjson::Value(static_cast<double>(outer)), alloc());
+        value.AddMember("spot", cone, alloc());
+    }
+    // ⚠️ `range`（距离截断）**不写**：PLS 的灯没有 range 字段（衰减是 shader 约定，见
+    //    `state/light.h` 头注）⇒ 省略 = 无截断，与引擎行为一致（不臆造数值）。
+
+    // 灯资源落在**根级扩展对象**里（`extensions.KHR_lights_punctual.lights`，不是根级 `lights`）。
+    // ⚠️ rapidjson 引用在 AddMember/PushBack 后可能失效 ⇒ 两级容器都**现取现用**。
+    if (!doc_.HasMember("extensions"))
+    {
+        doc_.AddMember("extensions", rapidjson::Value(rapidjson::kObjectType), alloc());
+    }
+    rapidjson::Value& extensions = doc_["extensions"];
+    if (!extensions.HasMember(kLightsExtension))
+    {
+        extensions.AddMember(rapidjson::Value(kLightsExtension, alloc()),
+                             rapidjson::Value(rapidjson::kObjectType),
+                             alloc());
+    }
+    rapidjson::Value& extension = extensions[kLightsExtension];
+    if (!extension.HasMember("lights"))
+    {
+        extension.AddMember("lights", rapidjson::Value(rapidjson::kArrayType), alloc());
+    }
+    rapidjson::Value& list = extension["lights"];
+    list.PushBack(value, alloc());
+    lights_.push_back(key);
+    return static_cast<int>(list.Size()) - 1;
+}
+
 int Builder::build_node(const Node& node)
 {
     const auto* geometry = dynamic_cast<const Geometry*>(&node);
     const auto* group = dynamic_cast<const Group*>(&node);
     const auto* transform = dynamic_cast<const MatrixTransform*>(&node);
+    const auto* light = dynamic_cast<const Light*>(&node);
 
-    // 不支持的节点类型（Light / Camera / 自研）：warn + 整棵子树跳过（不静默产出空节点）。
-    if (group == nullptr && geometry == nullptr)
+    // 不支持的节点类型（Camera / 自研）：warn + 整棵子树跳过（不静默产出空节点）。
+    if (group == nullptr && geometry == nullptr && light == nullptr)
     {
         warn("write_gltf: 节点类型 '{}' 暂不支持导出，其子树已跳过", node.class_name());
         return -1;
@@ -635,6 +755,77 @@ int Builder::build_node(const Node& node)
             matrix.PushBack(rapidjson::Value(static_cast<double>(v[i])), alloc());
         }
         node_at(index).AddMember("matrix", matrix, alloc());
+    }
+
+    // 光源叶子 ⇒ 节点级扩展 `KHR_lights_punctual.light`（资源索引）＋ 由灯参数反解**节点 TRS**：
+    // 扩展规定「灯方向 = 节点本地 −Z、灯位置 = 节点原点」⇒
+    //   - `PointLight.position` / `SpotLight.position`（**局部**坐标）⇒ `translation`
+    //   - `DirectionalLight.direction` / `SpotLight.direction`（**局部**方向）⇒ `rotation`
+    //     = `quat(本地 −Z, 方向)`（该构造自带平行 / 反平行退化处理 ⇒ 不碰万向节问题）
+    if (light != nullptr)
+    {
+        const int light_index = build_light(*light);
+        if (light_index < 0)
+        {
+            doc_["nodes"].PopBack(); // 撤回占位：灯不可导出 ⇒ 该节点也不写出
+            return -1;
+        }
+
+        const auto* focused = dynamic_cast<const SpotLight*>(light);   // 聚光：位置 + 朝向
+        const auto* positioned = dynamic_cast<const PointLight*>(light); // 点光：仅位置
+        const vec3* position = nullptr;
+        if (focused != nullptr)
+        {
+            position = &focused->position;
+        }
+        else if (positioned != nullptr)
+        {
+            position = &positioned->position;
+        }
+        const vec3* direction = nullptr;
+        if (const auto* sun = dynamic_cast<const DirectionalLight*>(light); sun != nullptr)
+        {
+            direction = &sun->direction;
+        }
+        else if (focused != nullptr)
+        {
+            direction = &focused->direction;
+        }
+
+        if (position != nullptr)
+        {
+            rapidjson::Value translation(rapidjson::kArrayType);
+            translation.PushBack(rapidjson::Value(static_cast<double>(position->x)), alloc());
+            translation.PushBack(rapidjson::Value(static_cast<double>(position->y)), alloc());
+            translation.PushBack(rapidjson::Value(static_cast<double>(position->z)), alloc());
+            node_at(index).AddMember("translation", translation, alloc());
+        }
+        if (direction != nullptr)
+        {
+            // ⚠️ `!(len > 0)` 而非 `len <= 0`：零向量（含 NaN）无法表达朝向 ⇒ 跳过该灯。
+            if (!(length2(*direction) > 0.0f))
+            {
+                warn("write_gltf: 光源 '{}' 的方向是零向量 / 非数（无法表达朝向）⇒ 该灯已跳过",
+                     light->class_name());
+                doc_["nodes"].PopBack();
+                return -1;
+            }
+            // 方向**不做归一化**直接构造：方向只承载角度信息（长度无意义），`quat(from,to)`
+            // 按夹角构造、结果与两向量长度无关 ⇒ 读回时自然是单位方向。
+            const quat rotation(vec3(0.0f, 0.0f, -1.0f), *direction);
+            rapidjson::Value value(rapidjson::kArrayType);
+            for (int c = 0; c < 4; ++c)
+            {
+                value.PushBack(rapidjson::Value(static_cast<double>(rotation[c])), alloc());
+            }
+            node_at(index).AddMember("rotation", value, alloc());
+        }
+
+        rapidjson::Value reference(rapidjson::kObjectType);
+        reference.AddMember("light", rapidjson::Value(light_index), alloc());
+        rapidjson::Value node_extensions(rapidjson::kObjectType);
+        node_extensions.AddMember(rapidjson::Value(kLightsExtension, alloc()), reference, alloc());
+        node_at(index).AddMember("extensions", node_extensions, alloc());
     }
 
     // 几何叶子 ⇒ `mesh`；几何不可导出则连节点一起撤（PopBack 撤回占位）。
@@ -756,6 +947,17 @@ bool Builder::build(const ref_ptr<Object>& root)
     scenes.PushBack(scene, alloc());
     doc_.AddMember("scenes", scenes, alloc());
     doc_.AddMember("scene", rapidjson::Value(0), alloc());
+
+    // 用到扩展 ⇒ 根级 `extensionsUsed` **必须**声明（实测：缺声明报 2 个 error）。
+    // ⚠️ `extensionsRequired` **不写**：灯是"可忽略扩展"（viewer 不认识它照样能显示几何），
+    //    按规范语义写进 required 会让"不支持该扩展的 viewer **必须拒绝整个文件**" ⇒ 反而更不可读。
+    //    `GltfWriteOptions::extensions_required` 留给将来真正必需的扩展（当前无）。
+    if (!lights_.empty())
+    {
+        rapidjson::Value used(rapidjson::kArrayType);
+        used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
+        doc_.AddMember("extensionsUsed", used, alloc());
+    }
 
     // `buffers` 在**遍历结束后**才加：此刻才知道二进制载荷是否为空
     //（空则整段省略 —— 规范 `minItems: 1` 不允许空数组）。

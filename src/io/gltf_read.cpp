@@ -11,6 +11,9 @@
 //   - 保留键：`_pls_kinds`（由 `io/extras.h` 处理）+ `_pls_uuid`（本文件取出后**必须移除**，
 //     否则它会变成一条元数据、破坏往返）
 //   - ⚠️ **派生字段不读**：`shapes` / `boundingVolume` 由场景图算出，不是输入
+//   - 灯：根级 `extensions.KHR_lights_punctual.lights[]` 是**共享资源** ⇒ 每个引用节点
+//     各 clone 一份（`Light` 是场景图**节点**，单父）；节点自身的 `translation` / `rotation`
+//     即灯的位置 / 朝向（规范：灯位置 = 节点原点、灯方向 = 节点本地 **−Z**）
 // ---------------------------------------------------------------------------
 
 #include <pls/io/gltf.h>
@@ -21,7 +24,9 @@
 #include <pls/io/logger.h>
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/group.h>
+#include <pls/maths/quat.h> // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）
 #include <pls/nodes/matrix_transform.h>
+#include <pls/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
 #include <pls/state/material.h>
 
 #include <rapidjson/document.h>
@@ -49,6 +54,9 @@ constexpr std::uint32_t kGlbChunkBin = 0x004E4942u;  // 'BIN\0'
 constexpr int kComponentFloat = 5126;         // FLOAT
 constexpr int kComponentUnsignedShort = 5123; // UNSIGNED_SHORT
 constexpr int kComponentUnsignedInt = 5125;   // UNSIGNED_INT
+
+// 灯扩展（与写出器同名同义 —— 契约两侧必须同步；形态与取值域见 `io/gltf.cpp` 常量区注释）
+constexpr const char* kLightsExtension = "KHR_lights_punctual";
 
 bool read_file_bytes(const Path& path, std::vector<std::uint8_t>& out)
 {
@@ -147,6 +155,12 @@ private:
     ref_ptr<Geometry> build_mesh(rapidjson::SizeType index);
     ref_ptr<Material> build_material(rapidjson::SizeType index);
     ref_ptr<Node> build_node(rapidjson::SizeType index);
+    // 根级 `extensions.KHR_lights_punctual.lights[]` ⇒ 灯**模板**。
+    // 灯资源是**共享**的（多个节点可引用同一盏）⇒ 每个引用节点各 clone 一份：
+    // 本引擎的 `Light` 是场景图**节点**（单父），不可能一处挂两处。
+    void build_lights();
+    // 取节点的灯引用（返回模板；无扩展 / 索引坏 ⇒ nullptr，已 warn）。
+    ref_ptr<Light> light_reference(const rapidjson::Value& value);
     void apply_extras(Asset& asset, const rapidjson::Value& object);
 
     rapidjson::Document doc_;
@@ -155,7 +169,9 @@ private:
     std::vector<ref_ptr<Material>> materials_;
     std::vector<ref_ptr<Geometry>> meshes_;
     std::vector<ref_ptr<Node>> nodes_;
+    std::vector<ref_ptr<Light>> lights_; // 灯模板（索引与文件里 `lights[]` 一一对应）
     std::vector<std::uint8_t> building_; // 防环：1 = 正在建
+    bool warned_trs_ = false;            // 非灯节点的 TRS 只提示一次（避免外来文件刷屏）
 };
 
 ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
@@ -445,6 +461,115 @@ ref_ptr<Geometry> Reader::build_mesh(rapidjson::SizeType index)
     return geometry;
 }
 
+void Reader::build_lights()
+{
+    // 灯资源在**根级扩展对象**里（`extensions.KHR_lights_punctual.lights`，不是根级 `lights`）
+    if (!doc_.HasMember("extensions") || !doc_["extensions"].IsObject())
+    {
+        return; // 未用任何扩展
+    }
+    const rapidjson::Value& extensions = doc_["extensions"];
+    if (!extensions.HasMember(kLightsExtension))
+    {
+        return;
+    }
+    const rapidjson::Value& extension = extensions[kLightsExtension];
+    if (!extension.IsObject() || !extension.HasMember("lights") || !extension["lights"].IsArray())
+    {
+        warn("read_gltf: 根级扩展 `{}` 缺 `lights` 数组 ⇒ 灯已忽略", kLightsExtension);
+        return;
+    }
+    const rapidjson::Value& list = extension["lights"];
+    lights_.assign(list.Size(), nullptr);
+    for (rapidjson::SizeType i = 0; i < list.Size(); ++i)
+    {
+        const rapidjson::Value& value = list[i];
+        if (!value.IsObject() || !value.HasMember("type") || !value["type"].IsString())
+        {
+            warn("read_gltf: 灯 {} 缺 `type`（或类型不是字符串）⇒ 已忽略", i);
+            continue;
+        }
+        const std::string type = value["type"].GetString();
+        ref_ptr<Light> light;
+        if (type == "directional")
+        {
+            light = DirectionalLight::create();
+        }
+        else if (type == "point")
+        {
+            light = PointLight::create();
+        }
+        else if (type == "spot")
+        {
+            light = SpotLight::create();
+        }
+        else
+        {
+            // ⚠️ 官方校验器**不报**未知 type（实测 numErrors=0）⇒ 这里必须自己把关，
+            //    否则未知类型会被静默读成"没有这盏灯"。
+            warn("read_gltf: 灯 {} 的类型 '{}' 不受支持（只读 directional/point/spot）⇒ 已忽略",
+                 i, type);
+            continue;
+        }
+
+        if (value.HasMember("color") && value["color"].IsArray() && value["color"].Size() == 3u)
+        {
+            auto* rgb = reinterpret_cast<float*>(&light->color);
+            for (rapidjson::SizeType c = 0; c < 3u; ++c)
+            {
+                rgb[c] = static_cast<float>(value["color"][c].GetDouble());
+            }
+        }
+        if (value.HasMember("intensity") && value["intensity"].IsNumber())
+        {
+            light->intensity = static_cast<float>(value["intensity"].GetDouble());
+        }
+        if (auto* spot = dynamic_cast<SpotLight*>(light.get()); spot != nullptr && value.HasMember("spot")
+                                                                      && value["spot"].IsObject())
+        {
+            const rapidjson::Value& cone = value["spot"];
+            // 两个角都是**半角**（与 `SpotLight::inner_angle` / `outer_angle` 同语义 ⇒ 无换算）
+            if (cone.HasMember("innerConeAngle") && cone["innerConeAngle"].IsNumber())
+            {
+                spot->inner_angle = static_cast<float>(cone["innerConeAngle"].GetDouble());
+            }
+            if (cone.HasMember("outerConeAngle") && cone["outerConeAngle"].IsNumber())
+            {
+                spot->outer_angle = static_cast<float>(cone["outerConeAngle"].GetDouble());
+            }
+        }
+        lights_[i] = light;
+    }
+}
+
+ref_ptr<Light> Reader::light_reference(const rapidjson::Value& value)
+{
+    if (!value.HasMember("extensions") || !value["extensions"].IsObject())
+    {
+        return nullptr;
+    }
+    const rapidjson::Value& extensions = value["extensions"];
+    if (!extensions.HasMember(kLightsExtension))
+    {
+        // 其它扩展（如 `KHR_materials_*`）：逐节点 warn 会刷屏 ⇒ 只在根级 `extensionsUsed`
+        // 上统一提示一次（见 read_gltf）。
+        return nullptr;
+    }
+    const rapidjson::Value& extension = extensions[kLightsExtension];
+    if (!extension.IsObject() || !extension.HasMember("light") || !extension["light"].IsUint())
+    {
+        warn("read_gltf: 节点的 `{}` 扩展缺 `light` 索引 ⇒ 已忽略", kLightsExtension);
+        return nullptr;
+    }
+    const rapidjson::SizeType index = extension["light"].GetUint();
+    if (index >= lights_.size() || lights_[index] == nullptr)
+    {
+        warn("read_gltf: 灯索引 {} 越界或该灯不可用 ⇒ 已忽略", index);
+        return nullptr;
+    }
+    return lights_[index];
+}
+
 ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
 {
     if (index >= nodes_.size())
@@ -467,7 +592,79 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     ref_ptr<Node> node;
     ref_ptr<Group> group; // 能挂 children 的容器
 
-    if (value.HasMember("matrix"))
+    // 灯：节点级 `extensions.KHR_lights_punctual.light` ⇒ 建**灯节点**：灯资源是共享的
+    //（根级 `lights[]`）⇒ 每个引用节点 clone 一份；位置 / 朝向由**该节点**的 `translation` /
+    // `rotation` 反解（规范：灯位置 = 节点原点、灯方向 = 节点本地 −Z）。
+    // ⚠️ 必须**先于** matrix/mesh 分支：灯节点是没有 `mesh` 的叶子，但它可以带 TRS。
+    if (const ref_ptr<Light> template_light = light_reference(value); template_light != nullptr)
+    {
+        auto light = template_light->clone().cast<Light>();
+        if (light == nullptr)
+        {
+            warn("read_gltf: 灯节点 {} 克隆失败 ⇒ 已忽略", index);
+        }
+        else
+        {
+            if (value.HasMember("matrix"))
+            {
+                warn("read_gltf: 灯节点 {} 带 `matrix`（读侧只认 TRS 形态的灯变换）⇒ 变换已忽略",
+                     index);
+            }
+            if (value.HasMember("translation") && value["translation"].IsArray()
+                && value["translation"].Size() == 3u)
+            {
+                const rapidjson::Value& t = value["translation"];
+                const vec3 position(static_cast<float>(t[0].GetDouble()),
+                                    static_cast<float>(t[1].GetDouble()),
+                                    static_cast<float>(t[2].GetDouble()));
+                if (auto* spot = dynamic_cast<SpotLight*>(light.get()); spot != nullptr)
+                {
+                    spot->position = position;
+                }
+                else if (auto* point = dynamic_cast<PointLight*>(light.get()); point != nullptr)
+                {
+                    point->position = position;
+                }
+                else
+                {
+                    warn("read_gltf: 平行光节点 {} 带 `translation`（平行光无位置）⇒ 已忽略", index);
+                }
+            }
+            if (value.HasMember("rotation") && value["rotation"].IsArray()
+                && value["rotation"].Size() == 4u)
+            {
+                const rapidjson::Value& r = value["rotation"];
+                const quat rotation(static_cast<float>(r[0].GetDouble()),
+                                    static_cast<float>(r[1].GetDouble()),
+                                    static_cast<float>(r[2].GetDouble()),
+                                    static_cast<float>(r[3].GetDouble()));
+                // 先按范数归一：文件里若是非单位四元数，`q * v` 会带缩放 ⇒ 除范数消掉
+                const float norm = pls::length(rotation);
+                if (norm > 0.0f)
+                {
+                    const vec3 direction = (rotation * vec3(0.0f, 0.0f, -1.0f)) * (1.0f / norm);
+                    if (auto* sun = dynamic_cast<DirectionalLight*>(light.get()); sun != nullptr)
+                    {
+                        sun->direction = direction;
+                    }
+                    else if (auto* spot = dynamic_cast<SpotLight*>(light.get()); spot != nullptr)
+                    {
+                        spot->direction = direction;
+                    }
+                    else
+                    {
+                        warn("read_gltf: 点光节点 {} 带 `rotation`（点光无朝向）⇒ 已忽略", index);
+                    }
+                }
+                else
+                {
+                    warn("read_gltf: 灯节点 {} 的 `rotation` 是零四元数 ⇒ 朝向用默认值", index);
+                }
+            }
+            node = light;
+        }
+    }
+    else if (value.HasMember("matrix"))
     {
         auto transform = MatrixTransform::create();
         if (value["matrix"].IsArray() && value["matrix"].Size() == 16u)
@@ -505,6 +702,17 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         group = plain;
     }
 
+    // ⚠️ 读侧只认 `matrix`：**非灯**节点的 `translation` / `rotation` / `scale` 不读（写出器也
+    //    只出 `matrix`）⇒ 有则提示一次，避免"静默丢变换"（外来文件常见 TRS 形态）。
+    if (warned_trs_ == false && dynamic_cast<const Light*>(node.get()) == nullptr
+        && (value.HasMember("translation") || value.HasMember("rotation") || value.HasMember("scale")))
+    {
+        warn("read_gltf: 节点 {} 用了 TRS（translation/rotation/scale）—— 当前只读 `matrix` ⇒ 已忽略"
+             "（灯节点除外：灯的 TRS 就是它的位置 / 朝向）",
+             index);
+        warned_trs_ = true;
+    }
+
     if (node == nullptr)
     {
         building_[index] = 0u;
@@ -515,7 +723,7 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     {
         if (group == nullptr)
         {
-            warn("read_gltf: node {} 是几何叶子却带 children ⇒ children 已忽略", index);
+            warn("read_gltf: node {} 是叶子（几何 / 灯）却带 children ⇒ children 已忽略", index);
         }
         else
         {
@@ -539,6 +747,7 @@ ref_ptr<Object> Reader::build()
 {
     const rapidjson::SizeType node_count =
         (doc_.HasMember("nodes") && doc_["nodes"].IsArray()) ? doc_["nodes"].Size() : 0u;
+    build_lights(); // 灯资源先建：节点侧按索引取模板（clone 一份）
     nodes_.assign(node_count, nullptr);
     building_.assign(node_count, 0u);
     if (doc_.HasMember("meshes") && doc_["meshes"].IsArray())
@@ -622,6 +831,35 @@ ref_ptr<Object> read_gltf(const Path& filename)
     {
         warn("read_gltf: 只支持 asset.version 2.0 / 2.1，当前 '{}'", version);
         return nullptr;
+    }
+
+    // 扩展声明（规范语义）：
+    //   - `extensionsRequired` 含**不支持**的扩展 ⇒ **必须拒绝**（fail-closed，不猜语义）；
+    //   - `extensionsUsed` 里不支持的扩展 ⇒ 其语义（材质参数 / 新节点类型等）读不回来 ⇒ warn
+    //     一次（几何仍可读，故不失败）。
+    if (doc.HasMember("extensionsRequired") && doc["extensionsRequired"].IsArray())
+    {
+        for (const auto& entry : doc["extensionsRequired"].GetArray())
+        {
+            if (entry.IsString() && std::string(entry.GetString()) != kLightsExtension)
+            {
+                warn("read_gltf: 文件声明 `extensionsRequired` 含不支持的扩展 '{}' ⇒ 拒绝读取"
+                     "（规范：不支持的必需扩展 MUST 拒绝）",
+                     entry.GetString());
+                return nullptr;
+            }
+        }
+    }
+    if (doc.HasMember("extensionsUsed") && doc["extensionsUsed"].IsArray())
+    {
+        for (const auto& entry : doc["extensionsUsed"].GetArray())
+        {
+            if (entry.IsString() && std::string(entry.GetString()) != kLightsExtension)
+            {
+                warn("read_gltf: 扩展 '{}' 未读 ⇒ 其语义不会出现在读回结果里（几何仍照读）",
+                     entry.GetString());
+            }
+        }
     }
 
     // 二进制载荷：`buffers[0].uri` 有 ⇒ 外部文件（相对**产物目录**）；无 ⇒ GLB 的 BIN chunk

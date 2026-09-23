@@ -72,6 +72,14 @@ if(BUILD_TESTING)
                          -DASSET=pls_gltf_test.glb
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-glb
                          -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ③灯样本（`KHR_lights_punctual`）：根级扩展 `lights[]` 资源 + 节点 `light` 索引 +
+        # 由灯参数反解的节点 TRS ⇒ 覆盖"扩展声明与实际用法一致"这条（**缺 `extensionsUsed`
+        # 实测报 2 个 error**，故本用例正是那条约束的常驻证据）。
+        add_test(NAME gltf_external_validate_lights
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_lights.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-lights
+                         -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 元用例：**故意写坏**（POSITION 索引越界）⇒ 校验器**必须报错** ⇒ 反证判据非空转。
         # 若判据哪天退化成恒真（校验器没真跑 / 报告解析恒真），本用例会主动报警 ——
         # 与仓内 `gpu_t1_params_identity`（用"应当失败"的输入反证）同一思路。
@@ -84,6 +92,7 @@ if(BUILD_TESTING)
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-neg
                          -P ${CMAKE_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
+                             gltf_external_validate_lights
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

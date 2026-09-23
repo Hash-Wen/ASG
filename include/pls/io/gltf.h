@@ -23,14 +23,24 @@
 //   出：`asset` / `scene`+`scenes` / `nodes`（`MatrixTransform` 的 `matrix`）· `meshes`
 //       （POSITION/NORMAL/TEXCOORD_0/COLOR_0 + 索引，带 `min`/`max`）· `materials`
 //       （`pbrMetallicRoughness` 的 baseColor/metallic/roughness + `emissiveFactor` +
-//       `doubleSided`）· **`extras`**（复用 `io/extras.h` 的 D94 通道 ⇒ 元数据往返保真）。
+//       `doubleSided`）· **`extras`**（复用 `io/extras.h` 的 D94 通道 ⇒ 元数据往返保真）
+//       · **灯**（`KHR_lights_punctual`）：`DirectionalLight` / `PointLight` / `SpotLight`
+//         ⇒ 根级 **`extensions.KHR_lights_punctual.lights[]`**（资源：`type` / `color` /
+//         `intensity` / spot 的 `spot` 半角）＋ 节点级 `light` 索引；位置 / 朝向**不属资源**、
+//         由**节点 TRS** 承载（规范：灯方向 = 节点本地 **−Z**）⇒ 写 `translation` / `rotation`；
+//         同参数的灯**共享**一条资源；`extensionsUsed` 声明该扩展、但**不**进 `extensionsRequired`
+//         （灯是"可忽略扩展" —— 写进 required 会让不支持的 viewer **必须拒绝整个文件**）。
+//         ⚠️ 环境光（`AmbientLight` / 环境图）在该扩展**无落点** ⇒ 跳过 + warn（未落 extras）；
+//         ⚠️ `range` **不写**（本引擎的灯没有该字段：衰减是 shader 约定 ⇒ 省略 = 无截断）；
+//         ⚠️ 取值域守卫（`color` 各分量 ∈[0,1] / `intensity` ≥ 0 / 0 ≤ 内锥 < 外锥 ≤ π/2，
+//         域值已实测）：越界 ⇒ 跳过 + warn，**不**产非法产物。
 //   `Native`（2.1）档另有：**`shapes[]`**（`type: "box"`，轴对齐 / 居中原点 / 各轴尺寸 > 0）
 //       ＋ **每个节点的 `node.boundingVolume`**（= `shape` 索引 + `translation` 盒心；TRS 在
 //       **节点本地空间**）：几何叶子取顶点 AABB，组节点取**各子节点子树盒的并集** ⇒
 //       "父包住后代"由构造保证（⚠️ 2.1 的 `boundingVolume` **不含几何** ⇒ 与 `shapes` 耦合）。
-//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· `Light`（需
-//       `KHR_lights_punctual`）· `Camera` / 其它自研节点类型 · `KHR_*` 扩展声明 ·
-//       动画 / 蒙皮 · 另四种 shape（`sphere`/`capsule`/`cylinder`/`plane` —— box 已够表达 AABB）。
+//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· `Camera` / 其它自研
+//       节点类型 · 其它 `KHR_*` 扩展 · 动画 / 蒙皮 · 另四种 shape（`sphere`/`capsule`/`cylinder`/
+//       `plane` —— box 已够表达 AABB）。
 //
 // **确定性**：同一场景两次导出**逐字节一致** —— 键序按遍历序（无指针序容器参与输出）、
 //   数值走 rapidjson 最短往返 dtoa、`.bin` 按遍历序紧凑打包并 4 字节对齐。
@@ -125,8 +135,13 @@ PLS_API bool write_gltf(const ref_ptr<Object>& root,
 // （`extras._pls_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
 // 容器：`.gltf`（外部 `.bin`，按 `buffers[0].uri` 相对**产物目录**解析）与 `.glb`（**GLB v2** 的 BIN chunk）。
 // ⚠️ **派生字段不读回**：`shapes` / `boundingVolume` 由场景图**算出**、不是输入（往返判据里由重算覆盖）。
-// ⚠️ 未读（写出器当前也不出）：纹理 / 灯 / 相机 / 动画 / 蒙皮 / 扩展；`sparse` / `byteStride` /
-//    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）。
+// 已读：几何 / 材质 / `extras` / **灯**（`KHR_lights_punctual`：根级资源 + 节点 `light` 索引；
+//    节点 `translation` / `rotation` ⇒ 灯的 `position` / `direction`；资源是共享的 ⇒ 每个引用
+//    节点各 clone 一份）。
+// ⚠️ 未读（写出器当前也不出）：纹理 / 相机 / 动画 / 蒙皮 / 其它扩展；`sparse` / `byteStride` /
+//    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）；
+//    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）；非灯节点的
+//    `translation` / `rotation` / `scale` ⇒ warn + 忽略（当前只读 `matrix`）。
 // 返回根节点；失败（文件/JSON/容器/版本不符）返回 nullptr + warn。
 PLS_API ref_ptr<Object> read_gltf(const Path& filename);
 
