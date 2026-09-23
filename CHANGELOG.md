@@ -1158,3 +1158,20 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **口径（用户拍板，同日）**：glTF **2.1（`Native` 档）不引入任何第三方校验** ——「2.1 别人也读不了」⇒ 自研轻量校验即可、**甚至可以不校验**。⇒ 原"2.1 校验选型核实"（`sourcemeta/jsonschema` / `microsoft/glTF-SDK` / `cgltf_validate`）**全部作废**；2.1 侧判据改为自身 round-trip（+ 需要时自研）。
 
 **边界**：① `{Compat, Embedded}`（Data URI）与 `{Native, *}` 仍未实现（显式 `false` + warn）；② 仍未出纹理 / 灯 / 相机（warn）。
+
+---
+
+## [v5 G2 前置] `{Native, External}` 写侧首步：稳定身份（uuid v7）+ `asset.version="2.1"`
+
+**日期**：2026-09-23 ｜ **依据**：`decisions.md` D90（2.1 优先双档）+ D95（§7.1 UUID 口径 / §3 `{Native,*}`）。
+
+**新增**
+- `Asset` 加**稳定身份**（16 B `block128`，D95 §7.1 口径落地）：`has_uuid()` / `uuid()` / `set_uuid()` / `clear_uuid()` / `generate_uuid()`（**v7**：48 位毫秒 + 版本/变体 + 随机；生成器 `thread_local`）/ `uuid_text()`（base64url **无补齐 = 22 字符**；全 0 = 未设置哨兵）。**绝不自动生成**（自动生成 ⇒ 每次产物不同 ⇒ 破坏逐字节对拍）；**拷贝保留**（⇒ 导出据此去重）。
+- 写出器 `Native` 档（首步）：`asset.version = "2.1"`；身份落 **`extras._pls_uuid`**（保留键；2.1 draft **无 `uid` 字段** ⇒ 只能走 extras）；**`Compat` 档不写**（D95 §7.1）；未设 uuid 的实体不写。`{Native, Binary}`（需 GLB v3）/ `{Native, Packaged}`（需 `files` / External Assets）**显式拒绝 + warn**。
+
+**体积账**：`Asset` **32 B → 48 B**（+16 B = 身份；`Object` 24 + 元数据指针 8 + `block128` 16）。D93 记的 32 B 是当时数字，本条为其增量；**数据载体（`Value` / `Array` / `Data`）仍零成本**。`footprint_test.cpp` 硬断言已同步。
+
+**验收（实测，2026-09-23）**：`ctest -LE gpu` **8/8**；全量 `pls_tests` **962 断言 / 75 用例**、`[gltf]` **114 断言 / 4 用例**；体积台账实测 **`Asset=48B` / `Node=48B` / `Group=80B` / `Material=184B`**（各 +16 B；`Object=24B` 不变）。新增 `tests/core/asset_test.cpp`（哨兵 / base64url 往返 / v7 位域 / **克隆保留**）+ `[gltf]` 第 4 个用例（版本 / 身份只挂设了的实体 / 2.0 不写 / 两个 Native 容器拒绝 / 确定性）。
+⚠️ **实现过程中被抓到的两处（记一笔）**：① `Asset::~Asset` 是 **protected** ⇒ 测试不能栈上实例化，改用**具象派生类 + `clone()`**（仓内惯用法）；② 首版**漏了拷贝构造/赋值复制 uuid**（D95 §7.1 要求"拷贝保留"）⇒ 已修。两处 `read_lints` 都报**零诊断** ⇒ **它不能替代编译**（教训）。
+
+**边界**：**`boundingVolume` 未做** —— 2.1 draft 的 JSON 形态**仓库内无记载** ⇒ 不臆造字段，下一步先核 `draft-2.1` 规范原文再落；Packaging / 读侧 round-trip 未做。

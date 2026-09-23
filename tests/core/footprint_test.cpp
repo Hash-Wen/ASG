@@ -47,8 +47,11 @@ static_assert(!std::is_base_of_v<pls::Asset, pls::Objects>, "Objects 是容器")
 
 TEST_CASE("core 体积账：元数据只让资产对象付一个指针", "[core][footprint]")
 {
-    // 硬断言（有语义、可移植）：`Asset` 相对 `Object` 只多**一个指针**（`unique_ptr<Metadata>`）。
-    REQUIRE(sizeof(pls::Asset) == sizeof(pls::Object) + sizeof(void*));
+    // 硬断言（有语义、可移植）：`Asset` 相对 `Object` 只多**两样**东西 ——
+    //   ① `unique_ptr<Metadata>`（一个指针，D93：extras 载体）
+    //   ② `block128 uuid_`（16 B，D95 §7.1：稳定身份 ⇒ 导出时可去重、跨会话稳定）
+    // ⇒ **数据载体（`Value<T>` / `Array*` / `Data`）一个字节都不付**这条仍然成立。
+    REQUIRE(sizeof(pls::Asset) == sizeof(pls::Object) + sizeof(void*) + sizeof(pls::block128));
     // `Node` 不加数据成员（原样一个指针）。
     REQUIRE(sizeof(pls::Node) == sizeof(pls::Asset));
 

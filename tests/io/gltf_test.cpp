@@ -10,10 +10,15 @@
 //      `.bin` 的 `byteLength` 与实际文件大小一致；
 //   4. **确定性**：同一场景两次导出**逐字节一致**（`.gltf` 与 `.bin` 都比）；
 //   5. `pretty_json` 开关：产出可解析且有缩进；
-//   6. **未实现的组合**（`{Compat,Embedded}` / `{Native,External}`）⇒ `false` + warn（不产半成品）。
+//   6. **未实现的组合**（`{Compat,Embedded}` ⇒ 本条；`{Native,Binary}` / `{Native,Packaged}`
+//      ⇒ 第 8 条）**显式 `false` + warn**（不产半成品）。
 //   7. **`{Compat,Binary}`（`.glb`）**：12 B 头（magic / 容器版本 2 / 总长 == 文件大小）+
 //      JSON chunk（**空格**补齐、`buffers[0]` **无 `uri`**）+ BIN chunk（0 补齐；载荷与
 //      `External` 侧的 `.bin` **逐字节一致**）；确定性；`GlbVersion::V3` 显式拒绝。
+//   8. **`{Native,External}`（2.1 写侧首步）**：`asset.version == "2.1"`；稳定身份落
+//      `extras._pls_uuid`（**22 字符 base64url**，只挂在**设了 uuid 的**实体上；无元数据也
+//      会为该键建 `extras`）；`Compat` 档**不写**身份；`{Native,Binary}`（需 GLB v3）与
+//      `{Native,Packaged}`（需 `files`/External Assets）显式拒绝；确定性（uuid 固定 ⇒ 可对拍）。
 //
 // 产物去向（`PLS_TEST_OUTPUT_DIR`）：默认写系统临时目录、用例结束即删（单测本色：零残留）；
 // 设该 env 为某目录 ⇒ 改写到那里且**不删**，供 **CTest 的 `gltf_external_validate`**（官方
@@ -24,6 +29,7 @@
 
 #include <pls/io/gltf.h>
 
+#include <pls/core/asset.h>    // 稳定身份 `uuid`（`{Native,External}` 用例）
 #include <pls/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
 #include <pls/nodes/geometry.h>
 #include <pls/nodes/geometry_builder.h>
@@ -240,9 +246,10 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     embedded_mode.container = pls::GltfContainer::Embedded;
     REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), embedded_mode));
 
-    pls::GltfWriteOptions native_mode;
-    native_mode.profile = pls::GltfProfile::Native;
-    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused21.gltf").string(), native_mode));
+    // ⚠️ 这里原先还断言 `{Native, External}` **不可导出** —— 该组合**已实现**
+    //（2026-09-23，2.1 写侧首步）⇒ 其版本 / 身份 / 拒绝断言全部移到第 4 个用例，
+    // 本块只留**仍未实现**的容器组合（同一事实不两处钉，避免又演变成"功能落地但旧断言还在"）。
+
 
     // 根不是场景节点 ⇒ false + warn
     auto not_a_node = pls::Material::create();
@@ -316,4 +323,69 @@ TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确�
     cleanup(glb_path);
     cleanup(ref_path);
     cleanup(ref_bin_path);
+}
+
+TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 2.0 不写", "[io][gltf]")
+{
+    const auto native_path = temp_path("pls_gltf_native.gltf");
+    const auto compat_path = temp_path("pls_gltf_native_compat.gltf");
+    std::filesystem::remove(native_path);
+    std::filesystem::remove(compat_path);
+
+    // 场景：MatrixTransform → Group → Geometry(create_box) + Material（**材质设固定 uuid**）。
+    // ⚠️ 导出**绝不自动生成** uuid（自动生成 ⇒ 每次产物不同 ⇒ 逐字节对拍失效）⇒ 测试显式给值。
+    auto transform = pls::MatrixTransform::create();
+    auto group = pls::Group::create();
+    auto geometry = pls::create_box();
+    auto material = pls::Material::create();
+    pls::block128 id{};
+    for (int i = 0; i < 16; ++i)
+    {
+        id.value[i] = static_cast<std::uint8_t>(i + 1);
+    }
+    material->set_uuid(id);
+    geometry->material = material;
+    group->add_child(geometry);
+    transform->add_child(group);
+
+    // --- 1. Native（2.1）：版本 + 身份 ------------------------------------------
+    pls::GltfWriteOptions native;
+    native.profile = pls::GltfProfile::Native;
+    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+
+    const rapidjson::Document doc = parse_file(native_path);
+    REQUIRE(std::string(doc["asset"]["version"].GetString()) == "2.1");
+    // 身份只挂在**设了的**实体上：`materials[0].extras._pls_uuid`（保留键 = 22 字符 base64url）
+    const auto& extras = doc["materials"][0]["extras"];
+    REQUIRE(extras.IsObject());
+    REQUIRE(std::string(extras["_pls_uuid"].GetString()) == material->uuid_text());
+    REQUIRE(material->uuid_text().size() == 22u);
+    // 未设 uuid 且无元数据的实体 ⇒ **连 `extras` 键都不出现**
+    REQUIRE_FALSE(doc["meshes"][0].HasMember("extras"));
+    REQUIRE_FALSE(doc["nodes"][0].HasMember("extras"));
+
+    // --- 2. Compat（2.0）：同一场景**不写**身份（D95 §7.1：2.0 不需要）------------
+    REQUIRE(pls::write_gltf(transform, compat_path.string())); // 默认 Compat
+    const rapidjson::Document compat_doc = parse_file(compat_path);
+    REQUIRE(std::string(compat_doc["asset"]["version"].GetString()) == "2.0");
+    REQUIRE_FALSE(compat_doc["materials"][0].HasMember("extras"));
+
+    // --- 3. Native 的其余容器组合：显式 false + warn（不产半成品）---------------
+    pls::GltfWriteOptions native_binary = native;
+    native_binary.container = pls::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3
+    REQUIRE_FALSE(pls::write_gltf(transform, temp_path("pls_gltf_unused_v3.glb").string(), native_binary));
+
+    pls::GltfWriteOptions native_packaged = native;
+    native_packaged.container = pls::GltfContainer::Packaged; // 需 `files` + External Assets（TF13）
+    REQUIRE_FALSE(pls::write_gltf(transform, temp_path("pls_gltf_unused_pkg.gltf").string(), native_packaged));
+
+    // --- 4. 确定性（同路径两次逐字节一致；uuid 固定 ⇒ 可对拍）--------------------
+    const std::vector<std::uint8_t> bytes = read_bytes(native_path);
+    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    REQUIRE(read_bytes(native_path) == bytes);
+
+    cleanup(native_path);
+    cleanup(temp_path("pls_gltf_native.bin"));
+    cleanup(compat_path);
+    cleanup(temp_path("pls_gltf_native_compat.bin"));
 }

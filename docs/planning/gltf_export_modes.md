@@ -51,7 +51,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 | `{Compat, External}` | `.gltf` + `.bin` | ✅ | **调试默认**：JSON 可肉眼核对，可直接比对 `extras` 桥输出 |
 | `{Compat, Embedded}` | `.gltf` 自包含（Data URI） | ✅ | 单文件但纯文本（**+33%**）⇒ 低优先（被 `Binary` 覆盖） |
 | `{Compat, Binary}` | `.glb` **v2** | ✅ **已落地（2026-09-22）** | **分发默认**（今天工具链唯一能读的单文件）；已并入外部校验门禁 |
-| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 差 UID 载体 | 自身往返调试（UID / `boundingVolume`） |
+| `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | 🟡 **写侧首步已落地（2026-09-23）** | 自身往返调试（UID ✅ / `boundingVolume` 待核规范 / 读侧待做） |
 | `{Native, Binary}` | `.glb` **v3** | 🟡 差 UID 载体 + ⚠️ GLB 章未核 | 大场景 / 点云分发 |
 | `{Native, Packaged}` | `.gltf` + `files` 虚拟文件系统 | ⛔ 阻塞（§7 #2） | 有"真正共享的整棵子树"时的单文件分发 |
 
@@ -150,6 +150,13 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 > **2.1（`Native` 档）的判据 —— 用户拍板（2026-09-22）**：**不引入任何第三方校验**（原话「2.1 别人也读不了」）
 > ⇒ 自研轻量校验即可、**甚至可以不校验**；2.1 侧判据 = 自身 round-trip（`Metadata`/几何 `compare() == 0`）
 > + 需要时自研检查。⇒ 原"2.1 校验选型核实"（`sourcemeta/jsonschema` / `microsoft/glTF-SDK` / `cgltf_validate`）**全部作废**。
+>
+> **2.1 写侧首步（2026-09-23 落地）**：`{Native, External}` = `asset.version = "2.1"` + 身份落
+> `extras._pls_uuid`（保留键，base64url 22 字符；`Asset` 新增 16 B `block128` 载体 —— **绝不自动生成**、
+> **拷贝保留** ⇒ 导出可据此把多份拷贝映射到同一实体）。`{Native, Binary}`（需 GLB v3）与
+> `{Native, Packaged}`（需 `files` + External Assets）仍**显式拒绝**。
+> ⚠️ **`boundingVolume` 未做**：2.1 draft 的 JSON 形态**仓库内无记载** ⇒ 先核 `draft-2.1` 分支规范原文
+> （`node.schema.json`）再落，**不臆造字段**；读侧 round-trip（自身往返判据）待做。
 
 > 与 §7 #3 联动：验收项 3 依赖"GLB 章已核"，故**先做 `{Compat, External}`**（纯 JSON + `.bin`，无容器布局），
 > 再补 `{Compat, Binary}`。

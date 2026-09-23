@@ -11,10 +11,13 @@
 //   **版本号写进文件、不写进标识符**：`asset.version`（Compat → `"2.0"` / Native → `"2.1"`）
 //   与 `GlbVersion{Auto,V2,V3}`（那才是容器版本）。
 //
-// ⚠️ **首期实现 `{Compat, External}` + `{Compat, Binary}`（GLB v2）**
-//   （`planning/gltf_export_modes.md` §8）：其余组合 **显式 warn + 返回 false**
-//   （不静默产出半成品）。`{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+
-//   BIN chunk（**0** 补齐），且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）。
+// ⚠️ **已实现**：`{Compat, External}`（`.gltf` + `.bin`）· `{Compat, Binary}`（GLB v2）·
+//   `{Native, External}`（2.1 写侧首步：`asset.version = "2.1"` + 稳定身份 `extras._pls_uuid`）。
+//   其余组合 **显式 warn + 返回 false**（不静默产出半成品）：
+//   `{Compat, Embedded}`（Data URI）· `{Native, Binary}`（需 **GLB v3** / 64 位容器）·
+//   `{Native, Packaged}`（需 `files` + External Assets 机制，**TF13** 未决）。
+//   `{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐），
+//   且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）。
 //
 // 首期覆盖范围与**明确的跳过项**（全部 warn，不静默）：
 //   出：`asset` / `scene`+`scenes` / `nodes`（`MatrixTransform` 的 `matrix`）· `meshes`
@@ -45,8 +48,9 @@ namespace pls
 // 语义档（= `planning/gltf_export_modes.md` 的档 A / 档 B）
 enum class GltfProfile
 {
-    Compat, // 2.0 降级档：今天工具链能读
-    Native  // 2.1 完整档：自身往返（UID / boundingVolume / Packaging）—— 未实现
+    Compat, // 2.0 降级档：今天工具链能读（`asset.version = "2.0"`）
+    Native  // 2.1 完整档（`asset.version = "2.1"`）+ 稳定身份落 `extras._pls_uuid`
+            // ⚠️ 写侧首步已落地；**`boundingVolume` / Packaging / 读侧 round-trip 待续**
 };
 
 // 容器姿态（规范用词：external resources / Data URI / GLB binary / Packaging）

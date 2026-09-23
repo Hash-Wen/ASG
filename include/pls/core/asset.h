@@ -30,10 +30,12 @@
 //     —— 仓库既有先例：`Object::~Object`）。
 // ===========================================================================
 
+#include <pls/core/data.h> // `block128`：稳定身份（`uuid_`）的 16 B 载体
 #include <pls/core/inherit.h>
 #include <pls/core/object.h>
 
 #include <memory>
+#include <string>
 
 namespace pls
 {
@@ -73,6 +75,21 @@ public:
     // `metadata() != nullptr` 的可读别名。
     bool has_metadata() const noexcept { return metadata_.get() != nullptr; }
 
+    // --- 稳定身份（D95 §7.1：「`Asset` 成员（16 B，复用现成 `block128`），落盘走 extras」）----
+    // 为什么挂在 `Asset` 而非 `Object`：uuid 的用途只有两个 —— ①「**同一资产的多份拷贝映射到
+    // 同一个 glTF 实体**」（导出时去重 ⇒ 提案 2 的零成本共享层）、② 跨会话稳定身份。两件事都
+    // 只对**会被写出的实体**有意义 ⇒ 与 `Metadata` 同一条判据（见文件头），数据载体不付这 16B。
+    // ⚠️ **绝不自动生成**（D95 §7.1）：导出时自动生成 ⇒ 每次产物不同 ⇒ 破坏逐字节对拍；
+    //    生成必须由上层显式调用（编辑器 / 导入器）。
+    // ⚠️ 落盘形态：2.1 draft **没有 `uid` 字段**（已核七处 schema + 对象模型全文）⇒ 只能进
+    //    `extras` 的**保留键**（`_pls_uuid`，base64url 无补齐 = 22 字符）；`Compat`（2.0）档不写。
+    bool has_uuid() const noexcept; // 全 0 = 未设置（v7 的版本半字节非 0 ⇒ 不会与真实 uuid 撞车）
+    const block128& uuid() const noexcept; // 未设置时返回全 0
+    void set_uuid(const block128& id) noexcept;
+    void clear_uuid() noexcept;   // 置全 0
+    void generate_uuid();         // **version 7**（时间有序 + 随机；`thread_local` 生成器）
+    std::string uuid_text() const; // base64url 无补齐 = **22 字符**（extras / 日志；`uuid()` 才是本体）
+
 protected:
     // 析构 out-of-line：`unique_ptr<Metadata>` 需要完整类型（见文件头）。
     // 与 `Object` 同约定（protected）：生命周期只能经引用计数归零后的协商删除。
@@ -80,6 +97,8 @@ protected:
 
 private:
     std::unique_ptr<Metadata> metadata_;
+    // 稳定身份（D95 §7.1）；**全 0 = 未设置**（v7 的版本半字节非 0 ⇒ 全 0 不可能撞车）。
+    block128 uuid_{};
 };
 
 } // namespace pls

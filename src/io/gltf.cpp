@@ -1,6 +1,7 @@
 #include <pls/io/gltf.h>
 
 #include <pls/core/array.h>
+#include <pls/core/asset.h> // `Asset`：extras 里稳定身份 `_pls_uuid` 的来源
 #include <pls/io/extras.h>
 #include <pls/io/logger.h>
 #include <pls/maths/mat4.h>
@@ -33,7 +34,8 @@ constexpr int kComponentUnsignedInt = 5125;      // UNSIGNED_INT
 constexpr int kTargetArrayBuffer = 34962;        // ARRAY_BUFFER
 constexpr int kTargetElementArrayBuffer = 34963; // ELEMENT_ARRAY_BUFFER
 
-constexpr const char* kVersionCompat = "2.0"; // Compat 档写 2.0（Native 档将写 "2.1"）
+constexpr const char* kVersionCompat = "2.0"; // Compat 档（2.0 降级）
+constexpr const char* kVersionNative = "2.1"; // Native 档（2.1 完整；仍为 draft）
 
 // --- GLB 容器（v2；规范：12 B 头 + 若干 chunk，chunk = 长度(4) + 类型(4) + 数据）-----------
 // ⚠️ GLB 头的版本号是**容器版本**、与 glTF JSON 版本无关 ⇒「GLB v2 容器 + glTF 2.0 JSON」
@@ -190,8 +192,9 @@ private:
     // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
     int build_accessor(const Data& data, bool indices);
     int add_buffer_view(std::size_t offset, std::size_t length, int target);
-    // 元数据 → `extras`（D94 通道；空表不写键）。
-    void add_extras(rapidjson::Value& object, const Object& source);
+    // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_pls_uuid`。
+    // 参数取 `const Asset&`（编译期保证调用方传的确实是"会被写出的资产对象"）。
+    void add_extras(rapidjson::Value& object, const Asset& source);
     // 追加字节（4 字节对齐），返回起始偏移。
     std::size_t append_bytes(const void* data, std::size_t size);
 
@@ -467,16 +470,37 @@ int Builder::build_mesh(const Geometry& geometry)
     return static_cast<int>(doc_["meshes"].Size()) - 1;
 }
 
-void Builder::add_extras(rapidjson::Value& object, const Object& source)
+void Builder::add_extras(rapidjson::Value& object, const Asset& source)
 {
-    const Metadata* metadata = source.metadata();
-    if (metadata == nullptr || metadata->empty())
-    {
-        return;
-    }
     rapidjson::Value extras;
-    write_extras(*metadata, extras, alloc()); // D94 通道（含保留键 `_pls_kinds` ⇒ 往返保真）
-    object.AddMember("extras", extras, alloc());
+    bool has_extras = false;
+
+    const Metadata* metadata = source.metadata();
+    if (metadata != nullptr && !metadata->empty())
+    {
+        write_extras(*metadata, extras, alloc()); // D94 通道（含保留键 `_pls_kinds` ⇒ 往返保真）
+        has_extras = true;
+    }
+
+    // `Native`（2.1）档：稳定身份落 `extras` —— **保留键 `_pls_uuid`**（base64url 无补齐 = 22 字符）。
+    // ⚠️ 2.1 draft **没有 `uid` 字段**（已核七处 schema + 对象模型全文）⇒ 只能走 extras；
+    //    `Compat`（2.0）档**不写**（D95 §7.1：2.0 不需要身份）；对象未设 uuid 时也不写
+    //    （导出**绝不自动生成** —— 自动生成会让每次产物不同、破坏逐字节对拍）。
+    if (options_.profile == GltfProfile::Native && source.has_uuid())
+    {
+        if (!has_extras)
+        {
+            extras.SetObject(); // 无元数据表时也要有载体（只放保留键）
+            has_extras = true;
+        }
+        const std::string id_text = source.uuid_text();
+        extras.AddMember("_pls_uuid", rapidjson::Value(id_text.c_str(), alloc()), alloc());
+    }
+
+    if (has_extras)
+    {
+        object.AddMember("extras", extras, alloc());
+    }
 }
 
 int Builder::build_node(const Node& node)
@@ -552,7 +576,9 @@ bool Builder::build(const ref_ptr<Object>& root)
     doc_.SetObject();
 
     rapidjson::Value asset(rapidjson::kObjectType);
-    asset.AddMember("version", rapidjson::Value(kVersionCompat, alloc()), alloc());
+    // 版本号写在**它该在的地方**（`asset.version`）：档位名不带 2.0/2.1（见设计稿 §2）
+    const char* version = options_.profile == GltfProfile::Native ? kVersionNative : kVersionCompat;
+    asset.AddMember("version", rapidjson::Value(version, alloc()), alloc());
     asset.AddMember("generator", rapidjson::Value(generator_.c_str(), alloc()), alloc());
     doc_.AddMember("asset", asset, alloc());
 
@@ -641,16 +667,17 @@ bool write_file(const Path& path, const void* data, std::size_t size)
 
 bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWriteOptions& options)
 {
-    if (options.profile != GltfProfile::Compat)
-    {
-        warn("write_gltf: 目前只实现 Compat 档（profile=Native / glTF 2.1 尚未实现）");
-        return false;
-    }
     const bool binary = options.container == GltfContainer::Binary;
     if (!binary && options.container != GltfContainer::External)
     {
         warn("write_gltf: 容器 '{}' 尚未实现（当前支持 External / Binary）",
              container_name(options.container));
+        return false;
+    }
+    if (options.profile == GltfProfile::Native && binary)
+    {
+        // 2.1 的 `.glb` = **GLB v3**（64 位容器）：规范 GLB 章未核 + 未实现 ⇒ 显式拒绝
+        warn("write_gltf: Native 档的 Binary 容器需 GLB v3（未实现），请用 External");
         return false;
     }
     if (binary && options.glb_version == GlbVersion::V3)
