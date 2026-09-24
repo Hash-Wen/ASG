@@ -1,7 +1,7 @@
 # asg Shader 契约（外部 shader 接入规范）
 
 > **状态（2026-09-11）**：契约**已定义**且**全部轨道已落地** —— F.4a（单一真源 `backend/shader_contract.h`
-> + `load_shader` 加载期校验 + `PlsPSInput` 走甲）、F.4b-1（单文件双入口 P1 自动拆分）、F.4b-2（T2a 开放）、
+> + `load_shader` 加载期校验 + `AsgPSInput` 走甲）、F.4b-1（单文件双入口 P1 自动拆分）、F.4b-2（T2a 开放）、
 > F.4b-3（T2b 开放；GL 端对 T2 **显式拒绝**）、F.4b-4（**T1 契约轨四端通用**，复刻内置**逐位一致**）。
 > **T1-P4 扩展已收敛**（`decisions.md` **D82**）：额外纹理**不做**、**ABI core 冻结**、扩展走 T2 自声明 → 见 **§13**。
 > 本文档是契约的**唯一权威**，实现状态与验收数据见 `CHANGELOG.md`。
@@ -36,7 +36,7 @@
 | 轨 | 用户写什么 | 覆盖端 | 约束强度 | 状态 |
 |---|---|---|---|---|
 | **T0 内置材质** | 不写 shader，只填材质参数（base_color / emissive / 贴图） | 四端 | 无 | 可用 |
-| **T1 契约 shader** | 写材质函数 `pls_material()`，调用 asg 契约符号（`pls_*()`） | 四端（含 GL） | 中（需学契约符号） | ✅ **已落地（F.4b-4）**：`Material::shader` 按 include 自动分轨 |
+| **T1 契约 shader** | 写材质函数 `asg_material()`，调用 asg 契约符号（`pls_*()`） | 四端（含 GL） | 中（需学契约符号） | ✅ **已落地（F.4b-4）**：`Material::shader` 按 include 自动分轨 |
 | **T2a 仅 PS** | 写一个像素着色函数 + 资源声明（VS 由 asg 固定） | **VK / D3D11 / D3D12** | 低 | ✅ **已落地（F.4b-2）**：`Material::shader` |
 | **T2b 完整 VS+PS** | 写顶点 + 像素两个函数（同文件 `#pragma vertex` / `#pragma fragment`） | **VK / D3D11 / D3D12** | 中 | ✅ **已落地（F.4b-3）**：**同一** `Material::shader` 字段，由文件形态自动分轨 |
 
@@ -81,7 +81,7 @@ GL 端则挂在**帧级 SRB**（`ScenePipeline::bind_texture`）上，**不折�
 
 - 现代端**无 immutable sampler**（`modern_pipeline.cpp:150-151`）：采样器全部由 SRB 绑定，支持 per-material；
 - 现代端**必须** `UseCombinedTextureSamplers = False`（纹理与采样器是两个独立变量）；
-- **`DrawItem` 仅在 VS 声明**（走甲 §4.2：PS 所需的 per-draw 值经 `PlsPSInput` 传入）；
+- **`DrawItem` 仅在 VS 声明**（走甲 §4.2：PS 所需的 per-draw 值经 `AsgPSInput` 传入）；
   ⚠️ PS 里声明 `DrawItem` 会被校验器**直接拒绝**（现代端 PS 的 forbidden 名单，见 `shader_loader.cpp`）。
 
 ### 2.2 入口点
@@ -173,15 +173,15 @@ world → pos/normal；`base_color.rgb` → color；slice / emissive_slice / emi
 
 ---
 
-## 4. VS → PS 接口契约（`PlsPSInput`）
+## 4. VS → PS 接口契约（`AsgPSInput`）
 
 ### 4.1 契约定义
 
 T2a 用户**不写 VS**，只写 PS。VS→PS 的接口由 asg 提供的结构体规定：
 
 ```hlsl
-// pls_psinput.hlsli —— asg 提供，用户 #include
-struct PlsPSInput
+// asg_psinput.hlsli —— asg 提供，用户 #include
+struct AsgPSInput
 {
     float4 pos    : SV_Position;
     float2 uv     : TEXCOORD0;   // 原始 UV
@@ -232,8 +232,8 @@ struct PlsPSInput
 
 | 文件 | 用途 |
 |---|---|
-| `resources/shaders/pls_psinput.hlsli` | 现代端（VK / D3D11 / D3D12） |
-| `resources/shaders/pls_psinput_gl.hlsli` | GL 端 |
+| `resources/shaders/asg_psinput.hlsli` | 现代端（VK / D3D11 / D3D12） |
+| `resources/shaders/asg_psinput_gl.hlsli` | GL 端 |
 
 **收益**：GL 端 shader 零改动；用户侧只依赖成员名（语义索引是 D3D 特有概念，易写错），
 且后续新增字段只需追加成员，不破坏既有用户代码。
@@ -276,7 +276,7 @@ struct PlsPSInput
 | 3 | `float4` | 128–143 | base_color（材质主色系数，`.rgb`） | VS |
 | 4 | `float4` | 144–159 | emissive（自发光系数，`.rgb`） | PS |
 | 5 | `float4` | 160–175 | tex_slices（`.x` 主色 slice，`.y` 自发光 slice） | **现代端不使用，但必须保留** |
-| 6 | `float4` | 176–191 | params（自定义参数，`.rgb`；v4 F.4 收尾**验证实例**） | **VS 读取 → 经 `PlsPSInput.params` 传给 PS** |
+| 6 | `float4` | 176–191 | params（自定义参数，`.rgb`；v4 F.4 收尾**验证实例**） | **VS 读取 → 经 `AsgPSInput.params` 传给 PS** |
 
 > ⚠️ 第 5 项虽不使用，**必须保留**，否则 cbuffer 尺寸与 CPU 侧 `k_draw_item_payload_size = 192` 不一致。
 > 第 6 项（`params`）是 §13.3 的验证实例：**不是已承诺的正式能力**，但其位置一旦锁定即不可插队
@@ -454,7 +454,7 @@ SamplerState g_emissive_sampler;
 `scene_diff --scene custom --backends vk,d3d12,d3d11`（含 GL 跑时 GL 会显式拒绝并回退内置，见 §8）。
 
 ```hlsl
-#include "pls_psinput.hlsli"   // asg 提供（结构体随后端切换，成员名不变）
+#include "asg_psinput.hlsli"   // asg 提供（结构体随后端切换，成员名不变）
 
 Texture2D    g_base_tex;
 SamplerState g_base_sampler;
@@ -470,7 +470,7 @@ cbuffer LightParams
     float4 g_spec;
 };
 
-float4 ps_main(PlsPSInput i) : SV_Target
+float4 ps_main(AsgPSInput i) : SV_Target
 {
     const float3 albedo   = g_base_tex.Sample(g_base_sampler, i.uv).rgb * i.color;
     const float3 emissive = g_emissive_tex.Sample(g_emissive_sampler, i.uv).rgb * i.emissive;
@@ -482,7 +482,7 @@ float4 ps_main(PlsPSInput i) : SV_Target
 ```
 
 **用户不声明 `DrawItem`**：所需 per-draw 数据（`color` 已含主色、`emissive` 系数）均由 asg 的固定 VS
-算好后经 `PlsPSInput` 传入（见 §4）。
+算好后经 `AsgPSInput` 传入（见 §4）。
 
 ### 11.2 T2b（完整 VS + PS）—— ✅ 已落地（F.4b-3）
 
@@ -494,7 +494,7 @@ PS 用半兰伯特 + 自发光偏置，与内置和 T2a 样例都不同）。
 
 **关键约束**（校验器强制）：VS 段必须声明 `SceneAttribs` + `DrawItem`；PS 段必须声明 `LightParams` +
 4 个纹理/采样器名，且**不得**声明 `DrawItem`（走甲 §4.2：per-draw 值经 PSInput 传入）。
-T2b 推荐**复用契约结构体 `PlsPSInput`** 作为自己的 VS→PS 接口——这样 PS 侧写法与 T2a 完全一致；
+T2b 推荐**复用契约结构体 `AsgPSInput`** 作为自己的 VS→PS 接口——这样 PS 侧写法与 T2a 完全一致；
 若完全自定义 PSInput，两端自行对齐即可（校验器不管 PSInput 的形状，只管资源名）。
 
 参考骨架（简化示意；可编译的权威版本见上述样例文件）：
@@ -574,7 +574,7 @@ float4 ps_main(PSInput i) : SV_Target
 | # | 事项 | 结论 |
 |---|---|---|
 | 1 | T2a 的 PSInput 是否含 emissive | **走甲**：扩展 PSInput，用户不声明 `DrawItem`（§4.2） |
-| 2 | PSInput 契约载体 | **成员名**（`PlsPSInput` 结构体 + include），两端语义索引各自分配（§4.3） |
+| 2 | PSInput 契约载体 | **成员名**（`AsgPSInput` 结构体 + include），两端语义索引各自分配（§4.3） |
 | 3 | 接入语言 | HLSL 文本（四端唯一交集） |
 | 4 | 强制命名（方案甲） | 硬约束名单见 §2.1，用户不自由命名资源 |
 
@@ -584,7 +584,7 @@ float4 ps_main(PSInput i) : SV_Target
 |---|---|---|
 | 1 | `src/backend/shader_contract.h`：硬约束名单一真源（C++ 绑定与校验器共用） | ✅ 2026-09-11（F.4a） |
 | 2 | `shader_loader` include 展开 + 契约校验（缺失/越界即报错并指明符号） | ✅ 2026-09-11（F.4a） |
-| 3 | `PlsPSInput` 两份实现 + §4.4 连带改动（现代端 `DrawItem` 转 VS-only） | ✅ 2026-09-11（F.4a） |
+| 3 | `AsgPSInput` 两份实现 + §4.4 连带改动（现代端 `DrawItem` 转 VS-only） | ✅ 2026-09-11（F.4a） |
 | 4 | **P1 自动拆分**（`#pragma vertex` / `#pragma fragment`，用户写单文件） | ✅ 2026-09-11（F.4b；现代端 shader 已改用 `record.hlsl` 单文件） |
 | 5 | **T2a 开放**（用户只写 PS：`Material::shader` + 独立 PSO/SRB；GL 端显式拒绝） | ✅ 2026-09-11（F.4b-2） |
 | 6 | **T2b 开放**（用户写完整 VS+PS：**同一** `Material::shader`，按 `#pragma vertex` 自动分轨；`create_pso` 参数化 VS） | ✅ 2026-09-11（F.4b-3） |
@@ -611,14 +611,14 @@ float4 ps_main(PSInput i) : SV_Target
 | **自定义参数 / 额外 per-draw 数据** | **T2 轨自声明**（自己声明资源与 uniform，见 §1） | 不要指望 T1 ABI 扩字段 |
 | **第二张 / 第 N 张贴图** | **T2 轨自声明**（自行组织纹理） | 不要提案「给 T1 加一张额外纹理」（见 13.2） |
 
-**ABI core 冻结**：`pls_abi.hlsli` 的公开面（`PlsFragmentIn` 成员 + `pls_sample_base` / `pls_sample_emissive`
-/ `pls_light`）**不再扩展**。这同时兑现了 `planning/t1_contract_abi.md` §8 **R4** 预设的退路
+**ABI core 冻结**：`asg_abi.hlsli` 的公开面（`AsgFragmentIn` 成员 + `asg_sample_base` / `asg_sample_emissive`
+/ `asg_light`）**不再扩展**。这同时兑现了 `planning/t1_contract_abi.md` §8 **R4** 预设的退路
 （「冻结 ABI 表面，扩展走"用户自声明"的后门」）。
 
 > **冻结的准确界线（2026-09-14，`decisions.md` **D86** 澄清）**：冻结的是**既有符号的签名与语义**
 > 以及「**用户自声明**额外纹理」这条路。**asg 侧为内置材质新增资源/函数**不受此限——先例 = F.2b 加
-> `g_emissive_tex` / `pls_sample_emissive`，v5 G2 加 `PlsFragmentIn::mr` 与 `pls_pbr`，G2 收尾加
-> `g_mr_tex` / `pls_sample_mr`（**只新增、不改既有签名**）。
+> `g_emissive_tex` / `asg_sample_emissive`，v5 G2 加 `AsgFragmentIn::mr` 与 `asg_pbr`，G2 收尾加
+> `g_mr_tex` / `asg_sample_mr`（**只新增、不改既有签名**）。
 > **判据**：新增的资源是否**只由 asg 声明**（用户源只在 ABI 头里间接获得）——是 → 允许；
 > 需要**用户自己声明**（= T2 轨）→ 回到本节 13.2 的「不做」。
 
@@ -660,6 +660,34 @@ GL stride 增量），**不是**因为有需求。若将来要把它作为正式
 > **VK 需显式 opt-in** 且其 `NonUniformResourceIndex` 被 glslang 挡住；**GL 仅支持静态定长数组
 > + 均匀索引**。故"很多纹理"的可行方向是 **`Texture2DArray` + slice** 或多 SRB，见该文件 §4。
 > 在 D82 与 MD1 架构红线未变的前提下，第 13.2 节的否决理由**依然成立**。
+
+---
+
+## 14. 命名迁移：`pls_*` → `asg_*`（2026-09-25，C2.5）
+
+**只改名，不改契约**：符号签名、语义、cbuffer 布局、语义索引、白名单规则一律未变
+（`decisions.md` D82 的冻结面不变——冻结的是**签名与语义**，不是品牌名）。
+外部用户源按下表替换即可（**旧名不再被加载器接受**，包括 include 名）。
+
+| 旧 | 新 |
+|---|---|
+| `#include "pls_psinput.hlsli"` | `#include "asg_psinput.hlsli"` |
+| `#include "pls_abi.hlsli"` | `#include "asg_abi.hlsli"` |
+| `PlsPSInput` | `AsgPSInput` |
+| `PlsFragmentIn` | `AsgFragmentIn` |
+| `pls_material` | `asg_material` |
+| `pls_sample_base` / `pls_sample_emissive` / `pls_sample_mr` | `asg_sample_base` / `asg_sample_emissive` / `asg_sample_mr` |
+| `pls_pbr` | `asg_pbr` |
+| `pls_light` | `asg_light` |
+| `pls_slices`（**禁用项**，用户源出现即拒绝） | `asg_slices`（性质不变） |
+| `PLS_IBL_PREFILTERED_MIP_LEVELS` | `ASG_IBL_PREFILTERED_MIP_LEVELS` |
+
+asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hlsli` /
+`asg_ps_modern.hlsl` / `asg_ps_gl.hlsl` / `asg_ps_gl_cull.hlsl`）随库分发，用户不直接引用。
+
+> **不在本次范围**：环境变量与 CMake 开关（`PLS_SHADER_PATH` / `PLS_DG_INFO` / `PLS_BENCH` …）
+> 属**对外配置面**，改名是破坏性变更，需单独拍板；glTF extras 数据键（`pls_uuid` / `pls_kinds`）
+> 属**序列化契约**，改名会破坏既有 `.gltf`，同样单列。
 
 ---
 

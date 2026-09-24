@@ -73,7 +73,7 @@ private:
 
     // 材质着色程序解析（**主线程**，每帧录制前）：
     //   - `Material::shader` 为空 → 内置着色（走全局 PSO）；
-    //   - 文件为 **T1 轨**（用户源 include 了 `pls_abi.hlsli`）→ 取/建独立 PSO（见 ScenePipeline::t1_pso_for）；
+    //   - 文件为 **T1 轨**（用户源 include 了 `asg_abi.hlsli`）→ 取/建独立 PSO（见 ScenePipeline::t1_pso_for）；
     //   - 其它（**T2 a/b**）→ GL **显式拒绝**：按 shader 名各告警一次并回退内置（T2 只覆盖 VK/D3D11/D3D12）。
     // 缓存记录 (shader 名, PSO)：材质运行期被换过时会重新解析。
     void resolve_material_psos(const FrameInput& input);

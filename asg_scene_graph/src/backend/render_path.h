@@ -50,7 +50,7 @@ struct FrameInput
     const std::vector<DrawGeometry>* draw_items = nullptr;
     // 帧粒度 MVP（projection × view，列主序）。
     asg::mat4 view_proj{};
-    // 帧粒度灯参（见 light_params.h 的布局说明）。⚠️ **ABI 冻结面**（`pls_light()` 与 T1 用户源
+    // 帧粒度灯参（见 light_params.h 的布局说明）。⚠️ **ABI 冻结面**（`asg_light()` 与 T1 用户源
     // 按名读那 5 个 float4）——不得追加字段或改偏移（D82 / D86）。
     float light_params[20] = {};
     // 帧粒度**多光源数组**（见 light_array.h 的布局说明；与 shader 的 `LightArray` cbuffer 对齐）。

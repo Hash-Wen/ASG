@@ -147,7 +147,7 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     std::vector<backend::LightInstance> lights;
     backend::collect_lights(*view, lights);
     backend::pack_light_params(*view, lights, input.light_params);
-    // 多光源数组：与上面的单灯参**并列**，供 pls_pbr 的多灯循环。
+    // 多光源数组：与上面的单灯参**并列**，供 asg_pbr 的多灯循环。
     backend::pack_light_array(lights, input.light_array);
 
     // Scene Transform（ST1）：主线程收集「几何 + 世界矩阵」绘制项，一次遍历决定全帧 draw 序

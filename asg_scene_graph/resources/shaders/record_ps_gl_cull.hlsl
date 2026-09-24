@@ -12,7 +12,7 @@
 //
 // 变体如何选择（**不新增任何数据通道/缓存键**）：复用**已有的** `double_sided` PSO 维度 ——
 //   `ScenePipeline` 的 `pso_[0]`（单面）用本文件、`pso_[1]`（双面）用 `record_ps_gl.hlsl`；
-//   T1 轨同理按 `double_sided` 选 `pls_ps_gl_cull.hlsl` / `pls_ps_gl.hlsl` 包装源。
+//   T1 轨同理按 `double_sided` 选 `asg_ps_gl_cull.hlsl` / `asg_ps_gl.hlsl` 包装源。
 //   （GL 端无 per-draw uniform 通道，但 `double_sided` 是**材质/POS 级**常量，天然可走 PSO 变体。）
 //
 // 与 record_ps_gl.hlsl 的关系：**主体逐字一致**，只多入口参数 + 首行 discard。
@@ -23,7 +23,7 @@
 //                 emissive = texture(g_emissive_tex, float3(uv, emissive_slice)) × ps_input.emissive
 //                            （无自发光贴图时该 slice 指向白层、系数为 0 → 不改变画面）
 
-#include "pls_psinput.hlsli"
+#include "asg_psinput.hlsli"
 
 Texture2DArray g_tex;
 SamplerState   g_tex_sampler;
@@ -34,7 +34,7 @@ Texture2DArray g_mr_tex;
 SamplerState   g_mr_tex_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
-// ⚠️ **ABI 冻结面**（pls_light() / T1 源按名读）——不得追加/重排（D82/D86）。
+// ⚠️ **ABI 冻结面**（asg_light() / T1 源按名读）——不得追加/重排（D82/D86）。
 cbuffer LightParams
 {
     float4 g_ambient;
@@ -59,9 +59,9 @@ cbuffer LightArray
 
 // v5 G3：IBL 三张预计算图 + 采样公式（**单点实现**，四份 PS 共用同一文件）。GL 端这三张也是
 // 独立 TextureCube/Texture2D（cube 不能进 Texture2DArray），且**不折顶点**——整帧不变。
-#include "pls_ibl.hlsli"
+#include "asg_ibl.hlsli"
 
-float4 main(in PlsPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV_Target
+float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV_Target
 {
     // 单面材质：背面不画（对齐现代三端的管线级剔除；见文件头"为什么"）。
     if (!is_front_face)
@@ -95,9 +95,9 @@ float4 main(in PlsPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
     const float alpha2 = alpha * alpha;
     const float k = alpha * 0.5;
 
-    // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo`（推导见 pls_ibl.hlsli）。
-    // ⚠️ 与 pls_abi_gl.hlsli::pls_pbr / record.hlsl **必须逐式一致**（GL↔VK 跨实现档对拍）。
-    float3 shaded = pls_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+    // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo`（推导见 asg_ibl.hlsli）。
+    // ⚠️ 与 asg_abi_gl.hlsli::asg_pbr / record.hlsl **必须逐式一致**（GL↔VK 跨实现档对拍）。
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
 
     for (int i = 0; i < 4; ++i)
     {

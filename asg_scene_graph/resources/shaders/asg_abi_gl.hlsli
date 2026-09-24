@@ -1,48 +1,42 @@
-// pls_abi.hlsli —— T1 契约轨（`pls_*()` ABI）的**现代化端**实现（VK / D3D11 / D3D12）。
+// asg_abi_gl.hlsli —— T1 契约轨的 **GL 端**实现（Diligent OpenGL 后端）。
 //
-// T1 的含义：用户**只写一个材质函数** `pls_material(PlsFragmentIn)`，调用 `pls_*()` 取数据/采样/光照；
-// 资源声明与 PS 入口由 asg 提供（本头 + `pls_ps_modern.hlsl`），**同一份用户源四端通用**。
-// 设计权威：docs/planning/t1_contract_abi.md（状态：设计已定，实现中）。
-//
-// ⚠️ 本文件由 asg 维护。用户 shader 通过 `#include "pls_abi.hlsli"` 引用；GL 平台加载时本 include 会被
-//    重定向到 `pls_abi_gl.hlsli`（**用户只依赖函数名与公共成员名**，两端文件内容不同但接口一致）。
-//
-// 契约要点（用户必须遵守）：
-//   - 必须实现 `float4 pls_material(PlsFragmentIn f)`；
-//   - **不得**声明任何契约资源名（SceneAttribs / LightParams / 纹理与采样器）——本头已声明；
-//   - **不得**引用 `pls_slices`（GL 端专有的 ABI 内部成员）；
-//   - 只允许调用白名单内的 `pls_*` 函数（pls_sample_base / pls_sample_emissive / pls_sample_mr /
-//     pls_pbr / pls_light；权威名单见 backend/shader_contract.h 的 k_t1_symbols）；
-//   - SM ≤ 5.1（D3D11 无 DXC）。
-// 违反任一条会被加载期校验器拒绝（backend/shader_loader.cpp，名单真源 backend/shader_contract.h）。
+// 用户源在两端**逐字相同**（都写 `#include "asg_abi.hlsli"`）；加载器在 GL 平台把该 include
+// 重定向到本文件。两端差异**全部收在这里**，用户侧只依赖函数名与公共成员名：
+//   - 纹理是 `Texture2DArray`（全场景打包，draw 之间零纹理切换，见 gl_backend.md §8.4）；
+//     采样需要 array slice → 本头声明 `SamplerState` 为 immutable（随纹理名自动关联）；
+//   - slice 来自顶点属性（ATTRIB4 主色 / ATTRIB5 自发光，CPU 折入），由 asg 的 GL VS
+//     （record_vs_gl.hlsl）转发到 `AsgPSInput`，包装入口再填进 `AsgFragmentIn.asg_slices`；
+//   - `color` 已含材质主色、`pos`/`normal` 已是 world 空间（CPU 折入）——**与现代化端语义一致**，
+//     故 ABI 函数无需做任何空间/系数换算。
+// 设计权威：docs/planning/t1_contract_abi.md §4.3。
 
-struct PlsFragmentIn
+struct AsgFragmentIn
 {
-    float2 uv;        // 原始 UV（未做任何 tiling/atlas 变换）
-    float3 color;     // 顶点色 × 材质主色（VS 已乘）
-    float3 normal_ws; // 世界空间法线（world 的逆转置变换后结果，未归一化）
+    float2 uv;        // 原始 UV
+    float3 color;     // 顶点色 × 材质主色（CPU 已折入）
+    float3 normal_ws; // 世界空间法线（CPU 已折入）
     float3 world_pos; // 世界空间位置
     float3 emissive;  // 自发光系数（per-draw 常量，flat 语义）
-    // 用户自定义参数（per-draw 常量，flat 语义）。
-    // ⚠️ v4 F.4 收尾的**验证实例**，**不是**已承诺的正式能力：ABI core 保持冻结，扩展能力
-    //    走 T2 自声明轨（见 docs/reference/shader_contract.md §13、decisions.md D82）。
+    // 用户自定义参数（CPU 折入顶点属性 ATTRIB7）。⚠️ v4 F.4 收尾的**验证实例**，非承诺能力
+    //（ABI core 冻结，扩展走 T2；见 docs/reference/shader_contract.md §13、decisions.md D82）。
     float4 params;
-    // PBR 金属度/粗糙度（per-draw 常量，flat 语义；v5 G2，glTF metallicFactor/roughnessFactor）。
-    // ⚠️ **仅新增数据成员**：既有函数（pls_sample_* / pls_light）的签名与语义不变 ——
-    //    ABI core 维持冻结（decisions.md D82），PBR 走**新增**的 pls_pbr()。
+    // PBR 金属度/粗糙度（CPU 折入顶点属性 ATTRIB8；v5 G2）。仅新增数据成员，既有函数签名不变。
     float2 mr;
+    // ⚠️ ABI 内部成员（GL 端专有）：用户**不得**引用——校验器会拒绝用户源里出现 `asg_slices`
+    //    （现代端没有这个成员，用户写了会在现代化端编译失败）。
+    float3 asg_slices; // .x = 主色 array slice，.y = 自发光 array slice，.z = MR array slice
 };
 
 // ---------------------------------------------------------------------------
-// 契约资源（**由本头声明**；名字与内置程序 record.hlsl 完全一致 → 共用同一 SRB 布局）
+// 契约资源（**由本头声明**；名字与 GL 内置程序 record_ps_gl.hlsl 完全一致）
 // ---------------------------------------------------------------------------
-Texture2D    g_base_tex;
-SamplerState g_base_sampler;
-Texture2D    g_emissive_tex;
-// v5 G2 收尾：MR 贴图（线性数据）——G = roughness，B = metallic。
-Texture2D    g_mr_tex;
-SamplerState g_mr_sampler;
-SamplerState g_emissive_sampler;
+Texture2DArray g_tex;
+SamplerState   g_tex_sampler;
+Texture2DArray g_emissive_tex;
+SamplerState   g_emissive_tex_sampler;
+// v5 G2 收尾：MR 贴图 array（**UNORM 线性**，非 sRGB）——G = roughness，B = metallic。
+Texture2DArray g_mr_tex;
+SamplerState   g_mr_tex_sampler;
 
 cbuffer LightParams
 {
@@ -53,8 +47,11 @@ cbuffer LightParams
     float4 g_spec;
 };
 
-// 多光源数组（v5 G2 收尾；布局真源 = backend/light_array.h）。`pls_pbr` 消费它；与 LightParams
-// **并列**（后者冻结，只供 pls_light 的旧 Blinn-Phong 语义）。
+// 多光源数组（v5 G2 收尾；布局真源 = backend/light_array.h，与现代化端实现逐字相同）。
+// ⚠️ GL 端写 HLSL 的**两条限制**（实测踩到，见 troubleshooting/gl_backend.md）：
+//    ① 数组下标的比较必须用 **`int(x)` 构造式**，`(int)x` 的 C 风格转换会被拒
+//       （`C7503: OpenGL does not allow C-style casts`）；
+//    ② 循环边界必须**编译期常量**（这里用常量上限 + 运行时 break）。
 cbuffer LightArray
 {
     float4 g_light_counts;      // x = 平行光数, y = 点光数, z = 聚光数
@@ -67,37 +64,36 @@ cbuffer LightArray
     float4 g_spot_color[4];     // rgb = color × intensity, a = cos(outer_angle)
 };
 
-// v5 G3：IBL 三张预计算图 + split-sum 环境项（**单点实现**，与内置 PS 共用同一文件）。
-// 契约资源**只由 asg 声明**（用户源不声明）⇒ 符合 §13.2 判据（D86 澄清），不踩红线。
-#include "pls_ibl.hlsli"
+// v5 G3：IBL 三张预计算图 + split-sum 环境项（**单点实现**，与内置 GL PS 共用同一文件）。
+// GL 端这三张也是独立 TextureCube/Texture2D（cube 不能进 Texture2DArray）；采样器由 DG 按
+// `<纹理名>_sampler` 自动关联进 combined sampler，故这里**无需**额外声明 immutable 之外的东西。
+#include "asg_ibl.hlsli"
 
 // ---------------------------------------------------------------------------
-// ABI 函数（白名单）
+// ABI 函数（白名单）：语义与现代化端实现一致，差异只在"怎么取到纹理与 slice"
 // ---------------------------------------------------------------------------
 
-float4 pls_sample_base(PlsFragmentIn f)
+float4 asg_sample_base(AsgFragmentIn f)
 {
-    return g_base_tex.Sample(g_base_sampler, f.uv);
+    return g_tex.Sample(g_tex_sampler, float3(f.uv, f.asg_slices.x));
 }
 
-float4 pls_sample_emissive(PlsFragmentIn f)
+float4 asg_sample_emissive(AsgFragmentIn f)
 {
-    return g_emissive_tex.Sample(g_emissive_sampler, f.uv);
+    return g_emissive_tex.Sample(g_emissive_tex_sampler, float3(f.uv, f.asg_slices.y));
 }
 
 // 金属度-粗糙度贴图采样（v5 G2 收尾）：返回 **(G = roughness, B = metallic)**。
-// ⚠️ 返回的是**贴图值**，还须与 per-draw factor（`f.mr`）相乘才是最终 mr —— 内置 PS
-//    （record.hlsl）同式；`user/t1_replica.hlsl` 即按此复刻，故两者保持逐位一致。
-float2 pls_sample_mr(PlsFragmentIn f)
+// ⚠️ 返回的是**贴图值**，还须与 per-draw factor（`f.mr`）相乘才是最终 mr —— 内置 GL PS
+//    （record_ps_gl.hlsl）同式；`user/t1_replica.hlsl` 即按此复刻，故两者保持逐位一致。
+float2 asg_sample_mr(AsgFragmentIn f)
 {
-    return g_mr_tex.Sample(g_mr_sampler, f.uv).gb;
+    return g_mr_tex.Sample(g_mr_tex_sampler, float3(f.uv, f.asg_slices.z)).gb;
 }
 
-// 光照（**旧 Blinn-Phong 模型**；g_dir 为"表面→光源"）。
-// ⚠️ v5 G2 起**内置材质已改为 PBR**（见下方 pls_pbr）：本函数保留不删是因 ABI core 冻结
-//    （decisions.md D82），但它**不再与内置画面一致**。要与内置逐位一致请用 `pls_pbr`。
-//    ——是否删除本函数属"ABI core 变更"，待专门拍板（见 `docs/decisions/decisions.md` D82/D86）。
-float3 pls_light(float3 normal_ws, float3 world_pos)
+// 光照（**旧 Blinn-Phong 模型**）。⚠️ v5 G2 起内置 GL PS 已改为 PBR（见 asg_pbr）：本函数
+// 保留是因 ABI core 冻结（D82），但**不再与内置画面一致**；要与内置逐位一致请用 `asg_pbr`。
+float3 asg_light(float3 normal_ws, float3 world_pos)
 {
     const float3 nrm = normalize(normal_ws);
     const float3 light_dir = normalize(g_dir.xyz);
@@ -113,11 +109,9 @@ float3 pls_light(float3 normal_ws, float3 world_pos)
     return g_ambient.xyz + g_directional.xyz * (lambert + spec);
 }
 
-// PBR 着色（v5 G2）：Cook-Torrance GGX 直接光 + 近似环境项，与内置 PS（record.hlsl）
-// **逐式一致** → "T1 复刻内置"仍可用逐位对拍判定（t1_contract_abi.md §6 T1-P1）。
-// 为何是**新函数**而非改 pls_light 的签名：PBR 的 diffuse/spec 权重含 F0（依赖 metallic 与
-// albedo），无法表达成"albedo × 光照因子"这一乘子形态（那是 pls_light 的契约）。
-float3 pls_pbr(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr)
+// PBR 着色（v5 G2）：与内置 GL PS（record_ps_gl.hlsl）**逐式一致** → 逐位对拍判定。
+// 与现代化端 asg_pbr 逐字相同（差异只在"怎么取到纹理/slice"，光照数学与资源无关）。
+float3 asg_pbr(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr)
 {
     const float3 nrm = normalize(normal_ws);
     const float3 view_dir = normalize(g_view_pos.xyz - world_pos);
@@ -132,12 +126,10 @@ float3 pls_pbr(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr)
     const float k = alpha * 0.5;
 
     // 多光源（v5 G2 收尾）：环境项来自 LightParams（冻结面），灯来自 LightArray（逐盏累加）。
-    // ⚠️ 与内置 PS（record.hlsl / record_ps_gl.hlsl）**必须逐式一致**：改这里须同步改那两处
-    //    —— 「T1 复刻内置」靠 `scene_diff --scene t1 / t1mr` 的四端 max=0 判定。
-    // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo`（推导见 pls_ibl.hlsli）。
-    // ⚠️ 与内置 PS（record.hlsl / record_ps_gl.hlsl）**必须逐式一致** —— 「T1 复刻内置」靠
-    //    `scene_diff --scene t1 / t1mr` 的四端 max=0 判定，改这里须同步改那两处。
-    float3 shaded = pls_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+    // ⚠️ 与内置 GL PS（record_ps_gl.hlsl）**必须逐式一致**；与现代化端 asg_pbr 逐字相同。
+    // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo`（推导见 asg_ibl.hlsli）。
+    // ⚠️ 与内置 GL PS（record_ps_gl.hlsl）**必须逐式一致** —— GL↔VK 跨实现档靠逐位对拍判定。
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
 
     for (int i = 0; i < 4; ++i)
     {

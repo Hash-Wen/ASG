@@ -26,7 +26,7 @@ namespace backend
 {
 
 // 打包**单灯参**（`LightParams`，20 floats）。注意这是 **ABI 冻结面**：字段名/偏移不可动
-//（`pls_light()` 与 T1 用户源按名读；D82/D86）。语义 = "环境光 + **第一盏**平行光"，
+//（`asg_light()` 与 T1 用户源按名读；D82/D86）。语义 = "环境光 + **第一盏**平行光"，
 // 多灯走 `pack_light_array`。
 // v5 G2 收尾：入参改为**收集结果**（灯节点 + 世界变换），平移/旋转语义见 state/light.h。
 // `view` 仍需要（取相机世界位置填 `g_view_pos`）。

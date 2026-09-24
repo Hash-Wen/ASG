@@ -4,9 +4,9 @@
 //
 // 注意：本文件**不在 resources/shaders/ 内**，故不随库安装（`share/asg/shaders` 是随库分发的
 // 契约资产，不该混入测试用的非法文件）；仅由 CMake POST_BUILD 部署到 scene_diff 运行目录。
-#include "pls_abi.hlsli"
+#include "asg_abi.hlsli"
 
-float4 pls_material(PlsFragmentIn f)
+float4 asg_material(AsgFragmentIn f)
 {
-    return pls_sample_bass(f);
+    return asg_sample_bass(f);
 }

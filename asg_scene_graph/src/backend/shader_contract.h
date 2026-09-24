@@ -32,10 +32,10 @@ namespace shader_contract
 inline constexpr const char* k_scene_attribs = "SceneAttribs"; // VS：MVP
 inline constexpr const char* k_light_params = "LightParams";   // PS：灯参（20 floats；**ABI 冻结面**）
 // PS：**多光源数组**（v5 G2 收尾；布局见 backend/light_array.h）。与 LightParams **并列**，不替代
-// 它——LightParams 是 ABI 冻结面（`pls_light()` / T1 源按名读），多灯数组是新面（`pls_pbr` 消费）。
+// 它——LightParams 是 ABI 冻结面（`asg_light()` / T1 源按名读），多灯数组是新面（`asg_pbr` 消费）。
 inline constexpr const char* k_light_array = "LightArray";
 
-// per-draw 数据源（走甲后**仅 VS 声明**：PS 所需的 per-draw 值经 PlsPSInput 传入）
+// per-draw 数据源（走甲后**仅 VS 声明**：PS 所需的 per-draw 值经 AsgPSInput 传入）
 inline constexpr const char* k_draw_item = "DrawItem";
 
 // 现代端（VK / D3D11 / D3D12）：独立纹理 + per-material 采样器
@@ -111,9 +111,9 @@ inline constexpr std::size_t k_max_layout_elements = 16;   // DG 硬编码上限
 // VS → PS 接口结构体（走甲：成员名为契约，语义索引各端自定）
 // ---------------------------------------------------------------------------
 
-inline constexpr const char* k_psinput_include = "pls_psinput.hlsli";       // 现代端实现
-inline constexpr const char* k_psinput_gl_include = "pls_psinput_gl.hlsli"; // GL 端实现
-inline constexpr const char* k_psinput_struct = "PlsPSInput";
+inline constexpr const char* k_psinput_include = "asg_psinput.hlsli";       // 现代端实现
+inline constexpr const char* k_psinput_gl_include = "asg_psinput_gl.hlsli"; // GL 端实现
+inline constexpr const char* k_psinput_struct = "AsgPSInput";
 
 // ---------------------------------------------------------------------------
 // T1 契约轨（`pls_*()` ABI）：设计见 docs/planning/t1_contract_abi.md
@@ -122,34 +122,34 @@ inline constexpr const char* k_psinput_struct = "PlsPSInput";
 // 入口与资源声明由 asg 的**包装源**（下面的 wrapper）提供，两端各一份实现头吸收差异。
 
 // 用户源唯一 include（轨道判据）：GL 平台重定向到 GL 实现（同 k_psinput_include 的做法）。
-inline constexpr const char* k_abi_include = "pls_abi.hlsli";
-inline constexpr const char* k_abi_gl_include = "pls_abi_gl.hlsli";
+inline constexpr const char* k_abi_include = "asg_abi.hlsli";
+inline constexpr const char* k_abi_gl_include = "asg_abi_gl.hlsli";
 
 // asg 提供的 PS 入口（包装源）文件名，按平台分列；与内置程序（record*.hlsl）**并存但互斥使用**。
-inline constexpr const char* k_abi_wrapper_modern = "pls_ps_modern.hlsl";
-inline constexpr const char* k_abi_wrapper_gl = "pls_ps_gl.hlsl";
+inline constexpr const char* k_abi_wrapper_modern = "asg_ps_modern.hlsl";
+inline constexpr const char* k_abi_wrapper_gl = "asg_ps_gl.hlsl";
 // GL 的**单面材质**变体（多收 `SV_IsFrontFace` + 首行 `discard` 背面）：
 // 为什么需要 —— DG 的 GL 后端**不应用 PSO 的 `CullMode`**（`troubleshooting/gl_backend.md` §8.10 实测）
 // ⇒ 单面材质的**薄壳几何**（人物头发）背面暴露且法线朝外 ⇒ `N·L` 全负 ⇒ **发黑**（用户可见），
 // 只能在**着色器层**剔除。变体由**已有的** `double_sided` PSO 维度选择（不新增数据通道/缓存键）。
 // ⚠️ 用户源对此**不可见**（T1 承诺"同一份用户源四端通用"不因此降级）。
-inline constexpr const char* k_abi_wrapper_gl_cull = "pls_ps_gl_cull.hlsl";
+inline constexpr const char* k_abi_wrapper_gl_cull = "asg_ps_gl_cull.hlsl";
 
 // 用户必须实现的材质函数（包装入口调用它）。T1 下这是**唯一**要求用户提供的东西。
-inline constexpr const char* k_material_entry = "pls_material";
+inline constexpr const char* k_material_entry = "asg_material";
 
 // ABI 内部成员名——**禁用项**（不是可调用符号，故不在下面的白名单里）：用户源出现即拒绝。
-inline constexpr const char* k_abi_internal_slices = "pls_slices";
+inline constexpr const char* k_abi_internal_slices = "asg_slices";
 
 // T1 允许出现在用户源里的 `pls_*` 符号白名单（**只列可调用/可实现的符号**）。
-// 作用：拼错一个字符（如 pls_sample_bass）在此被拦下，而不是等到编译期才发现。
+// 作用：拼错一个字符（如 asg_sample_bass）在此被拦下，而不是等到编译期才发现。
 inline constexpr const char* k_t1_symbols[] = {
-    "pls_material",        // 用户实现（包装入口调用）
-    "pls_sample_base",     // ABI 函数：主色贴图采样
-    "pls_sample_emissive", // ABI 函数：自发光贴图采样
-    "pls_sample_mr",       // ABI 函数：MR 贴图采样（v5 G2 收尾；G=roughness / B=metallic）
-    "pls_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
-    "pls_light",           // ABI 函数：**旧 Blinn-Phong 光照**（v5 G2 起内置已改 PBR，
+    "asg_material",        // 用户实现（包装入口调用）
+    "asg_sample_base",     // ABI 函数：主色贴图采样
+    "asg_sample_emissive", // ABI 函数：自发光贴图采样
+    "asg_sample_mr",       // ABI 函数：MR 贴图采样（v5 G2 收尾；G=roughness / B=metallic）
+    "asg_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
+    "asg_light",           // ABI 函数：**旧 Blinn-Phong 光照**（v5 G2 起内置已改 PBR，
                            //   本函数保留仅为不破 ABI core 冻结 D82，画面不再与内置一致）
 };
 inline constexpr std::size_t k_t1_symbol_count = sizeof(k_t1_symbols) / sizeof(k_t1_symbols[0]);

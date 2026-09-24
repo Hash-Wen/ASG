@@ -169,7 +169,7 @@ bool ModernPipeline::create()
     }
 
     // 多光源数组 uniform（v5 G2 收尾；布局见 light_array.h）。与 LightParams **并列**：后者是
-    // ABI 冻结面（pls_light 用），本缓冲供 pls_pbr 的多灯循环。帧粒度、同 DYNAMIC + 每帧 Map。
+    // ABI 冻结面（asg_light 用），本缓冲供 asg_pbr 的多灯循环。帧粒度、同 DYNAMIC + 每帧 Map。
     Diligent::BufferDesc light_array_bd;
     light_array_bd.Name = "ModernLightArray";
     light_array_bd.Size = static_cast<Diligent::Uint64>(k_light_array_floats) * sizeof(float);
@@ -230,7 +230,7 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         // v4 F.4（走甲）：DrawItem 改为**仅 VS 声明**——PS 所需的 per-draw 值
-        // （color / emissive）由 VS 经 PlsPSInput 传入（契约文档 §4.2）。
+        // （color / emissive）由 VS 经 AsgPSInput 传入（契约文档 §4.2）。
         {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex,

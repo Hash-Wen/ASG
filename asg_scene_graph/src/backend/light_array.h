@@ -2,15 +2,15 @@
 
 // backend 私有共享：**多光源数组**（`LightArray` cbuffer）的布局与打包（v5 G2 收尾）。
 //
-// 为什么不扩 `LightParams`：它是 **ABI 冻结面**——`pls_light()` 与用户 T1 源按名读那 5 个
+// 为什么不扩 `LightParams`：它是 **ABI 冻结面**——`asg_light()` 与用户 T1 源按名读那 5 个
 // float4（`decisions.md` D82 / D86、`reference/shader_contract.md` §13.1），前 20 floats 的
 // 字段名/语义/偏移**不可动**。故多灯数组**另开一个 cbuffer**（`LightParams` 继续供旧
-// Blinn-Phong ABI 用；新数组供 `pls_pbr` 的多灯循环用）。
+// Blinn-Phong ABI 用；新数组供 `asg_pbr` 的多灯循环用）。
 //
 // 布局规则（四端同构的**前提**）：**每盏灯恰为整数个 float4，数组元素只有 float4** —— 这
 // 继承 `LightParams`（5×float4）已实证的四端同布局。若混入 `float` / `float3` 数组，会踩
 // HLSL 与 GLSL std140 步长不同的坑（那才需要专门探针）。**改布局须同步**
-// `resources/shaders/pls_abi.hlsli` 与 `pls_abi_gl.hlsli` 的同名 cbuffer（两处逐字对齐）。
+// `resources/shaders/asg_abi.hlsli` 与 `asg_abi_gl.hlsli` 的同名 cbuffer（两处逐字对齐）。
 //
 //   float4 索引        名字                 内容
 //   [0]                g_light_counts       (x = dir 数, y = point 数, z = spot 数, w = 保留)
@@ -31,7 +31,7 @@
 // 想让灯照得更远 → 提高 `intensity`。
 //
 // 与 `LightParams` 的关系：环境光与**第一盏**平行光仍照旧写进 `LightParams`（冻结面，供
-// `pls_light()`），同时**完整**写进本数组（供 `pls_pbr`）——两处对同一盏灯取同一个
+// `asg_light()`），同时**完整**写进本数组（供 `asg_pbr`）——两处对同一盏灯取同一个
 // CPU 归一化后的方向值，故"单盏平行光"的画面与改动前**逐位一致**。
 
 #include <cmath>

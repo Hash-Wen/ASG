@@ -187,7 +187,7 @@ if(BUILD_TESTING)
     gpu_case(gpu_t1    --scene t1 --out ${_scene_diff_out}/t1)
     gpu_case(gpu_t1_mt --scene t1 --threads 4 --out ${_scene_diff_out}/t1-mt)
     # T1 × **真实 MR 贴图**（2026-09-14，D86）：ToyCar（glTF 带 metallicRoughnessTexture）+ T1 材质
-    # → 覆盖 `pls_sample_mr` 的**真贴图路径**（`gpu_t1` 的程序化几何无 MR 贴图，只覆盖白层兜底分支）。
+    # → 覆盖 `asg_sample_mr` 的**真贴图路径**（`gpu_t1` 的程序化几何无 MR 贴图，只覆盖白层兜底分支）。
     # 含 GL 端：第三张 array 与 ATTRIB9 折入路径一并纳入四端逐位对拍。
     gpu_case(gpu_t1mr  --scene t1mr --out ${_scene_diff_out}/t1mr)
     gpu_case(gpu_t2a   --scene custom   --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2a)

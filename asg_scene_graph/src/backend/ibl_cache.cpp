@@ -388,13 +388,13 @@ IblCache::BakeResult IblCache::bake_if_changed(const asg::Image* environment_ima
 
     prefiltered_mip_count_ = prefiltered_.texture->GetDesc().MipLevels;
 
-    // 契约常量漂移检查：shader 侧用**编译期常量**（`PLS_IBL_PREFILTERED_MIP_LEVELS`）做
+    // 契约常量漂移检查：shader 侧用**编译期常量**（`ASG_IBL_PREFILTERED_MIP_LEVELS`）做
     // "粗糙度 → mip"映射，两边必须相等。不等时**四端会一致地错**（画面整体偏镜面或偏糊），
     // 对拍发现不了 ⇒ 只能靠这里报警。改 FX 的预过滤尺寸时务必同步这两个常量。
     if (prefiltered_mip_count_ != k_ibl_prefiltered_mip_levels)
     {
         asg::warn("[ibl] prefiltered mip count {} != shader constant {} — sync "
-                  "PLS_IBL_PREFILTERED_MIP_LEVELS (pls_ibl.hlsli) with ibl_cache.h",
+                  "ASG_IBL_PREFILTERED_MIP_LEVELS (asg_ibl.hlsli) with ibl_cache.h",
                   prefiltered_mip_count_, k_ibl_prefiltered_mip_levels);
     }
     return BakeResult::Baked;

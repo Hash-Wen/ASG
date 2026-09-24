@@ -41,7 +41,7 @@ struct ShaderLoadResult
 // 读取 + 递归展开 #include + 契约校验（契约见 docs/reference/shader_contract.md §2）。
 //   - include 由 asg 自行展开（不依赖 DG 的 FilePath/pShaderSourceStreamFactory），
 //     使四端拿到的源逐字一致（对拍友好），并让展开时机可用于契约校验；
-//   - 平台重定向：`#include "pls_psinput.hlsli"` 在 GL 平台展开为 pls_psinput_gl.hlsli
+//   - 平台重定向：`#include "asg_psinput.hlsli"` 在 GL 平台展开为 asg_psinput_gl.hlsli
 //     （成员名相同、语义索引各端自定，见契约文档 §4.3）；
 //   - 校验按 (platform, stage) 检查必含/禁含的资源名；真源见 shader_contract.h。
 ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platform platform,
@@ -60,13 +60,13 @@ ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platfo
 // 同时两份源各自过契约校验（§2），共用同一套校验规则。
 //
 // 四种形态（**由同一入口统一处理 T1 / T2a / T2b**）：
-//   ① 用户源 include 了 `pls_abi.hlsli` → **T1（`pls_*()` 契约轨，四端通用）**：
-//         用户只实现 `pls_material()`；PS 入口与资源声明由 **asg 包装源**提供
-//         （`pls_ps_modern.hlsl` / `pls_ps_gl.hlsl`，按平台），最终 `pixel_source` = 用户源 + 包装源；
+//   ① 用户源 include 了 `asg_abi.hlsli` → **T1（`pls_*()` 契约轨，四端通用）**：
+//         用户只实现 `asg_material()`；PS 入口与资源声明由 **asg 包装源**提供
+//         （`asg_ps_modern.hlsl` / `asg_ps_gl.hlsl`，按平台），最终 `pixel_source` = 用户源 + 包装源；
 //         VS 复用内置（现代：`record.hlsl` 的 VS 区；GL：`record_vs_gl.hlsl`）→ `has_vertex = false`；
 //         `is_t1 = true`。校验口径见 docs/planning/t1_contract_abi.md §5。
 //   ② 双 pragma → **T2b（用户写完整 VS+PS）**：
-//        公共区（两端共用：`#include "pls_psinput.hlsli"`、helper 等）
+//        公共区（两端共用：`#include "asg_psinput.hlsli"`、helper 等）
 //        `#pragma vertex`   → VS 区（SceneAttribs / DrawItem / VSInput / vs_main）
 //        `#pragma fragment` → PS 区（纹理与采样器 / LightParams / ps_main）
 //      两侧各自过契约校验；`has_vertex = true`。

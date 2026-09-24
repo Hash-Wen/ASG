@@ -121,7 +121,7 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
         if (warned_shaders_.insert(name).second)
         {
             asg::error("[gl] custom shader '{}' is NOT usable on the OpenGL backend "
-                       "(T2 a/b covers VK/D3D11/D3D12 only; T1 requires `#include \"pls_abi.hlsli\"`) — "
+                       "(T2 a/b covers VK/D3D11/D3D12 only; T1 requires `#include \"asg_abi.hlsli\"`) — "
                        "falling back to the built-in shader for this material",
                        name);
         }

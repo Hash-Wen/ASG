@@ -5,7 +5,7 @@
 // 形态（与 ScenePipeline 的 GL 形态相对）：
 //   - InputLayout 4 元素（pos/uv/color/normal，stride 44，无 slice 属性）；
 //   - 资源变量：SceneAttribs(MVP, VS) + LightParams(PS) + DrawItem(per-draw 槽, **仅 VS**；
-//     v4 F.4 走甲后 PS 不再声明，值经 PlsPSInput 传入) 三个 DYNAMIC，
+//     v4 F.4 走甲后 PS 不再声明，值经 AsgPSInput 传入) 三个 DYNAMIC，
 //     以及 g_base_tex / g_emissive_tex / g_mr_tex（独立纹理，PS, MUTABLE）与 g_base_sampler /
 //     g_emissive_sampler / g_mr_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
 //   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组 **64KB 块**（每块 256 槽 × 256B，64KB 是

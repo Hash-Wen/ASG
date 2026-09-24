@@ -5,14 +5,14 @@
 // docs/troubleshooting/gl_backend.md §8.3/§8.5），故 world 矩阵 / 法线矩阵 / 材质主色 /
 // slice / 自发光系数全部由 CPU 折进顶点属性（GlCompatPath + GeometryCache）。
 //
-// v4 F.4：VS→PS 接口结构体改由 asg 提供的 include 给出——`pls_psinput.hlsli` 在 GL 平台
-// 展开为 `pls_psinput_gl.hlsli`（成员名相同、语义索引保持 GL 既有分配），
+// v4 F.4：VS→PS 接口结构体改由 asg 提供的 include 给出——`asg_psinput.hlsli` 在 GL 平台
+// 展开为 `asg_psinput_gl.hlsli`（成员名相同、语义索引保持 GL 既有分配），
 // 因此用户侧只需依赖成员名（契约文档 §4.3）。
 //
 // 加载方：backend::ScenePipeline（经 asg io 读文本 + shader_loader 展开 include）。
 // MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」mul(g_mvp, pos)。
 
-#include "pls_psinput.hlsli"
+#include "asg_psinput.hlsli"
 
 cbuffer SceneAttribs
 {
@@ -33,9 +33,9 @@ struct VSInput
     float  mr_slice       : ATTRIB9; // MR 贴图 texture array slice index（v5 G2 收尾）
 };
 
-PlsPSInput main(in VSInput vs_input)
+AsgPSInput main(in VSInput vs_input)
 {
-    PlsPSInput ps_output;
+    AsgPSInput ps_output;
     ps_output.pos            = mul(g_mvp, float4(vs_input.pos, 1.0));
     ps_output.uv             = vs_input.uv;
     ps_output.color          = vs_input.color;

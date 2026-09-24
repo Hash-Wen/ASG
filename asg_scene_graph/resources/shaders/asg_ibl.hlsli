@@ -1,7 +1,7 @@
-// pls_ibl.hlsli —— IBL（split-sum 环境项）的**单点实现**：资源声明 + 采样公式。
+// asg_ibl.hlsli —— IBL（split-sum 环境项）的**单点实现**：资源声明 + 采样公式。
 //
 // 为什么单独成文件：同一段公式要在 **4 处**生效 —— 内置现代 PS（record.hlsl）、内置 GL PS
-// （record_ps_gl.hlsl）、两端 T1 ABI（pls_abi.hlsli / pls_abi_gl.hlsli）。复制 4 份会出现
+// （record_ps_gl.hlsl）、两端 T1 ABI（asg_abi.hlsli / asg_abi_gl.hlsli）。复制 4 份会出现
 // "改了不报错、只是某端画面悄悄不同"的漂移（shader_contract.md 反复强调的失效形态）。
 //
 // **资源声明也放这里**，理由：两端类型**完全一致** —— cube 无法进 `Texture2DArray`，故 GL 端
@@ -30,8 +30,8 @@ SamplerState g_ibl_brdf_sampler;
 //    平滑的程序天空会**掩盖**它（mip 0 与最粗 mip 差别小，对拍只有 0.2%）—— 一换高频 HDR
 //    （实拍天空盒）立刻暴露。这正是"程序生成的测试输入掩盖真实资产缺陷"的典型例子。
 // 改常量后四端**逐位一致**，且不依赖任何后端特性。
-#ifndef PLS_IBL_PREFILTERED_MIP_LEVELS
-#define PLS_IBL_PREFILTERED_MIP_LEVELS 9
+#ifndef ASG_IBL_PREFILTERED_MIP_LEVELS
+#define ASG_IBL_PREFILTERED_MIP_LEVELS 9
 #endif
 
 // split-sum 环境项（Karis 2013）：
@@ -47,7 +47,7 @@ SamplerState g_ibl_brdf_sampler;
 //     本文件被 4 处 include，各自的 `cbuffer LightParams` 声明位置不同（尤其 T1 拼装源里
 //     用户源与 ABI 头的展开顺序），在文件内引用会**依赖包含顺序**（踩过：报
 //     `'g_ambient' : unknown variable`）。改成参数后，本文件可在任意位置 include ✓
-float3 pls_ibl_ambient(float3 nrm, float3 view_dir, float3 f0, float3 diffuse_color, float roughness,
+float3 asg_ibl_ambient(float3 nrm, float3 view_dir, float3 f0, float3 diffuse_color, float roughness,
                        float n_dot_v, float3 env_scale)
 {
     // 漫反射项：irradiance cube 存的是**已按 π 归一化**的半球余弦积分
@@ -59,7 +59,7 @@ float3 pls_ibl_ambient(float3 nrm, float3 view_dir, float3 f0, float3 diffuse_co
     // 的关键）。
     // mip 级数取**编译期常量**（理由见文件头 —— 不依赖 `GetDimensions`，GL 后端不可靠）。
     const float3 refl = reflect(-view_dir, nrm);
-    const float max_mip = max(float(PLS_IBL_PREFILTERED_MIP_LEVELS) - 1.0, 0.0);
+    const float max_mip = max(float(ASG_IBL_PREFILTERED_MIP_LEVELS) - 1.0, 0.0);
     const float3 prefiltered =
         g_ibl_prefiltered.SampleLevel(g_ibl_prefiltered_sampler, refl, roughness * max_mip).rgb;
 

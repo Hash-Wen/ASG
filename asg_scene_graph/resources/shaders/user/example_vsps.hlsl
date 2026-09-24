@@ -16,10 +16,10 @@
 //     若 VS 被忽略，几何形状会与内置一致，对拍/肉眼立即可见）；
 //   - PS：半兰伯特 + 暖色自发光（与内置 Blinn-Phong、T2a 双段 toon 都不同）。
 //
-// 说明：T2b 可以复用契约结构体 `PlsPSInput` 作为 VS→PS 接口（本样例即如此）——这样 PS 侧与
+// 说明：T2b 可以复用契约结构体 `AsgPSInput` 作为 VS→PS 接口（本样例即如此）——这样 PS 侧与
 // T2a 写法完全一致；也可以完全自定义 PSInput 结构体（两端自行对齐即可）。
 
-#include "pls_psinput.hlsli"
+#include "asg_psinput.hlsli"
 
 // =============================== VS 区 ===============================
 #pragma vertex vs_main
@@ -35,7 +35,7 @@ cbuffer DrawItem
     float4x4 g_world;      // 世界矩阵（列主序）
     float4x4 g_normal;     // world 的逆转置（法线变换）
     float4   g_base_color; // 材质主色系数（× 顶点色）
-    float4   g_emissive;   // 自发光系数（经 PlsPSInput.emissive 传给 PS）
+    float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局（176B）与 CPU 侧一致
 };
 
@@ -47,7 +47,7 @@ struct VSInput
     float3 normal : ATTRIB3;
 };
 
-PlsPSInput vs_main(in VSInput vs_input)
+AsgPSInput vs_main(in VSInput vs_input)
 {
     // 世界位置（形变强度的输入；不用时间，保证可复现）。
     const float4 world_pos = mul(g_world, float4(vs_input.pos, 1.0));
@@ -57,7 +57,7 @@ PlsPSInput vs_main(in VSInput vs_input)
     const float3 displaced = vs_input.pos + vs_input.normal * wave;
     const float4 world_pos2 = mul(g_world, float4(displaced, 1.0));
 
-    PlsPSInput ps_output;
+    AsgPSInput ps_output;
     ps_output.pos   = mul(g_mvp, world_pos2);
     ps_output.uv    = vs_input.uv;
     ps_output.color = vs_input.color * g_base_color.rgb;
@@ -84,7 +84,7 @@ cbuffer LightParams
     float4 g_spec;
 };
 
-float4 ps_main(in PlsPSInput ps_input) : SV_Target
+float4 ps_main(in AsgPSInput ps_input) : SV_Target
 {
     const float3 albedo = g_base_tex.Sample(g_base_sampler, ps_input.uv).rgb * ps_input.color;
 

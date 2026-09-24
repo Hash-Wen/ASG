@@ -1,6 +1,6 @@
-// pls_psinput_gl.hlsli —— VS → PS 接口结构体（**GL 端**）。
+// asg_psinput_gl.hlsli —— VS → PS 接口结构体（**GL 端**）。
 //
-// 与 pls_psinput.hlsli（现代端）**成员名相同**、语义索引不同（见
+// 与 asg_psinput.hlsli（现代端）**成员名相同**、语义索引不同（见
 // docs/reference/shader_contract.md §4.3）：GL 端额外携带 slice / emissive_slice
 // （折入的顶点属性，见 vertex_layout.h），且 emissive 沿用 TEXCOORD5（保持既有分配，
 // 不改动 GL 端 shader 的语义编号）。
@@ -9,9 +9,9 @@
 //    普通插值结果恒定，且避免老 GL 驱动对 flat 的额外要求。现代端则从 cbuffer 取，
 //    加 nointerpolation（源码已确认 DG 转换器支持 → GLSL flat）。
 //
-// 用户 shader 引用 pls_psinput.hlsli；加载期为 GL 平台时由 shader_loader 重定向到本文件。
+// 用户 shader 引用 asg_psinput.hlsli；加载期为 GL 平台时由 shader_loader 重定向到本文件。
 
-struct PlsPSInput
+struct AsgPSInput
 {
     float4 pos            : SV_Position;
     float2 uv             : TEXCOORD0;

@@ -10,7 +10,7 @@
 //
 // 现代端形态：per-draw 数据走 uniform 槽（cbuffer DrawItem）；纹理为独立 mip 纹理 +
 // per-material SRB（`UseCombinedTextureSamplers = False`）。
-// 走甲（契约 §4.2）：VS 把 PS 需要的 per-draw 值全部算好并经 PlsPSInput 传给 PS
+// 走甲（契约 §4.2）：VS 把 PS 需要的 per-draw 值全部算好并经 AsgPSInput 传给 PS
 // → **PS 不声明 DrawItem**。
 //
 // GL 后端不使用本文件（DG GL 不按 draw 重放 per-draw 状态）——见 record_vs_gl.hlsl /
@@ -19,7 +19,7 @@
 //
 // MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」mul(g_mvp, pos)。
 
-#include "pls_psinput.hlsli"
+#include "asg_psinput.hlsli"
 
 // =============================== VS 区 ===============================
 #pragma vertex vs_main
@@ -36,7 +36,7 @@ cbuffer DrawItem
     float4x4 g_world;      // 世界矩阵（列主序）
     float4x4 g_normal;     // world 的逆转置（法线变换，非均匀缩放安全）
     float4   g_base_color; // 材质主色系数（× 顶点色）
-    float4   g_emissive;   // 自发光系数（经 PlsPSInput.emissive 传给 PS）
+    float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局与 CPU 侧一致
     float4   g_params;     // 用户自定义参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
     float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
@@ -50,9 +50,9 @@ struct VSInput
     float3 normal : ATTRIB3;
 };
 
-PlsPSInput vs_main(in VSInput vs_input)
+AsgPSInput vs_main(in VSInput vs_input)
 {
-    PlsPSInput ps_output;
+    AsgPSInput ps_output;
     const float4 world_pos = mul(g_world, float4(vs_input.pos, 1.0));
     ps_output.pos = mul(g_mvp, world_pos);
     ps_output.uv  = vs_input.uv;
@@ -82,7 +82,7 @@ Texture2D    g_mr_tex;
 SamplerState g_mr_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
-// ⚠️ **ABI 冻结面**：pls_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
+// ⚠️ **ABI 冻结面**：asg_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
 cbuffer LightParams
 {
     float4 g_ambient;
@@ -93,8 +93,8 @@ cbuffer LightParams
 };
 
 // 多光源数组（v5 G2 收尾；布局真源 = backend/light_array.h，两处逐字对齐）。
-// 与 LightParams **并列**：后者冻结、只承载"环境 + 第一盏平行光"（供 pls_light），本组承载
-// 全部灯（供 pls_pbr 的多灯循环）。上限 dir 4 / point 8 / spot 4。
+// 与 LightParams **并列**：后者冻结、只承载"环境 + 第一盏平行光"（供 asg_light），本组承载
+// 全部灯（供 asg_pbr 的多灯循环）。上限 dir 4 / point 8 / spot 4。
 cbuffer LightArray
 {
     float4 g_light_counts;      // x = 平行光数, y = 点光数, z = 聚光数
@@ -108,15 +108,15 @@ cbuffer LightArray
 };
 
 // v5 G3：IBL 三张预计算图 + 采样公式（**单点实现**，四份 PS 共用同一文件 → 公式漂移在结构上被排除）。
-#include "pls_ibl.hlsli"
+#include "asg_ibl.hlsli"
 
 //   PBR（v5 G2：glTF metallicRoughness + Cook-Torrance GGX 直接光）：
 //     albedo   = g_base_tex × color（color = 顶点色 × 材质主色，VS 已乘）
 //     metallic / roughness = per-draw（glTF factor；MR 贴图采样见后续切片）
 //     final    = 环境(近似) + 直接光[(kD·albedo + spec)·NdotL·light] + emissive
-//   ⚠️ 本式与 T1 ABI（`pls_abi.hlsli` 的 `pls_pbr`）**必须逐式一致**——"T1 复刻内置"靠
+//   ⚠️ 本式与 T1 ABI（`asg_abi.hlsli` 的 `asg_pbr`）**必须逐式一致**——"T1 复刻内置"靠
 //      逐位对拍判定；改这里必须同步改 ABI 实现与 `user/t1_replica.hlsl`。
-float4 ps_main(in PlsPSInput ps_input) : SV_Target
+float4 ps_main(in AsgPSInput ps_input) : SV_Target
 {
     const float3 albedo = g_base_tex.Sample(g_base_sampler, ps_input.uv).rgb * ps_input.color;
     const float3 emissive =
@@ -141,11 +141,11 @@ float4 ps_main(in PlsPSInput ps_input) : SV_Target
     const float k = alpha * 0.5;
 
     // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo` —— 常量意味着
-    // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 pls_ibl.hlsli）。
-    // ⚠️ 与 pls_abi.hlsli::pls_pbr / record_ps_gl.hlsl **必须逐式一致**（T1 复刻靠逐位对拍）。
-    float3 shaded = pls_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+    // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 asg_ibl.hlsli）。
+    // ⚠️ 与 asg_abi.hlsli::asg_pbr / record_ps_gl.hlsl **必须逐式一致**（T1 复刻靠逐位对拍）。
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
 
-    // ⚠️ 下列三段与 T1 ABI（`pls_abi.hlsli::pls_pbr`）**必须逐式一致** —— 「T1 复刻内置」靠
+    // ⚠️ 下列三段与 T1 ABI（`asg_abi.hlsli::asg_pbr`）**必须逐式一致** —— 「T1 复刻内置」靠
     //    逐位对拍判定（`scene_diff --scene t1 / t1mr`，四端 max=0）。改这里须同步改 ABI 两处实现。
     //    单盏平行光时与本文件旧版（直接 g_dir/g_directional）逐位相同：同一归一化方向值、
     //    同一表达式顺序、`ambient + 贡献` 一次加法。

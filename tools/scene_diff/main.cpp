@@ -161,7 +161,7 @@ struct Options
     // 不设这道判据时，"被静默拒绝 → 回退内置 → 画面照旧正常"会让任何图像对拍都失去意义。
     bool expect_shader_rejected = false;
     // 用户自定义 shader 参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）：写进
-    // `Material::shader_params`，经槽（现代端）/顶点折入（GL）送达 `PlsFragmentIn::params`。
+    // `Material::shader_params`，经槽（现代端）/顶点折入（GL）送达 `AsgFragmentIn::params`。
     // 默认 (1,1,1,1) = 恒等 → 与内置画面**逐位一致**（不改变任何既有验收）。
     asg::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
     // 副本对照的**期望**（仅 `--scene t1` 有意义）：
@@ -945,7 +945,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         // T1 复刻 × **真实 MR 贴图**（2026-09-14 补门禁盲点；D86）：ToyCar 几何（其 glTF 带
         // `metallicRoughnessTexture`）+ T1 材质 → 与内置逐位对拍。**补的正是** `--scene t1`
         // 覆盖不到的那条路：`t1` 的程序化几何没有 MR 贴图，只走「白层兜底」分支，
-        // 而 `pls_sample_mr` 的**真贴图路径**（含 GL 端第三个 array 与 ATTRIB9 折入）此前无对拍。
+        // 而 `asg_sample_mr` 的**真贴图路径**（含 GL 端第三个 array 与 ATTRIB9 折入）此前无对拍。
         SceneSetup setup;
         if (!build_toycar(opts.model_path, aspect, setup))
         {

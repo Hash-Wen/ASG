@@ -418,7 +418,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
 
 > #### 8.10 补充：着色器层剔除**已落地**（2026-09-15），以及 `SV_IsFrontFace` 的实测
 >
-> **落地形态**：新增 GL **单面变体 PS**（`record_ps_gl_cull.hlsl` / T1 包装 `pls_ps_gl_cull.hlsl`），
+> **落地形态**：新增 GL **单面变体 PS**（`record_ps_gl_cull.hlsl` / T1 包装 `asg_ps_gl_cull.hlsl`），
 > 入口多收 `in bool is_front_face : SV_IsFrontFace`、首行 `if (!is_front_face) { discard; }`。
 > 变体选择**复用已有的 `double_sided` PSO 维度**（`pso_[0]` 单面 / `pso_[1]` 双面；T1 侧由加载器的
 > `cull_backface` 选包装源）⇒ **零新增数据通道/缓存键**，用户 T1 源**逐字不变**。
@@ -520,7 +520,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
 **现象**：IBL 接入后用 `--env <真实 HDR>` 跑，**GL 端环境反射又亮又锐**（用户实测：人物皮肤像湿
 塑料、出现不该有的高光），而 **VK / D3D11 / D3D12 正常**。用户原话："VK 端和 DX11/12 没这个毛病"。
 
-**根因**：`pls_ibl.hlsli` 用 `g_ibl_prefiltered.GetDimensions(0, w, h, mip_levels)` 取 mip 级数，
+**根因**：`asg_ibl.hlsli` 用 `g_ibl_prefiltered.GetDimensions(0, w, h, mip_levels)` 取 mip 级数，
 再算"粗糙度 → mip"映射：
 
 ```hlsl
@@ -532,7 +532,7 @@ g_ibl_prefiltered.SampleLevel(g_ibl_prefiltered_sampler, refl, roughness * max_m
 `SampleLevel(..., roughness × 0 = 0)` **永远采 mip 0** = 最清晰、最亮的原始环境 ⇒ 反射过亮过锐。
 现代三端 `GetDimensions` 正常 ⇒ **只有 GL 错**（这就是"只有 GL 有毛病"的完整解释）。
 
-**修复**：改用**编译期常量**（`pls_ibl.hlsli` 的 `PLS_IBL_PREFILTERED_MIP_LEVELS` = 9），并在
+**修复**：改用**编译期常量**（`asg_ibl.hlsli` 的 `ASG_IBL_PREFILTERED_MIP_LEVELS` = 9），并在
 `ibl_cache` 烘焙后**断言**它与 CPU 侧 `k_ibl_prefiltered_mip_levels` 相等（不等即 warn）。
 **为什么不保留"纹理自述"的自动适配**：这条路上 `GetDimensions` 不可靠；而它换来的灵活性可以用一条
 断言补回来 —— 漂移会**主动报警**，比静默采错 mip 好得多。

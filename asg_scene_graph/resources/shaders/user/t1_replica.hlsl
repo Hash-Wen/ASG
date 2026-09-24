@@ -6,29 +6,29 @@
 // 都会直接表现为像素差异。
 //
 // 接入方式：与 T2 同一个字段 —— `geometry->material->shader = "user/t1_replica.hlsl"`；
-// 轨道由文件自身判定（include 了 `pls_abi.hlsli` → T1）。
+// 轨道由文件自身判定（include 了 `asg_abi.hlsli` → T1）。
 //
 // 用户**不需要**做这些事（都由 asg 提供，写了会被校验器拒绝）：
-//   - 不写入口 `main`（asg 的包装源提供：`pls_ps_modern.hlsl` / `pls_ps_gl.hlsl`）；
+//   - 不写入口 `main`（asg 的包装源提供：`asg_ps_modern.hlsl` / `asg_ps_gl.hlsl`）；
 //   - 不声明任何契约资源（SceneAttribs / LightParams / 纹理与采样器）；
 //   - 不碰 slice（GL 端的 array 层号藏在 ABI 内部成员里）。
 
-#include "pls_abi.hlsli"
+#include "asg_abi.hlsli"
 
 // 等价于内置 PS（v5 G2 起内置为 **PBR**）：
-//   final = pls_pbr(albedo, normal_ws, world_pos, mr) + emissive
+//   final = asg_pbr(albedo, normal_ws, world_pos, mr) + emissive
 //   albedo   = base_tex × color（color = 顶点色 × 材质主色，VS 已乘）
 //   emissive = emissive_tex × emissive 系数（无自发光贴图时绑白纹理、系数为 0）
 //   mr       = (metallic, roughness)（per-draw；glTF metallicFactor/roughnessFactor）
 // 另乘 `f.params.rgb`（**v4 F.4 收尾的验证实例**，见 shader_contract.md §13）：
 //   params 默认为 (1,1,1,1) → `× 1.0f` 浮点精确 → 与内置**逐位一致**，故本样例的
 //   「复刻内置」用途不变；把 params 改成非 1 值即可验证该参数**真的送达了 shader**。
-float4 pls_material(PlsFragmentIn f)
+float4 asg_material(AsgFragmentIn f)
 {
-    const float3 albedo = pls_sample_base(f).rgb * f.color * f.params.rgb;
-    const float3 emissive = pls_sample_emissive(f).rgb * f.emissive;
+    const float3 albedo = asg_sample_base(f).rgb * f.color * f.params.rgb;
+    const float3 emissive = asg_sample_emissive(f).rgb * f.emissive;
     // MR = 贴图（G=roughness / B=metallic）× per-draw factor —— 与内置 PS（record.hlsl）同式。
-    const float2 mr_tex = pls_sample_mr(f);
+    const float2 mr_tex = asg_sample_mr(f);
     const float2 mr = float2(f.mr.x * mr_tex.y, f.mr.y * mr_tex.x);
-    return float4(pls_pbr(albedo, f.normal_ws, f.world_pos, mr) + emissive, 1.0);
+    return float4(asg_pbr(albedo, f.normal_ws, f.world_pos, mr) + emissive, 1.0);
 }

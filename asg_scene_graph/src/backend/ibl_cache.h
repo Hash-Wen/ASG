@@ -23,8 +23,8 @@
 // `DiligentFX.lib` 内**，故无运行时 shader 资产依赖）。构造时 `InitSignature=false`
 // ⇒ **不建任何材质签名**，FX 不参与我们的 SRB 布局、不碰我们的着色路径。
 //
-// **运行时逐像素采样由自研 shader 完成**（`pls_pbr` / `record.hlsl` / `record_ps_gl.hlsl` /
-// `pls_abi*.hlsli`）——三张图对本组件而言只是**数据**，就像 texconv 烘出来的三张 dds。
+// **运行时逐像素采样由自研 shader 完成**（`asg_pbr` / `record.hlsl` / `record_ps_gl.hlsl` /
+// `asg_abi*.hlsli`）——三张图对本组件而言只是**数据**，就像 texconv 烘出来的三张 dds。
 // §13.2 判据（`shader_contract.md`，D86 澄清）：新增资源**只由 asg 声明** ⇒ 不踩"用户自声明
 // 第 N 张贴图"那条红线。
 //
@@ -53,7 +53,7 @@ namespace backend
 {
 
 // 契约常量：prefiltered cube 的 **mip 级数**。
-// ⚠️ **必须与 `resources/shaders/pls_ibl.hlsli` 的 `PLS_IBL_PREFILTERED_MIP_LEVELS` 相等** ——
+// ⚠️ **必须与 `resources/shaders/asg_ibl.hlsli` 的 `ASG_IBL_PREFILTERED_MIP_LEVELS` 相等** ——
 // shader 侧用编译期常量做"粗糙度 → mip"映射（**不依赖 `GetDimensions`**：DG 的 GL 后端对它的
 // 支持不可靠，曾导致 GL 永远采 mip 0 ⇒ 反射过亮，v5 G3 跨端分歧的根因）。
 // 烘焙后 `bake_if_changed` 会**断言**两者相等（不等即 warn），故漂移不会静默。

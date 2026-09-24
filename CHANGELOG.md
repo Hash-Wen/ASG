@@ -1414,3 +1414,30 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 2. **27 个头文件首轮写不进去**（`failed = 27`，退出码 `ERROR_SHARING_VIOLATION(32)`）—— 属性非只读 ✓、`F:` 为本地盘 ✓，且**读得到、写不了** ⇒ 判定为**活进程持独占写句柄** ✓（现场进程画像：`clion64` + `clangd` + JCEF 均在运行 ✓）。关掉 IDE 后重跑 ⇒ `changed = 27 / failed = 0` ✓。启示：**批量改写前先确认没有索引器/IDE 持有句柄**，报告要区分"未改"与"改了但没生效" ✓。
 
 **边界**：只扫**词边界**形态 ⇒ 带 `pls_` 前缀的旧标识 / 仓名 / 产物名（`pls_tests`、`pls_scenegraph`、`pls_SHADER_DIR`、`pls_RUNTIME_DIR`…）**未动** ✓ —— 与 **C2.5（8 个 `pls_*` shader 文件 + ABI 符号）**一并收口；shader ABI（`pls_abi` / `pls_slices` / `PLS_IBL_*`）属 **D82 冻结契约** ⇒ 改名验收必须含 **GPU 四端对拍** ✓。清扫脚本是**一次性工具**（`.ai_scratch/`，未入库 ✓）。
+
+---
+
+## [v5 C10] shader ABI 改名：`pls_*` → `asg_*`（8 文件 + 全部 ABI 符号）/ Shader ABI Rename
+
+**日期**：2026-09-25 ｜ **依据**：C2 改名（`446a329`）的收尾 + `decisions.md` D80/D82 —— D82 冻结的是**符号签名与语义**，不是名字本身，故本次是**纯改名**。
+
+**变更**（零语义改动；40 文件）
+- **文件**（`resources/shaders/`，`git mv`）：`pls_abi.hlsli` → `asg_abi.hlsli`、`pls_abi_gl.hlsli` → `asg_abi_gl.hlsli`、`pls_ibl.hlsli` → `asg_ibl.hlsli`、`pls_psinput.hlsli` → `asg_psinput.hlsli`、`pls_psinput_gl.hlsli` → `asg_psinput_gl.hlsli`、`pls_ps_modern.hlsl` → `asg_ps_modern.hlsl`、`pls_ps_gl.hlsl` → `asg_ps_gl.hlsl`、`pls_ps_gl_cull.hlsl` → `asg_ps_gl_cull.hlsl`。
+- **符号**：`PlsPSInput` → `AsgPSInput`、`PlsFragmentIn` → `AsgFragmentIn`、`pls_material` → `asg_material`、`pls_sample_*` → `asg_sample_*`、`pls_pbr` → `asg_pbr`、`pls_light` → `asg_light`、`pls_ibl_ambient` → `asg_ibl_ambient`、`pls_slices` → `asg_slices`、`PLS_IBL_PREFILTERED_MIP_LEVELS` → `ASG_IBL_PREFILTERED_MIP_LEVELS`。
+- **契约真源同步**：`backend/shader_contract.h` 的 include 名（`k_psinput_include` / `k_abi_include` / `k_abi_gl_include`）、结构体名（`k_psinput_struct`）、包装源名（`k_abi_wrapper_*`）、白名单 `k_t1_symbols[]`、禁用项 `k_abi_internal_slices` ⇒ 加载器按新名校验 ✓；`shader_contract.md` 新增 **§14 迁移表** ✓。
+
+**判据（已过）**
+- ABI 残留自检 **12 类全 0** ✓（`PlsPSInput` / `PlsFragmentIn` / `pls_material` / `pls_sample_` / `pls_pbr` / `pls_light` / `pls_slices` / `pls_abi` / `pls_ibl` / `pls_psinput` / `pls_ps_` / `PLS_IBL`）；改动 **40 文件 / failed = 0** ✓。
+- **越界族完好**（刻意的）✓：`pls_tests`(7) / `pls_gltf_*`(2) / `pls_uuid`(7) / `pls_kinds`(9) / `PLS_SHADER_PATH`(5) / `pls_toon_ramp`(2) 一一未触碰 ✓。
+- 非 GPU 门禁：`ctest --preset default -LE gpu` ⇒ **13/13** ✓（纯改名，构建语义无变化）。
+- **历史面零改写** ✓：`CHANGELOG.md` / `docs/verification/` / `docs/decisions/` / `docs/audit/` 保留旧名 ⇒ 它们记录的是"当时的名字" ✓。
+
+**GPU 判据（已过，2026-09-25）**：`ctest --preset default -L gpu` ⇒ **100% passed, 0 failed out of 31**（215 s ✓；含 `gpu_t1` / `gpu_t1_mt` / `gpu_t1mr` / `gpu_t2a` / `gpu_t2b` / `gpu_neg_typo` / `gpu_neg_forbidden` / `gpu_gl_rejects_t2` / `gpu_ibl_*` …）。T1 逐位判据（`--backends vk,d3d12,d3d11,gl --expect-replica match`）：`--scene t1` ⇒ **四端 `[replica] builtin vs t1: max=0`** + `PASSED` ✓；`--scene t1mr`（真 MR 贴图路径）⇒ 同样 **四端 max=0** ✓；跨实现 `vk vs gl` PASS ✓。
+
+🧭 **首跑踩到的操作陷阱（值得记）**：GPU 组 31 例**全部依赖** `scene_diff` / `dg_array_probe` / `ibl_probe`，而本构建树此前只编过 `pls_tests` ⇒ 直接 `ctest -L gpu` 得 **31/31 `Not Run`** ✗ —— **看着像 31 个失败，其实一个都没跑** ✓（ctest 只报"找不到可执行文件"）。必须先 `cmake --build --preset default`（全量 ✓）。另：exe 若"无需重链接"，`POST_BUILD` 不会重跑 ⇒ 部署目录 `bin/Debug/shaders/` 可能仍是旧名 ✗ ⇒ 本次手动同步一次（等价 `copy_directory` ✓）后再跑 ✓。
+
+🧭 **两个过程记录**
+1. **清理过滤器开太宽（操作失误，已恢复）**：清"部署目录旧名残留"时用了 `.build` **全树** glob `pls_*` ✗ ⇒ 连带删掉 `pls_tests.exe`、其 MSBuild 元数据与测试生成的 gltf 夹具（**全在构建目录内，源码无恙** ✓；重新 `configure` + 重建即恢复 ✓，恢复后 13/13 ✓）。教训：**清理必须先限定到具体目录**，不可全树 glob ✓。
+2. **两个"看着像但刻意不动"**：`pls_toon_ramp`（用户侧样例 shader 名）与 `pls_uuid` / `pls_kinds`（**glTF extras 数据键**）不属 ABI 面 ⇒ 改名会破坏用户资产 / 既有 `.gltf` ✗。
+
+**边界（四族单列，各需单独拍板）**：② **测试/产物名** `pls_tests` / `pls_all` / `pls_core` / `pls_io` / `pls_nodes` / `pls_gltf_*`；③ **仓名/目录名** `pls_scenegraph` / `pls_data_bridge` / `pls_examples`（⚠️ roadmap 仓名段仍写 **D80「不改名」** ✗，与现状矛盾 ⇒ 需口径校正）；④ **环境变量/CMake 开关** `PLS_SHADER_PATH` / `PLS_BENCH` / `PLS_DG_INFO` / `PLS_API` / `PLS_USE_DLL` / `PLS_BUILD_DLL`（对外配置面，破坏性）；⑤ **数据键** `pls_uuid` / `pls_kinds`。本项**无对应 roadmap 行**（属 D80/D82 命名口径的收尾）。

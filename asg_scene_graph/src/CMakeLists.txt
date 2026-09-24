@@ -277,7 +277,7 @@ endif()
 target_compile_definitions(asg PRIVATE ASG_BUILD_DLL)
 target_compile_definitions(asg INTERFACE ASG_USE_DLL)
 
-# Debug 产物带 d 后缀（asgd.dll / pls_d.lib），与 Diligent 静态库的 d 后缀惯例一致。
+# Debug 产物带 d 后缀（asgd.dll / asgd.lib），与 Diligent 静态库的 d 后缀惯例一致。
 set_target_properties(asg PROPERTIES DEBUG_POSTFIX "d")
 
 # Release 也要生成 PDB：MSVC 的 Release 配置默认不带 /Zi、也不产生 PDB，

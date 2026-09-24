@@ -140,7 +140,7 @@ bool ScenePipeline::create()
     // GL 兼容变体：从 shaders/record_vs_gl.hlsl 读入（与现代变体分文件——现代端为
     // record.hlsl **单文件双入口**；DG 的 HLSL→GLSL 转换对条件编译的双 main 源不稳定，
     // 故 GL 端保持两文件，切分职责在 asg 一侧）。
-    // v4 F.4：经 load_shader 加载——GL 平台会把 `pls_psinput.hlsli` 重定向为 GL 实现
+    // v4 F.4：经 load_shader 加载——GL 平台会把 `asg_psinput.hlsli` 重定向为 GL 实现
     // （成员名相同、语义索引保持现状），并做契约校验。
     const ShaderLoadResult vs_loaded = load_shader(asg::Path("record_vs_gl.hlsl"),
                                                    shader_contract::Platform::gl,
@@ -361,7 +361,7 @@ bool ScenePipeline::create()
     }
 
     // v5 G2 收尾：多光源数组 uniform（布局见 backend/light_array.h）。与 LightParams **并列**
-    // ——后者是 ABI 冻结面（pls_light），本缓冲供 pls_pbr 的多灯循环。帧粒度，GL 安全。
+    // ——后者是 ABI 冻结面（asg_light），本缓冲供 asg_pbr 的多灯循环。帧粒度，GL 安全。
     Diligent::BufferDesc light_array_bd;
     light_array_bd.Name = "LightArray";
     light_array_bd.Size = static_cast<Diligent::Uint64>(k_light_array_floats) * sizeof(float);
@@ -404,7 +404,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
 
     // T1 轨判据在加载器内（**用户源原文**是否 include ABI 头）。非 T1（T2 a/b）→ 返回 nullptr 并记入
     // rejected（供 user_shader_state 判定），由调用方统一告警"GL 不支持 + 回退内置"。
-    // 单面材质取**剔除变体**包装源（GL 无 PSO 级剔除可用；见 `pls_ps_gl_cull.hlsl` 文件头）。
+    // 单面材质取**剔除变体**包装源（GL 无 PSO 级剔除可用；见 `asg_ps_gl_cull.hlsl` 文件头）。
     const ShaderProgramResult program =
         load_shader_program(asg::Path(shader_file), shader_contract::Platform::gl, !double_sided);
     if (!program.is_t1)
@@ -421,7 +421,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
         return nullptr;
     }
 
-    // PS 源 = 用户源 + asg 包装入口（GL 变体：把 slice 折进 PlsFragmentIn.pls_slices）。
+    // PS 源 = 用户源 + asg 包装入口（GL 变体：把 slice 折进 AsgFragmentIn.asg_slices）。
     Diligent::ShaderCreateInfo ps_ci;
     ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     ps_ci.Desc.Name = shader_file.c_str();

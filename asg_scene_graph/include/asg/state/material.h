@@ -56,7 +56,7 @@ public:
     // 与上面两个 factor **相乘**。空 = 无贴图（仅用 factor）。
     ref_ptr<Image> metallic_roughness_image;
     // 用户自定义 shader 参数（v4 F.4 收尾的**验证实例**，见 `shader_contract.md` §13）：
-    // 经 per-draw 槽（现代端）或顶点折入（GL）送达用户 shader 的 `PlsFragmentIn::params`。
+    // 经 per-draw 槽（现代端）或顶点折入（GL）送达用户 shader 的 `AsgFragmentIn::params`。
     // 默认 (1,1,1,1) = 恒等，**不改变任何既有画面**；仅 `shader` 非空时才有消费者。
     // ⚠️ 与文件头注释里「metallic/rough 等为 glTF/PBR 预留给位」是**两回事**，本字段与 PBR 无关。
     // 注：与 `shader` 同策略，**不参与 read/write 序列化**（由调用方代码设置）。

@@ -146,7 +146,7 @@ bool find_entry_pragma(const std::string& text, const char* keyword, std::size_t
 }
 
 // 契约结构体头：GL 平台重定向到 GL 实现（成员名相同、语义索引不同，见契约文档 §4.3）。
-// T1 的 ABI 头同法重定向（用户在两端写同一个 `#include "pls_abi.hlsli"`）。
+// T1 的 ABI 头同法重定向（用户在两端写同一个 `#include "asg_abi.hlsli"`）。
 std::string redirect_include(const std::string& name, shader_contract::Platform platform)
 {
     if (platform == shader_contract::Platform::gl)
@@ -290,12 +290,12 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
                         shader_contract::k_emissive_sampler};
             if (abi_surface)
             {
-                // T1 自检：ABI 头必须声明 MR 贴图（pls_sample_mr 的采样源）与多光源数组
-                // （pls_pbr 的灯来源）。
+                // T1 自检：ABI 头必须声明 MR 贴图（asg_sample_mr 的采样源）与多光源数组
+                // （asg_pbr 的灯来源）。
                 required.push_back(shader_contract::k_mr_tex);
                 required.push_back(shader_contract::k_mr_sampler);
                 required.push_back(shader_contract::k_light_array);
-                // v5 G3：IBL 三张图 + 三个采样器（pls_pbr 的环境项来源）。同 MR 的处理——
+                // v5 G3：IBL 三张图 + 三个采样器（asg_pbr 的环境项来源）。同 MR 的处理——
                 // **只加在 abi_surface 分支**：T2 用户源根本不用它们，强制要求会拒绝既有 T2 源
                 //（这正是 D86 立下的口径）。
                 required.push_back(shader_contract::k_ibl_irradiance);
@@ -305,7 +305,7 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
                 required.push_back(shader_contract::k_ibl_prefiltered_sampler);
                 required.push_back(shader_contract::k_ibl_brdf_sampler);
             }
-            // 走甲（§4.2）：PS 所需的 per-draw 值经 PlsPSInput 传入，PS 不得再声明 DrawItem。
+            // 走甲（§4.2）：PS 所需的 per-draw 值经 AsgPSInput 传入，PS 不得再声明 DrawItem。
             forbidden = {shader_contract::k_draw_item};
         }
     }
@@ -360,7 +360,7 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
 // （展开后 ABI 头的内容会混入，无法区分"用户写的"与"ABI 提供的"，故禁用项必须在展开前查）。
 // ---------------------------------------------------------------------------
 
-// 去掉 `#include "..."` 指令行：include 名里含 `pls_abi` 等，若参与 `pls_*` 白名单扫描会被误判。
+// 去掉 `#include "..."` 指令行：include 名里含 `asg_abi` 等，若参与 `asg_*` 白名单扫描会被误判。
 std::string strip_include_directives(const std::string& text)
 {
     std::string out;
@@ -388,7 +388,7 @@ std::string strip_include_directives(const std::string& text)
 }
 
 // T1 用户源校验（**输入必须是 include 展开前、且已剥离注释与 include 行的文本**）：
-//   ① 必须实现 `pls_material`（T1 下唯一要求用户提供的东西）；
+//   ① 必须实现 `asg_material`（T1 下唯一要求用户提供的东西）；
 //   ② 不得出现 §2.1 原始资源名 + `SceneAttribs` + ABI 内部成员名（两端名字取并集）；
 //   ③ 出现的一切 `pls_*` 符号必须在函数白名单内（拼错即拦下，而非等到编译期）。
 std::string validate_t1_user_source(const std::string& scan_text)
@@ -522,7 +522,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
             return result;
         }
 
-        // ② 展开用户源（平台重定向在此把 pls_abi.hlsli 换成 GL 实现）
+        // ② 展开用户源（平台重定向在此把 asg_abi.hlsli 换成 GL 实现）
         std::unordered_set<std::string> user_open;
         std::string user_expanded;
         if (!expand_text(raw_user, asg::file_path(resolved), platform, user_open, user_expanded, error))
@@ -532,7 +532,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
         }
 
         // ③ 装载 + 展开 asg 包装源（PS 入口），并做 **asg 侧自检**（它是 asg 自己的文件，不约束用户）
-        // GL **单面材质**取剔除变体（`pls_ps_gl_cull.hlsl`）；现代端无此分叉（管线状态就够）。
+        // GL **单面材质**取剔除变体（`asg_ps_gl_cull.hlsl`）；现代端无此分叉（管线状态就够）。
         const char* wrapper_name =
             (platform == shader_contract::Platform::gl)
                 ? (cull_backface ? shader_contract::k_abi_wrapper_gl_cull
@@ -545,7 +545,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
             result.error = error;
             return result;
         }
-        // ④ 拼接：**用户源（含其 include 展开）在前、包装入口在后**（入口调用 pls_material）。
+        // ④ 拼接：**用户源（含其 include 展开）在前、包装入口在后**（入口调用 asg_material）。
         //    再对**拼装结果**做 asg 侧自检：契约资源齐备（required）+ PS 侧禁用符号（forbidden）。
         //    注意 required 的检查对象就是"包装源 + ABI 头的展开结果"（用户侧不提供这些名字）。
         const std::string combined = user_expanded + "\n" + wrapper_expanded;

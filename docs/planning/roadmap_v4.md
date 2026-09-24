@@ -80,7 +80,7 @@ F.4 外部 shader 接入（F.4a 契约基础设施 ✅ → F.4b 接入开放）
 | F.1 | 自动对拍基建 | backend + tools | backend 新增离屏渲染目标（窗口 / 离屏解耦 + staging 读回，§3 MD7）→ `tools/scene_diff` 四端离屏出 PNG → **同一次运行内互比**（① 现代三端同源档 ② GL↔VK 跨实现档）；**容差分档提前定死**（`exact` ≤1/255 仅同机同端回归；同源档 ≤3/255；跨实现档 ≤8/255 实测校准）；跨端 golden 图不入库；对拍场景集固定：① ToyCar ② 材质球矩阵 ③ 动态变换压力 | F.0 | ✅ 2026-09-11：三场景四端全 PASS（逐通道 max ≤1/255：materials 1/1/1，transform 0/0/1，toycar 0/0/1），ctest 3/3 | ✅ |
 | F.2 | 以 emissive 切开 backend | backend | 现代端恢复 per-draw uniform + 独立 mip 纹理 + per-material SRB；emissive（factor + 贴图）作为首个分叉层真实需求；GL 保留 attribute + array 复刻；此时才抽 `RenderPath` 策略接口（双实现真实出现） | F.1 | ✅ **2026-09-11 完成**（F.2a+F.2b）：`RenderPath` 分叉 + 现代端 per-draw uniform 槽（顶点 stride 44）+ 独立 mip 纹理 + per-material SRB + `Material.sampler` + emissive 两端落地；三场景四端对拍 PASS（现代三端 max=0；GL↔VK 超限占比 ≤1.5%，限 2%），`--threads 0/4` 均通过 | ✅ |
 | F.3 | 槽位通道 + 材质带宽 | backend | per-draw 数据走**槽位通道**（每路径多块 64KB，按需增长 → 每 draw 写槽 → SRB 引用槽位 offset）；⚠️ **勿退回"每 draw 独立小 UBO 创建/绑定"旧路**；材质球矩阵扫描验证参数带宽 | F.2 | ✅ **2026-09-11 完成**：容量 256 → **16384 draw/路径**（`grid 40` = 1600 draw 跨 7 块 PASS，现代三端 max=0）；吞吐可测（D3D12 1600 draw：单线程 17.3ms/帧 → 4 worker 6.4ms/帧）；回归五场景四端 PASS；ctest 3/3 | ✅ |
-| F.4a | Shader 契约基础设施 + 走甲 | backend + docs | 契约**单一真源**（`backend/shader_contract.h`）+ `load_shader`（asg 自展开 `#include` + 契约校验）+ `PlsPSInput` 结构体（**走甲**：PS 不再声明 `DrawItem`；成员名为契约、语义索引各端自定）；权威文档 `reference/shader_contract.md` | F.2 | ✅ **2026-09-11 完成**：三场景四端 PASS（现代三端 max=0；GL↔VK 0.0000% / 0.0000% / 0.3827%），GL 端与 F.2b 归档产物**逐位相同**；ctest 3/3 | ✅ |
+| F.4a | Shader 契约基础设施 + 走甲 | backend + docs | 契约**单一真源**（`backend/shader_contract.h`）+ `load_shader`（asg 自展开 `#include` + 契约校验）+ `AsgPSInput` 结构体（**走甲**：PS 不再声明 `DrawItem`；成员名为契约、语义索引各端自定）；权威文档 `reference/shader_contract.md` | F.2 | ✅ **2026-09-11 完成**：三场景四端 PASS（现代三端 max=0；GL↔VK 0.0000% / 0.0000% / 0.3827%），GL 端与 F.2b 归档产物**逐位相同**；ctest 3/3 | ✅ |
 | F.4b-1 | 单文件双入口（P1） | backend + shaders | `load_shader_program`：按 `#pragma vertex`/`#pragma fragment` 切分为 VS/PS 两份源（各含公共区、各自过契约校验）；现代端 shader 改用单文件 `record.hlsl`（即用户书写样板） | F.4a | ✅ **2026-09-11 完成**：三场景四端 PASS 且与改造前**逐位相同**（12/12 端 PNG 哈希一致）；ctest 3/3 | ✅ |
 | F.4b-2 | 外源 shader 接入开放（T2a） | backend + tools | `Material::shader`（文件名，相对 `shaders/`）→ `ModernPipeline::pso_for` 建独立 PSO（VS 复用内置）+ SRB 缓存键含 PSO；GL 端**显式拒绝**并回退内置；include 支持相对 includer 解析 | F.4b-1 | ✅ **2026-09-11 完成**：`scene_diff --scene custom` 现代三端 max=0；回归三场景四端 PASS；ctest 3/3 | ✅ |
 | F.4b-3 | 外源 shader 接入开放（T2b：完整 VS+PS） | backend + tools | **同一** `Material::shader` 字段按文件形态自动分轨：有 `#pragma vertex` = T2b（用户 VS + 用户 PS），否则 = T2a；`load_shader_program` 放宽为三形态；`create_pso` 参数化 VS；轨道打日志（否则"生效"与"回退内置"无法区分） | F.4b-2 | ✅ **2026-09-11 完成**：`scene_diff --scene customvs` 现代三端 max=0（t=0/4）；**A/B 证明用户 VS 生效**（仅改 VS 形变 → 图像哈希改变、content 8.71%→8.66%；复原后哈希回到基线）；回归五场景四端 PASS；ctest 3/3 | ✅ |
@@ -127,7 +127,7 @@ F.4 外部 shader 接入（F.4a 契约基础设施 ✅ → F.4b 接入开放）
    `Material.sampler` + emissive 两端落地）。下一步 **F.3**：槽位通道（环形/持久映射）+
    材质参数带宽验证；
 2.1 **F.4a / F.4b 全部完成**（2026-09-11，含 **F.4b-4 T1 契约轨**）：shader 契约基础设施（单一真源 +
-   加载期校验 + `PlsPSInput` 走甲）与外部 shader 接入（P1 单文件双入口 + T2a 仅 PS + T2b 完整 VS+PS +
+   加载期校验 + `AsgPSInput` 走甲）与外部 shader 接入（P1 单文件双入口 + T2a 仅 PS + T2b 完整 VS+PS +
    **T1 四端通用 ABI**；GL 端对 T2 显式拒绝并回退内置）。权威文档 `docs/reference/shader_contract.md`，
    设计/审查记录 `docs/planning/t1_contract_abi.md`；
 2.2 **F.4 收尾项（文首"下一步"的落地清单）**：~~① `scene_diff` 单次运行双材质对照模式~~ →
