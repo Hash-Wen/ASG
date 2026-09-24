@@ -80,6 +80,15 @@ if(BUILD_TESTING)
                          -DASSET=pls_gltf_lights.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-lights
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ④纹理样本：`images`/`samplers`/`textures` 三件套 + 材质引用 + **旁路 PNG**。
+        # 覆盖两条只有第三方才能判的点：① `samplers` 的枚举数值写对（**校验器不校验枚举** ⇒
+        # 写错只能靠这条人工判据之外的单测兜 ✓）；② 图片**字节真能被解码**（实测校验器会真解码，
+        # 半截字节必然报错）⇒ 这条用例是"我们写出的 PNG 是合法图片"的常驻证据。
+        add_test(NAME gltf_external_validate_textures
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=pls_gltf_tex.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-textures
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 元用例：**故意写坏**（POSITION 索引越界）⇒ 校验器**必须报错** ⇒ 反证判据非空转。
         # 若判据哪天退化成恒真（校验器没真跑 / 报告解析恒真），本用例会主动报警 ——
         # 与仓内 `gpu_t1_params_identity`（用"应当失败"的输入反证）同一思路。
@@ -106,6 +115,7 @@ if(BUILD_TESTING)
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
+                             gltf_external_validate_textures
                              gltf_external_validate_embedded
                              gltf_external_validate_camera
                              gltf_external_validate_negative

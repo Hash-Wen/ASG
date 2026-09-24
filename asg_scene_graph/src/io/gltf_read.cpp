@@ -24,6 +24,9 @@
 #include <asg/core/asset.h>
 #include <asg/io/extras.h>
 #include <asg/io/logger.h>
+
+#include "base64.h"      // 图片自己的 data URI（`data:image/png;base64,…`）解码
+#include "image_codec.h" // 图片字节 → `Image`（与写侧同一份实现）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
 #include <asg/maths/quat.h> // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）
@@ -165,6 +168,11 @@ private:
     ref_ptr<Data> build_accessor(rapidjson::SizeType index);
     ref_ptr<Geometry> build_mesh(rapidjson::SizeType index);
     ref_ptr<Material> build_material(rapidjson::SizeType index);
+    // `images[index]` ⇒ `Image`（三种承载：外部 `uri` 文件 / 图片自己的 data URI /
+    // `bufferView` + `mimeType`（**必填**，实测缺它校验器报 2 error））；坏索引 / 解码失败 ⇒ nullptr。
+    ref_ptr<Image> image_at(rapidjson::SizeType index);
+    // `samplers[index]` ⇒ `Sampler`（**枚举白名单**校验 —— 实测校验器不把关这些枚举）。
+    ref_ptr<Sampler> sampler_at(rapidjson::SizeType index);
     ref_ptr<Node> build_node(rapidjson::SizeType index);
     // 根级 `extensions.KHR_lights_punctual.lights[]` ⇒ 灯**模板**。
     // 灯资源是**共享**的（多个节点可引用同一盏）⇒ 每个引用节点各 clone 一份：
@@ -186,6 +194,10 @@ private:
     std::vector<ref_ptr<Node>> nodes_;
     std::vector<ref_ptr<Light>> lights_; // 灯模板（索引与文件里 `lights[]` 一一对应）
     std::vector<ref_ptr<Camera>> cameras_; // 相机模板（索引与文件里 `cameras[]` 一一对应）
+    // 纹理三件套的缓存（索引与文件里的 `images[]` / `samplers[]` 一一对应）——
+    // 与灯 / 相机同一手法；`textures[]` 只是 `{source, sampler}` 的组合，不单独缓存。
+    std::vector<ref_ptr<Image>> images_;
+    std::vector<ref_ptr<Sampler>> samplers_;
     // 遍历期的祖先世界变换：相机的视图矩阵是**世界空间**的，而文件里的 `matrix` 是**局部**的
     // ⇒ 要把祖先乘回去；同时写出器也是按同一口径除去祖先的（两侧对称，往返才逐字节一致）。
     mat4 ancestor_world_;
@@ -354,6 +366,179 @@ void Reader::apply_extras(Asset& asset, const rapidjson::Value& object)
     read_extras(*asset.get_or_create_metadata(), extras);
 }
 
+ref_ptr<Image> Reader::image_at(rapidjson::SizeType index)
+{
+    if (index < images_.size() && images_[index] != nullptr)
+    {
+        return images_[index];
+    }
+    if (!doc_.HasMember("images") || index >= doc_["images"].Size())
+    {
+        warn("read_gltf: image 索引 {} 越界", index);
+        return nullptr;
+    }
+    // ⚠️ 同上：缓存必须先按文件大小预分配（否则 `images_[index] = ...` 越界 UB ⇒ 崩进程 ✗）。
+    if (images_.size() < doc_["images"].Size())
+    {
+        images_.resize(doc_["images"].Size(), nullptr);
+    }
+
+    const rapidjson::Value& value = doc_["images"][index];
+    std::vector<std::uint8_t> bytes; // 图片字节（三种承载最终都归到这里）
+
+    if (value.HasMember("uri") && value["uri"].IsString())
+    {
+        const std::string uri(value["uri"].GetString(), value["uri"].GetStringLength());
+        constexpr std::string_view kBase64Marker = ";base64,";
+        const std::size_t marker = uri.find(kBase64Marker);
+        if (marker != std::string::npos)
+        {
+            // 图片**自己的** data URI（实测允许 `data:image/png;base64,…` —— 与 buffer 的规则不同）。
+            const std::string payload = uri.substr(marker + kBase64Marker.size());
+            if (!detail::base64_decode(payload.data(), payload.size(), bytes))
+            {
+                warn("read_gltf: images[{}] 的 data URI base64 解码失败 ⇒ 该贴图已跳过", index);
+                return nullptr;
+            }
+        }
+        else if (!read_file_bytes(dir_ / Path(uri), bytes))
+        {
+            return nullptr; // 外部文件：相对 `.gltf` 所在目录解析（read_file_bytes 已 warn）
+        }
+    }
+    else if (value.HasMember("bufferView") && value["bufferView"].IsUint())
+    {
+        // `bufferView` 形态：**`mimeType` 必填**（实测：缺它校验器报 2 error ⇒ 本侧自查）。
+        if (!value.HasMember("mimeType") || !value["mimeType"].IsString())
+        {
+            warn("read_gltf: images[{}] 用 `bufferView` 但缺 `mimeType`（实测校验器报 2 error）"
+                 " ⇒ 该贴图已跳过",
+                 index);
+            return nullptr;
+        }
+        const rapidjson::SizeType view_index = value["bufferView"].GetUint();
+        if (!doc_.HasMember("bufferViews") || view_index >= doc_["bufferViews"].Size())
+        {
+            warn("read_gltf: images[{}].bufferView = {} 越界 ⇒ 该贴图已跳过", index, view_index);
+            return nullptr;
+        }
+        const rapidjson::Value& view = doc_["bufferViews"][view_index];
+        const std::uint64_t offset =
+            view.HasMember("byteOffset") ? view["byteOffset"].GetUint64() : 0u;
+        const std::uint64_t length = view["byteLength"].GetUint64();
+        if (offset + length > bin_.size())
+        {
+            warn("read_gltf: images[{}] 的 bufferView 超出 buffer（{} + {} > {}）⇒ 该贴图已跳过",
+                 index,
+                 offset,
+                 length,
+                 bin_.size());
+            return nullptr;
+        }
+        const auto first = bin_.begin() + static_cast<std::ptrdiff_t>(offset);
+        bytes.assign(first, first + static_cast<std::ptrdiff_t>(length));
+    }
+    else
+    {
+        warn("read_gltf: images[{}] 既无 `uri` 也无 `bufferView`（实测校验器不把关 ⇒ 本侧自查）"
+             " ⇒ 该贴图已跳过",
+             index);
+        return nullptr;
+    }
+
+    ref_ptr<Image> image = detail::decode_image(bytes.data(), bytes.size(), "images[]");
+    if (image == nullptr)
+    {
+        return nullptr; // decode_image 已 warn（含数据非法 / 尺寸为 0）
+    }
+    apply_extras(*image, value);
+    images_[index] = image;
+    return image;
+}
+
+ref_ptr<Sampler> Reader::sampler_at(rapidjson::SizeType index)
+{
+    if (index < samplers_.size() && samplers_[index] != nullptr)
+    {
+        return samplers_[index];
+    }
+    if (!doc_.HasMember("samplers") || index >= doc_["samplers"].Size())
+    {
+        warn("read_gltf: sampler 索引 {} 越界", index);
+        return nullptr;
+    }
+    // ⚠️ 预分配缓存（与 materials_/lights_/cameras_ 同一必需步骤）：不预分配则下面的
+    // `samplers_[index] = ...` 写进**空 vector** ⇒ 越界 UB（实测：带纹理读回时**直接崩进程** ✗）。
+    if (samplers_.size() < doc_["samplers"].Size())
+    {
+        samplers_.resize(doc_["samplers"].Size(), nullptr);
+    }
+
+    const rapidjson::Value& value = doc_["samplers"][index];
+    auto sampler = Sampler::create();
+
+    // ⚠️ **枚举白名单**：实测（2026-09-25）官方校验器**不校验这些枚举**（`magFilter: 7` 报 0 error）
+    // ⇒ 非法值必须本侧拦下，不能把垃圾值喂给 backend。
+    const auto read_filter = [&value, index](const char* key, Filter fallback) -> Filter {
+        if (!value.HasMember(key) || !value[key].IsInt())
+        {
+            return fallback;
+        }
+        switch (value[key].GetInt())
+        {
+        case 9728:
+            return Filter::Nearest;
+        case 9729:
+            return Filter::Linear;
+        // mipmap 变体（9984 NEAREST_MIPMAP_NEAREST / 9985 LINEAR_MIPMAP_NEAREST /
+        // 9986 NEAREST_MIPMAP_LINEAR / 9987 LINEAR_MIPMAP_LINEAR）：本引擎的过滤枚举只有
+        // NEAREST / LINEAR ⇒ 明确 warn 后退化为对应的**非 mipmap** 值（不静默、不拒绝）。
+        case 9984:
+        case 9985:
+        case 9986:
+        case 9987:
+            warn("read_gltf: samplers[{}].{} = {} 是 mipmap 过滤变体 —— 本引擎不表达 ⇒ 已退化为非 mipmap 值",
+                 index, key, value[key].GetInt());
+            return (value[key].GetInt() == 9984 || value[key].GetInt() == 9986) ? Filter::Nearest
+                                                                               : Filter::Linear;
+        default:
+            warn("read_gltf: samplers[{}].{} = {} 不是合法枚举（实测校验器不把关 ⇒ 本侧自查）⇒ 已取默认",
+                 index, key, value[key].GetInt());
+            return fallback;
+        }
+    };
+    const auto read_address = [&value, index](const char* key, AddressMode fallback) -> AddressMode {
+        if (!value.HasMember(key) || !value[key].IsInt())
+        {
+            return fallback;
+        }
+        switch (value[key].GetInt())
+        {
+        case 10497:
+            return AddressMode::Repeat;
+        case 33648:
+            return AddressMode::MirrorRepeat;
+        case 33071:
+            return AddressMode::ClampToEdge;
+        default:
+            warn("read_gltf: samplers[{}].{} = {} 不是合法枚举（实测校验器不把关 ⇒ 本侧自查）⇒ 已取默认",
+                 index, key, value[key].GetInt());
+            return fallback;
+        }
+    };
+
+    sampler->mag_filter = read_filter("magFilter", Filter::Linear);
+    sampler->min_filter = read_filter("minFilter", Filter::Linear);
+    sampler->address_mode_u = read_address("wrapS", AddressMode::Repeat);
+    sampler->address_mode_v = read_address("wrapT", AddressMode::Repeat);
+    // glTF 只有 `wrapS`/`wrapT` ⇒ W 轴按 U 处理（与写出器"W 不可表达 ⇒ 按 U 写出"对称 ✓）。
+    sampler->address_mode_w = sampler->address_mode_u;
+    apply_extras(*sampler, value);
+
+    samplers_[index] = sampler;
+    return sampler;
+}
+
 ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
 {
     if (index < materials_.size() && materials_[index] != nullptr)
@@ -368,6 +553,45 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
 
     const rapidjson::Value& value = doc_["materials"][index];
     auto material = Material::create();
+
+    // 纹理引用：`*Texture.index` → `textures[]` → {`source`→image, `sampler`}。
+    // ⚠️ `sampler` 挂在 **texture** 上（不是材质）：本引擎材质只有**一个**采样器 ⇒ 取第一处非空，
+    //    若后续纹理要求**不同**采样器则 warn（不静默改语义；也不假装支持多采样器）。
+    const auto texture_image = [this, &material](const rapidjson::Value& info, const char* what) -> ref_ptr<Image> {
+        if (!info.IsObject() || !info.HasMember("index") || !info["index"].IsUint())
+        {
+            return {};
+        }
+        const rapidjson::SizeType t = info["index"].GetUint();
+        if (!doc_.HasMember("textures") || t >= doc_["textures"].Size())
+        {
+            warn("read_gltf: {} 引用的 textures[{}] 越界 ⇒ 该贴图已忽略", what, t);
+            return {};
+        }
+        const rapidjson::Value& texture = doc_["textures"][t];
+        if (!texture.IsObject() || !texture.HasMember("source") || !texture["source"].IsUint())
+        {
+            // 实测：`textures` 缺 `source` 校验器报 **0 error**（不把关）⇒ 必须本侧拦。
+            warn("read_gltf: textures[{}] 缺 `source`（实测校验器不把关 ⇒ 本侧自查）⇒ 该贴图已忽略", t);
+            return {};
+        }
+        if (texture.HasMember("sampler") && texture["sampler"].IsUint())
+        {
+            if (const ref_ptr<Sampler> sampler = sampler_at(texture["sampler"].GetUint()); sampler != nullptr)
+            {
+                if (material->sampler == nullptr)
+                {
+                    material->sampler = sampler;
+                }
+                else if (material->sampler != sampler)
+                {
+                    warn("read_gltf: {} 的采样器与材质已有采样器不同 —— 本引擎材质只有**一个**采样器"
+                         " ⇒ 已保留先取到的那个", what);
+                }
+            }
+        }
+        return image_at(texture["source"].GetUint());
+    };
 
     if (value.HasMember("pbrMetallicRoughness") && value["pbrMetallicRoughness"].IsObject())
     {
@@ -389,6 +613,15 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
         {
             material->roughness_factor = static_cast<float>(pbr["roughnessFactor"].GetDouble());
         }
+        if (pbr.HasMember("baseColorTexture"))
+        {
+            material->base_color_image = texture_image(pbr["baseColorTexture"], "baseColorTexture");
+        }
+        if (pbr.HasMember("metallicRoughnessTexture"))
+        {
+            material->metallic_roughness_image =
+                texture_image(pbr["metallicRoughnessTexture"], "metallicRoughnessTexture");
+        }
     }
     if (value.HasMember("emissiveFactor") && value["emissiveFactor"].IsArray()
         && value["emissiveFactor"].Size() == 3u)
@@ -398,6 +631,10 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
         {
             out[i] = static_cast<float>(value["emissiveFactor"][i].GetDouble());
         }
+    }
+    if (value.HasMember("emissiveTexture"))
+    {
+        material->emissive_image = texture_image(value["emissiveTexture"], "emissiveTexture");
     }
     if (value.HasMember("doubleSided"))
     {

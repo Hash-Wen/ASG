@@ -1377,3 +1377,22 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：独立 `cmake -S asg_data_bridge` ⇒ `vcpkg install - done` + `Configuring done` / `Generating done` ✓；`--target asg_data_bridge` ⇒ 产出 `asg_data_bridge.lib` ✓（其间经 `find_package(asg)` = V5.2.3 发布态路径 ✓）；伞仓 `ctest -LE gpu` ⇒ **12/12** ✓ 无回归。
 
 **边界**：V5.2.3 的**开发态**（`FETCHCONTENT_SOURCE_DIR_*`，MD2）未做；V5.2.4 资产归属仍待定（允许清单里那条跨仓耦合照旧）；桥的**消费方探针**（V5.2.5）与 `write_png` 落盘判据未做。
+
+---
+
+## [v5 C8] glTF 纹理：`images`/`samplers`/`textures`（写 + 读 + 三容器往返）/ glTF Textures (Write, Read & Round-Trip)
+
+**日期**：2026-09-25 ｜ **依据**：`roadmap_v5` G2（glTF 文件级）+ C1 遗留边界"纹理需 PNG/JPEG 编码"。
+
+**变更**
+- **库内 codec**（新 `src/io/image_codec.{h,cpp}`，**内部头**不进公共 API ✓）：stb 实现 + `Image`(RGBA8) ⇄ PNG 字节 ✓（库仓 manifest 加 `stb` ✓；桥仓**未动** ✓ —— 两侧各一份 stb 分处 `asg.dll` 与静态库，**不同模块 ⇒ 无重复符号** ✓）。
+- **写侧**（`io/gltf.cpp`）：`Material.{base_color,emissive,metallic_roughness}_image` + `sampler` ⇒ `images`/`samplers`/`textures` ✓（按源对象 / `{source,sampler}` **去重** ✓）；承载随容器 —— **External** 落旁路 `<name>_tex<n>.png` ✓ / **Embedded** 图片自己的 `data:image/png;base64` ✓ / **Binary(GL)** `bufferView`+`mimeType`（**不写 `target`** ✓）；`samplers` 枚举**显式映射**（引擎 0/1/2 → glTF 9728/9729、10497/33648/33071 ✓）；`wrapR` 与各向异性**不可表达** ⇒ warn 一次 ✓；编码失败 ⇒ 跳过 + warn（绝不写半截 ✓）。
+- **读侧**（`io/gltf_read.cpp`）：三形态 → `Image` ✓（`bufferView` 形态**强制 `mimeType`** ✓）；`sampler_at` 枚举**白名单** ✓（mipmap 变体 9984~9987 ⇒ warn 后退化 ✓）；三条"**校验器不把关**"的自查（`textures` 缺 `source` / 非法枚举 / 缺 `mimeType` ✓）。
+
+**判据**：`[io][gltf]` **412 → 515 断言 / 10 → 11 用例** ✓；三容器**往返各一遍**（贴图 2×2 / `format=37` / 逐像素 / sampler 四项枚举 ✓）⇒ 三条 `image_at` 分支全被走到 ✓；外部校验新增 **`gltf_external_validate_textures`** ⇒ 官方校验器 `numErrors=0 / numWarnings=0 / numInfos=0` ✓ 且**独立解码**出 `/images/0` = `2×2 rgba 8bit` ✓（⇒ "我们写的 PNG 是合法图片"有了第三方证据 ✓）；全量非 GPU **13/13** ✓（external 组 7 ✓）。
+
+**探针实测（先证后用）**：`images[].uri` **允许** `data:image/png;base64,…` ✓（与 buffer 的 data URI 规则**不同** ✗✓）；`bufferView` 形态缺 `mimeType` ⇒ **2 error** ✓；非法图片字节 ⇒ 1 error（**校验器真解码** ✓）⇒ 故编码失败必须跳过 ✓；**`textures` 缺 `source` 与 `magFilter:7` 均 0 error** ✗✗ ⇒ 读侧必须自己把关 ✓。
+
+🧭 **过程中一个真坑（UB，值得单记）**：新加的两个读侧缓存 `images_`/`samplers_` **未按文件大小预分配** ✗ ⇒ `samplers_[index] = ...` 写空 vector ⇒ **越界 UB、进程直接中止**（Catch2 一行不输出 ✗）。修法 = 与 `materials_`/`lights_`/`cameras_` 一样的 `resize(Size, nullptr)` ✓。**定位手法**：库内插 `warn` 标记做**打印式二分** ✓（Catch2 的 stdout 被缓冲吞掉 ✗，`warn` 走 stderr 可见 ✓）⇒ 两行标记直接锁定 ✓。
+
+**边界**：`KHR_texture_transform` / `userData` / JPEG **输出**（解码支持 ✓）不做；`texCoord` 只按默认 `TEXCOORD_0` ✓；mip 策略仍归引擎侧 ✓；`samplers` 单采样器（引擎材质只有一个 ✓，多处不同 ⇒ warn 并保留先取者 ✓）。

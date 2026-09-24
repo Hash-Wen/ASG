@@ -16,6 +16,7 @@
 #include <asg/state/material.h>
 
 #include "base64.h" // Data URI（`{Compat, Embedded}`）内联载荷；与 extras 的 BLOB 共用同一实现
+#include "image_codec.h" // 纹理：`Image` ⇄ PNG 字节（io 域内部实现，见该头注的分工与判据）
 
 #include <rapidjson/document.h>
 #include <rapidjson/prettywriter.h>
@@ -293,11 +294,18 @@ public:
     //（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk，载荷即该 chunk）。
     // `embedded`：`{Compat, Embedded}` ⇒ buffer 的 `uri` 是 **Data URI**（在 build() 里生成，
     // 因为"内联"必须有**完整载荷**才谈得上 —— 载荷要到遍历结束才定稿）。
-    Builder(const GltfWriteOptions& options, std::string bin_uri, std::string generator, bool embedded) :
+    Builder(const GltfWriteOptions& options,
+            std::string bin_uri,
+            std::string generator,
+            bool embedded,
+            Path texture_base,
+            std::string texture_uri_prefix) :
         options_(options),
         bin_uri_(std::move(bin_uri)),
         generator_(std::move(generator)),
-        embedded_(embedded)
+        embedded_(embedded),
+        texture_base_(std::move(texture_base)),
+        texture_uri_prefix_(std::move(texture_uri_prefix))
     {
     }
 
@@ -324,6 +332,16 @@ private:
     int build_mesh(const Geometry& geometry);
     // 返回 materials 索引（按 `Material*` 去重）。
     int build_material(const Material& material);
+    // 返回 images 索引（按 `Image*` 去重）。承载形态随容器：
+    //   External ⇒ 落 `textures/tex_<n>.png` 文件 + `uri`（相对名）；Embedded ⇒ **图片 data URI**
+    //   （`data:image/png;base64,…` —— 实测校验器允许，与 buffer 的 data URI 规则不同）；
+    //   Binary（GLB）⇒ 追加进 BIN chunk + `bufferViews[]` + `bufferView` + `mimeType`。
+    // -1 = 无法导出（编码失败等，已 warn）。**绝不**写半截字节（实测：校验器真的解码图片）。
+    int build_image(const Image& image);
+    // 返回 samplers 索引（按 `Sampler*` 去重）。-1 = 不写该采样器（材质里亦不带 `sampler`）。
+    int build_sampler(const Sampler& sampler);
+    // 返回 textures 索引（按 `{source, sampler}` 去重）。
+    int build_texture(int image_index, int sampler_index);
     // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
     int build_accessor(const Data& data, bool indices);
     int add_buffer_view(std::size_t offset, std::size_t length, int target);
@@ -357,6 +375,16 @@ private:
     // **局部**矩阵（否则祖先会被施加两次）。灯不受它影响（灯的 position/direction 本就是局部量）。
     mat4 ancestor_world_;
     std::vector<const Material*> materials_;
+    // 纹理三件套的去重容器（与 materials_ / lights_ / shapes_ 同一手法：按**源对象**或参数键去重）
+    std::vector<const Image*> images_;         // 去重键：`Image*`
+    std::vector<const Sampler*> samplers_;     // 去重键：`Sampler*`
+    std::vector<std::array<int, 2>> textures_; // 去重键：{source, sampler}
+    bool warned_wrap_w_ = false;               // W 轴寻址不可表达（glTF 无 wrapR）只提示一次
+    bool warned_anisotropy_ = false;           // 各向异性不可表达只提示一次
+    // External 容器下 PNG 的落盘前缀与 `uri` 相对名（`remove_extension(.gltf)` + `_tex<n>.png`）。
+    // ⚠️ 不建子目录：io 的 path.h 没有"取目录"设施（实测 0 命中）⇒ 与 `.bin` 同目录最省事也一致。
+    Path texture_base_;
+    std::string texture_uri_prefix_;
     bool warned_texture_ = false;
     bool warned_shader_ = false;
 };
@@ -465,6 +493,154 @@ int Builder::build_accessor(const Data& data, bool indices)
     return static_cast<int>(doc_["accessors"].Size()) - 1;
 }
 
+int Builder::build_image(const Image& image)
+{
+    for (std::size_t i = 0; i < images_.size(); ++i)
+    {
+        if (images_[i] == &image)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    // 编码失败（空数据 / 非 RGBA8 / stb 失败）⇒ 空字节 ⇒ 整张贴图跳过。
+    // 绝不写半截：实测（2026-09-25）校验器**真的解码**图片字节，半截数据必然报错。
+    const std::vector<std::uint8_t> png = detail::encode_png(image);
+    if (png.empty())
+    {
+        return -1;
+    }
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    if (embedded_)
+    {
+        // 图片**自己的** data URI：实测**允许** `image/png`（与 buffer 的 data URI 规则不同 ✗✓）。
+        const std::string uri =
+            std::string("data:image/png;base64,") + detail::base64_encode(png.data(), png.size());
+        value.AddMember("uri", rapidjson::Value(uri.c_str(), alloc()), alloc());
+    }
+    else if (bin_uri_.empty())
+    {
+        // Binary（GLB）：载荷追加进 BIN chunk ⇒ `bufferView` + `mimeType`。
+        // `mimeType` **必填**（实测：bufferView 形态缺它报 2 error）。
+        // 自建 bufferView（**不写 `target`**：glTF 的 `target` 只允许 34962/34963，图片用不到）；
+        // `buffer` 恒为 0（本写出器只产一个 buffer）。
+        const std::size_t offset = append_bytes(png.data(), png.size());
+        rapidjson::Value view(rapidjson::kObjectType);
+        view.AddMember("buffer", rapidjson::Value(0), alloc());
+        view.AddMember("byteOffset", rapidjson::Value(static_cast<std::uint64_t>(offset)), alloc());
+        view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(png.size())), alloc());
+        array("bufferViews").PushBack(view, alloc());
+        value.AddMember("bufferView", rapidjson::Value(static_cast<int>(doc_["bufferViews"].Size()) - 1), alloc());
+        value.AddMember("mimeType", rapidjson::Value("image/png", alloc()), alloc());
+    }
+    else
+    {
+        // External：落旁路 PNG 文件（与 `.bin` **同目录**）+ 相对文件名 `uri`。
+        // ⚠️ io 的 path.h 没有"取目录"设施（实测 0 命中）⇒ 用 `remove_extension(.gltf)` 拼前缀。
+        const Path file = texture_base_ + Path(std::to_string(images_.size()) + ".png");
+        // 就地写（不调用文件末尾那个 `write_file`：它是**匿名命名空间**内的实体，此处前向声明
+        // 会落进另一个命名空间从而变成第二个重载 ⇒ 既有调用点报 C2668 二义 ✗ 实测踩到）。
+        // 用与它**同一写法** `std::filesystem::path(path.native())` ⇒ Windows 宽路径 / 中文路径安全。
+        std::ofstream out(std::filesystem::path(file.native()), std::ios::binary | std::ios::trunc);
+        if (!out)
+        {
+            warn("write_gltf: 无法写入贴图文件 '{}' ⇒ 该贴图已跳过", file.string());
+            return -1;
+        }
+        out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        out.close();
+        const std::string uri = texture_uri_prefix_ + std::to_string(images_.size()) + ".png";
+        value.AddMember("uri", rapidjson::Value(uri.c_str(), alloc()), alloc());
+    }
+    add_extras(value, image);
+
+    array("images").PushBack(value, alloc());
+    images_.push_back(&image);
+    return static_cast<int>(doc_["images"].Size()) - 1;
+}
+
+int Builder::build_sampler(const Sampler& sampler)
+{
+    for (std::size_t i = 0; i < samplers_.size(); ++i)
+    {
+        if (samplers_[i] == &sampler)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    // 引擎枚举 → glTF 数值：**必须显式映射**（引擎值对齐 VkFilter/VkSamplerAddressMode 的 0/1/2，
+    // 而 glTF 用 9728/9729 与 10497/33648/33071）。实测（2026-09-25）：**校验器不校验这些枚举**
+    //（`magFilter: 7` 报 0 error）⇒ 写错不会被第三方发现 ⇒ 只能靠这里写对 + 单测断言。
+    const auto gltf_filter = [](Filter filter) { return filter == Filter::Nearest ? 9728 : 9729; };
+    const auto gltf_address = [](AddressMode mode) {
+        switch (mode)
+        {
+        case AddressMode::MirrorRepeat:
+            return 33648;
+        case AddressMode::ClampToEdge:
+            return 33071;
+        case AddressMode::Repeat:
+        default:
+            return 10497;
+        }
+    };
+
+    // ⚠️ 引擎有 W 轴寻址、glTF 只有 `wrapS`/`wrapT` ⇒ 不可表达时**明确 warn**（不静默丢）。
+    if (sampler.address_mode_w != sampler.address_mode_u && !warned_wrap_w_)
+    {
+        warn("write_gltf: 采样器的 W 轴寻址与 U 不同，而 glTF `samplers` 无 `wrapR` ⇒ 已按 U 写出");
+        warned_wrap_w_ = true;
+    }
+    // ⚠️ 各向异性在 glTF 无字段（纹理本身仍照写，仅此参数不可表达）。
+    if (sampler.max_anisotropy > 0.0f && !warned_anisotropy_)
+    {
+        warn("write_gltf: 采样器各向异性 {}（glTF 无对应字段）⇒ 已忽略", sampler.max_anisotropy);
+        warned_anisotropy_ = true;
+    }
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    value.AddMember("magFilter", rapidjson::Value(gltf_filter(sampler.mag_filter)), alloc());
+    value.AddMember("minFilter", rapidjson::Value(gltf_filter(sampler.min_filter)), alloc());
+    value.AddMember("wrapS", rapidjson::Value(gltf_address(sampler.address_mode_u)), alloc());
+    value.AddMember("wrapT", rapidjson::Value(gltf_address(sampler.address_mode_v)), alloc());
+    add_extras(value, sampler);
+
+    array("samplers").PushBack(value, alloc());
+    samplers_.push_back(&sampler);
+    return static_cast<int>(doc_["samplers"].Size()) - 1;
+}
+
+int Builder::build_texture(int image_index, int sampler_index)
+{
+    const std::array<int, 2> key{image_index, sampler_index};
+    for (std::size_t i = 0; i < textures_.size(); ++i)
+    {
+        if (textures_[i] == key)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    rapidjson::Value value(rapidjson::kObjectType);
+    // `source` **必填**：实测缺它校验器报 0 error（不把关）⇒ 只能自己保证（此处 image_index 由
+    // build_image 保证非负；负值属调用侧 bug，直接拒绝而不是写出坏引用）。
+    if (image_index < 0)
+    {
+        warn("write_gltf: 纹理的 `source` 索引无效（{}）⇒ 该纹理已跳过", image_index);
+        return -1;
+    }
+    value.AddMember("source", rapidjson::Value(image_index), alloc());
+    if (sampler_index >= 0)
+    {
+        value.AddMember("sampler", rapidjson::Value(sampler_index), alloc());
+    }
+    array("textures").PushBack(value, alloc());
+    textures_.push_back(key);
+    return static_cast<int>(doc_["textures"].Size()) - 1;
+}
+
 int Builder::build_material(const Material& material)
 {
     for (std::size_t i = 0; i < materials_.size(); ++i)
@@ -475,12 +651,21 @@ int Builder::build_material(const Material& material)
         }
     }
 
-    if (!warned_texture_
-        && (material.base_color_image || material.emissive_image || material.metallic_roughness_image))
-    {
-        warn("write_gltf: 首期不出纹理（`*_image` 需 PNG/JPEG 编码）—— 只写因子，纹理被忽略");
-        warned_texture_ = true;
-    }
+    // 纹理三件套：`image`（按 `Image*` 去重）→ `texture`（按 {source, sampler} 去重）。
+    // `sampler` 是本材质的**一个共享采样器** ⇒ 先建一次，三条纹理信息都引用它（glTF 语义如此）。
+    // 编码失败（`build_image` 返回 -1）⇒ 该贴图**整体跳过**，只留因子（不写坏的 `source` 引用 ✓）。
+    const int sampler_index = material.sampler ? build_sampler(*material.sampler) : -1;
+    const auto texture_of = [this, sampler_index](const ref_ptr<Image>& image) -> int {
+        if (!image)
+        {
+            return -1;
+        }
+        const int image_index = build_image(*image);
+        return image_index < 0 ? -1 : build_texture(image_index, sampler_index);
+    };
+    const int base_color_texture = texture_of(material.base_color_image);
+    const int mr_texture = texture_of(material.metallic_roughness_image);
+    const int emissive_texture = texture_of(material.emissive_image);
     if (!warned_shader_ && !material.shader.empty())
     {
         warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
@@ -499,6 +684,20 @@ int Builder::build_material(const Material& material)
     pbr.AddMember("baseColorFactor", base_color_factor, alloc());
     pbr.AddMember("metallicFactor", rapidjson::Value(static_cast<double>(material.metallic_factor)), alloc());
     pbr.AddMember("roughnessFactor", rapidjson::Value(static_cast<double>(material.roughness_factor)), alloc());
+    // 纹理信息：`index` = `textures[]` 索引；**省略 `texCoord`** = 用 TEXCOORD_0（规范默认）。
+    // `*_image` 为空或编码失败时上面已给出 -1 ⇒ 这里就不写该键（材质退化为纯因子）。
+    if (base_color_texture >= 0)
+    {
+        rapidjson::Value info(rapidjson::kObjectType);
+        info.AddMember("index", rapidjson::Value(base_color_texture), alloc());
+        pbr.AddMember("baseColorTexture", info, alloc());
+    }
+    if (mr_texture >= 0)
+    {
+        rapidjson::Value info(rapidjson::kObjectType);
+        info.AddMember("index", rapidjson::Value(mr_texture), alloc());
+        pbr.AddMember("metallicRoughnessTexture", info, alloc());
+    }
 
     rapidjson::Value value(rapidjson::kObjectType);
     value.AddMember("pbrMetallicRoughness", pbr, alloc());
@@ -509,6 +708,12 @@ int Builder::build_material(const Material& material)
         emissive_factor.PushBack(rapidjson::Value(static_cast<double>(emissive[i])), alloc());
     }
     value.AddMember("emissiveFactor", emissive_factor, alloc());
+    if (emissive_texture >= 0)
+    {
+        rapidjson::Value info(rapidjson::kObjectType);
+        info.AddMember("index", rapidjson::Value(emissive_texture), alloc());
+        value.AddMember("emissiveTexture", info, alloc());
+    }
     if (material.double_sided)
     {
         value.AddMember("doubleSided", rapidjson::Value(true), alloc());
@@ -1189,7 +1394,13 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
         bin_uri = (simple_filename(bin_path) + file_extension(bin_path)).string();
     }
 
-    Builder builder(options, bin_uri, generator_for(options), embedded);
+    // External 容器的贴图落盘前缀（与 `.bin` 完全同法：`<dir>/<name>_tex` + `<n>.png`）：
+    //   `texture_base_` = 带目录的完整前缀（落盘用）；`texture_uri_prefix_` = 只留文件名的部分
+    //   （JSON 里的相对 `uri` 用）—— 两者同源，故不会指纹到不同目录。
+    const Path texture_base = remove_extension(filename) + Path("_tex");
+    const std::string texture_uri_prefix = simple_filename(texture_base).string();
+
+    Builder builder(options, bin_uri, generator_for(options), embedded, texture_base, texture_uri_prefix);
     if (!builder.build(root))
     {
         return false;

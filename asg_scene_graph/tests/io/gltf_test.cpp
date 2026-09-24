@@ -36,6 +36,7 @@
 #include <asg/nodes/geometry_builder.h>
 #include <asg/nodes/group.h>
 #include <asg/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
+#include <asg/core/array2d.h> // 纹理测试：UBVec4Array2D（2×2 RGBA8 贴图）
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
 #include <asg/state/material.h>
@@ -568,6 +569,149 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
 
     cleanup(path);
     cleanup(bin_path);
+}
+
+TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 外部校验判据", "[io][gltf]")
+{
+    // 带贴图样本：写 `{Compat, External}` ⇒ `.gltf` + `.bin` + `<name>_tex0.png` 三件同目录落盘。
+    // 外部判据 = `tests/CMakeLists.txt` 的 `gltf_external_validate_textures`（官方校验器）。
+    const auto path = temp_path("pls_gltf_tex.gltf");
+    const auto bin_path = temp_path("pls_gltf_tex.bin");
+    const auto png_path = temp_path("pls_gltf_tex_tex0.png");
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+
+    // 2×2 RGBA8：用**裸字节**填充（不依赖 ubvec4 的成员名 —— 与 io/image_codec.cpp 同一手法）。
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            bytes[i * 4u + 0] = static_cast<std::uint8_t>(i * 60u); // R
+            bytes[i * 4u + 1] = 0u;                                 // G
+            bytes[i * 4u + 2] = 0u;                                 // B
+            bytes[i * 4u + 3] = 255u;                               // A
+        }
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM（与桥仓 / io 的约定一致）
+    auto image = asg::Image::create(pixels);
+
+    auto material = asg::Material::create();
+    material->base_color_image = image;
+    material->emissive_image = image; // 同一张 ⇒ `images` / `textures` 应**去重**
+    auto sampler = asg::Sampler::create();
+    sampler->mag_filter = asg::Filter::Nearest;              // → glTF 9728
+    sampler->min_filter = asg::Filter::Linear;               // → glTF 9729
+    sampler->address_mode_u = asg::AddressMode::ClampToEdge; // → glTF 33071
+    material->sampler = sampler;                             // v 未设 ⇒ Repeat(10497)
+
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+
+    REQUIRE(asg::write_gltf(root, path.string()));
+
+    const auto doc = parse_file(path);
+
+    // --- 纹理三件套（去重 + 枚举映射）---------------------------------------
+    REQUIRE(doc.HasMember("images"));
+    REQUIRE(doc["images"].Size() == 1u); // 两个材质槽引用同一 `Image*` ⇒ 去重
+    REQUIRE(std::string(doc["images"][0]["uri"].GetString()) == "pls_gltf_tex_tex0.png");
+    REQUIRE(doc.HasMember("samplers"));
+    REQUIRE(doc["samplers"].Size() == 1u);
+    // ⚠️ 必须写 glTF 数值（引擎枚举是 0/1/2，而实测**校验器不校验这些枚举** ⇒ 写错无人发现）
+    REQUIRE(doc["samplers"][0]["magFilter"].GetInt() == 9728);
+    REQUIRE(doc["samplers"][0]["minFilter"].GetInt() == 9729);
+    REQUIRE(doc["samplers"][0]["wrapS"].GetInt() == 33071);
+    REQUIRE(doc["samplers"][0]["wrapT"].GetInt() == 10497);
+    REQUIRE(doc.HasMember("textures"));
+    REQUIRE(doc["textures"].Size() == 1u); // {source, sampler} 相同 ⇒ 去重
+    REQUIRE(doc["textures"][0]["source"].GetInt() == 0);
+    REQUIRE(doc["textures"][0]["sampler"].GetInt() == 0);
+
+    // --- 材质引用 -----------------------------------------------------------
+    REQUIRE(doc["materials"].Size() == 1u);
+    REQUIRE(doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["index"].GetInt() == 0);
+    REQUIRE(doc["materials"][0]["emissiveTexture"]["index"].GetInt() == 0);
+
+    // --- 旁路 PNG 真落盘 + 真 PNG（魔数）------------------------------------
+    REQUIRE(std::filesystem::exists(png_path));
+    REQUIRE(std::filesystem::file_size(png_path) > 0u);
+    {
+        std::ifstream in(png_path, std::ios::binary);
+        REQUIRE(in.good());
+        std::uint8_t magic[4] = {};
+        in.read(reinterpret_cast<char*>(magic), 4);
+        // PNG 签名首 4 字节：\x89 'P' 'N' 'G' ⇒ 证明写出的是真图片（实测校验器会**真解码**）
+        REQUIRE(magic[0] == 0x89u);
+        REQUIRE(magic[1] == 'P');
+        REQUIRE(magic[2] == 'N');
+        REQUIRE(magic[3] == 'G');
+    }
+
+    // --- 往返（读侧判据）：三容器各走一条 `image_at` 分支 ---------------------
+    // 公共断言：材质三处贴图 / 采样器枚举 / 像素逐点（写侧填充 R=0,60,120,180，A=255）
+    const auto check_reread = [](const asg::ref_ptr<asg::Group>& root, const char* what) {
+        INFO(what);
+        REQUIRE(root != nullptr);
+        REQUIRE(root->children().size() == 1u);
+        const auto read_geometry = root->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        const asg::ref_ptr<asg::Material>& read_material = read_geometry->material;
+        REQUIRE(read_material != nullptr);
+        REQUIRE(read_material->base_color_image != nullptr);
+        const asg::ref_ptr<asg::Data>& read_data = read_material->base_color_image->data;
+        REQUIRE(read_data != nullptr); // ⚠️ 守卫：先前直接链式解引用 `->data->...`（空则崩）
+        REQUIRE(read_material->base_color_image->width() == 2u);
+        REQUIRE(read_material->base_color_image->height() == 2u);
+        REQUIRE(read_material->base_color_image->format == 37u); // RGBA8（与写侧约定一致）
+        const auto* bytes = static_cast<const std::uint8_t*>(read_data->data_pointer());
+        REQUIRE(bytes != nullptr);
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            REQUIRE(bytes[i * 4u + 0] == static_cast<std::uint8_t>(i * 60u));
+            REQUIRE(bytes[i * 4u + 3] == 255u);
+        }
+        REQUIRE(read_material->emissive_image != nullptr); // 与 base 同一 `Image` ⇒ 读侧也应非空
+        REQUIRE(read_material->sampler != nullptr);
+        REQUIRE(read_material->sampler->mag_filter == asg::Filter::Nearest);
+        REQUIRE(read_material->sampler->min_filter == asg::Filter::Linear);
+        REQUIRE(read_material->sampler->address_mode_u == asg::AddressMode::ClampToEdge);
+        REQUIRE(read_material->sampler->address_mode_v == asg::AddressMode::Repeat);
+        // glTF 无 `wrapR` ⇒ W 轴按 U（与写出器对称）
+        REQUIRE(read_material->sampler->address_mode_w == asg::AddressMode::ClampToEdge);
+    };
+
+    // ① External：走 `read_file_bytes`（外部 PNG 文件）
+    check_reread(asg::read_gltf(path.string()).cast<asg::Group>(), "External（外部 PNG）");
+
+    // ② Embedded：走图片**自己的** data URI（且不产旁路 PNG）
+    {
+        const auto emb_path = temp_path("pls_gltf_tex_emb.gltf");
+        cleanup(emb_path);
+        asg::GltfWriteOptions embedded;
+        embedded.container = asg::GltfContainer::Embedded;
+        REQUIRE(asg::write_gltf(root, emb_path.string(), embedded));
+        check_reread(asg::read_gltf(emb_path.string()).cast<asg::Group>(), "Embedded（图片 data URI）");
+        cleanup(emb_path);
+    }
+
+    // ③ Binary（GLB）：走 `bufferView` + `mimeType`（`bin_` 切片）
+    {
+        const auto glb_path = temp_path("pls_gltf_tex.glb");
+        cleanup(glb_path);
+        asg::GltfWriteOptions binary;
+        binary.container = asg::GltfContainer::Binary;
+        REQUIRE(asg::write_gltf(root, glb_path.string(), binary));
+        check_reread(asg::read_gltf(glb_path.string()).cast<asg::Group>(), "Binary（bufferView）");
+        cleanup(glb_path);
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
 }
 
 TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extensionsUsed）+ 往返", "[io][gltf]")

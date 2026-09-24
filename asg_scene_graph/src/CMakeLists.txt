@@ -140,6 +140,11 @@ set_target_properties(asg PROPERTIES EXPORT_NAME scenegraph)
 # ⇒ 「本库要求 C++20」是**接口契约**，不是本目录的编译选项。
 target_compile_features(asg PUBLIC cxx_std_20)
 
+# 图片编解码（glTF `images` 的 PNG/JPEG 字节 ⇄ `Image`）：**内部**实现，不进公共头。
+# 库内自带一份 stb 实现（编进 asg.dll）；桥仓另有一份（静态库 → exe）—— 分处两个模块
+# ⇒ 不会重复符号 ✓。加在这里而非上面的源文件清单，是为了让"新增 B1 相关文件"一处可读。
+target_sources(asg PRIVATE io/image_codec.cpp)
+
 # 公共头文件目录（使用方通过 #include <asg/...> 访问）。
 # BUILD_INTERFACE 供源树内使用（examples / tools / tests），INSTALL_INTERFACE 供
 # install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 asg 是顶层
