@@ -58,7 +58,7 @@ add_executable(mt_stress
 target_link_libraries(mt_stress PRIVATE asg::scenegraph)
 asg_deploy_shaders(mt_stress)
 
-# 多后端最小验证：对照 DG 官方 Tutorial01，独立于 PLS backend 验证 Diligent 在
+# 多后端最小验证：对照 DG 官方 Tutorial01，独立于 asg backend 验证 Diligent 在
 # D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
 # 直接链接 DG 四后端库 + glfw，不走 asg 的 DgContext 封装。
 # 用法：gl_minimal [-m d3d11|d3d12|gl|vk]，默认 OpenGL。

@@ -1,10 +1,10 @@
 # maths/ —— 数学库
 
-VSG `maths` 模块 → PLS `maths` 域的迁移档案。记录命名整改、bug 修复、设计差异（除 transform 外纯 header）。
+VSG `maths` 模块 → asg `maths` 域的迁移档案。记录命名整改、bug 修复、设计差异（除 transform 外纯 header）。
 
 ## 文件清单
 
-| h 文件 | cpp 文件 | 职责 | PLS 状态 |
+| h 文件 | cpp 文件 | 职责 | asg 状态 |
 |--------|---------|------|:--------:|
 | box.h | | 轴对齐包围盒 | ✅已实现 |
 | clamp.h | | 数值钳制 | ✅已实现 |

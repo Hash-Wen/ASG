@@ -66,7 +66,7 @@ inline constexpr const char* k_gl_base_tex_array = "g_tex";
 // **类型两端一致**：cube 无法进 Texture2DArray，故 GL 端这三张也用独立 `TextureCube`/
 // `Texture2D`（GL 支持独立绑纹理，只是**不能 per-draw 换**；本组资源整帧不变，正好满足）。
 //
-// §13.2 判据（D86 澄清）：**只由 PLS 声明**（用户源经 ABI 头间接获得）⇒ 允许，不踩
+// §13.2 判据（D86 澄清）：**只由 asg 声明**（用户源经 ABI 头间接获得）⇒ 允许，不踩
 // 「用户自声明第 N 张贴图」红线。
 //
 // 采样器名遵循 DG 的 `<纹理名>_sampler` 约定（GL 端 DG 按纹理名自动关联进 combined sampler）。
@@ -119,13 +119,13 @@ inline constexpr const char* k_psinput_struct = "PlsPSInput";
 // T1 契约轨（`pls_*()` ABI）：设计见 docs/planning/t1_contract_abi.md
 // ---------------------------------------------------------------------------
 // T1 与 T2 的区别：用户**不声明**资源、**不写入口**，只实现一个材质函数并调用 ABI 函数；
-// 入口与资源声明由 PLS 的**包装源**（下面的 wrapper）提供，两端各一份实现头吸收差异。
+// 入口与资源声明由 asg 的**包装源**（下面的 wrapper）提供，两端各一份实现头吸收差异。
 
 // 用户源唯一 include（轨道判据）：GL 平台重定向到 GL 实现（同 k_psinput_include 的做法）。
 inline constexpr const char* k_abi_include = "pls_abi.hlsli";
 inline constexpr const char* k_abi_gl_include = "pls_abi_gl.hlsli";
 
-// PLS 提供的 PS 入口（包装源）文件名，按平台分列；与内置程序（record*.hlsl）**并存但互斥使用**。
+// asg 提供的 PS 入口（包装源）文件名，按平台分列；与内置程序（record*.hlsl）**并存但互斥使用**。
 inline constexpr const char* k_abi_wrapper_modern = "pls_ps_modern.hlsl";
 inline constexpr const char* k_abi_wrapper_gl = "pls_ps_gl.hlsl";
 // GL 的**单面材质**变体（多收 `SV_IsFrontFace` + 首行 `discard` 背面）：

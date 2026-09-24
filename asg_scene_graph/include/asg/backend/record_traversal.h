@@ -20,10 +20,10 @@ struct DgContext;
 // 场景遍历 → DG 绘制命令的记录器（对齐 VSG vsg::RecordTraversal）。遍历场景图
 // 收集 Geometry 的分离顶点数组，建/复用 DG 缓冲与纹理资源，提交 DrawIndexed。
 //
-// 与 VSG 原版差异（PLS 决策 D3 砍 Command 体系）：
-//   - VSG 用 Geometry 的 DrawIndexed 命令 + DescriptorImage 描述符；PLS 由本类
+// 与 VSG 原版差异（asg 决策 D3 砍 Command 体系）：
+//   - VSG 用 Geometry 的 DrawIndexed 命令 + DescriptorImage 描述符；asg 由本类
 //     直接消费 Geometry 的分离数组与 image/sampler 纯数据建 DG 资源。
-//   - VSG RecordTraversal 记录到 commandBuffer；PLS 直接在 IDeviceContext 执行。
+//   - VSG RecordTraversal 记录到 commandBuffer；asg 直接在 IDeviceContext 执行。
 //
 // 采用 PIMPL 封装 Diligent 类型：公共接口不暴露 DG 头文件，与 RenderEngine 一致。
 // 构造接收 DgContext（RenderEngine 持有的 DG 设备/上下文/交换链），资源生命周期

@@ -47,7 +47,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
-// Diligent：内部私有引用（本工具直接测 DG + FX，不走 pls 封装）。
+// Diligent：内部私有引用（本工具直接测 DG + FX，不走 asg 封装）。
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"

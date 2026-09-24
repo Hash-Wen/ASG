@@ -24,7 +24,7 @@ namespace asg
 // events_，再 handle_events 分发给所有注册的事件处理器（CloseHandler /
 // Trackball 等）。处理器是 Visitor 子类，经事件类的 accept 双重派发接收。
 //
-// VSG 原版 Viewer 含多视图、command graph、线程化、动画等完整能力，PLS 最小化
+// VSG 原版 Viewer 含多视图、command graph、线程化、动画等完整能力，asg 最小化
 // 仅保留「开窗 + 事件分发 + 循环渲染」链路（B1 事件接入，见 docs/planning/archive/roadmap_v2.md）。
 // ---------------------------------------------------------------------------
 class ASG_API Viewer : public Inherit<Object, Viewer>

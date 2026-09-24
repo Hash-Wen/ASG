@@ -1,6 +1,6 @@
 # nodes 域待办清单（**第一轮草案** — 待逐族确认后定稿）
 
-**基线**：VSG 1.1.16 / PLS 2026-09-15 工作区（HEAD `857f22c`）。
+**基线**：VSG 1.1.16 / asg 2026-09-15 工作区（HEAD `857f22c`）。
 **优先级口径**（同 `audit/core/README.md` §6）：**P0** 正确性/缺项/隐患 · **P1** 一致性/规范 · **P2** 优化/现代化。
 **状态**：⬜ 未排期（本轮只登记分类草案，未动手）。
 **来源**：`nodes_mapping.md` 第一轮分类 + `roadmap_v5.md` MD7/MD8/A.4 + `planning/capability_plan.md` §1.2/§1.5。
@@ -42,7 +42,7 @@
 
 | 依赖 | 位置 | 关系 |
 |---|---|---|
-| `Mask` 已存在零使用 | `core`（`include/pls/core/mask.h`） | 族 2 的剪枝机制要用它 ⇒ 属"消费者出现"的典型 |
+| `Mask` 已存在零使用 | `core`（`include/asg/core/mask.h`） | 族 2 的剪枝机制要用它 ⇒ 属"消费者出现"的典型 |
 | 透明排序 / 渲染队列 | `audit/state/state_todo_list.md` **P1-2** | 与 `Layer`/`DepthSorted` 是同一设计的两侧 |
 | 实例化提交路径 | `audit/backend`（待建）+ `backlog.md` 2026-09-12 P2 第 8 项 | `InstanceNode` 落地依赖它 |
 | 许可合规 **P-c** | `roadmap_v5.md` B 节 | **第一次搬之前**先定"逐文件标注来源 + 保留 VSG 版权声明"的模板（MIT 要求，漏了即违规） |

@@ -1,6 +1,6 @@
 # state 域能力总清单（材质 / PBR 切片）
 
-**基线**：PLS 2026-09-15 工作区（**未提交**；含 v5 G2 多光源 + G3 IBL/天空盒 + 采样器寻址模式修复），HEAD = `8098780`。
+**基线**：asg 2026-09-15 工作区（**未提交**；含 v5 G2 多光源 + G3 IBL/天空盒 + 采样器寻址模式修复），HEAD = `8098780`。
 **参照**：① glTF 2.0 规范（客观标准）② VSG 形态（`planning/capability_plan.md` §1.3；VSG 无 PBR，只取形态）。
 **图例**（同 `audit/core/README.md` §6）：✅ 完整 · 🟡 部分/形态差异 · ➖ 无对应（有意）· ❌ 无对应且属缺失。
 **证据**：`文件:行` 为审计当日实测位置；本表**动代码时须同步对应行**。
@@ -9,7 +9,7 @@
 
 | 能力项 | 参照（glTF 2.0） | 现状 | 证据 | 门禁覆盖 |
 |---|---|---|---|---|
-| baseColor 贴图 + 系数 | `baseColorTexture` / `baseColorFactor` | ✅ | `include/pls/state/material.h:28,32`；序列化 `src/state/material.cpp:111-117,135-140` | `gpu_rg_*`（t0/t4）|
+| baseColor 贴图 + 系数 | `baseColorTexture` / `baseColorFactor` | ✅ | `include/asg/state/material.h:28,32`；序列化 `src/state/material.cpp:111-117,135-140` | `gpu_rg_*`（t0/t4）|
 | emissive 贴图 + 系数 | `emissiveTexture` / `emissiveFactor` | 🟡 **仅 RGB**（无 `KHR_materials_emissive_strength`） | `material.h:34,36`；`material.cpp:119-123` | `gpu_t1mr` |
 | metallic / roughness **系数** | `metallicFactor` / `roughnessFactor` | ✅ | `material.h:50,52`；`material.cpp:126-127` | `gpu_t1mr` + `gpu_t1_params_*` |
 | metallic-roughness **贴图**（G=roughness / B=metallic） | `metallicRoughnessTexture` | ✅ | `material.h:55`；桥候选型 `pls_data_bridge/src/assimp_reader_writer.cpp:169-170` | `gpu_t1mr`（真 MR 贴图唯一用例）|

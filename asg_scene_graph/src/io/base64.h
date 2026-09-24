@@ -5,7 +5,7 @@
 //
 // 为什么要抽出来（原为 `extras.cpp` 的匿名命名空间实现）：两个消费者都要求**同一份**实现，
 // 否则会出现"两套编码悄悄不一致"这类只在深水区才炸的问题：
-//   1. `pls/io/extras.h` 的 `BLOB/64|128` 值 ⇒ JSON 字符串（口径见 `core/value.h` 的 BLOB 注释）；
+//   1. `asg/io/extras.h` 的 `BLOB/64|128` 值 ⇒ JSON 字符串（口径见 `core/value.h` 的 BLOB 注释）；
 //   2. glTF 的 **Data URI** 缓冲区（`{Compat, Embedded}` 容器：`buffers[0].uri` =
 //      `data:application/octet-stream;base64,<载荷>`）。
 //

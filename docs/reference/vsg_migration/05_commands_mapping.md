@@ -2,13 +2,13 @@
 
 VSG `commands` 模块的迁移档案。
 
-> **处置（2026-09-10 归档）：➖ 不迁移。** v3 决策 D2 已结案——PLS 不恢复 CommandGraph / Commands
+> **处置（2026-09-10 归档）：➖ 不迁移。** v3 决策 D2 已结案——asg 不恢复 CommandGraph / Commands
 > 体系（并行录制走 DG deferred context，见 `docs/planning/archive/roadmap_v3.md` §3 D2）。
-> 下方 VSG 文件清单仅作对照留档，**不得据此认为 PLS 待实现**。
+> 下方 VSG 文件清单仅作对照留档，**不得据此认为 asg 待实现**。
 
 ## 文件清单
 
-| h 文件 | cpp 文件 | 职责 | PLS 状态 |
+| h 文件 | cpp 文件 | 职责 | asg 状态 |
 |--------|---------|------|:--------:|
 | BeginQuery.h | BeginQuery.cpp | 开始查询 | |
 | BindIndexBuffer.h | BindIndexBuffer.cpp | 绑定索引缓冲 | |

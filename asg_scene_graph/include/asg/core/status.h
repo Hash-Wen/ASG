@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Status / StatusCategory —— 错误状态值类型体系（core 域，零外部依赖）
 //
-// 定位：PLS 的「错误处理基础类型」，与 Object/ref_ptr 侵入式引用计数体系**平行**，
+// 定位：asg 的「错误处理基础类型」，与 Object/ref_ptr 侵入式引用计数体系**平行**，
 // 按值传递（不继承 Object）。对齐 C++ 业界成熟范式：
 //   - StatusCategory（继承点）  ~ std::error_category（C++11 标准库）
 //   - Status（值类型）           ~ std::error_code / 简化的 absl::Status
@@ -36,7 +36,7 @@ namespace asg
 {
 
 // ---------------------------------------------------------------------------
-// StatusCode —— 核心域通用错误码（语义对齐 absl::StatusCode / gRPC，裁剪 PLS 不需要
+// StatusCode —— 核心域通用错误码（语义对齐 absl::StatusCode / gRPC，裁剪 asg 不需要
 // 的认证/并发事务码，补充领域特化的 NotSupported/FileError/ParseError）。
 //
 // 枚举底层为 int：值一旦发布即为稳定标识（序列化/跨进程），只增不改不删；
@@ -81,7 +81,7 @@ class ASG_API StatusCategory
 public:
     virtual ~StatusCategory() = default;
 
-    // 域名标识（如 "pls"、"geo_engine"），用于 to_string/序列化。
+    // 域名标识（如 "asg"、"geo_engine"），用于 to_string/序列化。
     virtual const char* name() const noexcept = 0;
 
     // 码 → 可读消息（码名或描述，由实现决定；核心域返回码名如 "FileError"）。

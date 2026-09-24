@@ -15,7 +15,7 @@ namespace asg::db
 {
 
 // 把 image（须为 RGBA8，即 data 为 Array2D<ubvec4>）写成 PNG 文件（覆盖已存在文件）。
-// 成功返回 true；无数据 / 非 RGBA8 / 写盘失败返回 false（失败原因经 pls Logger 输出）。
+// 成功返回 true；无数据 / 非 RGBA8 / 写盘失败返回 false（失败原因经 asg Logger 输出）。
 bool write_png(const asg::Image& image, const asg::Path& filename);
 
 } // namespace asg::db

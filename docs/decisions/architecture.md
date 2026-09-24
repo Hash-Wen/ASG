@@ -1,6 +1,6 @@
-# PLS 架构设计
+# asg 架构设计
 
-> 本文档描述 PLS 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
+> 本文档描述 asg 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
 > 目录结构、编码规范、构建约定详见 `AGENTS.md`；实现规划见 `docs/planning/roadmap_v4.md`
 > （**v4 已收官 2026-09-12**；下一里程碑 = 四库拆分 **D80**，未排期）。
 
@@ -8,7 +8,7 @@
 
 ## 1. 概述
 
-PLS（Please, Let it show）是一个个人渲染场景图项目，设计上借鉴 VulkanSceneGraph（VSG），但将底层渲染交给 Diligent Engine 以简化跨平台支持。
+asg（Please, Let it show）是一个个人渲染场景图项目，设计上借鉴 VulkanSceneGraph（VSG），但将底层渲染交给 Diligent Engine 以简化跨平台支持。
 
 核心设计目标：
 
@@ -16,19 +16,19 @@ PLS（Please, Let it show）是一个个人渲染场景图项目，设计上借�
 - 渲染是场景图的**消费者**，通过访问者（visitor）模式遍历场景图并生成绘制命令。
 - 分层清晰，编译隔离，核心逻辑可脱离 GPU 独立测试。
 
-**当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `pls::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。
+**当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `asg::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。
 
 ---
 
 ## 2. 分层架构
 
-PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls::pls`，内部按功能域组织头文件（`include/pls/<域>/`）与源文件（`src/<域>/`）。
+asg 是**单库 `asg`（SHARED）+ 功能域划分**：一个 CMake target `asg::asg`，内部按功能域组织头文件（`include/asg/<域>/`）与源文件（`src/<域>/`）。
 
 ```
 ┌─────────────────────────────────────────────────────────┐
 │  examples（示例 / 应用层）                                  │
 ├─────────────────────────────────────────────────────────┤
-│  pls 单库（SHARED，命名空间统一 pls::）                      │
+│  asg 单库（SHARED，命名空间统一 asg::）                      │
 │                                                         │
 │   app       （Viewer/View/Camera/Window/Trackball，对齐 vsg/app）│
 │   ui        （事件数据：PointerEvent/KeyEvent 等，header-only） │
@@ -57,7 +57,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 - `core`/`maths`/`nodes`/`state`/`io`/`ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
-- **命名空间统一 `pls::`**：域划分只是目录/文件组织方式，不引入 `pls::core`/`pls::maths`/`pls::app` 等子命名空间（与 VSG 一致——VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`）。
+- **命名空间统一 `asg::`**：域划分只是目录/文件组织方式，不引入 `asg::core`/`asg::maths`/`asg::app` 等子命名空间（与 VSG 一致——VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`）。
 
 ---
 
@@ -128,21 +128,21 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 - **理由**：编译隔离、可测试性、未来可替换渲染后端。
 - **状态**：已采纳。
 
-### ADR-002：单库 `pls` + 功能域划分（取代原「三库拆分」）
+### ADR-002：单库 `asg` + 功能域划分（取代原「三库拆分」）
 
-- **决策**：**一个 CMake target `pls::pls`（SHARED）**，内部按 `core/maths/nodes/io/backend` 功能域组织文件；命名空间统一 `pls::`。
+- **决策**：**一个 CMake target `asg::asg`（SHARED）**，内部按 `core/maths/nodes/io/backend` 功能域组织文件；命名空间统一 `asg::`。
 - **理由**：个人项目追求简单，三库拆分（`foundation→graphics→render`）带来的链接边界收益有限，反而增加维护成本；单库 + 域划分足以保证关注点分离与编译隔离。
 - **状态**：已采纳（**取代**旧 ADR-002「三库拆分」）。
 
 ### ADR-003：DiligentCore 迁出独立构建（取代原「FetchContent 直连」）
 
-- **决策**：DiligentEngine 独立构建。源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\`，**基线 = 官方 master 分支**（`Source_latest`，本地 commit `bf9b8ae`，2026-09-07 构建；此前曾用 v2.5.6 稳定 tag，为排查 GL 后端缺陷于 2026-09 切回 master），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/<组件>/<配置>/`）；PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
-- **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 PLS 都重编；GL 缺陷需在 master 复现验证（`troubleshooting/gl_backend.md` §8.3）。
+- **决策**：DiligentEngine 独立构建。源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\`，**基线 = 官方 master 分支**（`Source_latest`，本地 commit `bf9b8ae`，2026-09-07 构建；此前曾用 v2.5.6 稳定 tag，为排查 GL 后端缺陷于 2026-09 切回 master），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/<组件>/<配置>/`）；asg 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore。
+- **理由**：Diligent 编译慢，独立构建可复用，避免每次配置 asg 都重编；GL 缺陷需在 master 复现验证（`troubleshooting/gl_backend.md` §8.3）。
 - **状态**：已采纳（**取代**旧 ADR-003「FetchContent + GIT_TAG master」）。版本路径演进见 `decisions.md` D11。
 
 ### ADR-004：vcpkg manifest 模式管理第三方依赖
 
-- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 pls 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
+- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
 - **理由**：跨平台一致、依赖声明即文档。
 - **状态**：已采纳。
 
@@ -154,7 +154,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 ### ADR-006：侵入式引用计数作为规范例外
 
-- **决策**：PLS 采用仿 VSG 的 `Object` + `ref_ptr<T>` 侵入式引用计数；裸 `new` 仅出现在 `ref_ptr` 受控构造点，对象引用计数归零时 `delete this`。在 `cpp_project_standard.md` 中为「严禁裸 new」增加例外条款。
+- **决策**：asg 采用仿 VSG 的 `Object` + `ref_ptr<T>` 侵入式引用计数；裸 `new` 仅出现在 `ref_ptr` 受控构造点，对象引用计数归零时 `delete this`。在 `cpp_project_standard.md` 中为「严禁裸 new」增加例外条款。
 - **理由**：侵入式计数避免 `std::shared_ptr` 控制块开销，支持对象池复用、多继承安全、自定义分配器等 VSG 核心特性，是「仿 VSG」目标的关键。
 - **状态**：已采纳。
 
@@ -164,21 +164,21 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 - **理由**：与 Google 风格及 Diligent 接口（多返回 bool/HRESULT）一致，避免异常带来的性能与 ABI 开销。
 - **状态**：已采纳。
 
-### ADR-008：命名空间统一 `pls::`，不分子命名空间
+### ADR-008：命名空间统一 `asg::`，不分子命名空间
 
-- **决策**：功能域仅作为**目录/文件组织方式**，命名空间统一 `pls::`，不引入 `pls::app`/`pls::core` 等子命名空间。即 `pls::Viewer`/`pls::View`/`pls::Camera`/`pls::Window`。
+- **决策**：功能域仅作为**目录/文件组织方式**，命名空间统一 `asg::`，不引入 `asg::app`/`asg::core` 等子命名空间。即 `asg::Viewer`/`asg::View`/`asg::Camera`/`asg::Window`。
 - **理由**：与现有代码一致，也与 VSG 一致（VSG 目录分 `vsg/app/` 但命名空间统一 `vsg::`），避免无意义的嵌套命名空间。
 - **状态**：已采纳。
 
 ### ADR-009：新增 `app` 域承载 Viewer 体系
 
-- **决策**：新增 `app` 域（`include/pls/app/` + `src/app/`），承载 `Viewer`/`View`/`Camera`/`Window`，对齐 VSG `vsg/app`；`app` 通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
+- **决策**：新增 `app` 域（`include/asg/app/` + `src/app/`），承载 `Viewer`/`View`/`Camera`/`Window`，对齐 VSG `vsg/app`；`app` 通过 `backend` 接口间接使用 Diligent，不直接碰 DG 头文件。
 - **理由**：延续 VSG「窗口与 Viewer 分离」「View = Camera + 子场景」的分层思想，同时守住 ADR-001 的边界（DG 隔离在 backend）。
 - **状态**：已采纳（已落地，里程碑 B 实现，见 `docs/planning/archive/roadmap_v2.md`）。
 
 ### ADR-010：Diligent 组件采用决策（Core / Tools / FX）
 
-- **背景（易混淆点）**：DiligentCore **仓库内部**就含 `GraphicsEngine*`/`GraphicsTools`/`ShaderTools`/`Archiver` 等模块；而官方 *DiligentTools* 与 *DiligentFX* 是**另外的独立仓库**。PLS 当前 install 只接 Core，但已在用 Core 内的 `GraphicsTools`（`MapHelper.hpp`、`GraphicsUtilities.h`）。
+- **背景（易混淆点）**：DiligentCore **仓库内部**就含 `GraphicsEngine*`/`GraphicsTools`/`ShaderTools`/`Archiver` 等模块；而官方 *DiligentTools* 与 *DiligentFX* 是**另外的独立仓库**。asg 当前 install 只接 Core，但已在用 Core 内的 `GraphicsTools`（`MapHelper.hpp`、`GraphicsUtilities.h`）。
 - **决策**：
   - 引擎/渲染一切需求优先在 DiligentCore 内满足，不因「想要官方功能」就无差别引入外部仓库；
   - **DiligentTools** 按需摘模块，明确的两条触发路径：① `Imgui`——做控制面板/单窗融合 UI 时引入（用官方实现，不自写）；② `TextureLoader`——改用 DDS/KTX2 压缩纹理、让 DG 生成 mip 链、加载 glTF 内嵌贴图时引入。`AssetLoader`/`NativeApp`/`RenderState*`/`HLSL2GLSLConverter` 不需要（已自持 assimp 桥与窗口）；
@@ -190,7 +190,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**：一个 CMake target `pls:
 
 - **背景**：DG 的 OpenGL 后端是 legacy 模拟后端，实测同一 PSO 连续 draw 间的**任何** per-draw 变化都不重放
   （换 SRB/纹理、per-draw uniform 三种机制、inline constants 均失效；master 仍复现、官方无修复预期，见
-  `docs/troubleshooting/gl_backend.md` §8.3 / §8.5）。v3 期间为保 GL 画面一致，PLS 被迫把世界矩阵、
+  `docs/troubleshooting/gl_backend.md` §8.3 / §8.5）。v3 期间为保 GL 画面一致，asg 被迫把世界矩阵、
   材质参数、纹理 slice **全部折进顶点属性**（E3-s-b 回退）——架构被 legacy 后端反向塑造。
 - **决策**：**一套渲染语义、两套提交策略**。
   - **共享层（单一实现，不分叉）**：场景遍历与收集（`collect_draw_items`）、材质纯数据语义

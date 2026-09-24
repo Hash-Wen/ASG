@@ -13,9 +13,9 @@ namespace asg
 // ---------------------------------------------------------------------------
 // Geometry
 //
-// 场景图叶子节点，参考 vsg::Geometry 设计，但按 PLS 决策 D4 改继承 Node
+// 场景图叶子节点，参考 vsg::Geometry 设计，但按 asg 决策 D4 改继承 Node
 // （VSG 原版继承 Command，走 state 域 Command 体系，配合 VertexDraw/BufferInfo
-// 命令缓冲渲染；PLS 砍掉 Command 体系，Geometry 作为纯数据叶子、自持顶点数组）。
+// 命令缓冲渲染；asg 砍掉 Command 体系，Geometry 作为纯数据叶子、自持顶点数组）。
 //
 // 顶点采用分离数组（roadmap_v2.md C1 架构纠正）：vertex_array / tex_coord_array /
 // color_array / indices 直接持 ref_ptr<Data>，对齐 VSG 公有成员直接读写风格。
@@ -41,7 +41,7 @@ public:
     ref_ptr<Data> normal_array;
     ref_ptr<Data> indices;           // 索引数据（D4 DrawIndexed 起用）
 
-    // C4 纹理挂载：纹理随几何走（PLS 砍掉 StateGroup/DescriptorImage 体系后最贴近的
+    // C4 纹理挂载：纹理随几何走（asg 砍掉 StateGroup/DescriptorImage 体系后最贴近的
     // 等价物）。image 为空时 backend 兜底 1×1 白纹理（统一纹理管线）；sampler 为空时
     // 用默认线性采样。
     ref_ptr<Image> image;

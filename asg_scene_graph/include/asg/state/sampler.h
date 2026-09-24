@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // 纹理采样参数（roadmap_v2.md C2，对齐 VSG vsg/state/Sampler.h）：
 //   过滤方式 + 寻址模式 + 各向异性倍数，纯配置纯数据。
-// 裁剪项（VSG 原版 15 个 Vulkan 成员 → PLS 6 个）：mipmapMode、mipLodBias、
+// 裁剪项（VSG 原版 15 个 Vulkan 成员 → asg 6 个）：mipmapMode、mipLodBias、
 //   anisotropyEnable（max_anisotropy > 0 即启用）、compareEnable/compareOp、
 //   minLod/maxLod、borderColor、unnormalizedCoordinates 均无消费者故不实现；
 //   若出现 mipmap/阴影采样等需求再按 08_io_mapping.md 惯例回补。

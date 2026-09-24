@@ -11,10 +11,10 @@
 //   - clone 无默认参数（clang-tidy virtual-default-arguments）。
 //   - 不迁移 explicit Value(Input&) 构造（读回统一走 read()）。
 //   - std::string 不做特化：value_size()/data_size() 保留 sizeof(T) 语义，
-//     与 StringArray 一致；VSG 按内容字节上报，PLS 无上传消费者，不迁移。
+//     与 StringArray 一致；VSG 按内容字节上报，asg 无上传消费者，不迁移。
 //   - data_release() 返回 nullptr：内嵌单值不可移交。
 //   - 不覆写 compare()：沿 Object::compare（VSG 同，无内容三态比较）。
-//   - 别名仅保留 PLS 现有类型集合（裁 pathValue 等，见文件底部）。
+//   - 别名仅保留 asg 现有类型集合（裁 pathValue 等，见文件底部）。
 // ---------------------------------------------------------------------------
 
 #include <asg/core/const_visitor.h>
@@ -58,7 +58,7 @@ struct ValueKindTraits
 {
     static constexpr const char* kind() noexcept
     {
-        // PLS 侧为 `_FLOAT32` 家族（`vec2/3/4`、`quat`、`mat4` 均为 float 分量）。
+        // asg 侧为 `_FLOAT32` 家族（`vec2/3/4`、`quat`、`mat4` 均为 float 分量）。
         if constexpr (std::is_same_v<T, bool>) return "BOOLEAN";
         else if constexpr (std::is_same_v<T, std::string>) return "STRING";
         else if constexpr (std::is_same_v<T, int8_t>) return "SCALAR/INT8";
@@ -74,7 +74,7 @@ struct ValueKindTraits
         else if constexpr (std::is_same_v<T, vec2>) return "VEC2/FLOAT32";
         else if constexpr (std::is_same_v<T, vec3>) return "VEC3/FLOAT32";
         else if constexpr (std::is_same_v<T, vec4>) return "VEC4/FLOAT32";
-        else if constexpr (std::is_same_v<T, quat>) return "QUAT/FLOAT32";   // EXT 无 QUAT ⇒ PLS 扩展
+        else if constexpr (std::is_same_v<T, quat>) return "QUAT/FLOAT32";   // EXT 无 QUAT ⇒ asg 扩展
         else if constexpr (std::is_same_v<T, mat4>) return "MAT4/FLOAT32";
         else if constexpr (std::is_same_v<T, block64>) return "BLOB/64";     // 非 JSON 原生 ⇒ base64
         else if constexpr (std::is_same_v<T, block128>) return "BLOB/128";
@@ -221,9 +221,9 @@ private:
     value_type _value{};
 };
 
-// 类型别名（PascalCase）。仅 PLS maths 现有类型对应的集合；VSG 的
-// pathValue/dboxValue 等 PLS 无对应类型（或会破坏 core 零依赖），不迁移。
-// boolValue 为 PLS 扩展（bool 经 int8 通道读写，供元数据 bool 值使用）。
+// 类型别名（PascalCase）。仅 asg maths 现有类型对应的集合；VSG 的
+// pathValue/dboxValue 等 asg 无对应类型（或会破坏 core 零依赖），不迁移。
+// boolValue 为 asg 扩展（bool 经 int8 通道读写，供元数据 bool 值使用）。
 using StringValue = Value<std::string>;
 using BoolValue = Value<bool>;
 using ByteValue = Value<int8_t>;

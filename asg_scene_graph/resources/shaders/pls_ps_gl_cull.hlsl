@@ -1,4 +1,4 @@
-// pls_ps_gl_cull.hlsl —— T1 契约轨的 **GL 端 PS 入口【单面材质版，背面剔除】**（PLS 提供，用户不写）
+// pls_ps_gl_cull.hlsl —— T1 契约轨的 **GL 端 PS 入口【单面材质版，背面剔除】**（asg 提供，用户不写）
 //
 // 与 `pls_ps_gl.hlsl` 的**唯一**差别：入口多收 `SV_IsFrontFace` 并在首行 `discard` 背面像素。
 // 为什么 GL 端必须在着色器层剔除：DG 的 GL 后端**不应用 PSO 的 `CullMode`**
@@ -10,7 +10,7 @@
 //   `pls_ps_gl.hlsl`（复用已有的 PSO 变体维度，**不新增数据通道/缓存键**）。
 //
 // 另一处差别（与 pls_ps_gl.hlsl 相同、非本文件独有）：GL 端的 `PlsPSInput`（pls_psinput_gl.hlsli）
-// 多带 `slice` / `emissive_slice` / `mr_slice`（PLS 的 GL VS 从 ATTRIB4/5/9 转发），必须折进
+// 多带 `slice` / `emissive_slice` / `mr_slice`（asg 的 GL VS 从 ATTRIB4/5/9 转发），必须折进
 // `PlsFragmentIn.pls_slices` 才能让 `pls_sample_*()` 采到正确的 array 层。
 //
 // VS 不在这里——T1 复用内置 GL VS（`record_vs_gl.hlsl`），与本文件配对。

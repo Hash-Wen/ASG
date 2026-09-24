@@ -8,7 +8,7 @@
 //   - 四个常用常量颜色生成函数：transparent_black/opaque_black/transparent_white/
 //     opaque_white。
 //
-// 依赖：pls/maths/vec4.h（vec2/vec3/vec4/ubvec4 均由它传递包含）。
+// 依赖：asg/maths/vec4.h（vec2/vec3/vec4/ubvec4 均由它传递包含）。
 // 不依赖任何图形 API。
 //
 // 注：
@@ -16,7 +16,7 @@
 //      枚举映射到常量颜色），已删除；将来 render 层按 Diligent 的边框色枚举
 //      自行调用这 4 个常量函数即可。
 //   2. 原版 opaque_white() 返回 {0,0,1,1}（蓝色）属笔误，此处修正为 {1,1,1,1}。
-//   3. 原版用 return {r,g,b,a} 聚合初始化，PLS 的 Vec4<T> 带用户定义构造，
+//   3. 原版用 return {r,g,b,a} 聚合初始化，asg 的 Vec4<T> 带用户定义构造，
 //      故改为显式返回 Vec4<T>(...)。
 // ---------------------------------------------------------------------------
 

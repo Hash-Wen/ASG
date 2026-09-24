@@ -2,7 +2,7 @@
 
 // backend 私有共享：shader 源文本加载（v4 F.2 起 ScenePipeline 与 ModernPipeline 共用）。
 //
-// 运行期**经 pls io 读文本**再交给 CreateShader（宽字符 fopen，中文路径安全；勿让 DG 按其
+// 运行期**经 asg io 读文本**再交给 CreateShader（宽字符 fopen，中文路径安全；勿让 DG 按其
 // 窄文件系统自读，否则不进本项目的路径搜索规则且不吃中文路径）。
 // 文件解析顺序（资源位置解耦——搬目录/拆工程只改搜索列表，不惊动代码）：
 //   1) 环境变量 ASG_SHADER_PATH/shaders/<file>（显式覆盖）
@@ -39,7 +39,7 @@ struct ShaderLoadResult
 };
 
 // 读取 + 递归展开 #include + 契约校验（契约见 docs/reference/shader_contract.md §2）。
-//   - include 由 PLS 自行展开（不依赖 DG 的 FilePath/pShaderSourceStreamFactory），
+//   - include 由 asg 自行展开（不依赖 DG 的 FilePath/pShaderSourceStreamFactory），
 //     使四端拿到的源逐字一致（对拍友好），并让展开时机可用于契约校验；
 //   - 平台重定向：`#include "pls_psinput.hlsli"` 在 GL 平台展开为 pls_psinput_gl.hlsli
 //     （成员名相同、语义索引各端自定，见契约文档 §4.3）；
@@ -61,7 +61,7 @@ ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platfo
 //
 // 四种形态（**由同一入口统一处理 T1 / T2a / T2b**）：
 //   ① 用户源 include 了 `pls_abi.hlsli` → **T1（`pls_*()` 契约轨，四端通用）**：
-//         用户只实现 `pls_material()`；PS 入口与资源声明由 **PLS 包装源**提供
+//         用户只实现 `pls_material()`；PS 入口与资源声明由 **asg 包装源**提供
 //         （`pls_ps_modern.hlsl` / `pls_ps_gl.hlsl`，按平台），最终 `pixel_source` = 用户源 + 包装源；
 //         VS 复用内置（现代：`record.hlsl` 的 VS 区；GL：`record_vs_gl.hlsl`）→ `has_vertex = false`；
 //         `is_t1 = true`。校验口径见 docs/planning/t1_contract_abi.md §5。
@@ -72,9 +72,9 @@ ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platfo
 //      两侧各自过契约校验；`has_vertex = true`。
 //   ③ 只有 `#pragma fragment` → T2a 的显式写法：公共区 + PS 段；`has_vertex = false`。
 //   ④ 无 pragma（如 `user/example_ps.hlsl`）→ T2a 的最简写法：整文件即 PS 源；`has_vertex = false`。
-//   ②③④ 由调用方复用**内置 VS**（T2a：VS 由 PLS 固定提供）。
+//   ②③④ 由调用方复用**内置 VS**（T2a：VS 由 asg 固定提供）。
 //
-// `has_fragment == false`（即只给了 `#pragma vertex`）视为错误——PLS 的材质必须有像素阶段。
+// `has_fragment == false`（即只给了 `#pragma vertex`）视为错误——asg 的材质必须有像素阶段。
 struct ShaderProgramResult
 {
     std::string vertex_source;           // 展开 + 切分后的 VS 源（无 VS 时为空）

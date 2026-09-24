@@ -17,8 +17,8 @@ namespace asg
 // FileType —— 路径指向的文件系统条目类型（参考 vsg::FileType）
 //
 // 与 VSG 原版差异：原版为无作用域枚举（FILE_NOT_FOUND / REGULAR_FILE / DIRECTORY），
-// PLS 按 AGENTS.md 6.1-7 改为 enum class + PascalCase 值——三者是纯分类标记，
-// 无算术偏移、位运算或字符码互转需求，作用域化可避免污染 pls 命名空间。
+// asg 按 AGENTS.md 6.1-7 改为 enum class + PascalCase 值——三者是纯分类标记，
+// 无算术偏移、位运算或字符码互转需求，作用域化可避免污染 asg 命名空间。
 // ---------------------------------------------------------------------------
 enum class FileType
 {
@@ -35,7 +35,7 @@ enum class FileType
 // u8string 及对应字符指针，经 convert_utf 统一转换，使上层无需关心平台差异。
 //
 // 定位与 std::filesystem::path 类似，但 VSG 保留它是为了在老编译器上也能工作，
-// 并让路径可参与 io 序列化。PLS 沿用同一设计，保持与 VSG 生态一致。
+// 并让路径可参与 io 序列化。asg 沿用同一设计，保持与 VSG 生态一致。
 //
 // 注意：本类型是值语义（非 Object 派生），拷贝即拷贝内部字符串。
 // ---------------------------------------------------------------------------

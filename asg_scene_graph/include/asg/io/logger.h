@@ -25,7 +25,7 @@ namespace asg
 //
 // 接口是标准 std::format 格式串形态：`std::format_string` 在编译期校验格式串
 // 与参数匹配，不匹配直接编译失败。与 VSG 原版「无格式串变参拼接」的差异是
-// 有意为之——PLS 用 std::format 取代 ostringstream（后者需构造流对象并加载
+// 有意为之——asg 用 std::format 取代 ostringstream（后者需构造流对象并加载
 // locale facet，在 debug 级别刷屏时开销明显），接口形态随之现代化。
 //
 // 与 VSG 原版差异（有意裁剪，详见 08_io_mapping.md）：
@@ -34,10 +34,10 @@ namespace asg
 //   - 砍掉 *_stream() 系列：调用方直接拼好字符串传入即可，
 //     不再需要「线程安全地借用内部流」这种接口；
 //   - **调用形态改为 std::format 格式串**：VSG 是 `info("a ", 1, " b")` 变参拼接
-//     （受限于 C++17 无 std::format）；PLS 直接 `info("a {} b", 1)`，
+//     （受限于 C++17 无 std::format）；asg 直接 `info("a {} b", 1)`，
 //     std::format_string 编译期校验格式串与参数，不匹配在编译期暴露；
 //   - **fatal 不终止进程**：VSG 的 fatal_implementation 会 throw vsg::Exception。
-//     PLS 禁用异常，且作为 SHARED 库不得擅自终止宿主进程，故 fatal 仅做输出，
+//     asg 禁用异常，且作为 SHARED 库不得擅自终止宿主进程，故 fatal 仅做输出，
 //     处置权交还调用方（与 backend 全用 return false 告知失败的风格一致）。
 // ---------------------------------------------------------------------------
 class ASG_API Logger : public Inherit<Object, Logger>
@@ -48,7 +48,7 @@ public:
     // 采用无作用域枚举而非 enum class：级别之间需要**区间比较**（如
     // `level > Debug` 做过滤），enum class 不支持隐式整型比较；枚举值置于
     // Logger 类作用域内，不会污染外层命名空间（VSG 原版为全局 LOGGER_DEBUG
-    // 风格，PLS 按规范改为 PascalCase 并收进类内）。
+    // 风格，asg 按规范改为 PascalCase 并收进类内）。
     enum Level
     {
         All = 0,   // 不做过滤，全部输出

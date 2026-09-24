@@ -67,7 +67,7 @@ public:
     observer_ptr& operator=(R* ptr)
     {
         ptr_ = ptr;
-        // 注意：PLS ref_ptr::reset 为所有权转移语义（不 ref 新指针），不能直接
+        // 注意：asg ref_ptr::reset 为所有权转移语义（不 ref 新指针），不能直接
         // reset(get_or_create_observer_hook()) 接管宿主的引用；先构造临时 ref_ptr 使
         // 引用计数 +1（独立持有一份），再 move 赋值。
         observer_hook_ = asg::ref_ptr<ObserverHook>{ptr ? ptr->get_or_create_observer_hook() : nullptr};

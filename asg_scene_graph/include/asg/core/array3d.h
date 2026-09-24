@@ -3,18 +3,18 @@
 // ---------------------------------------------------------------------------
 // Array3D<T>：三维数据数组（Data 的子类，dimensions()=3）。
 //
-// 对齐 VSG vsg/core/Array3D.h，与 PLS Array2D<T> 同范式（「完整 core」对齐
-// 补全项；体素等 3D 数据容器，PLS 尚无 3D 纹理消费者，按 VSG 完整 core
+// 对齐 VSG vsg/core/Array3D.h，与 asg Array2D<T> 同范式（「完整 core」对齐
+// 补全项；体素等 3D 数据容器，asg 尚无 3D 纹理消费者，按 VSG 完整 core
 // 清单补齐）。与 VSG 原版的差异（延续 array2d.h 头注释的 Data 体系约定）：
 //   - accept() 定义在类内，visitor.apply(*this) 派发到 Visitor::apply(Data&)
 //     兜底重载（元素类型不参与双重派发），与 Array/Array2D 一致。
-//   - class_name() 用函数内 static 缓存 type_name 结果（PLS type_name 运行时
+//   - class_name() 用函数内 static 缓存 type_name 结果（asg type_name 运行时
 //     demangle，不能直接返回 c_str()）。
 //   - clone 无默认参数（clang-tidy virtual-default-arguments，项目惯例）。
 //   - read()/write() 简化（与 Array/Array2D 一致）：Data 元数据后读写
 //     width/height/depth 与存储元素；storage 子区间序列化分支不迁移
 //     （读回统一按自有内存重建）。
-//   - 别名仅保留 PLS maths 现有类型（同 array2d.h 集合，裁 dvec/bvec/ivec
+//   - 别名仅保留 asg maths 现有类型（同 array2d.h 集合，裁 dvec/bvec/ivec
 //     等 VSG 变体）。
 // ---------------------------------------------------------------------------
 
@@ -121,7 +121,7 @@ public:
     size_t sizeof_object() const noexcept override { return sizeof(Array3D); }
     const char* class_name() const noexcept override
     {
-        // PLS type_name 是运行时 demangle（返回 std::string 临时量），
+        // asg type_name 是运行时 demangle（返回 std::string 临时量），
         // 用函数内 static 缓存每次实例化的类型名（线程安全初始化）。
         static const std::string name = type_name<Array3D<value_type>>();
         return name.c_str();
@@ -258,7 +258,7 @@ public:
         if (size() != 0) output.write(size(), _data);
     }
 
-    // 三态内容比较（对齐 VSG Array3D/PLS Array2D）：元数据 + 三维尺寸 + 逐元素。
+    // 三态内容比较（对齐 VSG Array3D/asg Array2D）：元数据 + 三维尺寸 + 逐元素。
     int compare(const Object& rhs) const override
     {
         if (int result = Data::compare(rhs); result != 0)
@@ -303,7 +303,7 @@ public:
     const void* data_pointer(size_t i) const noexcept override { return data(i); }
 
     // 三维数据：dimensions()=3，width/height/depth 均为真值。backend 据此建
-    // 3D 纹理（PLS 尚无消费者，接口先行对齐 Data 抽象）。
+    // 3D 纹理（asg 尚无消费者，接口先行对齐 Data 抽象）。
     uint32_t dimensions() const noexcept override { return 3; }
     uint32_t width() const noexcept override { return _width; }
     uint32_t height() const noexcept override { return _height; }
@@ -388,8 +388,8 @@ private:
     ref_ptr<Data> _storage;
 };
 
-// 三维数组类型别名（PascalCase，PLS 命名规范）。集合与 array2d.h 对齐（仅 PLS
-// maths 现有类型）；VSG 的 dvec/bvec/ivec 等变体 PLS 无对应类型，不迁移。
+// 三维数组类型别名（PascalCase，asg 命名规范）。集合与 array2d.h 对齐（仅 asg
+// maths 现有类型）；VSG 的 dvec/bvec/ivec 等变体 asg 无对应类型，不迁移。
 using StringArray3D = Array3D<std::string>;
 using ByteArray3D = Array3D<int8_t>;
 using UByteArray3D = Array3D<uint8_t>;

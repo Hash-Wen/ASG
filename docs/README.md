@@ -1,4 +1,4 @@
-# PLS 文档地图 / Documentation Map
+# asg 文档地图 / Documentation Map
 
 > 本文件是 **docs 的单一入口**：目录按「性质」物理分类，文档按「生命期」标注。
 > 维护规则（权威源分工 / 里程碑回写清单 / 证据留存）见 `AGENTS.md` §9。
@@ -50,7 +50,7 @@ docs/
 ├── reference/              # ④ 事实参考
 │   ├── env_variables.md
 │   ├── shader_contract.md  #   外部 shader 接入契约（方案甲）
-│   └── vsg_migration/      #   VSG→PLS 差异档案（冻结）
+│   └── vsg_migration/      #   VSG→asg 差异档案（冻结）
 ├── troubleshooting/        # ⑤ 排障
 │   └── gl_backend.md
 ├── verification/           # ⑥ 验证
@@ -79,7 +79,7 @@ docs/
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `cpp_project_standard.md` | 参考 | 通用 C++ 规范（低频查阅，非 PLS 专属；PLS 特有约定以 `AGENTS.md` §6 为准） |
+| `cpp_project_standard.md` | 参考 | 通用 C++ 规范（低频查阅，非 asg 专属；asg 特有约定以 `AGENTS.md` §6 为准） |
 
 ### `decisions/` ② 决策
 
@@ -94,14 +94,14 @@ docs/
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `capability_plan.md` | **进行中（2026-09-14 建立）** | **能力计划（A · 计划清单）**：能力项（**可观测行为**命名）× **1/2/3 期**（一期=G1+G2 / 二期=G3 / 三期=G4+G5）+ 边界（不做·待触发）+ 候选。**不承载现状**——现状权威源 = `audit/<域>/`（对照+待办）、`troubleshooting/gl_backend.md`（后端边界）、`verification/`（实测）、`CHANGELOG.md`/`decisions.md`/`backlog.md`（交付与取舍）；完成度用**计数**（`➖`/`⏸` 不进分母），不用百分比 |
-| `repo_readmes.md` | **暂存位（2026-09-14 建立）** | **四仓 README 骨架（V5.0 产出）**：`pls` / `pls_scenegraph` / `pls_data_bridge` / `pls_examples` 四节即各仓将来 `README.md` 初稿 + 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
+| `repo_readmes.md` | **暂存位（2026-09-14 建立）** | **四仓 README 骨架（V5.0 产出）**：`asg` / `pls_scenegraph` / `pls_data_bridge` / `pls_examples` 四节即各仓将来 `README.md` 初稿 + 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
 | `roadmap_v5.md` | **进行中（2026-09-12 立项）** | **五大目标总纲**（`A`~`C` 节）：**G1** 能力清单 → **G2** glTF+PBR + 域真迁移 → **G3** View 挂载 / ImGui / Qt5 → **G4** 远期拆解（GIS / 模型查看器 / LLM Agent）→ **G5** 建仓拆仓（**必须最后**）。`§0`~`§8` = **G5 详案**（四库拆分全文：MD1~MD6 + 28 项任务清单 + 6 条跨仓断裂点），编号与内容原样保留；本阶段新增口径 = A.3（**MD7~MD10**）；**状态（2026-09-16）**：G1 能力计划已立、**G2 材质/PBR 侧与 G3 IBL 已落地**（→ `CHANGELOG.md`），glTF 文件读写 / `io`·`nodes` 真迁移 / ImGui·Qt5 **未动工**，**G5 搬迁未动工** |
 | `roadmap_v4.md` | **已收官**（2026-09-12） | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成；**下一里程碑 = v5 五目标**（见 `roadmap_v5.md`） |
 | `auxiliary_split.md` | **现行（2026-09-17 建立；M1~M3 已落地）** | **`Auxiliary` 职责拆分设计稿 → 已实施**：把「**元数据容器**（要落盘成 glTF `extras`）」与「**观察者断链钩子**（纯运行时、不可落盘）」拆开 —— 含现状持有协议与全量调用面、**两半持有方式必须不同的硬约束**、形态 A/B 对比（同实例 vs 两对象：`Object` +8B／省下每对象的锁与容器）、元数据值域收窄（提案 1）、**拍板点 A1~A8**、五步迁移（每步独立可验收）与影响↔既有测试对照。**不含实现代码**；上游 = glTF 2.1 `extras` 落盘。**状态（2026-09-18）**：A1/A2/A3 已拍板；**M1~M3 已落地**（新增 `Metadata` → 转发切换 → `Auxiliary` 瘦身并改名 `ObserverHook`；验收 `ctest -LE gpu` **5/5**），M4~M5 待续 |
 | `t1_contract_abi.md` | 现行（待拍板） | **T1 契约轨（`pls_*()` ABI）设计草案**：一份 HLSL 跑四端（含 GL）的唯一剩余路径；含 ABI 表面、GL 实现要点、校验规则、分阶段、决策表与前置验证项。落定后并入 `reference/shader_contract.md` |
-| `target_format_mapping.md` | **现行（2026-09-16 建立）** | **PLS 计划项 × glTF 2.1 对应表**：把 `capability_plan.md` 全期计划项（§1.1~1.6 / §2 / §3 / §4 / §5）+ `audit/nodes/nodes_mapping.md` 26 项分类 + `audit/state/state_mapping.md` 材质链，**逐条**与 **glTF 2.1（Complex Scenes）** 做对应（对应等级 ★核心/★扩展/▲晋升·2.1 合规必需/○extras/⏸不在 2.1/—）。含：2.1 新增清单（External Assets / Packaging / Unified File References / UID / Shapes / BVH `boundingVolume` / Thumbnails / 64-bit GLB v3 / 四项扩展晋升）、**弃用项（Multiple Scenes）**、**私有 extras 面积测算**（六类升级为标准落点）、决策修订（`TF1~TF11` + 新增 `TF12~TF14`）、时序风险、**§16 深坑评估 × 三提案 × 双档输出**（`TF12` 已登记为总账 `decisions.md` **D90**）。⚠️ 文件内 `TF1~TF14` 是**局部编号**（原名 `D1~D14`，2026-09-16 因与总账撞号改前缀）。取代 `TEMP_target_format_mapping.md` |
-| `TEMP_target_format_mapping.md` | ~~临时~~ **已被 `target_format_mapping.md` 取代（2026-09-16）** | **目标格式对接清单（旧版）**：VSG 全 18 域类型 × PLS 现状 × glTF / 3D Tiles / Blender + 决策属性标记 + 11 项待决清单（原编号 `D1~D11`；后续版本已改前缀为 `TF`，见上行）+ PLS 九项硬缺口 + "不自造格式"三条安全边界 + §9 VSG 的 IO/写出器清单。**保留为核对痕迹**（含 vsgXchange 误判的更正记录 §9.4）；后续以 `target_format_mapping.md` 为准 |
-| `gltf_export_modes.md` | **现行（2026-09-22 建立；命名 / UUID 口径 / 首期已定 → D95）** | **glTF 导出模式设计稿**：把"导出模式"拆成两条轴（**语义档** `GltfProfile{Compat,Native}` × **容器** `GltfContainer{External,Embedded,Binary,Packaged}`）⇒ 六个组合**读作一句话**，不硬造六个名字；含四个正交开关（`pretty_json` / `images` / `shared` / `extensions_required` / `glb_version`）、`GltfWriteOptions` 与 `write_gltf()` API 草案、**与 `pls::write` 插件入口的关系**（阶段 7）、**明确排除**（单出 `.bin` 不是 glTF 姿态 / 多场景 / "全内嵌"）、**待定三项**（UID·`name` 载体 / `External`(TF13) / ⚠️ **GLB header·chunk 布局未核**）与首期子集验收口径。**命名口径**：`Native`/`Compat`；版本号归 `asset.version` 与 `GlbVersion{Auto,V2,V3}` |
+| `target_format_mapping.md` | **现行（2026-09-16 建立）** | **asg 计划项 × glTF 2.1 对应表**：把 `capability_plan.md` 全期计划项（§1.1~1.6 / §2 / §3 / §4 / §5）+ `audit/nodes/nodes_mapping.md` 26 项分类 + `audit/state/state_mapping.md` 材质链，**逐条**与 **glTF 2.1（Complex Scenes）** 做对应（对应等级 ★核心/★扩展/▲晋升·2.1 合规必需/○extras/⏸不在 2.1/—）。含：2.1 新增清单（External Assets / Packaging / Unified File References / UID / Shapes / BVH `boundingVolume` / Thumbnails / 64-bit GLB v3 / 四项扩展晋升）、**弃用项（Multiple Scenes）**、**私有 extras 面积测算**（六类升级为标准落点）、决策修订（`TF1~TF11` + 新增 `TF12~TF14`）、时序风险、**§16 深坑评估 × 三提案 × 双档输出**（`TF12` 已登记为总账 `decisions.md` **D90**）。⚠️ 文件内 `TF1~TF14` 是**局部编号**（原名 `D1~D14`，2026-09-16 因与总账撞号改前缀）。取代 `TEMP_target_format_mapping.md` |
+| `TEMP_target_format_mapping.md` | ~~临时~~ **已被 `target_format_mapping.md` 取代（2026-09-16）** | **目标格式对接清单（旧版）**：VSG 全 18 域类型 × asg 现状 × glTF / 3D Tiles / Blender + 决策属性标记 + 11 项待决清单（原编号 `D1~D11`；后续版本已改前缀为 `TF`，见上行）+ asg 九项硬缺口 + "不自造格式"三条安全边界 + §9 VSG 的 IO/写出器清单。**保留为核对痕迹**（含 vsgXchange 误判的更正记录 §9.4）；后续以 `target_format_mapping.md` 为准 |
+| `gltf_export_modes.md` | **现行（2026-09-22 建立；命名 / UUID 口径 / 首期已定 → D95）** | **glTF 导出模式设计稿**：把"导出模式"拆成两条轴（**语义档** `GltfProfile{Compat,Native}` × **容器** `GltfContainer{External,Embedded,Binary,Packaged}`）⇒ 六个组合**读作一句话**，不硬造六个名字；含四个正交开关（`pretty_json` / `images` / `shared` / `extensions_required` / `glb_version`）、`GltfWriteOptions` 与 `write_gltf()` API 草案、**与 `asg::write` 插件入口的关系**（阶段 7）、**明确排除**（单出 `.bin` 不是 glTF 姿态 / 多场景 / "全内嵌"）、**待定三项**（UID·`name` 载体 / `External`(TF13) / ⚠️ **GLB header·chunk 布局未核**）与首期子集验收口径。**命名口径**：`Native`/`Compat`；版本号归 `asset.version` 与 `GlbVersion{Auto,V2,V3}` |
 | `archive/roadmap.md` | 归档 | v1：里程碑 A（最小可用 Viewer + 多后端） |
 | `archive/roadmap_v2.md` | 归档 | v2：架构纠正 + 里程碑 B/C/D + 完整 core |
 | `archive/roadmap_v3.md` | 归档 | v3：里程碑 E 渲染演进 + ST 场景变换 |
@@ -111,8 +111,8 @@ docs/
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `env_variables.md` | 现行 | 运行期环境变量登记 |
-| `shader_contract.md` | **现行** | **外部 shader 接入契约**（方案甲：PLS 约定名）：硬/软约束、顶点语义 `ATTRIB<N>`、四条接入轨（T0/T1/T2a/T2b）、入口点拆分、命名对照表。实现状态见 `CHANGELOG.md` |
-| `vsg_migration/` | **归档（冻结）** | VSG→PLS 迁移**差异档案**：只记录差异 / 裁剪决策，**不维护当前实现状态**（状态权威在 `CHANGELOG.md`） |
+| `shader_contract.md` | **现行** | **外部 shader 接入契约**（方案甲：asg 约定名）：硬/软约束、顶点语义 `ATTRIB<N>`、四条接入轨（T0/T1/T2a/T2b）、入口点拆分、命名对照表。实现状态见 `CHANGELOG.md` |
+| `vsg_migration/` | **归档（冻结）** | VSG→asg 迁移**差异档案**：只记录差异 / 裁剪决策，**不维护当前实现状态**（状态权威在 `CHANGELOG.md`） |
 
 ### `troubleshooting/` ⑤ 排障
 
@@ -133,7 +133,7 @@ docs/
 |---|---|---|
 | `core/` | 现行 | core 域 ↔ VSG 逐项对照审计工作区：规程（`README.md`）/ 26 文件映射总清单（`core_mapping.md`）/ 差异明细含全局发现 G-1（`core_different.md`）/ P0-P2 待办（`core_todo_list.md`）/ 测试盘点（`core_test.md`）。**以本目录为准**；`reference/vsg_migration/01_core_mapping.md` 为历史迁移档（不回填） |
 | `state/` | 现行（2026-09-15 建立） | **state 域（材质 / PBR 切片）能力与缺口**：规程引用 `core/README.md`（本项目审计样板）/ 能力总清单含 `文件:行` 证据与**门禁覆盖**列（`state_mapping.md`）/ 缺口明细 G-1~G-4（`state_gaps.md`）/ P1-P2 待办（`state_todo_list.md`）；`state_test.md` **待建**。**首轮结论**：PBR **光照链已齐**（baseColor / MR 贴图与系数 / emissive / IBL split-sum / 多光源），**缺**法线贴图·切线·AO·clearcoat·ior/specular（**整链缺**）与**透明**（材质 opacity **值已存、渲染层丢弃**；`alphaMode`/`alphaCutoff`/blend/排序全无） |
-| `nodes/` | 现行（2026-09-15 建立，**第一轮草案**） | **nodes 域真迁移审计（G2 的 P-b 前置产出）**：26 个 VSG `nodes` 文件 ↔ PLS 现状 + 族划分 + **A/B/C 分类草案**（`nodes_mapping.md`，含汇总计数 4/9/8/3/2）/ 族级待办草案（`nodes_todo_list.md`）；`nodes_different.md`、`nodes_test.md` **待建**。⚠️ **逐族与用户确认后才定稿，确认前不得据此排期开工**；另记有 `roadmap_v5.md` A.4 与 P-b 的**字母口径冲突**（README §2） |
+| `nodes/` | 现行（2026-09-15 建立，**第一轮草案**） | **nodes 域真迁移审计（G2 的 P-b 前置产出）**：26 个 VSG `nodes` 文件 ↔ asg 现状 + 族划分 + **A/B/C 分类草案**（`nodes_mapping.md`，含汇总计数 4/9/8/3/2）/ 族级待办草案（`nodes_todo_list.md`）；`nodes_different.md`、`nodes_test.md` **待建**。⚠️ **逐族与用户确认后才定稿，确认前不得据此排期开工**；另记有 `roadmap_v5.md` A.4 与 P-b 的**字母口径冲突**（README §2） |
 
 ---
 

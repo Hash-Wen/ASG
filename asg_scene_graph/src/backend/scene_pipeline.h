@@ -43,7 +43,7 @@ namespace backend
 {
 
 // GL 的 PSO 变体维度之二：**材质阵列采样器的寻址模式**。
-// 索引顺序只在本头文件内约定（**勿与 pls 枚举值混淆**：pls 里 Repeat=0 / Mirror=1 / Clamp=2）；
+// 索引顺序只在本头文件内约定（**勿与 asg 枚举值混淆**：asg 里 Repeat=0 / Mirror=1 / Clamp=2）；
 // IBL 三张图不参与本维度（cube/LUT 恒 clamp，见 scene_pipeline.cpp 的采样器表）。
 inline constexpr unsigned k_pso_address_variants = 3;
 inline unsigned pso_address_variant(asg::AddressMode mode) noexcept
@@ -106,7 +106,7 @@ public:
     }
 
     // T1 契约轨（`pls_*()` ABI，docs/planning/t1_contract_abi.md）：按 shader 文件名为材质取独立 PSO
-    // ——**VS 复用内置 GL VS**（record_vs_gl.hlsl），PS 为 PLS 的 T1 包装入口（同上拼装）。
+    // ——**VS 复用内置 GL VS**（record_vs_gl.hlsl），PS 为 asg 的 T1 包装入口（同上拼装）。
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
     // ⚠️ 创建 GPU 资源 → 必须**主线程**调用（worker 录制期传 create_if_missing=false 只查缓存）。
     Diligent::IPipelineState* t1_pso_for(const std::string& shader_file, bool double_sided,
@@ -148,7 +148,7 @@ private:
 
     // 内置 PSO：[剔除 2] × [阵列寻址 k_pso_address_variants]（见 pso()）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][k_pso_address_variants];
-    // 内置 VS：T1 材质的 PSO 复用它（VS 由 PLS 固定提供）。
+    // 内置 VS：T1 材质的 PSO 复用它（VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // PSO 创建模板：create() 装配一次（布局/资源变量/immutable sampler 都是契约常量，
     // 指向 create() 内的 **static** 数组 → 生命周期安全），T1 只替换 pPS。

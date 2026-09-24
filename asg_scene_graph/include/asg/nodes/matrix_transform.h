@@ -5,7 +5,7 @@
 // Group 派生纯数据切片）
 //
 //   vsg::MatrixTransform : public Inherit<Group, Transform>   （Transform 持矩阵）
-//   PLS:  MatrixTransform : public Inherit<Group, MatrixTransform>
+//   asg:  MatrixTransform : public Inherit<Group, MatrixTransform>
 //
 // 为什么继承 Group 而非 Node：遍历器（GeometryCollector 等）只对 Group 递归
 // 子节点，MatrixTransform 作为 Group 派生会自动走 apply(Group&) 降级派发，

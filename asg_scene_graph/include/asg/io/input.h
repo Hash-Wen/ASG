@@ -5,12 +5,12 @@
 //
 // Input 是序列化读方向的核心：纯虚函数族定义每种基础类型的读取通道，具体
 // 格式（ascii/binary）在 io 阶段 8 的派生类中实现。对象读取经 ObjectFactory
-// 按类名创建后回调 object->read(*this)——PLS 在 io 阶段 6 为 Object/Data/
+// 按类名创建后回调 object->read(*this)——asg 在 io 阶段 6 为 Object/Data/
 // Options 回补的 read/write 虚函数即此回调链的消费端。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「Input/Output（阶段 6）」）：
-//   - 裁 long double / wstring 读取通道：PLS 无消费者；
-//   - 裁 VsgVersion / version_less / version_greater_equal：PLS 无历史版本
+//   - 裁 long double / wstring 读取通道：asg 无消费者；
+//   - 裁 VsgVersion / version_less / version_greater_equal：asg 无历史版本
 //     包袱（AGENTS.md「不保留向后兼容」），序列化格式无版本分叉；
 //   - 裁 vec/mat/quat/box/plane/sphere 显式便捷重载：模板 read(size_t, T*)
 //     的原始字节通道对 POD 已覆盖同等效果（HasReadWrite 检测分发）；

@@ -1,4 +1,4 @@
-# PLS 路线图 v5：（总纲）五大目标 —— 能力 / 迁移 / 集成 / 远期 / 建仓
+# asg 路线图 v5：（总纲）五大目标 —— 能力 / 迁移 / 集成 / 远期 / 建仓
 
 > **状态（2026-09-16）：总纲已立、V5.0 零搬迁部分已落地并验收；G2 的材质/PBR 侧与 G3 的 IBL 已落地；仍未搬迁任何目录**。
 > - **已落地**：五目标总纲（`A`~`C`）+ 能力计划（`planning/capability_plan.md`）+ **V5.0**
@@ -28,7 +28,7 @@
 > - `decisions.md` **D82**：T1 ABI core 冻结 → 迁出摩擦不会被高频契约改动放大；
 > - `decisions.md` **D85**（本次新登记）：许可证 = **MIT**，四仓统一；
 > - `decisions/backlog.md` 2026-09-11「`examples/` 独立成工程（前置清单，已"试抽"探明）」；
-> - v4 交付的库发布能力 → `CHANGELOG.md`「pls 包导出」「data_bridge 包导出」两节。
+> - v4 交付的库发布能力 → `CHANGELOG.md`「asg 包导出」「data_bridge 包导出」两节。
 
 ---
 
@@ -55,8 +55,8 @@
 ### A.2 为什么 G5 必须最后（三条依据）
 
 - 拆仓低摩擦的前提「契约冻结（D82）」**只在 G2 完成后才成立**；
-- **G2 真迁移会大改 `include/` + `src/`**：VSG `io` + `nodes` 两域（1.1.16）共 **101 文件 / 509 KB**，PLS 现有 **44 文件 / 170 KB**（体积约 VSG 的 **33%**）→ 迁移期间拆仓 = 灾难；
-- **G3 的窗口模型会改变依赖边界**：MD9 定了 `glfw3` 从库**下移到示例层** → 直接改 `pls_scenegraph` 的 `vcpkg.json` 与 install 产物（`pls.dll` 不再带 `glfw3.dll`）；
+- **G2 真迁移会大改 `include/` + `src/`**：VSG `io` + `nodes` 两域（1.1.16）共 **101 文件 / 509 KB**，asg 现有 **44 文件 / 170 KB**（体积约 VSG 的 **33%**）→ 迁移期间拆仓 = 灾难；
+- **G3 的窗口模型会改变依赖边界**：MD9 定了 `glfw3` 从库**下移到示例层** → 直接改 `pls_scenegraph` 的 `vcpkg.json` 与 install 产物（`asg.dll` 不再带 `glfw3.dll`）；
 - 且拆仓是**不可逆**动作，**做两次是最坏情况**。
 
 ### A.3 本阶段新增口径（2026-09-12 用户拍板）
@@ -67,7 +67,7 @@
 |---|---|---|---|
 | **MD7** | **`io` / `nodes` 真迁移口径** | **按 VSG 形态搬，逐族判定「必搬 / 可缓」**（**≠ 整域搬齐**） | 与 core 域审计口径一致（"无消费者不补"，`audit/core/core_todo_list.md`）；避免 G2 变无限工程。**但"真迁移"必须逐族审计**（`audit/<域>/` 四件套，规程照 `audit/core/README.md`），否则搬完证明不了**编译测不出的契约失真** |
 | **MD8** | **`nodes` 迁移与 GIS 的关系** | **不由 G4-GIS 反推**——`nodes` 属纯数据 / 数学形态，按 VSG 文件族**独立推进** | G2 与 G4 解耦、可独立排期；带渲染状态语义的族（`StateGroup` / `Compilable` / `InstrumentationNode`）在逐族判定中自然落「可缓」，**不搬实现** |
-| **MD9** | **窗口模型（G3）** | **GLFW 窗仅 `viewer.exe` 使用**；库内抽**平台窗口后端接口**，由宿主传入原生句柄（HWND 等） | ① `glfw3` 依赖从 `pls` 库**下移到示例层**；② **直接改变 G5 的仓边界与 `vcpkg.json`**；③ 抽接口处**一并修** backlog P0 窗口缩放两项缺陷；④ ⚠️ 头号风险 = **DG 的 GL 后端能否复用外部上下文** → 由探针 **P-a** 判定 |
+| **MD9** | **窗口模型（G3）** | **GLFW 窗仅 `viewer.exe` 使用**；库内抽**平台窗口后端接口**，由宿主传入原生句柄（HWND 等） | ① `glfw3` 依赖从 `asg` 库**下移到示例层**；② **直接改变 G5 的仓边界与 `vcpkg.json`**；③ 抽接口处**一并修** backlog P0 窗口缩放两项缺陷；④ ⚠️ 头号风险 = **DG 的 GL 后端能否复用外部上下文** → 由探针 **P-a** 判定 |
 | **MD10** | **G4 的「AI 接入」** | = **LLM Agent 经库 API 操控场景**，**仅规划**（不做实现） | 库**不引入推理运行时**（全仓 0 AI 依赖，已实测）；真正前置 = **机器可读的库契约**——现有 `ObjectFactory` 只能 create + 全量 read/write，**不能枚举可写字段** → 与 **G1** 合并（样板：`backend/shader_contract.h` 的「单一真源 + 加载期校验」） |
 
 ### A.4 各目标边界（明确不做）
@@ -84,7 +84,7 @@
 
 | # | 探针 | 为什么必须先做 | 服务于 | 成本 |
 |---|---|---|---|---|
-| **P-a** | **DG 外部窗口 / 上下文探针**：不经 pls 封装、直链 DG + 外部 HWND / 上下文，四端各验一次（照 `tools/dg_array_probe` 的模式） | **G3 的头号风险**：DG 的 GL 后端需窗口 + 现成 WGL 上下文才能建 GL 设备；宿主为 Qt5（`QOpenGLWidget` / `QWindow` 自带上下文）或 ImGui 时，DG 能否复用**未经实测**。若不成立 → Qt / ImGui 集成**仅现代三端可用**，与"四端可见"口径**直接冲突** | G3（并决定其实现顺序） | 小（1 个工具） |
+| **P-a** | **DG 外部窗口 / 上下文探针**：不经 asg 封装、直链 DG + 外部 HWND / 上下文，四端各验一次（照 `tools/dg_array_probe` 的模式） | **G3 的头号风险**：DG 的 GL 后端需窗口 + 现成 WGL 上下文才能建 GL 设备；宿主为 Qt5（`QOpenGLWidget` / `QWindow` 自带上下文）或 ImGui 时，DG 能否复用**未经实测**。若不成立 → Qt / ImGui 集成**仅现代三端可用**，与"四端可见"口径**直接冲突** | G3（并决定其实现顺序） | 小（1 个工具） |
 | **P-b** | **`io` / `nodes` 迁移分类清单**：逐文件定 A（可直接搬）/ B（须重写语义）/ C（不进库） | MD7 的"逐族判定必搬 / 可缓"要有**落盘的分类依据**；同一份清单同时是 **G1 能力矩阵**的输入 | G1 + G2 | 中（只读 + 文档） |
 | **P-c** | **迁移许可合规动作**：保留 VSG 版权声明（**MIT**，Copyright © 2018 Robert Osfield，已核实 `LICENSE.md`）+ 逐文件标注来源 | VSG 许可与 D85（MIT）**兼容**，故真迁移可行；**但 MIT 要求保留版权声明**，漏了即违规 | G2 / G5（`LICENSE` 与 README 声明） | 小 |
 
@@ -120,9 +120,9 @@
 | 项 | 内容 |
 |---|---|
 | **窗口模型（已定 MD9）** | GLFW 仅 `viewer.exe`；库内抽**平台窗口后端接口**，宿主传入原生句柄 |
-| **开工前须定的设计点** | ① **原生句柄不得把平台头泄漏进公共接口**（AGENTS §6.1.6）→ 建议 `NativeWindowHandle`（platform 枚举 + 不透明句柄），并覆盖 Linux（`xcb_window_t` / `wl_surface`），否则接口变 Windows-only；② 与 backlog **P5 `pls::Application`** 抽象是同一件事，**建议合并考虑**；③ `tools/scene_diff`（GL 离屏借**隐藏 GLFW 窗口**取 context）与 `gl_minimal` / `dg_array_probe` 的 GLFW 使用者身份须另行安置——建议 GLFW 后端实现保留为**可选独立 target**，库本体不依赖 |
+| **开工前须定的设计点** | ① **原生句柄不得把平台头泄漏进公共接口**（AGENTS §6.1.6）→ 建议 `NativeWindowHandle`（platform 枚举 + 不透明句柄），并覆盖 Linux（`xcb_window_t` / `wl_surface`），否则接口变 Windows-only；② 与 backlog **P5 `asg::Application`** 抽象是同一件事，**建议合并考虑**；③ `tools/scene_diff`（GL 离屏借**隐藏 GLFW 窗口**取 context）与 `gl_minimal` / `dg_array_probe` 的 GLFW 使用者身份须另行安置——建议 GLFW 后端实现保留为**可选独立 target**，库本体不依赖 |
 | **顺带修（backlog P0 真 bug）** | **无 resize 回调**（拖拽时"拖着不动、松手才跳"）+ **`aspect` 是编译期常量**（窗口拉伸）→ 抽接口处**一并修** |
-| **现成资产** | `ui/` 域 13 个事件类**已平台无关**，只需"后端 → pls 事件"适配层，**零改动** |
+| **现成资产** | `ui/` 域 13 个事件类**已平台无关**，只需"后端 → asg 事件"适配层，**零改动** |
 | **依赖** | **P-a 探针结论**（决定 Qt5 / GL 是否可行及其排序） |
 | **验收** | 两个集成示例可独立运行；**四端可见性按 P-a 结论如实标注**（不假装已覆盖） |
 
@@ -151,7 +151,7 @@
 工具 + 文档，既无法独立发布，也无从回答"陌生人能否消费"。D80 已定目标形态：
 
 ```
-pls（总集，最外层）
+asg（总集，最外层）
  ├── FetchContent ──> pls_scenegraph   （库本体：场景图 / 渲染后端 / app）
  ├── FetchContent ──> pls_examples     （示例）
  └── FetchContent ──> pls_data_bridge  （数据桥）
@@ -172,10 +172,10 @@ pls（总集，最外层）
 
 | 能力 | 证据 |
 |---|---|
-| 库可被 `find_package(pls CONFIG REQUIRED)` 消费（`pls_DIR` / `pls_VERSION` / `pls_SHADER_DIR`） | 试抽探针三关全通；`CHANGELOG.md`「pls 包导出」节 |
-| `pls_data_bridge` 包导出（含 `find_dependency(pls, assimp)` + `MAP_IMPORTED_CONFIG` 修法） | 试抽探针 2（走 vcpkg）；「data_bridge 包导出」节 |
-| shader 契约资产随库安装到 `share/pls/shaders` | `pls_SHADER_DIR` 暴露 |
-| `install` 产物**自包含**（`pls.dll` 运行期依赖随库装） | 同上 |
+| 库可被 `find_package(asg CONFIG REQUIRED)` 消费（`pls_DIR` / `pls_VERSION` / `pls_SHADER_DIR`） | 试抽探针三关全通；`CHANGELOG.md`「asg 包导出」节 |
+| `pls_data_bridge` 包导出（含 `find_dependency(asg, assimp)` + `MAP_IMPORTED_CONFIG` 修法） | 试抽探针 2（走 vcpkg）；「data_bridge 包导出」节 |
+| shader 契约资产随库安装到 `share/asg/shaders` | `pls_SHADER_DIR` 暴露 |
+| `install` 产物**自包含**（`asg.dll` 运行期依赖随库装） | 同上 |
 | `tools/` 已与 `examples/` 分家，且不引用 `${CMAKE_SOURCE_DIR}`（抽取预留） | **D79**；`tools/CMakeLists.txt` |
 | 契约已冻结 → 不会天天"改库→装库→编示例" | **D82** |
 
@@ -185,13 +185,13 @@ pls（总集，最外层）
 
 | # | 前置项 | 状态 |
 |---|---|---|
-| 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 pls 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ✅ 已写进 `cmake/consumer_template/` + 根 `README.md`（2026-09-14） |
+| 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 asg 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ✅ 已写进 `cmake/consumer_template/` + 根 `README.md`（2026-09-14） |
 | 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `pls_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
 | 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 包配置已修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）＋ ✅ 模板内已说明（同上） |
 | 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ⬜ V5.1~V5.3 |
 | 5 | `tools/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ 随 MD1 定论 |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
-| 7 | **`pls_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `pls_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/pls-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
+| 7 | **`pls_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `pls_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
 | 8 | **运行期资产跨目录相对复制**——`tools/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../pls_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
 | 9 | **`DILIGENT_INSTALL_DIR` 相对默认值**（`src/CMakeLists.txt:32`）脱离现布局即失效 | ⬜ V5.1.4（§4.2 ②） |
 
@@ -216,7 +216,7 @@ pls（总集，最外层）
 - `pls_scenegraph`：现 `include/` + `src/` + `resources/shaders` + `cmake/` 包模板 + `tests/`；
 - `pls_data_bridge`：现 `pls_data_bridge/`（大资产如 ToyCar **不带**）；
 - `pls_examples`：现 `examples/`；
-- `pls`（总集）：组装用 CMake + `docs/` +（`tools/` **待 MD1**）。
+- `asg`（总集）：组装用 CMake + `docs/` +（`tools/` **待 MD1**）。
 - 命名沿用 D80（`pls_scenegraph` 虽含渲染后端不止场景图，改名会牵动 D80 / 文档 / 仓库 URL → 不改）。
 
 ---
@@ -255,10 +255,10 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 
 | # | 断裂点 | 位置（现状） | 拆仓后后果 | 处置（落到哪一步） |
 |---|---|---|---|---|
-| ① | **`pls_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`PLS_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `pls_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/pls-deploy.cmake` 并由 `pls-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
+| ① | **`pls_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`PLS_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `pls_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
 | ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`tools/gl_minimal` 同因（§2 前置 5） |
 | ③ | **运行期资产按相对路径跨目录拷** | `tools/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../pls_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
-| ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`pls_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/pls-config.cmake.in` 要进 `pls_scenegraph`） |
+| ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`pls_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/asg-config.cmake.in` 要进 `pls_scenegraph`） |
 | ⑤ | **门禁与文档断言无仓根聚合点** | `CMakeLists.txt:61-68`（`doc_changelog_length`）+ `CHANGELOG.md` + `cmake/check_changelog.cmake` + `include(CTest)`（`:54`） | 拆仓后断言无处注册、CHANGELOG 归属不明 | V5.4：留总集（MD6）；各仓自建 `enable_testing()` |
 | ⑥ | **单一 manifest 装了四类依赖** | `vcpkg.json`（catch2 / glfw3 / assimp / stb） | 各仓拉无关依赖 | V5.1~V5.3：各仓自己的 `vcpkg.json`（§2 前置 4） |
 
@@ -271,12 +271,12 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.0.1 | `LICENSE`(MIT) + 第三方依赖声明 | 四仓统一 MIT（D85）；README 逐项列出 **DiligentEngine / glfw3 / assimp / stb / Catch2** 的许可证与链接方式（**须逐个核对上游 LICENSE 原文，不得凭印象**） | 无 | ✅ **2026-09-24（C6）**：四仓 `LICENSE`（MIT，同一版权行）就位；根 README 依赖表补"链接方式"列；上游原文已复核（Diligent `INSTALL/Licenses/` + vcpkg `share/<port>/copyright` 抽查） |
-| V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(pls)` + `pls_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
+| V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(asg)` + `pls_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
 | V5.0.3 | shader 部署的**对外形态定案** | `pls_deploy_shaders()` 的替代形态（§4.2 ① 三候选选一） | 无 | 口径落定并写进模板 |
 | V5.0.4 | 四仓 README 骨架 | 各仓"从零 clone → 配置 → 构建 → 跑"最短路径；总集 README 含四仓关系图 | V5.0.2 | 陌生人判据（§5.3）可执行 |
 | V5.0.5 | 版本策略落地 | 三仓 `project(<name> VERSION 0.1.0)` 写法 + 总集 pin 规则（MD4）；契约变更须 bump 库 minor | 无 | 写进总集 CMake 注释与 README |
 
-> **状态（2026-09-14）**：✅ V5.0.1（`LICENSE`(MIT) + **依赖许可逐项核对上游原文**）；✅ V5.0.3（**采纳「模板内给等价片段」**——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案「随包安装 `cmake/pls-deploy.cmake`」与「库侧 target 级函数」**记为将来可选**）；✅ V5.0.4（`planning/repo_readmes.md`）；✅ V5.0.5（版本策略写入四仓 README 骨架）。
+> **状态（2026-09-14）**：✅ V5.0.1（`LICENSE`(MIT) + **依赖许可逐项核对上游原文**）；✅ V5.0.3（**采纳「模板内给等价片段」**——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案「随包安装 `cmake/asg-deploy.cmake`」与「库侧 target 级函数」**记为将来可选**）；✅ V5.0.4（`planning/repo_readmes.md`）；✅ V5.0.5（版本策略写入四仓 README 骨架）。
 > ✅ **V5.0.2 已完成并验收（2026-09-14 实测）**：模板落地（`cmake/consumer_template/` + `main.cpp` + `README.md`）；**三关复跑全通**——不接 vcpkg、仅 install 产物：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件）。**反证**：删 `plsd.dll` → 静默无输出、退出码 **`0xC0000135`** ⇒ 「整目录拷贝」非装饰。证据 → `docs/verification/README.md`。
 > **V5.0 至此全部完成**（V5.0.1~V5.0.5 皆 ✅）；**未开始** = V5.1~V5.5（含全部不可逆搬迁）。
 
@@ -297,7 +297,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 |---|---|---|---|---|
 | V5.2.1 | 包配置模板**随仓** | `cmake/pls_data_bridge-config.cmake.in` 搬进本仓（现经 `${PROJECT_SOURCE_DIR}` 指仓根，§4.2 ④） | V5.1.5 | 独立 configure 无路径错位 |
 | V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | ✅ **2026-09-25（C7）**：manifest 安装通过（`vcpkg install - done`）；并补顶层 `project()` / C++20 / `/utf-8` 与 `if(NOT TARGET asg::scenegraph) find_package(asg)` **双形态**⇒ 独立 build 产出 `asg_data_bridge.lib` ✓ |
-| V5.2.3 | 与 `pls_scenegraph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(pls)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
+| V5.2.3 | 与 `pls_scenegraph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(asg)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
 | V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 6.27 MB、`obj/female02`、`obj/test_2quad`）去留：大资产**不进库仓**；拆仓后 `../pls_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | 定案落 `decisions.md` / 本文；消费侧改路径变量 |
 | V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | 三关全通、`write_png` 落盘 |
 
@@ -305,7 +305,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 pls / pls_data_bridge；`/utf-8` + DLL 整目录拷 + `pls_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
+| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / pls_data_bridge；`/utf-8` + DLL 整目录拷 + `pls_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
 | V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（`female02` 按 V5.2.4 定案取） | V5.2.4 | 四个示例默认参数即可运行 |
 | V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
 
@@ -324,7 +324,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.5.1 | §5 五条逐条复核 | — | V5.4 | 五条全绿（含"行为不变"：四端对拍与 v4 一致） |
-| V5.5.2 | 四仓建库 / 推送 / tag | GitHub 建 `pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`；`v0.1.0` tag | V5.5.1 | 四仓可 clone、tag 可取 |
+| V5.5.2 | 四仓建库 / 推送 / tag | GitHub 建 `asg` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`；`v0.1.0` tag | V5.5.1 | 四仓可 clone、tag 可取 |
 | V5.5.3 | **陌生人判据实测** | 全新目录、仅凭 README 从零 clone → 跑起示例 | V5.5.2 | 成功（= 把"试抽探针"变成对外承诺） |
 | V5.5.4 | 回写收口 | `CHANGELOG.md`（每步 ≤30 行，D84）+ 本文状态列 + `docs/README.md` 地图 | V5.5.3 | `ctest` 全绿、文档零悬空 |
 

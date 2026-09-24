@@ -1,4 +1,4 @@
-// user/t1_replica.hlsl —— **T1 契约轨**样例：复刻 PLS 内置材质效果（v4 F.4b-4）。
+// user/t1_replica.hlsl —— **T1 契约轨**样例：复刻 asg 内置材质效果（v4 F.4b-4）。
 //
 // 用途：作为 T1-P1 的验收用例——它逐式等价于内置 PS（record.hlsl / record_ps_gl.hlsl），
 // 因此"T1 复刻内置"可以用**逐位对拍**判定（见 docs/planning/t1_contract_abi.md §6 T1-P1），
@@ -8,8 +8,8 @@
 // 接入方式：与 T2 同一个字段 —— `geometry->material->shader = "user/t1_replica.hlsl"`；
 // 轨道由文件自身判定（include 了 `pls_abi.hlsli` → T1）。
 //
-// 用户**不需要**做这些事（都由 PLS 提供，写了会被校验器拒绝）：
-//   - 不写入口 `main`（PLS 的包装源提供：`pls_ps_modern.hlsl` / `pls_ps_gl.hlsl`）；
+// 用户**不需要**做这些事（都由 asg 提供，写了会被校验器拒绝）：
+//   - 不写入口 `main`（asg 的包装源提供：`pls_ps_modern.hlsl` / `pls_ps_gl.hlsl`）；
 //   - 不声明任何契约资源（SceneAttribs / LightParams / 纹理与采样器）；
 //   - 不碰 slice（GL 端的 array 层号藏在 ABI 内部成员里）。
 

@@ -5,11 +5,11 @@
 // License）。采用列主序（column-major）存储，与 Diligent/Vulkan/OpenGL 一致：
 // value[0]~value[3] 分别为第 0~3 列，每列是一个 Vec4<T>。是图形变换的核心类型。
 //
-// 命名说明：模板类命名为 Mat4（PascalCase，遵循 PLS 规范）；具体别名保持小写
+// 命名说明：模板类命名为 Mat4（PascalCase，遵循 asg 规范）；具体别名保持小写
 // （mat4/dmat4/ldmat4），沿用图形 API/GLSL 通用惯例，与 vsg 生态一致。
 //
-// 依赖：pls/maths/plane.h（Plane<T>，用于矩阵·平面乘法）、
-//      pls/maths/vec3.h、pls/maths/vec4.h。不依赖任何图形 API。
+// 依赖：asg/maths/plane.h（Plane<T>，用于矩阵·平面乘法）、
+//      asg/maths/vec3.h、asg/maths/vec4.h。不依赖任何图形 API。
 //
 // 注：原版两个矩阵·平面乘法存在返回类型与函数体不一致的笔误（mat4*plane 声明
 // 返回 t_plane<R> 却 return t_plane<T>），此处已按声明语义修复为返回 t_plane<R>。

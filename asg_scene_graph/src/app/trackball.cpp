@@ -110,7 +110,7 @@ vec4 Trackball::tball(float x1, float y1, float x2, float y2, float width, float
     vec2 n1 = to_ndc(x1, y1);
     vec2 n2 = to_ndc(x2, y2);
     // 关键：构造球面坐标时翻转 Y（-n.y）。屏幕 y 向下、NDC Y 向上（Diligent 统一
-    // DirectX 约定 + PLS perspective 用 +f 不翻转），二者方向相反，若不翻转则
+    // DirectX 约定 + asg perspective 用 +f 不翻转），二者方向相反，若不翻转则
     // 垂直拖动方向与相机旋转方向错乱（对齐 VSG tbc 的 -v.y）。
     vec3 a(n1.x, -n1.y, project(n1.x, -n1.y));
     vec3 b(n2.x, -n2.y, project(n2.x, -n2.y));

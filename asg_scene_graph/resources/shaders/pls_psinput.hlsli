@@ -13,8 +13,8 @@
 //   params   用户自定义参数（per-draw 常量；v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
 //   mr       PBR 金属度/粗糙度（per-draw 常量；x = metallic, y = roughness，v5 G2）
 //
-// ⚠️ 本文件由 PLS 维护；用户 shader 通过 #include "pls_psinput.hlsli" 引用，
-//    PLS 在加载期展开（DG 不参与 include 解析）。
+// ⚠️ 本文件由 asg 维护；用户 shader 通过 #include "pls_psinput.hlsli" 引用，
+//    asg 在加载期展开（DG 不参与 include 解析）。
 
 struct PlsPSInput
 {

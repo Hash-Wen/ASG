@@ -5,10 +5,10 @@
 // License）。采用列主序（column-major）存储，与 Diligent/Vulkan/OpenGL 一致：
 // value[0]/value[1]/value[2] 分别为第 0/1/2 列，每列是一个 Vec3<T>。
 //
-// 命名说明：模板类命名为 Mat3（PascalCase，遵循 PLS 规范）；具体别名保持小写
+// 命名说明：模板类命名为 Mat3（PascalCase，遵循 asg 规范）；具体别名保持小写
 // （mat3/dmat3），沿用图形 API/GLSL 通用惯例，与 vsg 生态一致。
 //
-// 依赖：pls/maths/vec3.h（Vec3<T> 作为列类型）。不依赖任何图形 API。
+// 依赖：asg/maths/vec3.h（Vec3<T> 作为列类型）。不依赖任何图形 API。
 // ---------------------------------------------------------------------------
 
 #include <asg/maths/vec3.h>

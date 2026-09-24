@@ -10,7 +10,7 @@ namespace asg
 // ---------------------------------------------------------------------------
 // WindowTraits
 //
-// 窗口创建参数（值类型）。参考 vsg::WindowTraits 设计，但 PLS 简化为纯数据
+// 窗口创建参数（值类型）。参考 vsg::WindowTraits 设计，但 asg 简化为纯数据
 // 结构：无需 ref_ptr / clone，仅在 Window::create 时作为参数一次性使用。
 // ---------------------------------------------------------------------------
 struct WindowTraits
@@ -26,7 +26,7 @@ struct WindowTraits
     int y = -1;
 
     // 窗口标题。
-    std::string title = "PLS";
+    std::string title = "asg";
 
     // 渲染后端，默认 D3D12（当前验收环境；multi_backend 示例显式指定四后端）。
     RenderEngine::Backend backend = RenderEngine::Backend::D3D12;

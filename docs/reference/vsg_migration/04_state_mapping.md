@@ -4,7 +4,7 @@ VSG `state` 模块的迁移档案。
 
 ## 文件清单
 
-| h 文件 | cpp 文件 | 职责 | PLS 状态 |
+| h 文件 | cpp 文件 | 职责 | asg 状态 |
 |--------|---------|------|:--------:|
 | ArrayState.h | ArrayState.cpp | 数组状态（array 绑定）| |
 | BindDescriptorSet.h | BindDescriptorSet.cpp | 描述符集绑定 | |
@@ -26,7 +26,7 @@ VSG `state` 模块的迁移档案。
 | ImageInfo.h | ImageInfo.cpp | 图像信息 | |
 | ImageView.h | ImageView.cpp | 图像视图 | |
 | InputAssemblyState.h | InputAssemblyState.cpp | 输入装配状态 | |
-| material.h | | 材质组合工具 | ✅ v3 E.3（include/pls/state/material.h，Material 纯数据）|
+| material.h | | 材质组合工具 | ✅ v3 E.3（include/asg/state/material.h，Material 纯数据）|
 | MultisampleState.h | MultisampleState.cpp | 多重采样状态 | |
 | PipelineLayout.h | PipelineLayout.cpp | 管线布局 | |
 | PushConstants.h | PushConstants.cpp | 推送常量 | |
@@ -56,6 +56,6 @@ VSG `state` 模块的迁移档案。
 ### Sampler（对齐 `vsg/state/Sampler.h`）
 
 - **成员**（6 个）：`Filter mag_filter/min_filter`（Nearest/Linear）+ `AddressMode address_mode_u/v/w`（Repeat/MirrorRepeat/ClampToEdge）+ `float max_anisotropy`（0 = 禁用各向异性）。
-- **裁剪**（VSG 原版 15 个 → PLS 6 个）：mipmapMode、mipLodBias、anisotropyEnable（语义并入 `max_anisotropy > 0`）、compareEnable/compareOp、minLod/maxLod、borderColor、unnormalizedCoordinates。
+- **裁剪**（VSG 原版 15 个 → asg 6 个）：mipmapMode、mipLodBias、anisotropyEnable（语义并入 `max_anisotropy > 0`）、compareEnable/compareOp、minLod/maxLod、borderColor、unnormalizedCoordinates。
 - **枚举值对齐**：`Filter` 对齐 `VkFilter`、`AddressMode` 对齐 `VkSamplerAddressMode`，backend 与 Vulkan 1:1 数值互转。
 - **回补触发**：出现 mipmap 采样 → 回补 `mipmap_mode` + `min_lod`/`max_lod`；阴影/深度采样 → 回补 `compare_enable`/`compare_op`；余者无消费者不实现（惯例见 `08_io_mapping.md`）。

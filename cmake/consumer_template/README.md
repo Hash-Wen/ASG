@@ -1,6 +1,6 @@
-# PLS 消费方工程模板 / PLS Consumer Project Template
+# asg 消费方工程模板 / asg Consumer Project Template
 
-用**最小的可运行工程**演示如何以 **install 产物**消费 PLS（`find_package(pls CONFIG)`），
+用**最小的可运行工程**演示如何以 **install 产物**消费 asg（`find_package(asg CONFIG)`），
 并把 2026-09-11「试抽探针」踩过的**三条坑**一次固化。
 
 > ✅ **状态（2026-09-14）：已落地并通过三关复跑**（**不接 vcpkg、仅用 install 产物**）——
@@ -19,7 +19,7 @@
 ## 2. 用法
 
 ```bash
-# 1) 装 pls（在 pls 源码树里）
+# 1) 装 asg（在 asg 源码树里）
 cmake --install .build --config Debug              # → <prefix>（默认 .install）
 
 # 2) 把本目录拷出来，改工程名与源文件
@@ -33,7 +33,7 @@ cmake --build build --config Debug
 期望输出（节选）：
 
 ```
-info: pls consumer template: linked OK
+info: asg consumer template: linked OK
 info: root children = 1
 ```
 
@@ -41,14 +41,14 @@ info: root children = 1
 
 | 关 | 判据 |
 |---|---|
-| ① 头文件 | 配置 + 编译通过（`#include <pls/...>` 可解析） |
-| ② 链接 | 链接通过（`pls.dll` 导入库符号可解析） |
-| ③ 运行 | exe 能启动并打印上面两行（`pls.dll` 及其依赖在 exe 同目录） |
+| ① 头文件 | 配置 + 编译通过（`#include <asg/...>` 可解析） |
+| ② 链接 | 链接通过（`asg.dll` 导入库符号可解析） |
+| ③ 运行 | exe 能启动并打印上面两行（`asg.dll` 及其依赖在 exe 同目录） |
 
 两个可查产物：
 
 - `build/bin/<配置>/shaders/` —— shader 契约资产**就位**（否则运行期找不到 shader）；
-- `build/bin/<配置>/pls*.dll` —— 运行期 DLL 就位（含 `pls.dll` 的动态依赖）。
+- `build/bin/<配置>/asg*.dll` —— 运行期 DLL 就位（含 `asg.dll` 的动态依赖）。
 
 **反证（建议做）**：注释掉 DLL 拷贝那一段 → 运行应报 `0xC0000135`
 （**无任何可读报错**）—— 这证明该块不是装饰。
@@ -57,7 +57,7 @@ info: root children = 1
 
 | # | 坑 | 后果 | 处置 |
 |---|---|---|---|
-| ① | 消费方未带 `/utf-8` | pls 头里的 UTF-8 CJK 注释可能被解出末尾反斜杠 → **行连接**吞代码（报错行号还偏小） | `if(MSVC) add_compile_options(/utf-8)` |
+| ① | 消费方未带 `/utf-8` | asg 头里的 UTF-8 CJK 注释可能被解出末尾反斜杠 → **行连接**吞代码（报错行号还偏小） | `if(MSVC) add_compile_options(/utf-8)` |
 | ② | 用 `$<TARGET_RUNTIME_DLLS:>` 拷 DLL | 它**不递归**，只给直接链接的 DLL → 加载期 `0xC0000135`，**无可读报错** | **整目录拷** `pls_RUNTIME_DIR` |
 | ③ | 多配置生成器的未安装配置 | 生成期 `IMPORTED_IMPLIB not set ... "MinSizeRel"` | 包配置已用 `MAP_IMPORTED_CONFIG_<配置>` **目标属性**兜底；**消费方别去覆盖它** |
 

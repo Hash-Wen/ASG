@@ -1,4 +1,4 @@
-# PLS Shader 契约（外部 shader 接入规范）
+# asg Shader 契约（外部 shader 接入规范）
 
 > **状态（2026-09-11）**：契约**已定义**且**全部轨道已落地** —— F.4a（单一真源 `backend/shader_contract.h`
 > + `load_shader` 加载期校验 + `PlsPSInput` 走甲）、F.4b-1（单文件双入口 P1 自动拆分）、F.4b-2（T2a 开放）、
@@ -7,7 +7,7 @@
 > 本文档是契约的**唯一权威**，实现状态与验收数据见 `CHANGELOG.md`。
 >
 > **性质**：对外接口事实（`reference/` ④）。兼具**约束**属性（用户必须遵守的名字与语义），
-> 但因其描述的是"PLS 与外部 shader 之间的接口事实"，故置于 `reference/`。
+> 但因其描述的是"asg 与外部 shader 之间的接口事实"，故置于 `reference/`。
 >
 > **权威来源**：本文件是 shader 契约的**唯一权威**。`gl_backend.md` 只维护 GL 后端能力边界；
 > 实现状态以 `CHANGELOG.md` 为准。
@@ -16,7 +16,7 @@
 
 ## 0. 本文档定义什么
 
-**方案甲**：外部 shader 必须使用 **PLS 约定名**（不自由命名资源）。PLS 不做源重写、不做名字映射，
+**方案甲**：外部 shader 必须使用 **asg 约定名**（不自由命名资源）。asg 不做源重写、不做名字映射，
 按约定名直接绑定。**约定就是契约**，越界即绑定失败。
 
 本文档定义：
@@ -36,8 +36,8 @@
 | 轨 | 用户写什么 | 覆盖端 | 约束强度 | 状态 |
 |---|---|---|---|---|
 | **T0 内置材质** | 不写 shader，只填材质参数（base_color / emissive / 贴图） | 四端 | 无 | 可用 |
-| **T1 契约 shader** | 写材质函数 `pls_material()`，调用 PLS 契约符号（`pls_*()`） | 四端（含 GL） | 中（需学契约符号） | ✅ **已落地（F.4b-4）**：`Material::shader` 按 include 自动分轨 |
-| **T2a 仅 PS** | 写一个像素着色函数 + 资源声明（VS 由 PLS 固定） | **VK / D3D11 / D3D12** | 低 | ✅ **已落地（F.4b-2）**：`Material::shader` |
+| **T1 契约 shader** | 写材质函数 `pls_material()`，调用 asg 契约符号（`pls_*()`） | 四端（含 GL） | 中（需学契约符号） | ✅ **已落地（F.4b-4）**：`Material::shader` 按 include 自动分轨 |
+| **T2a 仅 PS** | 写一个像素着色函数 + 资源声明（VS 由 asg 固定） | **VK / D3D11 / D3D12** | 低 | ✅ **已落地（F.4b-2）**：`Material::shader` |
 | **T2b 完整 VS+PS** | 写顶点 + 像素两个函数（同文件 `#pragma vertex` / `#pragma fragment`） | **VK / D3D11 / D3D12** | 中 | ✅ **已落地（F.4b-3）**：**同一** `Material::shader` 字段，由文件形态自动分轨 |
 
 **关键边界**：
@@ -75,7 +75,7 @@
 **IBL 三张图（v5 G3）的特殊性**：它们是**全局唯一**资源（整帧不随材质/draw 变化），与上面
 per-material 的 base/emissive/mr 不同——现代端只是"每个 per-material SRB 绑同样的指针"，
 GL 端则挂在**帧级 SRB**（`ScenePipeline::bind_texture`）上，**不折顶点**。类型两端一致
-（cube 无法进 `Texture2DArray`）。判据（D86 澄清）：**只由 PLS 声明**（用户源经 ABI 头间接
+（cube 无法进 `Texture2DArray`）。判据（D86 澄清）：**只由 asg 声明**（用户源经 ABI 头间接
 获得）⇒ 允许，不踩 §13.2 红线。**校验器口径**：同 `g_mr_tex`——只加在 T1 自检的
 `abi_surface` 分支，**不要求 T2 用户源声明**（否则会拒绝既有 T2 源）。
 
@@ -88,7 +88,7 @@ GL 端则挂在**帧级 SRB**（`ScenePipeline::bind_texture`）上，**不折�
 
 - 每个 shader 对象的入口名默认为 `main`（`ShaderCreateInfo::EntryPoint`）；
 - **VS 与 PS 是两个独立的 shader 对象**（DG 硬约束：一个 shader 一个 stage + 一个入口）；
-- 但**用户可以只写一个文件**——由 PLS 自动拆分，见 §7。
+- 但**用户可以只写一个文件**——由 asg 自动拆分，见 §7。
 
 ### 2.3 顶点输入语义：必须用 `ATTRIB<N>`
 
@@ -102,7 +102,7 @@ GL 端则挂在**帧级 SRB**（`ScenePipeline::bind_texture`）上，**不折�
 const Char* HLSLSemantic DEFAULT_INITIALIZER("ATTRIB");
 ```
 
-**这不是 PLS 的风格偏好，而是 DG 的跨后端硬要求**：
+**这不是 asg 的风格偏好，而是 DG 的跨后端硬要求**：
 
 - 写 `ATTRIB0` / `ATTRIB1` … → 四端可用；
 - 写 `POSITION` / `TEXCOORD0` / `NORMAL` 等 → **只有 D3D11 / D3D12 可用，GL 与 VK 端直接不可用**。
@@ -154,7 +154,7 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 
 **用户只需写这 4 个**。
 
-### 3.2 GL 端（PLS 内部）—— 用户通常不接触
+### 3.2 GL 端（asg 内部）—— 用户通常不接触
 
 来源：`scene_pipeline.cpp:112-120`、`vertex_layout.h`。
 
@@ -177,10 +177,10 @@ world → pos/normal；`base_color.rgb` → color；slice / emissive_slice / emi
 
 ### 4.1 契约定义
 
-T2a 用户**不写 VS**，只写 PS。VS→PS 的接口由 PLS 提供的结构体规定：
+T2a 用户**不写 VS**，只写 PS。VS→PS 的接口由 asg 提供的结构体规定：
 
 ```hlsl
-// pls_psinput.hlsli —— PLS 提供，用户 #include
+// pls_psinput.hlsli —— asg 提供，用户 #include
 struct PlsPSInput
 {
     float4 pos    : SV_Position;
@@ -345,14 +345,14 @@ SamplerState g_emissive_sampler;
 
 用户**不必**写两个文件。三个候选方案（按推荐度）：
 
-| 方案 | 用户侧 | PLS 侧 | 风险 | 优先级 |
+| 方案 | 用户侧 | asg 侧 | 风险 | 优先级 |
 |---|---|---|---|---|
 | **P1 自动拆分** | 写**一个文件**，标注 `#pragma vertex <name>` / `#pragma fragment <name>` | `shader_loader` 按 pragma 切成两段（各含公共头部）分别作为两个 shader 的 Source | 低（~50 行） | ✅ **已落地（F.4b）** |
 | **P2 共享头** | 写两个文件 + `#include "common.hlsli"` | 只做 include 展开 | 零 | 过渡（零风险） |
 | P3 同源多入口 | 写一个文件两个入口 | 同一 Source + 不同 `EntryPoint` | **中**（另一 stage 的资源进入编译单元，各后端容忍度不同） | 不推荐 |
 
 **落地状态**：**P1 已落地（F.4b）**——`shader_loader::load_shader_program()` 按 pragma 切分，
-两侧分别过契约校验；**PLS 自身的现代端 shader 已改用该形态**（`record.hlsl`，见 §11），
+两侧分别过契约校验；**asg 自身的现代端 shader 已改用该形态**（`record.hlsl`，见 §11），
 即用户看到的书写样板就是单文件双入口。
 
 **切分的意义**：VS 的编译单元不含 PS 的资源声明（反之亦然），避免后端对"另一 stage 资源"的
@@ -364,15 +364,15 @@ SamplerState g_emissive_sampler;
 | 文件里出现 | 轨道 | VS 来源 | 校验 |
 |---|---|---|---|
 | `#pragma vertex` + `#pragma fragment` | **T2b** | 用户 VS | VS 源按 `Stage::vertex` 校验、PS 源按 `Stage::pixel` 校验 |
-| 仅 `#pragma fragment` | T2a | PLS 内置 `vs_shader_` | 仅 PS 源校验 |
-| 无任何入口 pragma（如 `user/example_ps.hlsl`） | T2a | PLS 内置 `vs_shader_` | 整文件按 PS 校验 |
+| 仅 `#pragma fragment` | T2a | asg 内置 `vs_shader_` | 仅 PS 源校验 |
+| 无任何入口 pragma（如 `user/example_ps.hlsl`） | T2a | asg 内置 `vs_shader_` | 整文件按 PS 校验 |
 
-- 只写 `#pragma vertex`（无 fragment）视为**错误**：PLS 的材质必须有像素阶段；
+- 只写 `#pragma vertex`（无 fragment）视为**错误**：asg 的材质必须有像素阶段；
 - 实际采用的轨道会打日志（`[modern] user shader '...' → T2b：用户 VS + 用户 PS (VS 入口 '...')`）——
   因为"轨道生效"与"契约拒绝后回退内置"在渲染结果上都只是"成功出图"，**没有该日志就无法区分**。
 
-> 注：Unity 的 `ShaderLab` 允许在单个 `.shader` 内共存 `vert`/`frag`，**P1 落地后 PLS 也可做到**，
-> 因此不要向用户宣称"必须写两个文件"——那是 PLS 的实现选择，不是 DG 的限制。
+> 注：Unity 的 `ShaderLab` 允许在单个 `.shader` 内共存 `vert`/`frag`，**P1 落地后 asg 也可做到**，
+> 因此不要向用户宣称"必须写两个文件"——那是 asg 的实现选择，不是 DG 的限制。
 
 ---
 
@@ -388,7 +388,7 @@ SamplerState g_emissive_sampler;
 | **① 数据层** | per-draw 数据在 GL 端**折进顶点属性**，不在 cbuffer | 改读 `ATTRIB4/5/6`；`pos`/`normal` 是 world 空间；`color` 已乘材质主色 |
 | **② 资源层** | 纹理变量名、类型、采样器模型全部不同 | `g_base_tex` → `g_tex`；`Texture2D` → `Texture2DArray`；独立 sampler → immutable combined |
 
-**P1（自动拆分）落地后**，条件编译在技术上更可行（PLS 侧完成裁剪），但**两层差异不会消失**——
+**P1（自动拆分）落地后**，条件编译在技术上更可行（asg 侧完成裁剪），但**两层差异不会消失**——
 所以定位不变：**高级逃生舱，不是推荐路径**。
 
 > **T1 的细节另见**：`docs/planning/t1_contract_abi.md`（`pls_*()` ABI **设计草案**，2026-09-11，待拍板）。
@@ -417,15 +417,15 @@ SamplerState g_emissive_sampler;
 ### 9.3 其他
 
 - 不支持自定义顶点输入布局（§2.5）；
-- 不支持用户自定义 SRB 布局（资源签名由 PLS 固定，为后续"多 PSO 共享 SRB"预留）。
+- 不支持用户自定义 SRB 布局（资源签名由 asg 固定，为后续"多 PSO 共享 SRB"预留）。
 
 ---
 
-## 10. 命名对照表（Unity / UE → PLS）
+## 10. 命名对照表（Unity / UE → asg）
 
 **性质说明**：`硬` = 违反即绑定失败或后端不可用；`软` = 可自取但类型/顺序锁定；`语义` = 语义相同、写法不同。
 
-| 角色 | Unity | UE | PLS | 性质 |
+| 角色 | Unity | UE | asg | 性质 |
 |---|---|---|---|---|
 | 主色系数 | `_BaseColor` | `BaseColor` | `g_base_color`（`DrawItem` 成员） | **软**（成员名可自取，类型/顺序锁定） |
 | 主色贴图 | `_BaseMap` | `BaseColorTexture` | `g_base_tex` | **硬**（DG 按名绑定） |
@@ -448,13 +448,13 @@ SamplerState g_emissive_sampler;
 
 **接入方式**：`material->shader = "user/example_ps.hlsl"`（文件名相对 `shaders/`，支持子目录；
 子目录内的 `#include "同级文件"` 会**优先相对该子目录**解析，失败才回退 `shaders/` 搜索路径，见 §7）。
-空串 = 使用 PLS 内置材质。
+空串 = 使用 asg 内置材质。
 
 **验证样例**：`resources/shaders/user/example_ps.hlsl`（+ 同级 `common.hlsli`）；
 `scene_diff --scene custom --backends vk,d3d12,d3d11`（含 GL 跑时 GL 会显式拒绝并回退内置，见 §8）。
 
 ```hlsl
-#include "pls_psinput.hlsli"   // PLS 提供（结构体随后端切换，成员名不变）
+#include "pls_psinput.hlsli"   // asg 提供（结构体随后端切换，成员名不变）
 
 Texture2D    g_base_tex;
 SamplerState g_base_sampler;
@@ -481,7 +481,7 @@ float4 ps_main(PlsPSInput i) : SV_Target
 }
 ```
 
-**用户不声明 `DrawItem`**：所需 per-draw 数据（`color` 已含主色、`emissive` 系数）均由 PLS 的固定 VS
+**用户不声明 `DrawItem`**：所需 per-draw 数据（`color` 已含主色、`emissive` 系数）均由 asg 的固定 VS
 算好后经 `PlsPSInput` 传入（见 §4）。
 
 ### 11.2 T2b（完整 VS + PS）—— ✅ 已落地（F.4b-3）
@@ -616,10 +616,10 @@ float4 ps_main(PSInput i) : SV_Target
 （「冻结 ABI 表面，扩展走"用户自声明"的后门」）。
 
 > **冻结的准确界线（2026-09-14，`decisions.md` **D86** 澄清）**：冻结的是**既有符号的签名与语义**
-> 以及「**用户自声明**额外纹理」这条路。**PLS 侧为内置材质新增资源/函数**不受此限——先例 = F.2b 加
+> 以及「**用户自声明**额外纹理」这条路。**asg 侧为内置材质新增资源/函数**不受此限——先例 = F.2b 加
 > `g_emissive_tex` / `pls_sample_emissive`，v5 G2 加 `PlsFragmentIn::mr` 与 `pls_pbr`，G2 收尾加
 > `g_mr_tex` / `pls_sample_mr`（**只新增、不改既有签名**）。
-> **判据**：新增的资源是否**只由 PLS 声明**（用户源只在 ABI 头里间接获得）——是 → 允许；
+> **判据**：新增的资源是否**只由 asg 声明**（用户源只在 ABI 头里间接获得）——是 → 允许；
 > 需要**用户自己声明**（= T2 轨）→ 回到本节 13.2 的「不做」。
 
 ### 13.2 为什么不是「给 T1 加一张额外纹理」

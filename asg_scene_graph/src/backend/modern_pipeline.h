@@ -195,7 +195,7 @@ private:
 
     // 内置 PSO：索引 0 = 单面（背面剔除），1 = 双面（不剔除）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2];
-    // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 PLS 固定提供）。
+    // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // 用户着色程序 PSO 缓存：key = (**shader 文件名**, 是否双面)——剔除是 PSO 状态，
     // 同一 shader 的单面/双面各需一份 PSO。

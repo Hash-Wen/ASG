@@ -122,7 +122,7 @@ transform 的 max=5 与 `roadmap_v4.md` F.1 验收文所写"GL↔VK max ≤5"吻
 | ② **T1 复刻 vs 内置**（同实现、同数据 → `exact`） | `max=0`（逐位一致） | ✅ **`[replica] builtin vs t1: max=0` × 4 端**（阶段③，同一次运行内）；跨运行 MD5 亦逐位相同 |
 | ③ GL(T1) vs VK(T1) 跨实现档 | 超限占比 ≤ 2% | ✅ **max=1 / 0.0000%**（远优于 2% 门限） |
 | 负例：用户源把 `pls_sample_base` 拼成 `pls_sample_bass` | 加载期精确拒绝 | ✅ 报 `未知的 ABI 符号 "pls_sample_bass"（T1 只允许 …）` |
-| 负例：用户源自行声明 `Texture2D g_base_tex;` | 加载期精确拒绝 | ✅ 报 `T1 用户源不得声明/引用 "g_base_tex"（由 PLS 包装源提供）` |
+| 负例：用户源自行声明 `Texture2D g_base_tex;` | 加载期精确拒绝 | ✅ 报 `T1 用户源不得声明/引用 "g_base_tex"（由 asg 包装源提供）` |
 | 回归：materials / transform / toycar / grid × `--threads 0/4` | 四端 PASS | ✅ 与 F.3 **逐项一致**（GL max=1 / 5 / 186 / 5 未变 → GL 改造行为保持） |
 | T2 回归：`custom`（T2a）/ `customvs`（T2b） | 现代三端 PASS；GL 显式拒绝 | ✅ 与 F.4b-3 一致（GL↔VK 7.4567% / 8.3917%，属两种不同着色，预期） |
 

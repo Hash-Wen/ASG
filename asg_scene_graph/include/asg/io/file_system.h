@@ -21,7 +21,7 @@ class Options;
 // fopen。所有涉及平台 API 的差异（Win32 宽字符 API / POSIX）都封闭在
 // file_system.cpp 内部，本头文件保持平台无关。
 //
-// 与 VSG 原版差异（命名整改，对齐 PLS 规范「getter 不加 get_ 前缀」）：
+// 与 VSG 原版差异（命名整改，对齐 asg 规范「getter 不加 get_ 前缀」）：
 //   getEnv -> env、getEnvPaths -> env_paths、getDirectoryContents -> directory_contents，
 //   其余 camelCase 名（filePath/fileExtension/makeDirectory 等）一并改 snake_case。
 // ---------------------------------------------------------------------------

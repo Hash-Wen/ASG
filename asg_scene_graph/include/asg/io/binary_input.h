@@ -5,7 +5,7 @@
 // 迁移（原版 MIT License）。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「格式实现（阶段 8）」）：
-//   - 裁剪 wstring/long double 通道（PLS Input 无对应通道）；
+//   - 裁剪 wstring/long double 通道（asg Input 无对应通道）；
 //   - objectID() 改私有辅助 _read_object_id()（同 AsciiInput 理由）。
 //
 // 二进制格式特性：无属性名（match_property_name 恒 true）、无换行/缩进，

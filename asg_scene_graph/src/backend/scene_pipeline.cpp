@@ -139,7 +139,7 @@ bool ScenePipeline::create()
 
     // GL 兼容变体：从 shaders/record_vs_gl.hlsl 读入（与现代变体分文件——现代端为
     // record.hlsl **单文件双入口**；DG 的 HLSL→GLSL 转换对条件编译的双 main 源不稳定，
-    // 故 GL 端保持两文件，切分职责在 PLS 一侧）。
+    // 故 GL 端保持两文件，切分职责在 asg 一侧）。
     // v4 F.4：经 load_shader 加载——GL 平台会把 `pls_psinput.hlsli` 重定向为 GL 实现
     // （成员名相同、语义索引保持现状），并做契约校验。
     const ShaderLoadResult vs_loaded = load_shader(asg::Path("record_vs_gl.hlsl"),
@@ -280,7 +280,7 @@ bool ScenePipeline::create()
     pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     // 剔除与绕序见下方"两份内置 PSO"处统一设置（FrontCounterClockwise 显式设 True）。
     pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
-    // PLS 用反深度投影（near→1.0, far→0.0，见 transform.h perspective）：DepthFunc 用
+    // asg 用反深度投影（near→1.0, far→0.0，见 transform.h perspective）：DepthFunc 用
     // GREATER（片段深度 > 缓冲深度通过），清除深度用 0.0（最远，见 record()）。
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::True;
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = Diligent::True;
@@ -421,7 +421,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
         return nullptr;
     }
 
-    // PS 源 = 用户源 + PLS 包装入口（GL 变体：把 slice 折进 PlsFragmentIn.pls_slices）。
+    // PS 源 = 用户源 + asg 包装入口（GL 变体：把 slice 折进 PlsFragmentIn.pls_slices）。
     Diligent::ShaderCreateInfo ps_ci;
     ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     ps_ci.Desc.Name = shader_file.c_str();
@@ -452,7 +452,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     }
     auto& stored = t1_psos_[cache_key];
     stored = std::move(new_pso);
-    asg::info("[gl] user shader '{}' → T1：契约 ABI（内置 GL VS + PLS 包装 PS）", shader_file);
+    asg::info("[gl] user shader '{}' → T1：契约 ABI（内置 GL VS + asg 包装 PS）", shader_file);
     return stored;
 }
 

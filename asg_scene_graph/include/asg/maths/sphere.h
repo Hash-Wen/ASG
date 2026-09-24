@@ -5,10 +5,10 @@
 // License）。表示为球心 center + 半径 radius（4 分量：x/y/z/r），内存与
 // Vec4<T> 兼容。用于包围体相交测试（与 plane.h 的 intersect 配合）。
 //
-// 命名说明：模板类命名为 Sphere（PascalCase，遵循 PLS 规范）；具体别名保持
+// 命名说明：模板类命名为 Sphere（PascalCase，遵循 asg 规范）；具体别名保持
 // 小写（sphere/dsphere/ldsphere），与 vsg 生态一致。
 //
-// 依赖：pls/maths/vec3.h（Vec3<T> 作为球心）、pls/maths/vec4.h（Vec4<T> 兼容
+// 依赖：asg/maths/vec3.h（Vec3<T> 作为球心）、asg/maths/vec4.h（Vec4<T> 兼容
 // 存储）。不依赖任何图形 API。
 // ---------------------------------------------------------------------------
 

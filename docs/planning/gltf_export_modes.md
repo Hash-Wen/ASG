@@ -68,7 +68,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 ## 5. API 草案
 
 ```cpp
-// include/pls/io/gltf.h
+// include/asg/io/gltf.h
 enum class GltfProfile        { Compat, Native };
 enum class GltfContainer      { External, Embedded, Binary, Packaged };
 enum class GlbVersion         { Auto, V2, V3 };
@@ -89,7 +89,7 @@ struct GltfWriteOptions
 bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWriteOptions& options = {});
 ```
 
-- **与既有入口的关系**：`Object::read/write`（ascii/binary 通道）**不动**；`pls::write(object, filename,
+- **与既有入口的关系**：`Object::read/write`（ascii/binary 通道）**不动**；`asg::write(object, filename,
   options)`（`io/write.h`，迁移自 VSG）是**插件派发**入口 —— glTF 写出器将来应作为 `ReaderWriter` 插件
   注册（`options->reader_writers`，阶段 7 落地，见 `08_io_mapping.md`）。
 - ⚠️ **插件化后的模式传参待定**：**不能**再靠 `options->set_object("gltf_mode", …)` —— **D93 已把元数据面

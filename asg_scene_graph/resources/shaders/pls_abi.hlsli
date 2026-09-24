@@ -1,10 +1,10 @@
 // pls_abi.hlsli —— T1 契约轨（`pls_*()` ABI）的**现代化端**实现（VK / D3D11 / D3D12）。
 //
 // T1 的含义：用户**只写一个材质函数** `pls_material(PlsFragmentIn)`，调用 `pls_*()` 取数据/采样/光照；
-// 资源声明与 PS 入口由 PLS 提供（本头 + `pls_ps_modern.hlsl`），**同一份用户源四端通用**。
+// 资源声明与 PS 入口由 asg 提供（本头 + `pls_ps_modern.hlsl`），**同一份用户源四端通用**。
 // 设计权威：docs/planning/t1_contract_abi.md（状态：设计已定，实现中）。
 //
-// ⚠️ 本文件由 PLS 维护。用户 shader 通过 `#include "pls_abi.hlsli"` 引用；GL 平台加载时本 include 会被
+// ⚠️ 本文件由 asg 维护。用户 shader 通过 `#include "pls_abi.hlsli"` 引用；GL 平台加载时本 include 会被
 //    重定向到 `pls_abi_gl.hlsli`（**用户只依赖函数名与公共成员名**，两端文件内容不同但接口一致）。
 //
 // 契约要点（用户必须遵守）：
@@ -68,7 +68,7 @@ cbuffer LightArray
 };
 
 // v5 G3：IBL 三张预计算图 + split-sum 环境项（**单点实现**，与内置 PS 共用同一文件）。
-// 契约资源**只由 PLS 声明**（用户源不声明）⇒ 符合 §13.2 判据（D86 澄清），不踩红线。
+// 契约资源**只由 asg 声明**（用户源不声明）⇒ 符合 §13.2 判据（D86 澄清），不踩红线。
 #include "pls_ibl.hlsli"
 
 // ---------------------------------------------------------------------------

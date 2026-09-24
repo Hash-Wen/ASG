@@ -19,7 +19,7 @@
 - 把 `g_mvp` 对角线编码为输出颜色探针（MVP 传 scale(0.5)）：三角形显示但**纯黑**，
   说明 `g_mvp` 在 GL shader 里读到的是 **全零矩阵**（UBO 数据从未绑定/到达 shader）。
 - 同一份 CPU 侧 MVP 矩阵在 D3D/VK 后端 shader 读取正确（三端正常显示模型）。
-- 结论：**问题 = PLS 主 PSO 的 `SceneAttribs` uniform buffer 在 GL 后端没有真正绑定到
+- 结论：**问题 = asg 主 PSO 的 `SceneAttribs` uniform buffer 在 GL 后端没有真正绑定到
   shader 的 uniform block**（GLSL 里 block 停在默认 0 / 未初始化 → 读 0）。
 
 ## 2. 已尝试并**排除**的路线（全部无效，勿重复尝试）
@@ -38,7 +38,7 @@
 ## 3. 曾有效（但与主线无关 / 阶段性）的观察
 
 - `gl_minimal`（独立最小工程，**同一个 DG GL 后端 + 几乎相同的 cbuffer/DYNAMIC variable/
-  DYNAMIC UBO 写法**）在 GL 下正常读到 MVP → 说明 DG GL 后端本身支持本用法，是 PLS 侧
+  DYNAMIC UBO 写法**）在 GL 下正常读到 MVP → 说明 DG GL 后端本身支持本用法，是 asg 侧
   某个细节与之不同导致。
 - GL 下 draw 命令确认到达 DG（frame 统计 draw_calls>0）。
 - 首帧「窗口显示后仅 ClearRenderTarget+Present」会破坏 GL 交换链 → 后续 draw 全丢（已修）。
@@ -61,17 +61,17 @@
    从未被调用 → buffer 绑到 signature 分配的 slot X，但 shader block 停在默认 binding →
    **无 GL 错误、命令正常、UBO 读 0**。这与现象完全吻合。
    下里程碑第一步：**打印 DG shader/PSO 资源反射**（block 实际名/所在 stage/绑定点），
-   对照 PLS 声明的资源名 `SceneAttribs`，确认是否错配。
+   对照 asg 声明的资源名 `SceneAttribs`，确认是否错配。
 2. **`GLProgram::m_BindingsApplied` 一次性绑定**（`GLProgram.cpp:175-198`）：同一 GLProgram
    被绑定点不同的 PSO 复用时，Release 下静默沿用旧 binding（多 PSO / 多签名场景触发）。
 3. DG GL 后端 UBO 路径在 separable program 与 HLSL→GLSL 转译下对 cbuffer 的处理差异，
    可能与 GL 引擎 `ShaderResourceQueries`/`SeparablePrograms` 状态有关（均已 ENABLED，仍需复核）。
-4. PLS 与 gl_minimal 的 PSO 资源声明差异点（值得逐字段核对）：gl_minimal `g_tex` 变量为
-   `MUTABLE`，PLS 为 `DYNAMIC`；PLS 多 `ImmutableSampler g_tex`；其余 VS/PS 文本语义相同。
+4. asg 与 gl_minimal 的 PSO 资源声明差异点（值得逐字段核对）：gl_minimal `g_tex` 变量为
+   `MUTABLE`，asg 为 `DYNAMIC`；asg 多 `ImmutableSampler g_tex`；其余 VS/PS 文本语义相同。
 
 ## 6. 下一里程碑建议步骤
 
-1. 在 GL 下打印 PLS 主 PSO 的 shader 反射（`pPSO->GetResourceSignature` 或 shader
+1. 在 GL 下打印 asg 主 PSO 的 shader 反射（`pPSO->GetResourceSignature` 或 shader
    `GetConstantBufferDesc` / `GetResourceDesc`），拿到 uniform block 实际名字与 stage。
 2. 用该实际名重写 PSO `ResourceLayout.Variables`（或反向改 cbuffer 名），再做 g_mvp 颜色探针。
 3. 若仍读 0，改用非 cbuffer 方案绕过：VS 直接声明 4 个 `uniform vec4 g_mvp_rows[4]`（或用
@@ -85,7 +85,7 @@
 
 ## 7. 根因修复落地（2026-09，取代 §4.1）
 
-排查过程：gl_minimal（raw DG，GL 正常）逐步搬入 PLS 的深度管线/空首帧/viewport/scissor/
+排查过程：gl_minimal（raw DG，GL 正常）逐步搬入 asg 的深度管线/空首帧/viewport/scissor/
 DYNAMIC 变量等差异均无法复现黑屏；最终用 viewer -m gl 加 `[probe]` 日志确认 Draw 提交但
 像素不上屏，再以「Window 构造空首帧整体 #if 0」一次性复现「去掉空帧即恢复显示」，锁定根因。
 
@@ -132,7 +132,7 @@ GL 默认 UNORM 表面与其他后端 UNORM 显示路径不一致（GL 表面按
 所有后端交换链 `sc_desc.ColorBufferFormat` 统一改为 `TEX_FORMAT_RGBA8_UNORM_SRGB`：
 `render_engine.cpp` 的 `create_d3d11/d3d12/create_vulkan/create_opengl` 四个分支同步修改，
 `record_traversal.cpp` 的 PSO `RTVFormats[0]` 跟随 swapchain desc 自动为 sRGB。
-`gl_minimal` 同步改为 sRGB 表面，与 PLS 引擎保持一致。
+`gl_minimal` 同步改为 sRGB 表面，与 asg 引擎保持一致。
 
 #### 验证
 viewer/checker texture/model_viewer 跨 GL/VK/D3D 后端背景色与三角形/棋盘格颜色均一致；
@@ -140,7 +140,7 @@ model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被�
 
 ### 8.3 model_viewer -m gl「贴图竖条」根因彻底定位：DG GL 后端 per-draw 纹理切换缺陷（2026-09-05 归档）
 
-§8.1 的"多 BufferSlot attribute bug"怀疑已证伪：PLS 已按 §8.1 方案重构为 **interleaved
+§8.1 的"多 BufferSlot attribute bug"怀疑已证伪：asg 已按 §8.1 方案重构为 **interleaved
 单 buffer + 原生 GLSL 显式 location**，竖条仍在。经最小复现与逐层实验，**真正的根因是
 DG v2.5.6 GL 后端在同一 PSO 下按 draw 切换纹理（不同 SRB）时，texture unit 绑定不生效**：
 所有 draw 实际采样同一张贴图。
@@ -164,17 +164,17 @@ quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理�
 
 #### 结论与保留改动
 - **结论**：DG GL 后端渲染状态层缺陷/限制（同 PSO 多 SRB 按 draw 切换纹理不重绑 unit）。
-  VK/D3D 同代码正常。属 DG 后端问题，超出 PLS 代码层。
+  VK/D3D 同代码正常。属 DG 后端问题，超出 asg 代码层。
 - **master 实测（2026-09-07）**：切到 DG master 分支（DiligentCore，2024-09→2026-09 持续维护，
-  含 ShaderResourceCacheGL/inline constants 等大量重构）重新编译 pls，`test_2quad -m gl` **仍
+  含 ShaderResourceCacheGL/inline constants 等大量重构）重新编译 asg，`test_2quad -m gl` **仍
   全部采样同一张**（API 完全兼容、零代码改动）。结合官方"不关心 OpenGL"表态 → 该问题在 DG
-  设计上长期存在，无修复预期。唯一 PLS 侧绕开手段 = **纹理图集**（多贴图合成一张、UV 重映射，
+  设计上长期存在，无修复预期。唯一 asg 侧绕开手段 = **纹理图集**（多贴图合成一张、UV 重映射，
   每帧只绑一张），未被采纳前 GL 后端多纹理不可用。
 - **保留**：per-texture SRB 架构（`texture_srbs`/`ensure_srb`，DG 标准多纹理写法，VK/D3D
   受益）；`td.MipLevels = 1`（避免 DG GL sampler 强制 mipmap 变体采样垃圾 mip）。
 - 调试探针已全部清理；`main.cpp` model_viewer 默认模型为用户本地调试路径，勿提交。
 
-> **§8.3 已过时注记（2026-09-07）**：当时结论「唯一 PLS 侧绕开手段 = 纹理图集」已被更优方案推翻——
+> **§8.3 已过时注记（2026-09-07）**：当时结论「唯一 asg 侧绕开手段 = 纹理图集」已被更优方案推翻——
 > **texture array 统一纹理路线成功落地**（见 §8.4），GL 端多纹理已恢复可用，无需图集/UV 重映射。
 
 ### 8.4 texture array 统一纹理路线——GL/VK 多纹理缺陷彻底绕开（2026-09-07 落地）
@@ -267,13 +267,13 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
 
 ### 8.6 离屏渲染与读回（v4 F.1 对拍基建，2026-09-11 落地）
 
-`RenderEngine::initialize_offscreen` + `render_to_image`（四端离屏出 `pls::Image`）落地时确认的
+`RenderEngine::initialize_offscreen` + `render_to_image`（四端离屏出 `asg::Image`）落地时确认的
 GL 侧事实（其余三端无额外约束）：
 
 1. **GL 仍需真实窗口**：DG 的 OpenGL 后端没有「无窗口创建设备/上下文」API
    （只有 `CreateDeviceAndSwapChainGL` / `AttachToActiveGLContext`），`EngineGLCreateInfo.Window`
    必须给 HWND（Win32 走 `GetDC(hWnd)`）。→ 离屏对拍在 GL 端用**隐藏 GLFW 窗口**提供 HWND，
-   DG 自己建 GL context（与 `pls::Window` 同一做法）。
+   DG 自己建 GL context（与 `asg::Window` 同一做法）。
 2. **只能映射 `USAGE_STAGING` 纹理**：`DeviceContextGLImpl::MapTextureSubresource` 对非 staging
    纹理直接 `LOG_ERROR "Only staging textures can be mapped in OpenGL"`。→ 读回统一走
    `CopyTexture(color → staging)` + Map，而不是直接映射渲染目标纹理（VK/D3D 本可直映，但为
@@ -315,7 +315,7 @@ F.2 把「每 draw 可变状态如何送达 shader」按后端切开（`RenderPa
    错配。改为**一变体一文件**：现代端曾为 `record_vs.hlsl`/`record_ps.hlsl`（读槽），
    GL 端为 `record_vs_gl.hlsl`/`record_ps_gl.hlsl`（读顶点属性），语义靠两文件同步维护。
    **F.4b 起现代端已合并为单文件双入口 `record.hlsl`**（`#pragma vertex`/`#pragma fragment`，
-   由 PLS 加载器切分下发）——即该缺陷的最终解法是"把切分责任从 DG 转译器移到 PLS 一侧"，
+   由 asg 加载器切分下发）——即该缺陷的最终解法是"把切分责任从 DG 转译器移到 asg 一侧"，
    而不是依赖转译器的条件编译能力。
 6. **GL 端不支持自定义着色程序**（v4 F.4b-2）：T2a 自定义 PS 只覆盖 VK/D3D11/D3D12——
    用户 PS 写的是 `g_base_tex.Sample(g_base_sampler, uv)`，而 GL 端是 `g_tex`（`Texture2DArray`）
@@ -343,7 +343,7 @@ F.2b 把现代端的纹理组织与绑定切到标准形态（独立纹理 + per
    `--threads 4` 直接无输出/崩溃）。做法：**主线程预热**（`create_if_missing=true`）建齐所有
    (材质 × 录制路径) 的 SRB 与纹理，worker 只查缓存（`false`，未命中报错跳过该 draw）。
 3. **DG 过滤枚举名**：`FILTER_TYPE_NEAREST` 不存在——对应值是 `FILTER_TYPE_POINT`
-   （`pls::Filter::Nearest` 映射它）。
+   （`asg::Filter::Nearest` 映射它）。
 4. **emissive 两端形态差异**（同一语义、两套送达）：
    - 现代端：`g_base_tex`/`g_emissive_tex` 独立纹理（含 CPU box-filter mip）+ `g_base_sampler`/
      `g_emissive_sampler`（per-material，`UseCombinedTextureSamplers = False`），系数走 DrawItem 槽；
@@ -474,7 +474,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
 
 9. **纹理上传的 `Stride` 是 row pitch**（里程碑 C）：DG 期望 `width × value_size`，不是元素 stride；
    写错在 Vulkan 断言 `stride is too small`。
-10. **枚举数值不对齐禁止强转**（里程碑 C）：`pls::Filter`/`AddressMode` 与 DG
+10. **枚举数值不对齐禁止强转**（里程碑 C）：`asg::Filter`/`AddressMode` 与 DG
     `FILTER_TYPE`/`TEXTURE_ADDRESS_MODE` 数值不同（0 起 vs 1 起）→ 必须 switch 显式映射。
 11. **索引类型不能写死**（里程碑 D）：`DrawIndexed` 写死 `VT_UINT16` 而桥层用 `UIntArray`（uint32）
     → 顶点乱连；按 `indices->value_size()` 动态选型。
@@ -685,9 +685,9 @@ T1 / builtin** 时出现（round 0 正常 ⇒ **累积型状态**，不是每轮
 > ⇒ 当初归因"背面暴露 + 法线朝外"是**错的**（薄壳剔除另有价值，但与本症状无关）。
 
 **根因（一条链，每环可查）**：
-1. 数据桥 `convert_material`：**只要材质有 base color 贴图就挂一个默认 `pls::Sampler`**
+1. 数据桥 `convert_material`：**只要材质有 base color 贴图就挂一个默认 `asg::Sampler`**
    （`pls_data_bridge/src/assimp_reader_writer.cpp`）—— glTF 的 `wrapMode` 缺省 = REPEAT，故这是**对的**；
-2. `pls::Sampler` 默认寻址 = **Repeat**（`include/pls/state/sampler.h`，枚举值对齐 Vk）；
+2. `asg::Sampler` 默认寻址 = **Repeat**（`include/asg/state/sampler.h`，枚举值对齐 Vk）；
 3. 现代端**按 draw 绑材质采样器**（`modern_path.cpp` → `make_sampler_desc`），如实执行 WRAP；
 4. **GL 的 combined 模式只能把采样器烤进 PSO**（DG GL 不按 draw 重放绑定状态，§8.3/§8.5），而
    `scene_pipeline.cpp` 早先把它**写死 `TEXTURE_ADDRESS_CLAMP`**；

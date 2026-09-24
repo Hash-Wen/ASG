@@ -25,7 +25,7 @@ namespace asg
 //   `Metadata`（`core/metadata.h`）—— 因为元数据要**落盘**（glTF `extras`）、断链钩子
 //   **不可落盘**，两职责的"是否可序列化"需求相反 ⇒ 名字也必须分开。
 //   ⚠️ 因此本类与 VSG 的 `vsg::Auxiliary` **不再同构**：VSG 那一个类型同时兼任元数据
-//      容器（`userObjects`，且被 `Object::read/write` 序列化）；PLS 侧的对应物是
+//      容器（`userObjects`，且被 `Object::read/write` 序列化）；asg 侧的对应物是
 //      `Metadata`（容器）+ `ObserverHook`（钩子）**两个**类型（见 `core_different.md` 族 2）。
 //
 // 自身使用独立的侵入式引用计数（ref/unref），由宿主 Object 持有初始引用；

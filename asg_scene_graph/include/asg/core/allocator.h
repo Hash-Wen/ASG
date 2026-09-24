@@ -13,7 +13,7 @@ namespace asg
 {
 // ---------------------------------------------------------------------------
 // 分配器类型标识：描述分配/释放策略。
-// 对照 vsg::AllocatorType（VSG 为无作用域枚举，PLS 改为 enum class）。
+// 对照 vsg::AllocatorType（VSG 为无作用域枚举，asg 改为 enum class）。
 // ---------------------------------------------------------------------------
 enum class AllocatorType : uint8_t
 {

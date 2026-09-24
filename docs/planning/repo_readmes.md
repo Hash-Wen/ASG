@@ -11,7 +11,7 @@
 >
 > | 依赖 | 许可证 | 核对来源 |
 > |---|---|---|
-> | **PLS 自身** | **MIT** | 本仓 `LICENSE`（新建） |
+> | **asg 自身** | **MIT** | 本仓 `LICENSE`（新建） |
 > | VulkanSceneGraph（架构参照；**真迁移会取其代码**） | **MIT** | `VulkanSceneGraph/LICENSE.md`（Copyright © 2018 Robert Osfield）→ **迁移须保留其版权声明** |
 > | DiligentEngine（渲染后端） | **Apache-2.0** | `DiligentEngine/INSTALL/Licenses/DiligentEngine-License.txt` |
 > | glfw3（窗口） | **zlib/libpng** | vcpkg `share/glfw3/copyright` |
@@ -22,10 +22,10 @@
 
 ---
 
-## 1. `pls`（总集，最外层）
+## 1. `asg`（总集，最外层）
 
 ```markdown
-# PLS — Please, Let it show（总集）
+# asg — Please, Let it show（总集）
 
 本仓是 **总集（assembly）**：自身**不含库代码**，以 **FetchContent** 组装三个子仓并提供
 项目文档与验证工具。
@@ -33,7 +33,7 @@
 | 子仓 | 角色 |
 |---|---|
 | `pls_scenegraph` | 库本体（场景图 / 渲染后端 / app） |
-| `pls_data_bridge` | 数据桥（模型 / 图片 → pls 纯数据） |
+| `pls_data_bridge` | 数据桥（模型 / 图片 → asg 纯数据） |
 | `pls_examples` | 示例 |
 
 ## 快速开始（一条命令）
@@ -62,14 +62,14 @@ MIT（见 `LICENSE`）。第三方依赖及其许可证见 `pls_scenegraph` / `p
 ```markdown
 # pls_scenegraph
 
-PLS 的**库本体**：场景图 + 渲染后端 + app。命名空间 `pls::`。
+asg 的**库本体**：场景图 + 渲染后端 + app。命名空间 `asg::`。
 
 ## 内容
 
-    include/pls/{core,maths,nodes,state,io,ui,app,backend}   # 公共头
-    src/{...}                                                # 实现（单库 pls，SHARED）
+    include/asg/{core,maths,nodes,state,io,ui,app,backend}   # 公共头
+    src/{...}                                                # 实现（单库 asg，SHARED）
     resources/shaders/                                       # shader 契约资产（随库安装）
-    cmake/                                                   # 包配置模板（pls-config.cmake.in）
+    cmake/                                                   # 包配置模板（asg-config.cmake.in）
     tests/                                                   # Catch2 单元测试
     cmake/consumer_template/                                 # 消费方工程模板（三条实测坑）
 
@@ -89,8 +89,8 @@ PLS 的**库本体**：场景图 + 渲染后端 + app。命名空间 `pls::`。
 
 ## 消费方式
 
-    find_package(pls CONFIG REQUIRED)
-    target_link_libraries(app PRIVATE pls::pls)
+    find_package(asg CONFIG REQUIRED)
+    target_link_libraries(app PRIVATE asg::asg)
     # 暴露：pls_SHADER_DIR（shader 契约资产）、pls_RUNTIME_DIR（运行期 DLL）
     # 接入模板见 cmake/consumer_template/
 
@@ -109,25 +109,25 @@ MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、
 ```markdown
 # pls_data_bridge
 
-外部数据 → pls 纯数据（对齐 `vsgXchange`）。**静态库**，命名空间 `pls_data_bridge::`
-（**不并入** `pls::`）。
+外部数据 → asg 纯数据（对齐 `vsgXchange`）。**静态库**，命名空间 `pls_data_bridge::`
+（**不并入** `asg::`）。
 
 ## 职责
 
-- 模型读取：`AssimpReaderWriter`（obj / glTF / glb / fbx…），产出 `pls` 的 `Node` 树与 `Geometry`；
-- 图片读写：stb（读 `stb_image` / 写 `stb_image_write`）↔ `pls::Image`。
+- 模型读取：`AssimpReaderWriter`（obj / glTF / glb / fbx…），产出 `asg` 的 `Node` 树与 `Geometry`；
+- 图片读写：stb（读 `stb_image` / 写 `stb_image_write`）↔ `asg::Image`。
 
 ## 依赖
 
 | 依赖 | 许可证 | 备注 |
 |---|---|---|
-| `pls` | MIT | 公开头直接 `#include <pls/...>` |
+| `asg` | MIT | 公开头直接 `#include <asg/...>` |
 | assimp | **BSD-3-Clause** | 静态库把 PRIVATE 依赖写入导出接口 → 包配置里 `find_dependency` |
 | stb | **MIT 或 Public Domain** | header-only；实现已编译进本静态库，公开头**不泄漏** stb |
 
 ## 消费方式
 
-    find_package(pls_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(pls, assimp)
+    find_package(pls_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(asg, assimp)
     target_link_libraries(app PRIVATE pls_data_bridge::pls_data_bridge)
 
 ## 资产策略
@@ -154,7 +154,7 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 |---|---|
 | `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d11/d3d12/gl/vk`） |
 | `checker_texture` | 程序化棋盘格 → 纹理 → 贴图盒体 |
-| `data_bridge_demo` | obj 经数据桥导入 → pls 场景图 |
+| `data_bridge_demo` | obj 经数据桥导入 → asg 场景图 |
 | `model_viewer` | 真实 glTF/obj + 贴图 + Trackball 查看 |
 
 ## 接入方式
@@ -164,7 +164,7 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 
 ## 依赖
 
-`pls`（MIT）、`pls_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
+`asg`（MIT）、`pls_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
 
 ## 许可证
 

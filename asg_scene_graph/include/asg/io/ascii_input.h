@@ -5,10 +5,10 @@
 // 迁移（原版 MIT License）。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「格式实现（阶段 8）」）：
-//   - 裁剪 wstring 通道（PLS Input 无 wstring 通道）；
-//   - objectID() 改私有辅助 _read_object_id()：PLS Input 基类无 objectID
+//   - 裁剪 wstring 通道（asg Input 无 wstring 通道）；
+//   - objectID() 改私有辅助 _read_object_id()：asg Input 基类无 objectID
 //     虚函数（无 VsgVersion 版本协商需求，无跨 DSO 查询消费者）；
-//   - 数值解析用 std::from_chars（不抛异常，PLS 禁用异常策略；VSG 的
+//   - 数值解析用 std::from_chars（不抛异常，asg 禁用异常策略；VSG 的
 //     istream>> 在坏输入时置 failbit 不抛，语义等价）。
 // ---------------------------------------------------------------------------
 

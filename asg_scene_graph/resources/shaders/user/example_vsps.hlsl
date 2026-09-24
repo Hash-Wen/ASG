@@ -2,7 +2,7 @@
 //
 // 接入方式：与 T2a **同一个字段** —— `geometry->material->shader = "user/example_vsps.hlsl"`
 // （文件名相对 shaders/，支持子目录）。分轨判据由文件自身决定：出现 `#pragma vertex` → T2b
-// （用户 VS + 用户 PS）；不出现 → T2a（复用 PLS 内置 VS，只换 PS）。
+// （用户 VS + 用户 PS）；不出现 → T2a（复用 asg 内置 VS，只换 PS）。
 //
 // 契约（docs/reference/shader_contract.md）：
 //   - 公共区 = 第一个 pragma 之前；VS/PS 专属声明分放各自段（两份编译单元互不污染）；

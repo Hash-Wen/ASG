@@ -5,7 +5,7 @@
 `Object`/`ref_ptr`、节点树与状态集——但底层渲染交给
 [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨平台（D3D11/D3D12/OpenGL/Vulkan）。
 
-> 历史：本仓与库/命名空间原名 `pls`（Please, Let it show）；2026-09-24 统一改名为 `asg` ——
+> 历史：本仓与库/命名空间原名 `asg`（Please, Let it show）；2026-09-24 统一改名为 `asg` ——
 > 命名空间 `asg::`（桥 `asg::db::`）、头路径 `<asg/...>`、导出宏 `ASG_API`、包/目标
 > `asg` / `asg::scenegraph`、选项与环境变量 `ASG_*`。
 

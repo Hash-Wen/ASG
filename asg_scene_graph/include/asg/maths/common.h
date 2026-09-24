@@ -12,7 +12,7 @@
 //   - smoothstep/mix 加 constexpr + noexcept（纯算术，可编译期求值）；
 //   - native_long_double_bits 实现拆到 src/maths/common.cpp。
 //
-// 依赖：pls/maths/numbers.h（Numbers<T>）、pls/export.h（ASG_API）、
+// 依赖：asg/maths/numbers.h（Numbers<T>）、asg/export.h（ASG_API）、
 //       <cstdint>（uint32_t）。不依赖任何图形 API。
 // ---------------------------------------------------------------------------
 

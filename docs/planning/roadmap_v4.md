@@ -1,10 +1,10 @@
-# PLS 路线图 v4：GL 与现代化的分离（后端策略分叉）
+# asg 路线图 v4：GL 与现代化的分离（后端策略分叉）
 
 > **状态（2026-09-11）：里程碑 F 全部完成**（F.0 口径 / F.1 对拍基建 / F.2 后端分叉 / F.3 槽位通道 /
 > F.4a 契约基础设施 / F.4b-1 单文件双入口 / F.4b-2 T2a / F.4b-3 T2b / **F.4b-4 T1 契约轨（四端通用）**
 > / F.4 收尾项全数处置：① 双材质对照 ✅ 已落地（T1-P1 前置）② T1-P4 契约扩展 ⛔ 收敛关闭（D82）
 > ③ shader 热重载 ⛔ **正式关闭**（D83，评估后判定当前无用，留触发条件））。
-> **下一里程碑 = 四库拆分**（`pls` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，
+> **下一里程碑 = 四库拆分**（`asg` / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，
 > 总集以 fetch 链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 `decisions.md` **D80**。
 > 其余 §1 承接清单中未排期项（`double_sided`、中文路径 a/b/c、E.1 线程扩展、Trackball 债等）维持原状。**
 > 主线：**取消 DG OpenGL 后端对全后端架构的"否决权"**——共享层（场景遍历 / 材质 / 光照纯数据语义）
@@ -30,7 +30,7 @@
 
 **背景**：DG OpenGL 后端为官方 legacy 模拟后端，实测同一 PSO 连续 draw 间的任何变化（换 SRB/纹理、
 per-draw uniform 三种机制、inline constants）均不按 draw 重放，官方无修复预期。v3 期间为保 GL 画面
-一致，PLS 被迫走「每几何常量全部折进顶点 attribute + 单 Texture2DArray + slice」的统一路线
+一致，asg 被迫走「每几何常量全部折进顶点 attribute + 单 Texture2DArray + slice」的统一路线
 （E3-s-b 回退），材质参数、世界矩阵、纹理 slice 全部进顶点——**架构被 legacy 后端反向塑造**。
 
 **要解决的**：让现代端恢复标准 per-draw 数据通道与正常纹理组织（mip/SRB），同时保住 GL 可运行。
@@ -80,7 +80,7 @@ F.4 外部 shader 接入（F.4a 契约基础设施 ✅ → F.4b 接入开放）
 | F.1 | 自动对拍基建 | backend + tools | backend 新增离屏渲染目标（窗口 / 离屏解耦 + staging 读回，§3 MD7）→ `tools/scene_diff` 四端离屏出 PNG → **同一次运行内互比**（① 现代三端同源档 ② GL↔VK 跨实现档）；**容差分档提前定死**（`exact` ≤1/255 仅同机同端回归；同源档 ≤3/255；跨实现档 ≤8/255 实测校准）；跨端 golden 图不入库；对拍场景集固定：① ToyCar ② 材质球矩阵 ③ 动态变换压力 | F.0 | ✅ 2026-09-11：三场景四端全 PASS（逐通道 max ≤1/255：materials 1/1/1，transform 0/0/1，toycar 0/0/1），ctest 3/3 | ✅ |
 | F.2 | 以 emissive 切开 backend | backend | 现代端恢复 per-draw uniform + 独立 mip 纹理 + per-material SRB；emissive（factor + 贴图）作为首个分叉层真实需求；GL 保留 attribute + array 复刻；此时才抽 `RenderPath` 策略接口（双实现真实出现） | F.1 | ✅ **2026-09-11 完成**（F.2a+F.2b）：`RenderPath` 分叉 + 现代端 per-draw uniform 槽（顶点 stride 44）+ 独立 mip 纹理 + per-material SRB + `Material.sampler` + emissive 两端落地；三场景四端对拍 PASS（现代三端 max=0；GL↔VK 超限占比 ≤1.5%，限 2%），`--threads 0/4` 均通过 | ✅ |
 | F.3 | 槽位通道 + 材质带宽 | backend | per-draw 数据走**槽位通道**（每路径多块 64KB，按需增长 → 每 draw 写槽 → SRB 引用槽位 offset）；⚠️ **勿退回"每 draw 独立小 UBO 创建/绑定"旧路**；材质球矩阵扫描验证参数带宽 | F.2 | ✅ **2026-09-11 完成**：容量 256 → **16384 draw/路径**（`grid 40` = 1600 draw 跨 7 块 PASS，现代三端 max=0）；吞吐可测（D3D12 1600 draw：单线程 17.3ms/帧 → 4 worker 6.4ms/帧）；回归五场景四端 PASS；ctest 3/3 | ✅ |
-| F.4a | Shader 契约基础设施 + 走甲 | backend + docs | 契约**单一真源**（`backend/shader_contract.h`）+ `load_shader`（PLS 自展开 `#include` + 契约校验）+ `PlsPSInput` 结构体（**走甲**：PS 不再声明 `DrawItem`；成员名为契约、语义索引各端自定）；权威文档 `reference/shader_contract.md` | F.2 | ✅ **2026-09-11 完成**：三场景四端 PASS（现代三端 max=0；GL↔VK 0.0000% / 0.0000% / 0.3827%），GL 端与 F.2b 归档产物**逐位相同**；ctest 3/3 | ✅ |
+| F.4a | Shader 契约基础设施 + 走甲 | backend + docs | 契约**单一真源**（`backend/shader_contract.h`）+ `load_shader`（asg 自展开 `#include` + 契约校验）+ `PlsPSInput` 结构体（**走甲**：PS 不再声明 `DrawItem`；成员名为契约、语义索引各端自定）；权威文档 `reference/shader_contract.md` | F.2 | ✅ **2026-09-11 完成**：三场景四端 PASS（现代三端 max=0；GL↔VK 0.0000% / 0.0000% / 0.3827%），GL 端与 F.2b 归档产物**逐位相同**；ctest 3/3 | ✅ |
 | F.4b-1 | 单文件双入口（P1） | backend + shaders | `load_shader_program`：按 `#pragma vertex`/`#pragma fragment` 切分为 VS/PS 两份源（各含公共区、各自过契约校验）；现代端 shader 改用单文件 `record.hlsl`（即用户书写样板） | F.4a | ✅ **2026-09-11 完成**：三场景四端 PASS 且与改造前**逐位相同**（12/12 端 PNG 哈希一致）；ctest 3/3 | ✅ |
 | F.4b-2 | 外源 shader 接入开放（T2a） | backend + tools | `Material::shader`（文件名，相对 `shaders/`）→ `ModernPipeline::pso_for` 建独立 PSO（VS 复用内置）+ SRB 缓存键含 PSO；GL 端**显式拒绝**并回退内置；include 支持相对 includer 解析 | F.4b-1 | ✅ **2026-09-11 完成**：`scene_diff --scene custom` 现代三端 max=0；回归三场景四端 PASS；ctest 3/3 | ✅ |
 | F.4b-3 | 外源 shader 接入开放（T2b：完整 VS+PS） | backend + tools | **同一** `Material::shader` 字段按文件形态自动分轨：有 `#pragma vertex` = T2b（用户 VS + 用户 PS），否则 = T2a；`load_shader_program` 放宽为三形态；`create_pso` 参数化 VS；轨道打日志（否则"生效"与"回退内置"无法区分） | F.4b-2 | ✅ **2026-09-11 完成**：`scene_diff --scene customvs` 现代三端 max=0（t=0/4）；**A/B 证明用户 VS 生效**（仅改 VS 形变 → 图像哈希改变、content 8.71%→8.66%；复原后哈希回到基线）；回归五场景四端 PASS；ctest 3/3 | ✅ |

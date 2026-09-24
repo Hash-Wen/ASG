@@ -1,12 +1,12 @@
 # tests —— 单元测试工程
 
 框架 **Catch2 v3**（vcpkg manifest 依赖，`Catch2::Catch2WithMain` 自带 main 入口），
-由 CMake 注册进 CTest。被测库为单库 `pls`（按功能域划分 core/maths/nodes/state/io/ui/app/backend）。
+由 CMake 注册进 CTest。被测库为单库 `asg`（按功能域划分 core/maths/nodes/state/io/ui/app/backend）。
 
 ## 1. 目录与文件组织
 
-- **目录 = 被测域**：`tests/core/`、`tests/maths/`、`tests/nodes/`… 与 `include/pls/<域>/` 一一对应。
-- **文件 = 被测头文件面**：`<被测文件>_test.cpp`，如 `core/array3d_test.cpp` 测 `include/pls/core/array3d.h`。
+- **目录 = 被测域**：`tests/core/`、`tests/maths/`、`tests/nodes/`… 与 `include/asg/<域>/` 一一对应。
+- **文件 = 被测头文件面**：`<被测文件>_test.cpp`，如 `core/array3d_test.cpp` 测 `include/asg/core/array3d.h`。
 - **backend 域不设单测**：依赖 DG 设备/窗口渲染环境，成本高且不稳定，其行为由 `tools/` 下的验证工具（对拍 / 基准 / 排障）验证，并以 **CTest `gpu` 组自动执行**（用例注册在 `tools/CMakeLists.txt`，跑法见 §3）。
 - **起步节奏**：每个测试文件先实现**一个代表性用例**（对应完整 core 的“每文件先一个测试”），
   后续深化时在文件内按需增补用例，不必重构组织。

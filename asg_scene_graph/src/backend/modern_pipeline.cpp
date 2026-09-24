@@ -129,7 +129,7 @@ bool ModernPipeline::create()
         return false;
     }
 
-    // 内置 VS shader 保存为成员：用户 PS（T2a）复用它创建 PSO（VS 由 PLS 固定提供）。
+    // 内置 VS shader 保存为成员：用户 PS（T2a）复用它创建 PSO（VS 由 asg 固定提供）。
     vs_shader_ = vs;
 
     // 内置 PSO：**两份**——索引 0 = 单面（背面剔除）、1 = 双面（不剔除）。
@@ -377,7 +377,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     stored = std::move(user_pso);
     // 分轨是对外可见行为（同一 `Material::shader` 字段承载 T1/T2a/T2b），故显式记录实际采用的轨道：
     // 缺此日志时「轨道生效」与「契约拒绝后回退内置」在输出上都是 PASS，无法区分。
-    const char* track = program.is_t1 ? "T1：契约 ABI（内置 VS + PLS 包装 PS）"
+    const char* track = program.is_t1 ? "T1：契约 ABI（内置 VS + asg 包装 PS）"
                                       : (program.has_vertex ? "T2b：用户 VS + 用户 PS"
                                                             : "T2a：内置 VS + 用户 PS");
     const std::string vs_entry =

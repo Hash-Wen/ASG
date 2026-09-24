@@ -5,8 +5,8 @@
 //
 // VSG 的 Light 是**场景图节点**（`vsg/lighting/Light.h`：`Inherit<Node, Light>`，
 // 随父节点变换，由 RecordTraversal 收集进 `LightData` uniform；另有 PointLight /
-// SpotLight / ShadowSettings）。PLS 的 Light 是**纯数据对象**（state 域，同 Material
-// 风格），由 View 持有列表（见 pls/app/view.h），backend 收集后打包成每帧 uniform
+// SpotLight / ShadowSettings）。asg 的 Light 是**纯数据对象**（state 域，同 Material
+// 风格），由 View 持有列表（见 asg/app/view.h），backend 收集后打包成每帧 uniform
 // （帧粒度，GL 安全）。
 //
 // 与 VSG `vsg/lighting/` 的对照（登记见 backlog 2026-09-14「光照载体与多光源」）：
@@ -15,7 +15,7 @@
 //     矩阵栈，见 `src/backend/scene_collect.h::collect_lights`）；
 //   - **多光源已支持**（环境 + 平行 + 点 + 聚光，各类型多盏，走 `LightArray` cbuffer；
 //     `LightParams` 前 20 floats 因 `pls_light()` + D82 需冻结，故新数组**另开**一个 cbuffer）；
-//   - VSG 的 `Light::shadowSettings` 是软阴影输入，PLS 仍无（无阴影）；
+//   - VSG 的 `Light::shadowSettings` 是软阴影输入，asg 仍无（无阴影）；
 //     `DirectionalLight::angleSubtended` 已补为登记字段。
 //
 // **变换语义**（收集期施加，与几何共用同一矩阵栈）：
@@ -120,7 +120,7 @@ protected:
 
 // 点光（如灯泡）：位置 + 光源半径，无方向。对齐 `vsg/lighting/PointLight.h`。
 // ⚠️ 两处**有意裁剪**（登记，勿当遗漏）：
-//   ① VSG 用 `dvec3 position` / `double radius`，PLS 用 float（与引擎其余几何量一致）；
+//   ① VSG 用 `dvec3 position` / `double radius`，asg 用 float（与引擎其余几何量一致）；
 //   ② **无 range / 衰减字段** —— VSG 也没有：衰减属 shader 约定（`pls_pbr` 用
 //      `1 / max(d², radius²)`），不往数据类里自创字段。想让灯照得更远 = 提高 `intensity`。
 class ASG_API PointLight : public Inherit<Light, PointLight>

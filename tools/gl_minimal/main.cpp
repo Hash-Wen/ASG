@@ -1,9 +1,9 @@
 // 多后端最小验证示例：对照 DG 官方 Tutorial01_HelloTriangle，用「程序化三角形」验证
 // Diligent 在 D3D11 / D3D12 / OpenGL / Vulkan 四后端下的最小绘制链路。
 //
-// 目的：独立于 PLS backend，直接用 DG 官方写法建 GLFW 窗口 + 指定后端的设备/交换链，
+// 目的：独立于 asg backend，直接用 DG 官方写法建 GLFW 窗口 + 指定后端的设备/交换链，
 // 用 VS 里 SV_VertexID 程序化生成的三角形（无顶点缓冲、无 MVP、无纹理）渲染。
-// 若某后端下能正常显示彩色三角形，说明该 DG 后端链路本身正常，问题在 PLS backend；
+// 若某后端下能正常显示彩色三角形，说明该 DG 后端链路本身正常，问题在 asg backend；
 // 若也不显示，说明该后端或环境有更基础的问题。
 //
 // 用法（对齐 DG 官方 SampleBase 的 -m 命令行参数）：
@@ -26,7 +26,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
-// Diligent：内部私有引用（本示例直接测试 DG，不走 PLS 的 DgContext 封装）
+// Diligent：内部私有引用（本示例直接测试 DG，不走 asg 的 DgContext 封装）
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
@@ -47,7 +47,7 @@ namespace
 {
 using namespace Diligent;
 
-// 顶点着色器：从顶点缓冲读取 position/uv/color（与 PLS record_traversal 完全相同），
+// 顶点着色器：从顶点缓冲读取 position/uv/color（与 asg record_traversal 完全相同），
 // 经 UBO 中的 MVP 变换，验证多后端三缓冲 VAO + UV 绑定。
 const char* k_vs_source = R"(
 cbuffer SceneAttribs
@@ -77,7 +77,7 @@ void main(in VSInput vs_input, out PSInput ps_output)
 }
 )";
 
-// 像素着色器：采样纹理并乘顶点颜色（与 PLS record_traversal 完全相同）。
+// 像素着色器：采样纹理并乘顶点颜色（与 asg record_traversal 完全相同）。
 const char* k_ps_source = R"(
 Texture2D    g_tex;
 SamplerState g_tex_sampler;
@@ -157,7 +157,7 @@ bool create_device_and_swap_chain(Backend backend, void* native_window, int widt
     SwapChainDesc sc_desc;
     sc_desc.Width = static_cast<Uint32>(width);
     sc_desc.Height = static_cast<Uint32>(height);
-    // 跨四后端用 sRGB 表面（2026-09 背景色一致化修复）：与 PLS render_engine 同步，
+    // 跨四后端用 sRGB 表面（2026-09 背景色一致化修复）：与 asg render_engine 同步，
     // 保证 GL 与 D3D/VK 显示路径一致。详情见 docs/troubleshooting/gl_backend.md §8.2。
     sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
@@ -315,7 +315,7 @@ int main(int argc, char* argv[])
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
 
     // 输入布局：ATTRIB0 position（slot0）/ ATTRIB1 uv（slot1）/ ATTRIB2 color（slot2），
-    // 三独立缓冲，与 PLS record_traversal 完全相同。
+    // 三独立缓冲，与 asg record_traversal 完全相同。
     const LayoutElement layout[] = {
         LayoutElement{0, 0, 3, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
         LayoutElement{1, 1, 2, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, LAYOUT_ELEMENT_AUTO_STRIDE},
@@ -351,7 +351,7 @@ int main(int argc, char* argv[])
         return 1;
     }
 
-    // 资源变量：MVP（DYNAMIC）+ 纹理（MUTABLE，与 PLS record_traversal 相同）。
+    // 资源变量：MVP（DYNAMIC）+ 纹理（MUTABLE，与 asg record_traversal 相同）。
     const ShaderResourceVariableDesc variables[] = {
         {SHADER_TYPE_VERTEX, "SceneAttribs", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
@@ -414,7 +414,7 @@ int main(int argc, char* argv[])
     mvp_var->Set(mvp_buffer);
     std::printf("[gl_minimal] MVP buffer + SRB created OK\n");
 
-    // 创建白色 1×1 兜底纹理 + SRV，绑定到 g_tex（与 PLS record_traversal 相同）。
+    // 创建白色 1×1 兜底纹理 + SRV，绑定到 g_tex（与 asg record_traversal 相同）。
     const uint8_t white_pixel[4] = {255, 255, 255, 255};
     TextureDesc tex_desc;
     tex_desc.Name = "GL Minimal WhiteTexture";
@@ -464,7 +464,7 @@ int main(int argc, char* argv[])
         0.0f, 1.0f, 0.0f, // green
         0.0f, 0.0f, 1.0f, // blue
     };
-    // UV：全 0（模拟 PLS 无 UV 几何用 zero_uv_buffer 兜底）。
+    // UV：全 0（模拟 asg 无 UV 几何用 zero_uv_buffer 兜底）。
     const float uvs[] = {
         0.0f, 0.0f,
         0.0f, 0.0f,
@@ -528,7 +528,7 @@ int main(int argc, char* argv[])
     {
         glfwPollEvents();
 
-        // 各后端都要求：Clear/Draw 前必须先绑定渲染目标（对照 PLS record_traversal
+        // 各后端都要求：Clear/Draw 前必须先绑定渲染目标（对照 asg record_traversal
         // 里 SetRenderTargets 的做法）。Tutorial01 的 SampleBase 在基类统一处理了这步。
         // 注意：PSO 声明的 DSVFormat 取交换链 DepthBufferFormat（D32_FLOAT），Vulkan
         // 要求绑定 DSV 与 PSO 深度格式严格精确匹配，故此处必须绑定交换链的 DSV 而非
@@ -541,8 +541,8 @@ int main(int argc, char* argv[])
 
         context->SetPipelineState(pso);
 
-        // 更新 MVP：使用与 PLS 完全相同的「真实透视 MVP」= perspective × lookAt
-        //（列主序，反深度，Y 不翻转 +f）。对照 PLS record_traversal.cpp 的
+        // 更新 MVP：使用与 asg 完全相同的「真实透视 MVP」= perspective × lookAt
+        //（列主序，反深度，Y 不翻转 +f）。对照 asg record_traversal.cpp 的
         // Camera 提取逻辑：
         //   - projection: perspective(60°, 16/9, 0.1, 100)（反深度，Y 不翻转 +f）
         //   - view:       lookAt(eye=(0,0,2), center=(0,0,0), up=(0,1,0))
@@ -596,7 +596,7 @@ int main(int argc, char* argv[])
             }
         }
 
-        // 绑定纹理（MUTABLE 每次 Draw 前 Set，与 PLS record_traversal 相同）。
+        // 绑定纹理（MUTABLE 每次 Draw 前 Set，与 asg record_traversal 相同）。
         tex_var->Set(white_srv);
 
         // 提交着色器资源（MVP + 纹理）。

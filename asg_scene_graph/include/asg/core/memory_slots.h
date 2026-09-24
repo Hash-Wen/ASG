@@ -5,17 +5,17 @@
 //
 // 用途：在 CPU/GPU 连续内存块内做子分配（suballocation）——reserve 从空闲
 // 槽中按 first-fit + alignment 切出预留块，release 归还并与相邻空闲槽合并。
-// VSG 供 Allocator/DeviceMemory/Buffer 使用；PLS 无此消费者（backend 内存由
+// VSG 供 Allocator/DeviceMemory/Buffer 使用；asg 无此消费者（backend 内存由
 // Diligent 自管），按「完整 core」补齐为独立工具类。
 //
 // 与 VSG 原版的差异（记录于 01_core_mapping.md「MemorySlots」段）：
-//   - 命名整改：MemoryTracking 枚举值按 PLS 规范改 PascalCase（NoChecks/
+//   - 命名整改：MemoryTracking 枚举值按 asg 规范改 PascalCase（NoChecks/
 //     ReportActions/CheckActions，数值 0/1/2 不变）；方法改 snake_case
 //     （reserve/release/check 等原版即小写，maximum_available_space/
 //     total_available_size 等整改）；protected 成员加 `_` 后缀。
 //   - 非 Object、非模板值类型工具（VSG 同），构造/析构与核心方法 out-of-line
 //     并标 ASG_API（DLL 导出）。
-//   - report(LogOutput&) 裁剪：PLS 无 LogOutput（io Logger 阶段 3 已裁，
+//   - report(LogOutput&) 裁剪：asg 无 LogOutput（io Logger 阶段 3 已裁，
 //     见 08_io_mapping.md），ReportActions 值保留以对齐 API 但无报告输出。
 //   - check() 失败静默返回 false（VSG 输出 warn + report 明细）；本实现零
 //     io 依赖，可由独立 TU 编译运行验证算法。
@@ -32,7 +32,7 @@ namespace asg
 
 // 内存槽位跟踪提示（无作用域枚举，位掩码：可与 CheckActions 组合）。
 // 数值对齐 VSG（NoChecks=0, ReportActions=1, CheckActions=2）。
-// ReportActions 为兼容保留：PLS 无 LogOutput 报告设施，置位不产生输出。
+// ReportActions 为兼容保留：asg 无 LogOutput 报告设施，置位不产生输出。
 enum MemoryTracking
 {
     NoChecks = 0,

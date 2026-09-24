@@ -5,11 +5,11 @@
 // License）。提供标量/向量算术、比较、长度、归一化、点积、叉积、线性插值等
 // 常用运算，具体类型别名（vec2/dvec2/ivec2 等）覆盖浮点与整型。
 //
-// 命名说明：模板类命名为 Vec2（PascalCase，遵循 PLS 规范，vsg 原版为
+// 命名说明：模板类命名为 Vec2（PascalCase，遵循 asg 规范，vsg 原版为
 // t_vec2）；具体别名保持小写（vec2/dvec2/ivec2 等），沿用图形 API/GLSL 的
 // 通用惯例，与 vsg 生态一致（类比 ref_ptr 的 snake_case 例外）。
 //
-// 依赖：pls/maths/numbers.h（Numbers<T> 常量）。不依赖任何图形 API。
+// 依赖：asg/maths/numbers.h（Numbers<T> 常量）。不依赖任何图形 API。
 // ---------------------------------------------------------------------------
 
 // 匿名 union/struct 组合是 GCC/Clang 的扩展（C++ 标准仅支持匿名 union，

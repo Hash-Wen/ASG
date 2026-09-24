@@ -9,8 +9,8 @@
 //   - extern 函数（实现在 src/maths/transform.cpp）：transform/inverse_3x3/
 //     inverse_4x3/inverse_4x4/inverse/determinant/decompose/computeFrustumBound。
 //
-// 命名说明：模板函数与枚举保持 snake_case / PascalCase（遵循 PLS 规范）。
-// 依赖：pls/maths/mat3.h、mat4.h、quat.h（及经它们传递包含的 vec/sphere）。
+// 命名说明：模板函数与枚举保持 snake_case / PascalCase（遵循 asg 规范）。
+// 依赖：asg/maths/mat3.h、mat4.h、quat.h（及经它们传递包含的 vec/sphere）。
 // 不依赖任何图形 API。
 //
 // 暂缓项（依赖 nodes/app 层，未在本文件迁移，见 docs/vsg_mapping.md）：

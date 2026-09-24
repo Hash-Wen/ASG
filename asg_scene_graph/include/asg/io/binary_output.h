@@ -5,7 +5,7 @@
 // 迁移（原版 MIT License）。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「格式实现（阶段 8）」）：
-//   - 裁剪 wstring/long double 通道（PLS Output 无对应通道）。
+//   - 裁剪 wstring/long double 通道（asg Output 无对应通道）。
 //
 // 二进制格式特性：属性名/换行为空操作（不写盘），数值按内存原样字节写出
 // （原生字节序），字符串 uint32 长度前缀 + 原始字节。对象引用按 ID 去重

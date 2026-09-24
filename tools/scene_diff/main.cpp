@@ -53,7 +53,7 @@
 // GL 后端受 DG 限制（无「无窗口创建设备」API），须借一个隐藏 GLFW 窗口取 GL context——本工具
 // 负责创建该窗口；其余后端不需要。
 
-// NOMINMAX：GLFW 头会引入 windows.h，其 min/max 宏会破坏 std::min/std::max（pls 库内已全局
+// NOMINMAX：GLFW 头会引入 windows.h，其 min/max 宏会破坏 std::min/std::max（asg 库内已全局
 // 定义 NOMINMAX，example 需自行定义，且必须早于任何可能引入 windows.h 的头）。
 #if defined(_WIN32)
 #define NOMINMAX

@@ -2,7 +2,7 @@
 // 实现，v4 F.2 起被 ScenePipeline（GL 变体）与 ModernPipeline（现代变体）共用而提出。
 //
 // v4 F.4 起新增 include 展开 + 契约校验（load_shader）：
-//   - include 由 PLS 自行展开，四端输入逐字一致，且展开时机可用于契约校验；
+//   - include 由 asg 自行展开，四端输入逐字一致，且展开时机可用于契约校验；
 //   - 契约真源在 shader_contract.h（C++ 绑定与校验器共用，避免字符串散落漂移）。
 
 #include "shader_loader.h"
@@ -249,7 +249,7 @@ bool expand_file(const asg::Path& file_name, const asg::Path& base_dir, shader_c
 
 // 契约校验：按 (platform, stage) 检查必含 / 禁含的资源名。
 // 规则与理由见 docs/reference/shader_contract.md §2；名字真源见 shader_contract.h。
-// abi_surface：true = 校验对象是 **T1 的"用户源 + ABI 头 + 包装源"拼装结果**（PLS 侧自检）→
+// abi_surface：true = 校验对象是 **T1 的"用户源 + ABI 头 + 包装源"拼装结果**（asg 侧自检）→
 //   必含名单额外要求 ABI 契约资源（如 MR 贴图）；false = 校验**用户自写的 T2 源**，此时不宜
 //   强制要求用户声明他根本没用的 ABI 资源（否则新增一张内置材质贴图就会拒绝既有 T2 源）。
 std::string validate_contract(const std::string& source, shader_contract::Platform platform,
@@ -407,7 +407,7 @@ std::string validate_t1_user_source(const std::string& scan_text)
     {
         if (scan_text.find(name) != std::string::npos)
         {
-            return std::string("T1 用户源不得声明/引用 \"") + name + "\"（由 PLS 包装源提供）";
+            return std::string("T1 用户源不得声明/引用 \"") + name + "\"（由 asg 包装源提供）";
         }
     }
 
@@ -531,7 +531,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
             return result;
         }
 
-        // ③ 装载 + 展开 PLS 包装源（PS 入口），并做 **PLS 侧自检**（它是 PLS 自己的文件，不约束用户）
+        // ③ 装载 + 展开 asg 包装源（PS 入口），并做 **asg 侧自检**（它是 asg 自己的文件，不约束用户）
         // GL **单面材质**取剔除变体（`pls_ps_gl_cull.hlsl`）；现代端无此分叉（管线状态就够）。
         const char* wrapper_name =
             (platform == shader_contract::Platform::gl)
@@ -546,7 +546,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
             return result;
         }
         // ④ 拼接：**用户源（含其 include 展开）在前、包装入口在后**（入口调用 pls_material）。
-        //    再对**拼装结果**做 PLS 侧自检：契约资源齐备（required）+ PS 侧禁用符号（forbidden）。
+        //    再对**拼装结果**做 asg 侧自检：契约资源齐备（required）+ PS 侧禁用符号（forbidden）。
         //    注意 required 的检查对象就是"包装源 + ABI 头的展开结果"（用户侧不提供这些名字）。
         const std::string combined = user_expanded + "\n" + wrapper_expanded;
         error = validate_contract(strip_comments(combined), platform, shader_contract::Stage::pixel,
@@ -583,7 +583,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
     result.has_fragment = find_entry_pragma(expanded, "#pragma fragment", ps_start, ps_end, ps_entry);
     if (result.has_vertex && !result.has_fragment)
     {
-        // 只给了 `#pragma vertex`：PLS 的材质必须有像素阶段，无法构成着色程序
+        // 只给了 `#pragma vertex`：asg 的材质必须有像素阶段，无法构成着色程序
         //（无任何 pragma 的文件是合法的 T2a 最简写法，不在此列）。
         result.error = file_name.string() +
                        ": 缺少像素阶段——请写 `#pragma fragment <name>`，或整文件作为 PS"
@@ -615,7 +615,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
     else
     {
         // T2a（最简，如 user/example_ps.hlsl）：无任何入口 pragma → 整文件即 PS 源，
-        // 由调用方复用内置 VS（VS 由 PLS 固定提供）。
+        // 由调用方复用内置 VS（VS 由 asg 固定提供）。
         result.pixel_source = expanded;
     }
 

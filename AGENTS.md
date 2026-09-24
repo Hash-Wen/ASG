@@ -1,12 +1,12 @@
 # AGENTS.md
 
-本文件是 AI 助手（CodeBuddy、Claude Code 等）协作开发 PLS 项目的**唯一入口**。请在任何编码任务开始前完整阅读本文件，并严格遵守其中约定。
+本文件是 AI 助手（CodeBuddy、Claude Code 等）协作开发 asg 项目的**唯一入口**。请在任何编码任务开始前完整阅读本文件，并严格遵守其中约定。
 
 ---
 
 ## 1. 开发准则（代码哲学，优先于一切）
 
-以下是本项目的**顶层行为准则**，统领所有编码决策。来源参考 Vercel 工程师 Marcos Hernanz 的 AI 规则总结，已结合 PLS 个人项目语境调整。编写代码时始终以此为准绳：
+以下是本项目的**顶层行为准则**，统领所有编码决策。来源参考 Vercel 工程师 Marcos Hernanz 的 AI 规则总结，已结合 asg 个人项目语境调整。编写代码时始终以此为准绳：
 
 1. **不保留向后兼容**：本仓库是**全新个人项目，无历史包袱、无外部用户**。过时的接口直接删，不写兼容层、不写 migration、不留 fallback。（⚠️ 若项目将来有真实用户或上生产环境，本条须改为"保持向后兼容"。）
 
@@ -14,7 +14,7 @@
 
 3. **先跑通最小端到端，再往上加**：系统分层长。先让一个最小的完整链路（如 configure→编译→最小示例）跑起来，再逐步扩展。**绝不为尚未完成的复杂度拆掉当前能跑的东西。**
 
-4. **模块化、关注点分离**：各组件职责单一、边界清晰（对应单库 `pls` 内 `core/maths/nodes/io/backend` 的功能域划分）。
+4. **模块化、关注点分离**：各组件职责单一、边界清晰（对应单库 `asg` 内 `core/maths/nodes/io/backend` 的功能域划分）。
 
 5. **优先成熟的、有人维护的库**：没有明确理由不要自己重写（已用 Diligent Engine 即遵循此条）。
 
@@ -30,14 +30,14 @@
 
 ## 2. 项目定位
 
-PLS（Please, Let it show）是一个**个人渲染场景图（scene graph）项目**。
+asg（Please, Let it show）是一个**个人渲染场景图（scene graph）项目**。
 
 - **语言**：C++20
 - **架构参考**：[VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）——侵入式引用计数、`Object`/`ref_ptr`、节点树、状态集、访问者（visitor）等设计
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`pls` 总集 / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
@@ -50,7 +50,7 @@ pls_project/
 ├── vcpkg.json              # vcpkg manifest 依赖清单
 ├── .clang-format           # 代码格式化配置（c++20）
 ├── AGENTS.md               # 本文件（AI 入口）
-├── cmake/                  # 共享 CMake 模块（pls 包配置模板 pls-config.cmake.in）
+├── cmake/                  # 共享 CMake 模块（asg 包配置模板 asg-config.cmake.in）
 ├── docs/                   # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
 │   ├── README.md           #   文档地图（分类入口，文档增删须回来更新）
 │   ├── standards/          #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
@@ -60,8 +60,8 @@ pls_project/
 │   ├── troubleshooting/    #   ⑤ 排障：gl_backend.md（GL/DG 后端能力边界与踩坑）
 │   ├── verification/       #   ⑥ 验证：性能基线 / 对拍基准登记
 │   └── audit/              #   ⑦ 审计：core/（core 域 ↔ VSG 逐项对照审计工作区）
-├── include/                # 公共头文件（使用方通过 #include <pls/...> 访问）
-│   └── pls/
+├── include/                # 公共头文件（使用方通过 #include <asg/...> 访问）
+│   └── asg/
 │       ├── export.h        # 统一导出宏 PLS_API
 │       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
 │       ├── maths/          #   数学（vec/mat/quat/transform…）
@@ -71,7 +71,7 @@ pls_project/
 │       ├── ui/             #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent）
 │       ├── app/            #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
 │       └── backend/        #   Diligent 渲染后端（render_engine/record_traversal）
-├── src/                    # 源文件（与 include/pls 的域一一对应）
+├── src/                    # 源文件（与 include/asg 的域一一对应）
 │   ├── core/
 │   ├── maths/
 │   ├── nodes/
@@ -81,7 +81,7 @@ pls_project/
 │   └── backend/
 ├── examples/               # 示例程序（面向使用方演示 API 用法；**将来独立成工程**，对齐 VSG 的 vsgExamples）
 ├── tools/                  # 验证 / 基准 / 排障工具（scene_diff / mt_stress / material_diff / gl_minimal）——**随库走**，不随 examples 迁出（归属边界见 tools/CMakeLists.txt）
-├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → pls 纯数据，assimp + stb）
+├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → asg 纯数据，assimp + stb）
 └── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
 ```
 
@@ -89,7 +89,7 @@ pls_project/
 
 ## 4. 核心库分层与依赖
 
-PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pls::`，头文件统一放在 `include/pls/<域>/`，源文件在 `src/<域>/`。
+asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `asg::`，头文件统一放在 `include/asg/<域>/`，源文件在 `src/<域>/`。
 
 **功能域划分**：
 
@@ -109,19 +109,19 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
-- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → pls 纯数据），ReaderWriter 插件式，依赖 pls + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `pls::`；位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
+- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `asg::`；位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
 
 ---
 
 ## 5. 依赖管理约定
 
-- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 pls 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `pls/io/extras.h` 可见）**。
-- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。PLS 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
+- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `asg/io/extras.h` 可见）**。
+- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。asg 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
   - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
-  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），PLS 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
+  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），asg 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
 - **新增依赖原则**：优先 vcpkg manifest。
-- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ pls 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
+- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ asg 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 
@@ -136,7 +136,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
   - 成员变量：`snake_case_`（后缀 `_`，如 `width_`）
   - 类/结构体/枚举：`PascalCase`（`TextureManager`、`enum class DepthFunc`）
   - 枚举值：`PascalCase`（`DepthFunc::LessEqual`）
-  - ⚠️ **特殊个例**：`ref_ptr`（侵入式智能指针）沿用 VSG/市场惯例采用 `snake_case`（`pls::ref_ptr<T>`），**例外于"类型用 PascalCase"**，为保持与 VSG 生态一致。
+  - ⚠️ **特殊个例**：`ref_ptr`（侵入式智能指针）沿用 VSG/市场惯例采用 `snake_case`（`asg::ref_ptr<T>`），**例外于"类型用 PascalCase"**，为保持与 VSG 生态一致。
   - 模板参数：`PascalCase`（`typename T`、`typename ValueType`）
   - 常量/`constexpr`：`snake_case`；宏：`UPPER_CASE`
   - Getter：不加 `get_` 前缀；bool 函数加 `is_`/`has_`/`can_` 前缀
@@ -147,11 +147,11 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 
 > ⚠️ 当前代码库中存在**历史遗留的旧命名风格**（`_camelCase` 成员、`camelCase` 函数、`PascalCase` 文件名），正在按规范逐步整改。**新代码一律遵循上述规范，不得再引入旧风格。**
 
-### 6.1 PLS 项目特殊约定（高于通用规范）
+### 6.1 asg 项目特殊约定（高于通用规范）
 
-以下约定是针对 PLS 渲染场景图项目的补充与例外，**优先于 `cpp_project_standard.md` 的通用条款**：
+以下约定是针对 asg 渲染场景图项目的补充与例外，**优先于 `cpp_project_standard.md` 的通用条款**：
 
-1. **侵入式引用计数是允许的例外**：PLS 采用仿 VSG 的 `object` + `ref_ptr<T>` 侵入式引用计数。裸 `new` 仅允许出现在 `ref_ptr` 的受控构造点（如 `ref_ptr<Node>(new Node())` 或工厂函数），对象在引用计数归零时 `delete this`。**禁止在业务逻辑中散落裸 `new`/`delete`**，禁止在侵入式体系外混用 `std::shared_ptr` 管理同一对象。
+1. **侵入式引用计数是允许的例外**：asg 采用仿 VSG 的 `object` + `ref_ptr<T>` 侵入式引用计数。裸 `new` 仅允许出现在 `ref_ptr` 的受控构造点（如 `ref_ptr<Node>(new Node())` 或工厂函数），对象在引用计数归零时 `delete this`。**禁止在业务逻辑中散落裸 `new`/`delete`**，禁止在侵入式体系外混用 `std::shared_ptr` 管理同一对象。
 
 2. **错误处理策略**：项目**禁用异常**（与 Google 风格、Diligent 接口一致）。错误处理优先级：
    - 内部不变量/前置条件 → `assert`
@@ -167,7 +167,7 @@ PLS 是**单库 `pls`（SHARED）+ 功能域划分**，命名空间统一为 `pl
 5. **数学/矩阵约定**：矩阵采用列主序（column-major），与 Diligent/Vulkan/OpenGL 一致；`maths` 域类型不依赖 Diligent 类型，若需互转在 `backend` 域做显式转换。
 
 6. **跨平台与动态库导出（Linux 兼容）**：
-   - 单库 `pls` 使用**一个统一导出宏 `PLS_API`**，定义在 `include/pls/export.h`。
+   - 单库 `asg` 使用**一个统一导出宏 `PLS_API`**，定义在 `include/asg/export.h`。
    - 导出宏必须**同时兼容 Windows 与 Linux**：Windows 动态库用 `__declspec(dllexport/dllimport)`，Linux/macOS 用 `__attribute__((visibility("default")))`，其他编译器退化为空宏。
    - 构建动态库时由 CMake 定义 `PLS_BUILD_DLL`；使用方定义 `PLS_USE_DLL`；构建静态库时不定义任何导出宏（空宏）。
    - 模板类 / header-only 类型（如 `ref_ptr`、`Vec2/3/4`）**不加导出宏**。
@@ -230,11 +230,11 @@ ctest --preset default -R pls_core        # 只跑 core 域组
 ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
 pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
 
-# 安装（产出可分发的库包：include/ + lib/ + bin/ + share/pls/shaders）
+# 安装（产出可分发的库包：include/ + lib/ + bin/ + share/asg/shaders）
 cmake --install .build --config Debug      # → <prefix>/（默认 .install，见 CMakePresets）
 
 # 外部工程消费（以 install 产物为唯一依赖，不需要源码树）
-#   find_package(pls CONFIG REQUIRED) → pls::pls / pls_SHADER_DIR / pls_RUNTIME_DIR
+#   find_package(asg CONFIG REQUIRED) → asg::asg / pls_SHADER_DIR / pls_RUNTIME_DIR
 #   配置：-DCMAKE_PREFIX_PATH=<prefix>；消费方须自带 /utf-8 并拷贝运行期 DLL
 #   （完整前置清单见 docs/decisions/backlog.md「examples 独立成工程」）
 

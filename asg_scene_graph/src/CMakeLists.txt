@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# PLS 核心库（单库）
+# asg 核心库（单库）
 #
 # 功能域划分：core（基础设施）/ maths（数学）/ nodes（场景图）/ state（渲染状态
 # 纯数据）/ io（读写/序列化/文件系统）/ ui（事件数据）/ app（应用控制）/
@@ -277,7 +277,7 @@ endif()
 target_compile_definitions(asg PRIVATE ASG_BUILD_DLL)
 target_compile_definitions(asg INTERFACE ASG_USE_DLL)
 
-# Debug 产物带 d 后缀（pls_d.dll / pls_d.lib），与 Diligent 静态库的 d 后缀惯例一致。
+# Debug 产物带 d 后缀（asgd.dll / pls_d.lib），与 Diligent 静态库的 d 后缀惯例一致。
 set_target_properties(asg PROPERTIES DEBUG_POSTFIX "d")
 
 # Release 也要生成 PDB：MSVC 的 Release 配置默认不带 /Zi、也不产生 PDB，

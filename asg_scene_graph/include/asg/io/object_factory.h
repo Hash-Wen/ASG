@@ -16,7 +16,7 @@
 //     （"Group"/"Object"），VSG 是完整 "vsg::Group"。序列化端与注册端
 //     用同一 type_name 生成类名，round-trip 天然一致。
 //   - create() 未命中返回空 ref_ptr 并输出 warn（VSG 同款，不抛异常，
-//     与 PLS 禁用异常策略一致）；调用方用 Object::cast<T>() 显式转型。
+//     与 asg 禁用异常策略一致）；调用方用 Object::cast<T>() 显式转型。
 // ---------------------------------------------------------------------------
 
 #include <asg/core/object.h>

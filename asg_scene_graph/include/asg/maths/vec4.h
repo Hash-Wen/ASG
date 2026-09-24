@@ -5,10 +5,10 @@
 // License）。提供标量/向量算术、比较、长度、归一化、线性插值等常用运算，具体
 // 类型别名（vec4/dvec4/ivec4 等）覆盖浮点与整型。
 //
-// 命名说明：模板类命名为 Vec4（PascalCase，遵循 PLS 规范）；具体别名保持小写
+// 命名说明：模板类命名为 Vec4（PascalCase，遵循 asg 规范）；具体别名保持小写
 // （vec4/dvec4/ivec4 等），沿用图形 API/GLSL 通用惯例，与 vsg 生态一致。
 //
-// 依赖：pls/maths/vec3.h（Vec3<T>，用于 xyz/rgb 子向量成员及 Vec3+w 构造）。
+// 依赖：asg/maths/vec3.h（Vec3<T>，用于 xyz/rgb 子向量成员及 Vec3+w 构造）。
 // 不依赖任何图形 API。原版依赖 vsg/vk/vulkan.h 的 VkClearColorValue 转换已
 // 删除（Vulkan 胶水逻辑，将来由 render 层按 Diligent 类型自行处理）。
 // ---------------------------------------------------------------------------

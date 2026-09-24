@@ -34,7 +34,7 @@ struct Impl
     int fb_width = 0;
     int fb_height = 0;
 
-    // 事件缓冲：GLFW 回调把平台事件转换为 pls 事件后入队，poll_events() 统一取出。
+    // 事件缓冲：GLFW 回调把平台事件转换为 asg 事件后入队，poll_events() 统一取出。
     Window* owner = nullptr;
     UIEvents buffered_events;
     // 当前按住的鼠标按钮集合（MoveEvent/ButtonReleaseEvent 需要携带）。
@@ -49,7 +49,7 @@ namespace
 {
 
 // ---------------------------------------------------------------------------
-// GLFW 键码 → pls 键符号映射（对齐 VSG 的键码标准化思路）
+// GLFW 键码 → asg 键符号映射（对齐 VSG 的键码标准化思路）
 // ---------------------------------------------------------------------------
 
 // 修饰键按下事件仅记录于 keyModifier 位掩码，keyBase 置 KEY_Undefined（VSG 同款语义）。
@@ -114,7 +114,7 @@ KeySymbol key_modified(KeySymbol base, KeyModifier modifier)
     return base;
 }
 
-// GLFW 修饰键位 → pls KeyModifier 位掩码。
+// GLFW 修饰键位 → asg KeyModifier 位掩码。
 KeyModifier glfw_mods_to_key_modifier(int glfw_mods)
 {
     KeyModifier result = MODKEY_OFF;
@@ -152,7 +152,7 @@ ButtonMask button_mask_for_glfw_button(int button)
 }
 
 // ---------------------------------------------------------------------------
-// GLFW 事件回调：统一把平台事件转换为 pls 平台无关事件，缓冲到 Window::Impl。
+// GLFW 事件回调：统一把平台事件转换为 asg 平台无关事件，缓冲到 Window::Impl。
 // 经 glfwSetWindowUserPointer 保存 Impl*，回调取回后直接读写（见 window.h 中
 // 对 Impl 采用非嵌套声明的说明）。
 // ---------------------------------------------------------------------------

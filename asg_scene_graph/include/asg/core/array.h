@@ -7,12 +7,12 @@
 // 08_io_mapping.md「Data 体系（core 域）」）：
 //   - accept() 定义在类内，visitor.apply(*this) 派发到 Visitor::apply(Data&)
 //     兜底重载（数组元素类型不参与双重派发），不依赖 Visitor.h 的模板机制。
-//   - class_name() 用函数内 static 缓存 type_name 结果：PLS type_name 是运行时
+//   - class_name() 用函数内 static 缓存 type_name 结果：asg type_name 是运行时
 //     demangle（返回 std::string 临时量），不能直接返回 c_str()。
 //   - clone 无默认参数（clang-tidy virtual-default-arguments，项目惯例）。
 //   - read()/write() 推迟到 io 阶段 6。
-//   - 数组别名仅保留 PLS maths 现有类型对应的集合（砍 dvec/bvec/ivec 等
-//     PLS 不存在的 vec 变体，见文件底部别名区）。
+//   - 数组别名仅保留 asg maths 现有类型对应的集合（砍 dvec/bvec/ivec 等
+//     asg 不存在的 vec 变体，见文件底部别名区）。
 // ---------------------------------------------------------------------------
 
 #include <asg/core/const_visitor.h>
@@ -142,7 +142,7 @@ public:
     size_t sizeof_object() const noexcept override { return sizeof(Array); }
     const char* class_name() const noexcept override
     {
-        // PLS type_name 是运行时 demangle（返回 std::string 临时量），
+        // asg type_name 是运行时 demangle（返回 std::string 临时量），
         // 用函数内 static 缓存每次实例化的类型名（线程安全初始化）。
         static const std::string name = type_name<Array<value_type>>();
         return name.c_str();
@@ -266,7 +266,7 @@ public:
     }
 
     // 三态内容比较（对齐 VSG Array::compare）：Data 元数据 + 元素个数 + 逐元素。
-    // PLS Data::compare 只比元数据，内容比较在此补齐（Geometry::compare 依赖）。
+    // asg Data::compare 只比元数据，内容比较在此补齐（Geometry::compare 依赖）。
     int compare(const Object& rhs) const override
     {
         if (int result = Data::compare(rhs); result != 0)
@@ -372,8 +372,8 @@ private:
     ref_ptr<Data> _storage;
 };
 
-// 数组类型别名（PascalCase，PLS 命名规范）。仅 PLS maths 现有类型对应的集合；
-// VSG 的 dvec/bvec/ivec 等变体 PLS 无对应类型，不迁移。
+// 数组类型别名（PascalCase，asg 命名规范）。仅 asg maths 现有类型对应的集合；
+// VSG 的 dvec/bvec/ivec 等变体 asg 无对应类型，不迁移。
 using StringArray = Array<std::string>;
 using ByteArray = Array<int8_t>;
 using UByteArray = Array<uint8_t>;

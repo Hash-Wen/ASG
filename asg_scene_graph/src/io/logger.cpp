@@ -90,7 +90,7 @@ void StdLogger::error_implementation(const std::string_view& message)
     write_line(stderr, error_prefix, message);
 }
 
-// 仅输出，不抛异常、不终止进程：PLS 是 SHARED 库，终止宿主进程是使用方而非
+// 仅输出，不抛异常、不终止进程：asg 是 SHARED 库，终止宿主进程是使用方而非
 // 库的权利。fatal 的语义是「告知事态严重」，处置由调用方决定。
 void StdLogger::fatal_implementation(const std::string_view& message)
 {

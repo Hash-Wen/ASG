@@ -1,4 +1,4 @@
-# PLS 能力计划（A：计划清单 · 1/2/3 期）/ PLS Capability Plan
+# asg 能力计划（A：计划清单 · 1/2/3 期）/ asg Capability Plan
 
 > **本文件定位（先读这段）**：本文件是 **「A · 计划」**——只回答"**接下来做哪些能力、分几期**"。
 > **不承载现状事实，不重复结论**，以免与下面这些权威源双维护、必然漂移。
@@ -7,7 +7,7 @@
 >
 > | 权威源 | 回答什么 |
 > |---|---|
-> | `audit/<域>/`（现有 `audit/core/`：`core_mapping.md` + `core_different.md` + `core_todo_list.md` + `core_test.md`） | **VSG ↔ PLS 逐项对照**（图例 `✅` 完整对应 / `🟡` 形态差异 / `➖` 无对应（有意）/ `❌` 缺失）+ 待办 P0/P1/P2；**规程见 `audit/core/README.md`** |
+> | `audit/<域>/`（现有 `audit/core/`：`core_mapping.md` + `core_different.md` + `core_todo_list.md` + `core_test.md`） | **VSG ↔ asg 逐项对照**（图例 `✅` 完整对应 / `🟡` 形态差异 / `➖` 无对应（有意）/ `❌` 缺失）+ 待办 P0/P1/P2；**规程见 `audit/core/README.md`** |
 > | `reference/vsg_migration/01~16_*_mapping.md`（9 个域档） | 各域 VSG 差异档案（**2026-09-07 起冻结**：只记差异，**不维护当前状态**） |
 > | `troubleshooting/gl_backend.md` §2/§8.x/§9 | **GL 端能力边界**与已排除路线（含 §8.10 GL 不应用 CullMode 等） |
 > | `verification/`（`README.md` + 4 个数据文件） | 实测证据（对拍 / 性能 / uniform 成本 / DG 资源数组） |
@@ -70,7 +70,7 @@
 |---|---|---|
 | 变换族补全：绝对变换 / 坐标系（层级变换已具备） | ① VSG `AbsoluteTransform` / `CoordinateFrame` | `audit/nodes/nodes_mapping.md`（待建） |
 | 条件可见性切换（同一棵树按开关显示不同子树） | ① VSG `Switch` | `audit/nodes/nodes_mapping.md` |
-| **可见性剪枝（机制）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask；③ `pls::Mask` **已存在但零使用** | `audit/nodes/nodes_mapping.md` + `backlog.md` 2026-09-12 P1 第 3 项 |
+| **可见性剪枝（机制）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask；③ `asg::Mask` **已存在但零使用** | `audit/nodes/nodes_mapping.md` + `backlog.md` 2026-09-12 P1 第 3 项 |
 | 节点级显式剔除组 / 感兴趣区域（**声明式机制**，非自动策略） | ① VSG `CullGroup` / `CullNode` / `RegionOfInterest` | `audit/nodes/nodes_mapping.md` |
 | LOD（按屏幕占比/距离选子节点；morph 另行评估） | ① VSG `LOD` | `audit/nodes/nodes_mapping.md` |
 | 合并/批组几何（同材质多网格一次提交） | ① VSG `QuadGroup` / `Bin` | `audit/nodes/nodes_mapping.md` |
@@ -95,7 +95,7 @@
 | 内存流 / 逐行读 / 文本读写 | ① VSG `mem_stream.h` / `read_line.h` / `txt.h` | `→ audit/io/` |
 | 异步分页加载（不阻塞主循环的资产上行） | ① VSG `DatabasePager.h`；② DG 上行约束 | `→ audit/io/`（与三期分页瓦片共用机制） |
 | 瓦片机制（切片/索引/合并） | ① VSG `tile.h` | `→ audit/io/` |
-| glTF 资产**读写两侧**对齐（读已具备；写侧待定） | ① 无（PLS 扩展）；③ glTF 2.0 规范 | `→ audit/io/` + `decisions.md` D12 |
+| glTF 资产**读写两侧**对齐（读已具备；写侧待定） | ① 无（asg 扩展）；③ glTF 2.0 规范 | `→ audit/io/` + `decisions.md` D12 |
 
 ### 1.5 渲染后端 / 桥接层（backend）
 
@@ -105,7 +105,7 @@
 | 实例化绘制（同几何多实例一次提交） | ① VSG `InstanceNode` / `InstanceDraw` / `InstanceDrawIndexed` | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 8 项 |
 | 天空盒（可用 `Texture2DArray` + slice 绕开 cubemap） | ② 实测结论（bindless 不成立 → 走 array） | `verification/dg_resource_arrays.md` |
 | 抗锯齿（基座留口）：`sample_count` 可设 + **MSAA 需 resolve 后再读回**（对拍依赖读回） | ② DG 能力 + ③ 原生语义 | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 6 项 |
-| 阴影（有向光阴影贴图起步） | ① 无直接对应（属 PLS 扩展） | `→ audit/backend/` |
+| 阴影（有向光阴影贴图起步） | ① 无直接对应（属 asg 扩展） | `→ audit/backend/` |
 | 多视口 / 多相机 | ① VSG `View` 架构 | `→ audit/app/` |
 
 ### 1.6 工程 / 发布（一期收口）
@@ -127,7 +127,7 @@
 | 库**不依赖** GLFW：GLFW 仅 `viewer.exe` 使用，依赖下移到示例层 | G3 | `roadmap_v5.md` **MD9** | `→ roadmap_v5` G3 节 |
 | 窗口缩放两项缺陷修复：resize 响应 + 投影按窗口比例自适应（现 `aspect` 为编译期常量） | G3 | ③ 原生语义 | `backlog.md` 2026-09-12 P0 第 1 项 |
 | **ImGui 集成示例**（UI 覆盖层 + 与场景渲染共存） | G3 | ① 无对应（属集成）；② DG | `→ examples/`（将来 `pls_examples`） |
-| **Qt5 集成示例**（挂载 pls 渲染结果到 Qt 窗口/控件） | G3 | 同上 | 同上 |
+| **Qt5 集成示例**（挂载 asg 渲染结果到 Qt 窗口/控件） | G3 | 同上 | 同上 |
 | 应用抽象收口：配置来源/合成/注入 + 主循环样板（与窗口后端同一件事） | G3 | ① VSG `vsg/app` 形态；③ D12/P5 | `decisions.md` **P5**；`backlog.md` 2026-09-08 B 项 |
 
 ---
@@ -142,7 +142,7 @@
 | **四库拆分 + 总集 + 发布**：四仓可 clone、一条命令拉起、tag pin | G5 | `roadmap_v5.md` `§0`~`§8` 详案 | `roadmap_v5.md` `§4` 28 项任务清单 |
 | CI（Win + Linux 托管 runner：配置 + 构建 + 单元测试 + 文档断言；**GPU 组不上托管 CI**） | G5 | `roadmap_v5.md` **MD3** | `→ roadmap_v5` `§4.3` V5.4.4 |
 | 陌生人判据实测（仅凭 README 从零 clone 到跑起示例） | G5 | 判据 | `roadmap_v5.md` `§5` 验收 3 |
-| ~~后处理链 / IBL 预滤波（随 DiligentFX 评估）~~ → **IBL 环境光照已落地**（v5 G3）；**后处理链**仍待触发 | ~~G4~~ → **G3** | ① VSG 无直接对应（属 PLS 扩展）；② DG FX 可用性（已实测） | **已落地** → `decisions.md` **D89** + `verification/diligentfx_ibl.md` + `CHANGELOG.md` v5 G3 |
+| ~~后处理链 / IBL 预滤波（随 DiligentFX 评估）~~ → **IBL 环境光照已落地**（v5 G3）；**后处理链**仍待触发 | ~~G4~~ → **G3** | ① VSG 无直接对应（属 asg 扩展）；② DG FX 可用性（已实测） | **已落地** → `decisions.md` **D89** + `verification/diligentfx_ibl.md` + `CHANGELOG.md` v5 G3 |
 | WebGPU 后端评估 | G4（**待触发**） | `decisions.md` **P6** | `backlog.md` 2026-09-09（触发条件） |
 
 ---
@@ -153,7 +153,7 @@
 
 | 项 | 判定 | 理由 / 出处 |
 |---|---|---|
-| VSG 式状态组 / 渲染图（状态继承与覆盖、渲染图） | **不做** | PLS 用 `RenderPath` 双轨（现代端 per-draw 槽 + per-material SRB；GL 端 attribute 折入）**替代**；`ADR-011`、`decisions.md` D8/D82 |
+| VSG 式状态组 / 渲染图（状态继承与覆盖、渲染图） | **不做** | asg 用 `RenderPath` 双轨（现代端 per-draw 槽 + per-material SRB；GL 端 attribute 折入）**替代**；`ADR-011`、`decisions.md` D8/D82 |
 | 视锥剔除 / 四叉树 / LOD 选择规则 / 瓦片金字塔 | **不做（策略属消费方）** | 库给**机制**，不给**策略**；`backlog.md` 2026-09-12 P1 第 5 项 |
 | bindless / descriptor indexing / 资源数组 | **不做** | 四端实测**均不成立**（D3D11/GL 无能力；VK 需 opt-in 且 glslang 不支持 `NonUniformResourceIndex`）；`verification/dg_resource_arrays.md`、D82 |
 | 契约轨额外纹理扩展 | **不做** | 与"独立纹理 + per-material SRB"是输出契约类型差异；`decisions.md` **D82** |

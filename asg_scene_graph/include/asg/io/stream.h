@@ -67,7 +67,7 @@ inline std::ostream& operator<<(std::ostream& output, const indentation& in)
 // ---------------------------------------------------------------------------
 // make_string —— 把若干可流输出的值拼接成字符串
 //
-// 相比逐个 std::to_string 再相加，走流可以复用本文件为 PLS 类型（Vec3/Mat4/
+// 相比逐个 std::to_string 再相加，走流可以复用本文件为 asg 类型（Vec3/Mat4/
 // ref_ptr 等）提供的 operator<< 重载，输出格式保持一致。
 // ---------------------------------------------------------------------------
 template<typename... Args>
@@ -328,7 +328,7 @@ std::istream& operator>>(std::istream& input, std::pair<T, R>& pr)
 //
 // 以底层整型值输出，使 enum class（如 FileType）可直接流输出。
 // VSG 原版用 std::enable_if 把 T 置于非推导上下文（靠第二参数推导），
-// PLS 改用 C++20 约束，语义更直观且错误信息更清晰。
+// asg 改用 C++20 约束，语义更直观且错误信息更清晰。
 // ---------------------------------------------------------------------------
 template<typename T>
     requires std::is_enum_v<T>

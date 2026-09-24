@@ -4,7 +4,7 @@
 // 重定向到本文件。两端差异**全部收在这里**，用户侧只依赖函数名与公共成员名：
 //   - 纹理是 `Texture2DArray`（全场景打包，draw 之间零纹理切换，见 gl_backend.md §8.4）；
 //     采样需要 array slice → 本头声明 `SamplerState` 为 immutable（随纹理名自动关联）；
-//   - slice 来自顶点属性（ATTRIB4 主色 / ATTRIB5 自发光，CPU 折入），由 PLS 的 GL VS
+//   - slice 来自顶点属性（ATTRIB4 主色 / ATTRIB5 自发光，CPU 折入），由 asg 的 GL VS
 //     （record_vs_gl.hlsl）转发到 `PlsPSInput`，包装入口再填进 `PlsFragmentIn.pls_slices`；
 //   - `color` 已含材质主色、`pos`/`normal` 已是 world 空间（CPU 折入）——**与现代化端语义一致**，
 //     故 ABI 函数无需做任何空间/系数换算。

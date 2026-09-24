@@ -110,7 +110,7 @@ inline asg::AddressMode address_mode(const Geometry& geometry) noexcept
     return sampler != nullptr ? sampler->address_mode_u : asg::AddressMode::ClampToEdge;
 }
 
-// 返回某几何指定的自定义着色程序文件名（v4 F.4b-2，T2a）：**空串 = 使用 PLS 内置材质**。
+// 返回某几何指定的自定义着色程序文件名（v4 F.4b-2，T2a）：**空串 = 使用 asg 内置材质**。
 // 消费方（ModernPath）按该名加载用户 PS 并建立独立 PSO/SRB；GL 端不支持（GlCompatPath 显式拒绝）。
 inline const std::string& shader_name(const Geometry& geometry)
 {

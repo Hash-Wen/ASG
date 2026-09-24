@@ -2,7 +2,7 @@
 //
 // 接入方式：`material->shader = "user/example_ps.hlsl"`（文件名相对 shaders/，支持子目录）。
 // 契约（docs/reference/shader_contract.md）：
-//   - **只写 PS**（VS 由 PLS 固定提供：record.hlsl 的 VS 区；接口结构体 PlsPSInput）；
+//   - **只写 PS**（VS 由 asg 固定提供：record.hlsl 的 VS 区；接口结构体 PlsPSInput）；
 //   - 入口名固定 `main`；
 //   - 必须声明契约要求的资源名（校验器按名检查，缺一即拒）：
 //       cbuffer LightParams + g_base_tex / g_emissive_tex / g_base_sampler / g_emissive_sampler；
@@ -12,7 +12,7 @@
 //
 // 本样例故意做出与内置不同的效果（双段 toon），便于肉眼/对拍确认自定义 PS 生效。
 
-#include "pls_psinput.hlsli" // 契约结构体（PLS 提供；GL 平台会重定向到 GL 实现）
+#include "pls_psinput.hlsli" // 契约结构体（asg 提供；GL 平台会重定向到 GL 实现）
 #include "common.hlsli"      // 同级共享头（验证「include 优先相对 includer 目录」）
 
 Texture2D    g_base_tex;

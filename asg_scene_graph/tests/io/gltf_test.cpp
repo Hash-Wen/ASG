@@ -127,7 +127,7 @@ asg::ref_ptr<asg::MatrixTransform> make_scene()
     material->roughness_factor = 0.125f;
     material->double_sided = true;
     // 元数据（D94 通道 ⇒ `materials[0].extras`）
-    REQUIRE(material->get_or_create_metadata()->add_entry("author", "pls-test"));
+    REQUIRE(material->get_or_create_metadata()->add_entry("author", "asg-test"));
     REQUIRE(material->get_or_create_metadata()->add_entry("revision", 3));
     geometry->material = material;
     REQUIRE(geometry->get_or_create_metadata()->add_entry("source", "create_box"));
@@ -204,7 +204,7 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
 
     // --- 2. extras（D94 通道：值 + 保留键 `_pls_kinds`）------------------------
     const auto& material_extras = doc["materials"][0]["extras"];
-    REQUIRE(std::string(material_extras["author"].GetString()) == "pls-test");
+    REQUIRE(std::string(material_extras["author"].GetString()) == "asg-test");
     REQUIRE(material_extras["revision"].GetInt() == 3);
     REQUIRE(std::string(material_extras["_pls_kinds"]["author"].GetString()) == "STRING");
     REQUIRE(std::string(doc["meshes"][0]["extras"]["source"].GetString()) == "create_box");
@@ -487,7 +487,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     material->metallic_factor = 0.75f;
     material->roughness_factor = 0.125f;
     material->double_sided = true;
-    REQUIRE(material->get_or_create_metadata()->add_entry("author", "pls-round-trip"));
+    REQUIRE(material->get_or_create_metadata()->add_entry("author", "asg-round-trip"));
     REQUIRE(material->get_or_create_metadata()->add_entry("revision", 7));
     asg::block128 id{};
     for (int i = 0; i < 16; ++i)

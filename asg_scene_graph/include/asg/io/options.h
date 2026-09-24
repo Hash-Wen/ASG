@@ -10,10 +10,10 @@
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「Options（阶段 5）」）：
 //   - 砍 sharedObjects/operationThreads/shaderSets/inheritedState/instrumentation/
 //     findDynamicObjects/propagateDynamicObjects/instanceNodeHint：依赖 utils /
-//     state / threading 域，PLS 无这些域（bridge 用 assimp，无 shaderSet、动态
+//     state / threading 域，asg 无这些域（bridge 用 assimp，无 shaderSet、动态
 //     对象体系需求）。
-//   - 砍 readOptions(CommandLine&)：CommandLine 是 utils 域，PLS 无命令行解析。
-//   - read()/write()（Input/Output 序列化）推迟到 io 阶段 6：PLS Object 届时
+//   - 砍 readOptions(CommandLine&)：CommandLine 是 utils 域，asg 无命令行解析。
+//   - read()/write()（Input/Output 序列化）推迟到 io 阶段 6：asg Object 届时
 //     才增加 read/write 虚函数，Options 一并回补。
 //   - reader_writers 容器 + add() + 变参构造整体推迟到 io 阶段 7（ReaderWriter
 //     落地）：ref_ptr<ReaderWriter> 作成员需完整类型才能编译（析构调用
@@ -23,7 +23,7 @@
 //     `Asset` 派生类型（会被写出到 glTF 的资产对象）上，而 `Options` 是 io 运行时
 //     配置、明文"不进 glTF"（`target_format_mapping.md` §16.2）。故它没有
 //     `metadata()` / `get_or_create_metadata()`，也不预建任何容器。
-//     （与 VSG 的差异：VSG 的 `Options` 构造即 `getOrCreateAuxiliary()`；PLS 不跟。）
+//     （与 VSG 的差异：VSG 的 `Options` 构造即 `getOrCreateAuxiliary()`；asg 不跟。）
 // ---------------------------------------------------------------------------
 
 #include <asg/core/contains.h>
@@ -73,7 +73,7 @@ public:
     // 变参便捷构造（对齐 VSG Options(Args&&...)）：注册一个或多个读写插件，
     // 如 Options::create(ascii_reader_writer, binary_reader_writer)。
     // SFINAE 约束：参数须可转 ReaderWriter*（裸指针）或 ref_ptr<ReaderWriter>
-    // （插件 ref_ptr，PLS ref_ptr 无 operator T*）。排除 Options 自身（含
+    // （插件 ref_ptr，asg ref_ptr 无 operator T*）。排除 Options 自身（含
     // const/引用），否则模板会以完美匹配抢走拷贝构造/默认构造的调用。
     template<typename... Args,
              typename = std::enable_if_t<(... &&

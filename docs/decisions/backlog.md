@@ -11,19 +11,19 @@
 **背景**：讨论中提到环境变量（`PLS_BENCH` / `PLS_DG_INFO` / `PLS_SHADER_PATH`）散落各处，
 延伸出两个远期方向。当时判断"较遥远、未到规划实施时"，故先记档。
 
-### A. 模型资产对外格式对齐 glTF2（json + bin），不再自造 .pls 模型格式
-- 资产/落盘层 = glTF2；内存仍是 pls 场景图（Node/Geometry/Image），两者解耦。
+### A. 模型资产对外格式对齐 glTF2（json + bin），不再自造 .asg 模型格式
+- 资产/落盘层 = glTF2；内存仍是 asg 场景图（Node/Geometry/Image），两者解耦。
 - 读侧：assimp 已支持 glTF；写侧待定（assimp `aiExportScene` 或自写 glTF writer，
   或引入 tinygltf）——建议在材质系统（E.3）稳定后评估，避免材质语义两头维护。
-- 注意：pls 通用 Object 的 ASCII/Binary 序列化（io read/write，tests 在用）服务于不同
+- 注意：asg 通用 Object 的 ASCII/Binary 序列化（io read/write，tests 在用）服务于不同
   目标（Object 持久化/测试），不与"模型格式"冲突，不因该方向而删除。
 
-### B. 配置化：Options/设置统一 JSON 化 + pls::Application 收口
+### B. 配置化：Options/设置统一 JSON 化 + asg::Application 收口
 - 目标形态：
   - 所有"带 option/设置"的东西（io::Options、渲染/日志/资源运行开关、WindowTraits 字段）
     收敛为纯数据 Configuration，支持 JSON 互转；
   - 读取优先级：本地配置文件 > 环境变量 > 默认值；
-  - 抽象 pls::Application，收口配置来源/合成/注入与各 example 主循环样板。
+  - 抽象 asg::Application，收口配置来源/合成/注入与各 example 主循环样板。
 - 依赖选型：rapidjson 已在 vcpkg（assimp 传递依赖），采用时需在 `vcpkg.json` 显式声明；
 - 试点：三个散 env（bench/dg info/shader path）先收敛为 Config 访问器，再支持 json 覆盖；
 - 现有 ASCII/Binary 序列化保留（向后兼容，tests 依赖）。
@@ -34,7 +34,7 @@
 
 ## 2026-09-09：nodes 域场景变换（Transform 族）缺口（备忘）
 
-- VSG nodes 域有 `Transform`/`MatrixTransform`/`AbsoluteTransform`/`CoordinateFrame`；PLS
+- VSG nodes 域有 `Transform`/`MatrixTransform`/`AbsoluteTransform`/`CoordinateFrame`；asg
   原仅 `Node/Group/Geometry/MatrixTransform/geometry_builder`。
 - 现状影响：拼场景靠直接改顶点数据（如早期 mt_stress 平移写死进顶点），模型层级带动矩阵、
   实例摆放等真实场景不便；对 E.4 光照（法线变换）与多实例化是前置。
@@ -74,7 +74,7 @@
 **背景**：DG OpenGL 后端是官方定位的 legacy 模拟后端；实测同一 PSO 连续 draw 间的任何
 变化（换 SRB/纹理、per-draw uniform 三种机制、inline constants）均不按 draw 重放
 （`docs/troubleshooting/gl_backend.md` §8.3/§8.5，master 分支仍复现，官方无修复预期）。为保
-GL 画面一致，PLS 被逼成「一切每几何常量折进顶点 attribute + 单 Texture2DArray + slice」
+GL 画面一致，asg 被逼成「一切每几何常量折进顶点 attribute + 单 Texture2DArray + slice」
 的统一路线（E3-s-b 回退），材质/纹理/变换的**架构自由持续被 legacy 后端否决**。
 
 **方向决策（2026-09-09 对齐）**：目标是「一套渲染语义、两套提交策略」——
@@ -138,8 +138,8 @@ GL 画面一致，PLS 被逼成「一切每几何常量折进顶点 attribute + 
     见下方 backend「现代化 / GL 分道」第 2 步）。
 - **中文路径 a/b/c**（原 `roadmap_v3.md` §6，d 已随 E.2 完成）：
   - a) exe `argv` 转宽（`__wargv` / `CommandLineToArgvW`）——独立小条目，成本最低；
-  - b) assimp 自定义 `aiFileIO` 走 pls 宽 fopen（数据桥）；
-  - c) stb 开 `STBI_WINDOWS_UTF8` 或改 `stbi_load_from_callbacks` 走 pls io（数据桥）。
+  - b) assimp 自定义 `aiFileIO` 走 asg 宽 fopen（数据桥）；
+  - c) stb 开 `STBI_WINDOWS_UTF8` 或改 `stbi_load_from_callbacks` 走 asg io（数据桥）。
   - 均为随手项，触发场景＝真实中文路径/中文资产需求。
 - **CommandGraph 结案**：v3 决策 D2 定为**不恢复**（D1 选 DG deferred context 路线，无轻量命令图
   收益），结论落档于 `roadmap_v3.md` §3 D2，不再挂"待决策"。
@@ -180,20 +180,20 @@ D3D11「提交后 DISCARD 同一块」。
 工具迁至 `tools/`（`decisions.md` D79）。同时做了**"试抽"实测**：以 install 产物为唯一依赖建
 独立探针工程（`.ai_scratch/external-probe/`，临时产物不入库），编译 / 链接 / 运行三关全通。
 
-**已完成的前置**（`pls` / `pls_data_bridge` 的库发布能力，详见 `CHANGELOG.md` 同日三条基建记录）：
+**已完成的前置**（`asg` / `pls_data_bridge` 的库发布能力，详见 `CHANGELOG.md` 同日三条基建记录）：
 
-- `install(EXPORT)` + `pls-config.cmake` → `find_package(pls CONFIG REQUIRED)` 可用；
+- `install(EXPORT)` + `asg-config.cmake` → `find_package(asg CONFIG REQUIRED)` 可用；
 - 头文件路径改 `$<BUILD_INTERFACE>` / `$<INSTALL_INTERFACE>`（原 `${CMAKE_SOURCE_DIR}` 写法
-  假定 pls 是顶层工程，外部消费即失效——**这是原清单第 2 条，已修**）；
-- shader 契约资产装到 `share/pls/shaders`，经 `pls_SHADER_DIR` 暴露（**原清单第 3 条，已修**）；
-- `pls.dll` 的运行期依赖随库安装，install 产物自包含（**新发现，原清单没有**）；
-- **`pls_data_bridge` 包导出**（**原清单第 4 条，已修**）——STATIC + PRIVATE(pls, assimp)，导出接口
-  带 `$<LINK_ONLY:pls::pls>;$<LINK_ONLY:assimp::assimp>`，故其配置文件 `find_dependency` 两者；
+  假定 asg 是顶层工程，外部消费即失效——**这是原清单第 2 条，已修**）；
+- shader 契约资产装到 `share/asg/shaders`，经 `pls_SHADER_DIR` 暴露（**原清单第 3 条，已修**）；
+- `asg.dll` 的运行期依赖随库安装，install 产物自包含（**新发现，原清单没有**）；
+- **`pls_data_bridge` 包导出**（**原清单第 4 条，已修**）——STATIC + PRIVATE(asg, assimp)，导出接口
+  带 `$<LINK_ONLY:asg::asg>;$<LINK_ONLY:assimp::assimp>`，故其配置文件 `find_dependency` 两者；
   stb 无需处理（header-only，实现已编译进静态库，公开头不泄漏）。
 
 **剩余前置（真正迁出前必须补齐）**：
 
-1. **消费方必带 `/utf-8`**（**新发现**）——pls 头文件是 UTF-8；MSVC 默认按系统代码页解读会让
+1. **消费方必带 `/utf-8`**（**新发现**）——asg 头文件是 UTF-8；MSVC 默认按系统代码页解读会让
    CJK 注释的字节对解出末尾 `\` → 行连接、吞掉下一行（实测报错行号比实际少 2 行）。须写进
    独立工程的 CMake 模板与 README；
 2. **`$<TARGET_RUNTIME_DLLS:>` 不递归**（**新发现**）——消费方拷 DLL 要么整目录拷
@@ -205,7 +205,7 @@ D3D11「提交后 DISCARD 同一块」。
    toolchain」两者同时**，故仓内与不带 vcpkg 的探针都看不到。修法：包配置给导入目标挂
    `MAP_IMPORTED_CONFIG_<配置>`——**必须用目标属性**（变量方式太晚，实测无效）；
 4. **vcpkg 依赖**——独立工程需自己的 `vcpkg.json`（assimp + stb，并让 applocal deps 生效）；
-5. **`gl_minimal` 的特殊性**（原清单第 6 条）——它直链 Diligent 四后端、不走 pls 封装，迁出后
+5. **`gl_minimal` 的特殊性**（原清单第 6 条）——它直链 Diligent 四后端、不走 asg 封装，迁出后
    需自带 `DILIGENT_INSTALL_DIR` 一类 DG install 路径配置；
 6. **`git mv` 搬迁本身**——机械操作，成本小。
 
@@ -310,11 +310,11 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
 
 **P1 基座缺口（不做就不是基座）**
 
-3. **可见性剪枝**：`nodes/` 无 `visible`/`mask` 成员；`Group::traverse`（`src/nodes/group.cpp:32-46`）与 `collect_draw_children`（`src/backend/scene_collect.h:75-102`）**无条件递归**。**但 `pls::Mask` 已存在**（`core/mask.h`，注释已写明"作为场景图节点可见性等位标志的载体"）→ **类型备好、零使用**。
+3. **可见性剪枝**：`nodes/` 无 `visible`/`mask` 成员；`Group::traverse`（`src/nodes/group.cpp:32-46`）与 `collect_draw_children`（`src/backend/scene_collect.h:75-102`）**无条件递归**。**但 `asg::Mask` 已存在**（`core/mask.h`，注释已写明"作为场景图节点可见性等位标志的载体"）→ **类型备好、零使用**。
    → "组显隐扩散到组下"天然由**递归前剪枝**实现（整棵子树不访问，语义自动正确且省性能）；建议 `Node::mask` + **visitor 携带 mask**（同一棵树可同时喂主视图 / 阴影视图 / 拾取视图）。⚠️ 不要做成沿树下传的 bool 参数。
 4. **半透明**：`BlendDesc`/`IndependentBlendEnable` **全仓 0 命中**；`base_color_factor` 是 `vec4` 但 shader **只取 `.rgb`**（`record.hlsl:60,93`）；**无透明物体排序**。齐备需四件：材质 `alpha_mode` + PSO `BlendDesc` + 透明队列排序（**排序键由消费方定**）+ 与 `CULL_MODE_NONE` 的相互影响（双面透明需两次绘制）。**是文本（第 9 项）的前置。**
 5. **多线程资源上行**：`src/backend/` **零 mutex** → `GeometryCache`/`TextureCache` **未同步，后台线程调用即 UB**；上传为**首帧一次性**（无暂存队列/分帧）；缓存键**存裸指针**（对象销毁→悬垂）。
-   → **PLS 该给机制**（线程安全上行通道 + **驻留预算/回收** + 生命周期契约）；**不该给策略**（LOD 规则 / 瓦片金字塔 / 四叉树 / 视锥剔除 = 消费方领域逻辑）。
+   → **asg 该给机制**（线程安全上行通道 + **驻留预算/回收** + 生命周期契约）；**不该给策略**（LOD 规则 / 瓦片金字塔 / 四叉树 / 视锥剔除 = 消费方领域逻辑）。
 
 **P2 渲染质量（基座留口 + 默认实现）**
 
@@ -344,7 +344,7 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
 单独迁出"的早期设想）：
 
 ```
-pls（总集，最外层）
+asg（总集，最外层）
  ├── FetchContent ──> pls_scenegraph（场景图 / 库本体）
  ├── FetchContent ──> pls_examples（示例）
  └── FetchContent ──> pls_data_bridge（数据桥）
@@ -354,13 +354,13 @@ pls（总集，最外层）
 
 **对已做工作的影响（重要，勿误判）**：
 
-- 已补的 `install(EXPORT)` / `pls-config.cmake` / `$<INSTALL_INTERFACE>` **仍然有价值**——它们让
+- 已补的 `install(EXPORT)` / `asg-config.cmake` / `$<INSTALL_INTERFACE>` **仍然有价值**——它们让
   `pls_scenegraph` 成为**陌生人可消费的开源库**（开源分发的必要条件，且该库本就会被独立使用）；
 - 但**总集走 FetchContent（≈ `add_subdirectory`），不走 `find_package`** → 上文的第 9 条坑（多配置
-  下 `IMPORTED_LOCATION` 缺失）在总集路径上**不会触发**，`pls::pls` ALIAS 直接可用（即现状）。
+  下 `IMPORTED_LOCATION` 缺失）在总集路径上**不会触发**，`asg::asg` ALIAS 直接可用（即现状）。
   即：**包导出是"对外发布能力"，不是"总集内部连接方式"**；
-- shader 契约资产（`resources/shaders`：ABI 头 + PLS 包装源 + 用户样板）**应随 `pls_scenegraph` 走**
-  ——它是库的契约产物，不是示例或总集的资产（已由 `install(DIRECTORY ... share/pls/shaders)` 支持）；
+- shader 契约资产（`resources/shaders`：ABI 头 + asg 包装源 + 用户样板）**应随 `pls_scenegraph` 走**
+  ——它是库的契约产物，不是示例或总集的资产（已由 `install(DIRECTORY ... share/asg/shaders)` 支持）；
 - **待拍板**：`tools/`（`scene_diff` / `mt_stress` / `material_diff` / `gl_minimal`）在新四库结构中归谁？
 
 ---
@@ -401,7 +401,7 @@ pls（总集，最外层）
 **触发条件**：出现"每帧上百种状态组合"或"状态由数据驱动、无法穷举"的真实需求。
 
 **状态**：⬜ 未排期，**勿重复讨论**（需要时直接引用本条）。
-  用户列的三个子项目里没有它。候选：① 留在总集 `pls`（总集不只做连接器，也挂验证工具）；② 归
+  用户列的三个子项目里没有它。候选：① 留在总集 `asg`（总集不只做连接器，也挂验证工具）；② 归
   `pls_examples`（对齐 VSG 把集成程序放 `vsgExamples/tests/`）。**实施前须定**。
 
 ---
@@ -413,7 +413,7 @@ pls（总集，最外层）
 
 **已核事实（VSG 1.1.16 本地源码 `include/vsg/lighting/`）**：
 
-| 项 | VSG | PLS 现状 |
+| 项 | VSG | asg 现状 |
 |---|---|---|
 | 载体 | `Light : Inherit<Node, Light>`（**场景图节点**） | `Light : Inherit<Object, Light>`（**纯数据**，`View::lights()` 持有） |
 | 类型 | Light / AmbientLight / DirectionalLight / **PointLight** / **SpotLight** | 同左前三个（**缺点/聚光**） |
@@ -424,8 +424,8 @@ pls（总集，最外层）
 
 **四条缺口（按对"自由布灯 + PBR"的影响排序）**：
 
-1. ~~**灯不随变换**（影响最大）：`pls/nodes/matrix_transform.h` **已存在**，但光照收集**不遍历变换**，
-   灯参一律是世界空间常量 ⇒ 无法"把灯放在某处"。原 `state/light.h` 注释称"PLS 无变换节点体系"
+1. ~~**灯不随变换**（影响最大）：`asg/nodes/matrix_transform.h` **已存在**，但光照收集**不遍历变换**，
+   灯参一律是世界空间常量 ⇒ 无法"把灯放在某处"。原 `state/light.h` 注释称"asg 无变换节点体系"
    **已过时**（2026-09-14 修正）。~~ → ✅ **已解决（2026-09-14，`decisions.md` D88）**：`Light` 改为
    场景图节点（`Inherit<Node, Light>`），`collect_lights` 带矩阵栈收集，位置/朝向随祖先链变换；
    既有画面**逐位不变**（`t1`/`t1mr` 四端 `max=0`），并新增 `gpu_lights_ab` 断言"灯随变换生效"。
@@ -447,9 +447,9 @@ pls（总集，最外层）
 按名声明同名 cbuffer）。⇒ 多灯数组应**另开一个 cbuffer**（如 `LightArray`）承载，**不追加、不重排**
 `LightParams`。**新增 cbuffer 等于扩 ABI 契约面** ⇒ 须走一次明确拍板（D 编号），不能顺手加。
 
-**同日记账修正**：`planning/capability_plan.md` §1.3「光照扩展」行原写"**① VSG 无对应**（属 PLS 扩展）"
+**同日记账修正**：`planning/capability_plan.md` §1.3「光照扩展」行原写"**① VSG 无对应**（属 asg 扩展）"
 ——**事实错误**，已改为 `vsg/lighting/PointLight` / `SpotLight`；并新增「灯光可放置」行。同时移除
-`include/pls/state/light.h` 中指向**不存在**的 `docs/reference/vsg_migration/09_lighting_mapping.md`
+`include/asg/state/light.h` 中指向**不存在**的 `docs/reference/vsg_migration/09_lighting_mapping.md`
 的悬空引用（该域从未建档；`vsg_migration/` 实有 01~06 / 08 / 13 / 16）。
 
 **状态**：⬜ 未排期（能力项已进 `capability_plan.md` §1.3，属一期 G2 范畴）。

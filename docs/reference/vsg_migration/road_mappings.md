@@ -1,10 +1,10 @@
-# VSG → PLS 迁移档案（总述）
+# VSG → asg 迁移档案（总述）
 
 > **状态（2026-09-10）：已冻结为「差异档案」。** 本目录只记录与 VSG 的**差异 / 裁剪决策**
 > （命名整改、bug 修复、设计取舍），**不再维护逐模块的实现状态**——状态类内容随时间必然失真。
 > 当前状态的权威来源：`CHANGELOG.md`（交付流水）+ `docs/planning/roadmap_v4.md`（现行规划）。
 
-记录 PLS 从 VulkanSceneGraph（VSG）迁移各模块的对照要点：命名整改、bug 修复、设计差异。
+记录 asg 从 VulkanSceneGraph（VSG）迁移各模块的对照要点：命名整改、bug 修复、设计差异。
 
 ## 文档组织
 
@@ -15,7 +15,7 @@
 
 ## 图例
 
-每份模块档案中，文件清单表格使用同一图例，每行 `h 文件 | cpp 文件 | 职责 | PLS 状态`：
+每份模块档案中，文件清单表格使用同一图例，每行 `h 文件 | cpp 文件 | 职责 | asg 状态`：
 
 | 符号 | 含义 |
 |:----:|------|
@@ -27,7 +27,7 @@
 ## 约定说明
 
 - `cpp` 列为空表示该文件为 **header-only**（实现内联在 `.h` 中）。VSG 的 `maths` 模块为纯 header。
-- PLS 用 **Diligent Engine** 替代 Vulkan 原生，`vk/` 模块通常标注 ➖。
+- asg 用 **Diligent Engine** 替代 Vulkan 原生，`vk/` 模块通常标注 ➖。
 - 各档案定位为**已迁移模块的对照档案**，非完整清单：尚未开始的模块保留文件清单表格（状态列多为 ⬜），已完成的模块附带「对照说明」记录整改细节与 bug 修复。
 - 迁移整体计划见 `docs/planning/archive/roadmap.md`；逐文件清单已删除的模块，后续按需从本地 VSG 源码（`F:\03_WORKSPACE\Clion\.github_codes\VulkanSceneGraph`）直接查阅。
 
@@ -49,15 +49,15 @@
 | `backend` | [16_backend_mapping.md](16_backend_mapping.md) | Diligent 渲染后端（对应 VSG `vk`；多后端 + 踩坑） | ✅ 已交付（deferred 并行录制见 CHANGELOG 里程碑 E） |
 
 **未迁移 / 不迁移模块**（原 `07`/`09`/`10`/`11`/`12`/`14`/`15` 空壳档案只有 VSG 文件清单、
-无 PLS 状态，已删除，信息汇总于此）：
+无 asg 状态，已删除，信息汇总于此）：
 
 | 模块 | 处置 | 说明 |
 |---|---|---|
-| `lighting` | 🔶 部分 | `Light`/`AmbientLight`/`DirectionalLight` 已落地（`include/pls/state/light.h`，v3 E.4）；阴影 / 软阴影未做 |
+| `lighting` | 🔶 部分 | `Light`/`AmbientLight`/`DirectionalLight` 已落地（`include/asg/state/light.h`，v3 E.4）；阴影 / 软阴影未做 |
 | `commands` | ➖ 不迁移 | v3 D2 结案：不恢复 CommandGraph / Commands 体系（走 DG deferred context） |
 | `threading` | ➖ 不迁移 | 并行录制走 DG deferred context（v3 E.1），不建 VSG 式 Barrier / OperationQueue |
 | `utils` | ➖ 不建域 | `Builder::createBox` → `nodes/geometry_builder.h`；其余（Intersector / Profiler…）无消费者 |
-| `vk` | ➖ 不迁移 | PLS 用 Diligent Engine 替代 Vulkan 原生封装（见 `backend` 档案） |
+| `vk` | ➖ 不迁移 | asg 用 Diligent Engine 替代 Vulkan 原生封装（见 `backend` 档案） |
 | `raytracing` | ➖ 不迁移 | 无规划 |
 | `text` | ⬜ 未迁移 | 未排期 |
 | `animation` | ⬜ 未迁移 | 未排期（Trackball 惯性 / 视点动画随之） |
@@ -66,7 +66,7 @@
 
 ## 顶层头文件（vsg/ 根目录）
 
-| h 文件 | cpp 文件 | 职责 | PLS 状态 |
+| h 文件 | cpp 文件 | 职责 | asg 状态 |
 |--------|---------|------|:--------:|
 | app.h | | app 模块聚合头 | |
 | core.h | | core 模块聚合头 | |

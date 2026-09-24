@@ -10,7 +10,7 @@
 //   - imageViewType 改 enum class ImageViewType（值对齐 VkImageViewType），
 //     face_depth_and_count 用枚举分支而非 Vulkan 宏。
 //   - Origin / DataVariance 改 enum class（AGENTS.md 6.1-7 纯分类标记约定）。
-//   - 不迁移 operator new/delete：PLS Object 无自定义 operator new，保持一致。
+//   - 不迁移 operator new/delete：asg Object 无自定义 operator new，保持一致。
 //   - _copy 不复制元数据（`Metadata`，D92/M2）：容器侧现已提供整表接口
 //     （`snapshot`/`assign`），故此处是**语义选择而非接口限制**（见 data.cpp）。
 //   - read()/write() 推迟到 io 阶段 6（Input/Output 落地后回补，同 Options 先例）。
@@ -141,7 +141,7 @@ public:
         Properties() = default;
         Properties(const Properties& rhs) = default;
 
-        // in_format 为 Vulkan VkFormat 数值（0 = 未定义）。PLS 不依赖 Vulkan
+        // in_format 为 Vulkan VkFormat 数值（0 = 未定义）。asg 不依赖 Vulkan
         // 头文件，backend 域负责与 VkFormat 互转。
         explicit Properties(uint32_t in_format) :
             format(in_format) {}
@@ -157,7 +157,7 @@ public:
         DataVariance data_variance = DataVariance::StaticData;      // 变动方式提示
         AllocatorType allocator_type = AllocatorType::VsgAllocator; // 分配策略
 
-        // 三态比较：按成员出现顺序逐项比较（PLS 无 compare_memory，手写）。
+        // 三态比较：按成员出现顺序逐项比较（asg 无 compare_memory，手写）。
         int compare(const Properties& rhs) const noexcept;
 
         // 赋值：stride 仅当 rhs 非 0 时覆盖（保留目标的最小步长，VSG 同款语义）。
@@ -187,7 +187,7 @@ public:
 
     // 序列化（io 阶段 6 回补）：读写 Properties 元数据（format/stride/mipmap/
     // 压缩块/origin/image_view_type/data_variance），实现见 data.cpp
-    // （PLS 无历史版本，无 VSG 的 0.6.1 版本分支）。
+    // （asg 无历史版本，无 VSG 的 0.6.1 版本分支）。
     void read(Input& input) override;
     void write(Output& output) const override;
 

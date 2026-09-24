@@ -6,12 +6,12 @@
 // 用途：无类型约束的 `ref_ptr<Object>` 子对象列表容器（比 Group 的 Node
 // 列表更通用，可承载任意 Object 派生对象，如把一组命令/状态/数据挂到场景）。
 // traverse 逐一 accept 子对象，read/write 按 Object 引用序列化（与 Group 的
-// children 列表同构）。PLS 暂无直接消费者，按「完整 core」补齐。
+// children 列表同构）。asg 暂无直接消费者，按「完整 core」补齐。
 //
 // 与 VSG 原版的差异（记录于 01_core_mapping.md「Objects」段）：
-//   - 不提供 traverse(RecordTraversal&)：PLS backend RecordTraversal 非
+//   - 不提供 traverse(RecordTraversal&)：asg backend RecordTraversal 非
 //     Visitor 体系（同 External 决策）。
-//   - read/write 用显式循环而非 readObjects/writeObjects 容器模板（PLS io
+//   - read/write 用显式循环而非 readObjects/writeObjects 容器模板（asg io
 //     阶段 6 已裁该模板，08_io_mapping.md；属性名 child_count/child 与
 //     Group::read/write 一致）。
 //   - addChild 改 snake_case add_child；class_name() 返回完整名 "asg::Objects"

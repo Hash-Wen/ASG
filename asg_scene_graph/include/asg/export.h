@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// PLS 动态库导出宏（跨平台，统一）
+// asg 动态库导出宏（跨平台，统一）
 //
 // 构建动态库（DLL/SO）时由 CMake 定义 ASG_BUILD_DLL：
 //   - Windows 动态库：dllexport；使用方：dllimport（ASG_USE_DLL）

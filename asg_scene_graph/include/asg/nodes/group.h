@@ -18,10 +18,10 @@ namespace asg
 //
 // 与 VSG 原版差异（M1 裁剪 + io 阶段 9 回补）：
 //   - 子节点容器改用 std::vector（暂缓 Allocator 亲和性分配器，普通 vector 足够）；
-//   - children 改为私有成员 + children() 只读 getter（对齐 PLS 命名规范，
+//   - children 改为私有成员 + children() 只读 getter（对齐 asg 命名规范，
 //     VSG 原版为 public 成员）；
 //   - compare / read/write 序列化：io 阶段 9 回补（对齐 VSG readObjects/
-//     writeObjects 语义，PLS 显式循环，见 08_io_mapping.md「引爆全库」）；
+//     writeObjects 语义，asg 显式循环，见 08_io_mapping.md「引爆全库」）；
 //   - 暂缓模板迭代器构造与 set_child/get_child/remove_child（M1 仅需 add_child）。
 // ---------------------------------------------------------------------------
 class ASG_API Group : public Inherit<Node, Group>
@@ -55,7 +55,7 @@ public:
     const char* class_name() const noexcept override;
 
     // 序列化（io 阶段 9 回补）：子节点数量 + 逐个 child 读写。对齐 VSG
-    // readObjects/writeObjects 语义，PLS 用显式循环（见 08_io_mapping.md）。
+    // readObjects/writeObjects 语义，asg 用显式循环（见 08_io_mapping.md）。
     void read(Input& input) override;
     void write(Output& output) const override;
 

@@ -68,7 +68,7 @@ public:
     // —— 见 `src/backend/material_util.h` 的 `double_sided()`。
     bool double_sided = false;
     // 自定义着色程序（v4 F.4b-2，T2a）：**文件名，相对 shaders/**（如 "user/toon.hlsl"）；
-    // 空 = 使用 PLS 内置材质。该文件**只写 PS**（VS 由 PLS 固定提供），且必须满足
+    // 空 = 使用 asg 内置材质。该文件**只写 PS**（VS 由 asg 固定提供），且必须满足
     // docs/reference/shader_contract.md 的契约——缺符号会在加载期被校验器拒绝。
     // ⚠️ 仅现代三端（VK/D3D11/D3D12）支持；GL 端会显式拒绝该材质（回退内置着色，见 GlCompatPath）。
     // 注：本字段不参与 read/write 序列化（首期 shader 引用由调用方代码设置，见 AGENTS「最简实现」）。

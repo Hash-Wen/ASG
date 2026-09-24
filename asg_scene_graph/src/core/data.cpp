@@ -10,7 +10,7 @@ namespace asg
 
 int Data::Properties::compare(const Properties& rhs) const noexcept
 {
-    // 三态比较：按成员出现顺序逐项比较（PLS 无 compare_memory，手写）。
+    // 三态比较：按成员出现顺序逐项比较（asg 无 compare_memory，手写）。
     if (format != rhs.format) return format < rhs.format ? -1 : 1;
     if (stride != rhs.stride) return stride < rhs.stride ? -1 : 1;
     if (mip_levels != rhs.mip_levels) return mip_levels < rhs.mip_levels ? -1 : 1;
@@ -95,7 +95,7 @@ void Data::_clear()
     //（M2 期间这里曾是 `if (metadata()) metadata()->clear();` —— 随挂载点下移而消失。）
 }
 
-// 序列化（io 阶段 6 回补）：读写 Properties 元数据。PLS 无历史版本，故无
+// 序列化（io 阶段 6 回补）：读写 Properties 元数据。asg 无历史版本，故无
 // VSG 的 0.6.1 版本分支（dataVariance 直接写）。allocator_type 为分配策略
 // 不落盘（VSG 同款）；数据载荷由派生类（Array 等）继续覆写。
 void Data::read(Input& input)

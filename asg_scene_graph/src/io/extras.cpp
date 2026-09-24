@@ -59,7 +59,7 @@ void to_json(rapidjson::Value& out, rapidjson::Document::AllocatorType& allocato
     else
     {
         // 向量 / 四元数 / 矩阵：**number 数组**。
-        // `mat4` 按**列主序**落 16 个数（PLS 的 mat4 与 glm/VSG 同为列主序、内存连续 ⇒
+        // `mat4` 按**列主序**落 16 个数（asg 的 mat4 与 glm/VSG 同为列主序、内存连续 ⇒
         // 直接按 float 展开即 glTF 要求的列主序）。
         static_assert(std::is_same_v<T, vec2> || std::is_same_v<T, vec3> || std::is_same_v<T, vec4>
                           || std::is_same_v<T, quat> || std::is_same_v<T, mat4>,

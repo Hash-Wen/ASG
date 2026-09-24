@@ -112,7 +112,7 @@ const char* container_name(GltfContainer container)
 std::string generator_for(const GltfWriteOptions& options)
 {
     const char* profile = options.profile == GltfProfile::Compat ? "Compat" : "Native";
-    return std::string("PLS glTF writer (") + profile + "/" + container_name(options.container) + ")";
+    return std::string("asg glTF writer (") + profile + "/" + container_name(options.container) + ")";
 }
 
 void append_u32(std::vector<std::uint8_t>& out, std::uint32_t value)
@@ -271,7 +271,7 @@ bool node_local_box(const Node& node, dbox& out)
     return out.valid();
 }
 
-// `mat4` 在 PLS 是**内存连续的 16 个 float**（列主序，与 glTF `matrix` 同序）
+// `mat4` 在 asg 是**内存连续的 16 个 float**（列主序，与 glTF `matrix` 同序）
 // ⇒ 直接按 float 展开即规范要求的列主序，**无需转置**。
 bool is_identity(const mat4& m)
 {
@@ -944,7 +944,7 @@ int Builder::build_light(const Light& light)
         cone.AddMember("outerConeAngle", rapidjson::Value(static_cast<double>(outer)), alloc());
         value.AddMember("spot", cone, alloc());
     }
-    // ⚠️ `range`（距离截断）**不写**：PLS 的灯没有 range 字段（衰减是 shader 约定，见
+    // ⚠️ `range`（距离截断）**不写**：asg 的灯没有 range 字段（衰减是 shader 约定，见
     //    `state/light.h` 头注）⇒ 省略 = 无截断，与引擎行为一致（不臆造数值）。
 
     // 灯资源落在**根级扩展对象**里（`extensions.KHR_lights_punctual.lights`，不是根级 `lights`）。

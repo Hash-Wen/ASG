@@ -4,7 +4,7 @@ VSG `app` 模块的迁移档案。
 
 ## 文件清单
 
-| h 文件 | cpp 文件 | 职责 | PLS 状态 |
+| h 文件 | cpp 文件 | 职责 | asg 状态 |
 |--------|---------|------|:--------:|
 | Camera.h | Camera.cpp | 相机 | ✅已实现（camera.h/camera.cpp，对照说明见下）|
 | CloseHandler.h | CloseHandler.cpp | 关闭处理器 | ✅已实现（close_handler.h/cpp，B1）|
@@ -35,8 +35,8 @@ VSG `app` 模块的迁移档案。
 
 - `Camera`（相机节点，`Inherit<Node, Camera>`）：
   - ✅ **已实现（B4 更新）**：投影矩阵 `projection_matrix_`（`mat4` 值类型）、视图矩阵 `view_matrix_`（`ref_ptr<ViewMatrix>` 策略对象）、视口 `viewport_`（轻量 `Viewport` 结构），各含 getter/setter；`set_perspective(fovy, aspect, near, far)` 复用 `maths::perspective`（反深度）、`set_look_at(eye, center, up)` 创建 `LookAt` 策略；拷贝构造 + `clone` 覆写（防切片）。
-  - **视图矩阵对齐 VSG**：VSG 原版 `Camera` 持 `ref_ptr<ViewMatrix> viewMatrix`，PLS 同构（`ref_ptr<ViewMatrix> view_matrix_`），Trackball 通过 `cast<LookAt>()` 直接读写 eye/center/up。
-  - **投影矩阵砍掉 state 域包装**：VSG 用 `ref_ptr<ProjectionMatrix>`（state 域类）表达投影，PLS 仍以 `mat4` 值类型表达，不引入 ProjectionMatrix state 类。
+  - **视图矩阵对齐 VSG**：VSG 原版 `Camera` 持 `ref_ptr<ViewMatrix> viewMatrix`，asg 同构（`ref_ptr<ViewMatrix> view_matrix_`），Trackball 通过 `cast<LookAt>()` 直接读写 eye/center/up。
+  - **投影矩阵砍掉 state 域包装**：VSG 用 `ref_ptr<ProjectionMatrix>`（state 域类）表达投影，asg 仍以 `mat4` 值类型表达，不引入 ProjectionMatrix state 类。
   - **视口简化**：`Viewport { int x, y, width, height; }`，砍掉 Vulkan 依赖的 minDepth/maxDepth（M4 按需补回）。
 
 - `ViewMatrix` / `LookAt`（**已实现，B2，header-only**）：
@@ -46,16 +46,16 @@ VSG `app` 模块的迁移档案。
 
 - `View`（视图，`Inherit<Group, View>`）：
   - ✅ **已实现**：`explicit View(ref_ptr<Camera> camera = {}, ref_ptr<Node> scene_graph = {})` 配对相机 + 场景子图（作为子节点加入）；`camera()` getter + `set_camera()` setter；拷贝构造 + `clone` 覆写（防切片）。
-  - **裁剪**：VSG 原版还含 `viewID/features/mask/bins/viewDependentState` 等渲染功能，PLS 最小化仅保留 `camera`（M4/M5 渲染功能按需补回）。
+  - **裁剪**：VSG 原版还含 `viewID/features/mask/bins/viewDependentState` 等渲染功能，asg 最小化仅保留 `camera`（M4/M5 渲染功能按需补回）。
 
-- `ProjectionMatrix`（**砍掉**）：VSG 用 state 域类包装 `mat4`，PLS 直接内联到 `Camera::projection_matrix_` 成员，避免为单一矩阵引入包装层。
+- `ProjectionMatrix`（**砍掉**）：VSG 用 state 域类包装 `mat4`，asg 直接内联到 `Camera::projection_matrix_` 成员，避免为单一矩阵引入包装层。
 
 - `Trackball`（**已实现，B3**，`trackball.h/cpp`）：
   轨迹球相机操纵器（`Inherit<Visitor, Trackball>`），响应鼠标（左键轨迹球旋转 / 中键平移 / 滚轮缩放）+ 键盘漫游（WASD+QE 平移、JKILUO 旋转）+ 视点预设（`add_key_viewpoint` + 空格 home），通过 `camera()->view_matrix().cast<LookAt>()` 实时读写 eye/center/up（**不缓存 LookAt 副本**，与 VSG 构造时缓存 `_lookAt` 成员不同）。
 
   与 VSG 原版 `vsg::Trackball` 的差异（裁剪项对齐 roadmap_v2 §3.3）：
 
-  | 差异项 | VSG 原版 | PLS 实现 |
+  | 差异项 | VSG 原版 | asg 实现 |
   |--------|---------|---------|
   | 触摸事件 | `TouchDown/Up/MoveEvent` + 双指捏合缩放 | ❌ 不实现 |
   | 惯性 throw | `supportsThrow` + `_thrown` + FrameEvent 持续运动 | ❌ 不实现 |
@@ -71,7 +71,7 @@ VSG `app` 模块的迁移档案。
   | 数值精度 | `double`/`dvec3`/`dmat4` | `float`/`vec3`/`mat4` |
   | 多窗口 | `windowOffsets` + `addWindow` 坐标偏移 | ❌ 单窗（B 先挂单窗，multi_backend 延后） |
   | 渲染区域判定 | `withinRenderArea` / `eventRelevant` | ❌ 不判定，直接响应 |
-  | handled 置位 | 置 `event.handled = true` 短路分发 | 不置位（PLS 分发链尚未严格用 handled 短路） |
+  | handled 置位 | 置 `event.handled = true` 短路分发 | 不置位（asg 分发链尚未严格用 handled 短路） |
   | 缩放拖拽 | 右键 `zoomButtonMask` 拖拽缩放 | ❌ 仅滚轮缩放 |
   | Viewpoint 类型 | `{ ref_ptr<LookAt> lookAt; double duration; }` + public `keyViewpointMap` | `{ vec3 eye/center/up; }` + private `key_viewpoints_` + `add_key_viewpoint` |
   | home 视点 | 构造时自动把当前 lookAt 注册为空格键 | 需手动 `set_home_viewpoint`（默认原点看向 -Z） |

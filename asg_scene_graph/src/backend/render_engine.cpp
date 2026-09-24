@@ -51,11 +51,11 @@ Uint32 dynamic_heap_size_for_slots()
     return k_wanted > k_default_heap ? k_wanted : k_default_heap;
 }
 
-// DG 日志重定向到 pls Logger（severity 映射 + 级别过滤），避免 DG info 刷屏：
+// DG 日志重定向到 asg Logger（severity 映射 + 级别过滤），避免 DG info 刷屏：
 //   - DG INFO   → asg::debug（默认 Level::Info 不显示；设环境变量 ASG_DG_INFO=1 时
 //     提级为 asg::info 保留完整 DG 信息）
 //   - DG WARNING/ERROR/FATAL → asg::warn / error / fatal
-// 用 pls Logger 的过滤/前缀体系统一输出（warn 起走 stderr），不再让 DG 默认回调
+// 用 asg Logger 的过滤/前缀体系统一输出（warn 起走 stderr），不再让 DG 默认回调
 // 直接写 stdout。
 void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY severity,
                                             const char* message,
@@ -296,7 +296,7 @@ struct RenderEngine::Impl
         // 该路径下 ShaderResourceQueries 被连带禁用，导致 UBO 数据无法绑定到 shader。
         engine_ci.Features.SeparablePrograms = DEVICE_FEATURE_STATE_ENABLED;
         // 关键：GL 深度范围对齐 D3D/Vulkan 的 [0,1]（默认 GL NDC Z 是 [-1,1]）。
-        // PLS 投影矩阵/深度设置为 [0,1] 反深度约定（near→1.0, far→0.0）+ PSO
+        // asg 投影矩阵/深度设置为 [0,1] 反深度约定（near→1.0, far→0.0）+ PSO
         // DepthFunc=GREATER + ClearDepth=0.0。设 ZeroToOneNDZ=true 后 GL 用
         // glClipControl(GL_ZERO_TO_ONE)，NDC Z 对齐 [0,1]，shader 也由 DG 按 NDC.MinZ
         // 适配，与 D3D/VK 完全一致。
@@ -457,7 +457,7 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     }
 
     // DG 引擎创建/枚举期会输出大量 info（如 Vulkan layers/extensions 清单）；在首个
-    // 引擎创建前接管其日志回调，按 severity 映射进 pls Logger（info 默认隐藏）。
+    // 引擎创建前接管其日志回调，按 severity 映射进 asg Logger（info 默认隐藏）。
     install_dg_log_redirect();
 
     // E.1b/c：OpenGL 无 deferred context，忽略 threads；其余后端在引擎创建时预分配。

@@ -4,22 +4,22 @@
 // ComputeBounds —— 遍历场景图，算出包住全部几何的**世界空间**包围盒
 //
 // 对齐 VSG `utils/ComputeBounds`（原版 MIT License，Copyright © 2018 Robert
-// Osfield），按 PLS 形态裁剪。差异与决策记录（逐条有据）：
+// Osfield），按 asg 形态裁剪。差异与决策记录（逐条有据）：
 //
-//   1. **域归属**：VSG 在 `utils` 域；**PLS 无 utils 域**（既定口径，见
+//   1. **域归属**：VSG 在 `utils` 域；**asg 无 utils 域**（既定口径，见
 //      `reference/vsg_migration/08_io_mapping.md`）⇒ 同 `create_box` 的先例
-//      （VSG `utils/Builder` → PLS `nodes/geometry_builder`）落 **nodes 域**。
+//      （VSG `utils/Builder` → asg `nodes/geometry_builder`）落 **nodes 域**。
 //   2. **不是 Inherit 派生**：VSG 版为 `Inherit<ConstVisitor, ComputeBounds>`
-//      （其 ConstVisitor 派生 Object）；**PLS 的 ConstVisitor 不派生 Object**
+//      （其 ConstVisitor 派生 Object）；**asg 的 ConstVisitor 不派生 Object**
 //      （无引用计数，见 const_visitor.h）⇒ 本类是**普通栈对象**，用法：
 //          auto result = asg::visit<asg::ComputeBounds>(scene).bounds;
 //   3. **无 ArrayState / Command 体系**：VSG 版靠 `ArrayState` 解析顶点数组、
-//      靠 `VertexDraw`/`DrawIndexed`/`BindVertexBuffers` 驱动取数；PLS 砍掉整套
+//      靠 `VertexDraw`/`DrawIndexed`/`BindVertexBuffers` 驱动取数；asg 砍掉整套
 //      Command/BufferInfo 体系、`Geometry` 是自持四数组的**纯数据叶子** ⇒ 直接读
 //      `vertex_array` / `indices`（VSG 对应逻辑在其 `applyDraw*`）。
 //   4. **裁掉的项**（等消费者出现再补——本仓口径"无消费者不补"，见
 //      `audit/core/core_todo_list.md`）：`useNodeBounds` 开关与 `add(const dbox&)`
-//      （VSG 用它以 CullGroup/LOD/PagedLOD 的既有 `bound` 代替子树遍历；PLS 尚无
+//      （VSG 用它以 CullGroup/LOD/PagedLOD 的既有 `bound` 代替子树遍历；asg 尚无
 //      这些节点类型）、`add(const dsphere&)`、实例化路径（`InstanceNode` /
 //      `InstanceDraw*`）、`Transform`（非矩阵变换节点）、`Text` 系列。
 //
@@ -68,7 +68,7 @@ public:
     // 表示子树里没有任何带位置数据的几何（而非"包围盒在原点"）。
     dbox bounds;
 
-    // 节点遍历。PLS 的 Visitor 是"逐级降级转调"（const_visitor.h）：MatrixTransform
+    // 节点遍历。asg 的 Visitor 是"逐级降级转调"（const_visitor.h）：MatrixTransform
     // 没有专属 apply 重载（核心 Visitor 不为新增节点类型扩张），故在此用 cast 识别——
     // 这正是 matrix_transform.h 记录的"Group 派生自动降级派发"用法。
     // 其余节点交 `traverse` 递归（Group / View 深入子节点；叶子为空实现）。

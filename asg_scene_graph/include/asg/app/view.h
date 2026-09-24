@@ -17,7 +17,7 @@ namespace asg
 // 作为 Group 持有场景子图（children），并通过 camera 成员指定渲染用的相机。
 //
 // VSG 原版还含 viewID/features/mask/bins/viewDependentState 等渲染功能，
-// PLS 最小化仅保留 camera（M4/M5 渲染功能按需补回）。
+// asg 最小化仅保留 camera（M4/M5 渲染功能按需补回）。
 // ---------------------------------------------------------------------------
 class ASG_API View : public Inherit<Group, View>
 {

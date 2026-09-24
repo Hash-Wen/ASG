@@ -1396,3 +1396,21 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程中一个真坑（UB，值得单记）**：新加的两个读侧缓存 `images_`/`samplers_` **未按文件大小预分配** ✗ ⇒ `samplers_[index] = ...` 写空 vector ⇒ **越界 UB、进程直接中止**（Catch2 一行不输出 ✗）。修法 = 与 `materials_`/`lights_`/`cameras_` 一样的 `resize(Size, nullptr)` ✓。**定位手法**：库内插 `warn` 标记做**打印式二分** ✓（Catch2 的 stdout 被缓冲吞掉 ✗，`warn` 走 stderr 可见 ✓）⇒ 两行标记直接锁定 ✓。
 
 **边界**：`KHR_texture_transform` / `userData` / JPEG **输出**（解码支持 ✓）不做；`texCoord` 只按默认 `TEXCOORD_0` ✓；mip 策略仍归引擎侧 ✓；`samplers` 单采样器（引擎材质只有一个 ✓，多处不同 ⇒ warn 并保留先取者 ✓）。
+
+---
+
+## [v5 C9] 口径清扫：散文层 `PLS`/`pls` → `asg`（145 文件）/ Prose-Wide Naming Cleanup
+
+**日期**：2026-09-25 ｜ **依据**：C2 改名（`446a329`）的收尾 + C2.5（shader 改名）的前置。
+
+**规则**（只动**正文**层；一次性脚本，幂等）：`\bPLS\b` → `asg`、`\bpls\b` → `asg`、`pls_d.dll` → `asgd.dll`。**按词边界** ⇒ `_` 是词字符 ⇒ `pls_abi` / `PLS_IBL_*` / `pls_tests` / `pls_scenegraph` 等**标识符与 shader ABI 天然免疫** ✓；**排除** `CHANGELOG.md`（改它等于改写历史 ✗）与 `docs/planning/archive/`（历史归档 ✗）。
+
+**判据**
+- 145 文件 / **+781 −781**（逐行等量替换 ✓ 无整块重写 ✓）；残留 `PLS = 0`、`pls = 0` ✓；B 桶（shader ABI 文件）**31 → 31**（未触碰 ✓）。
+- 门禁 `ctest --preset default -LE gpu` ⇒ **13/13** ✓（纯注释/文档改动，无构建语义影响）；脚本再跑一次 ⇒ `changed = 0`（幂等 ✓）。
+
+🧭 **两个过程中的真坑（都值得单记）**
+1. **"假残留"：二进制被当正文** —— 检查原用 `git grep -l` ⇒ 把 `asg_data_bridge/resource/model/gltf/ToyCar/.../ToyCar_occlusion_roughness_metallic.png`（**PNG 二进制**，压缩字节里恰好含 ASCII `pls`）算作正文命中 ⇒ 残留**永远显示 `pls = 1`** ✗；若无人追问，很可能有人去"修"这个资产 ✗。修法：`git grep -I`（跳过二进制 ✓）。启示：**断言口径必须区分"正文"与"资产"** ✓。
+2. **27 个头文件首轮写不进去**（`failed = 27`，退出码 `ERROR_SHARING_VIOLATION(32)`）—— 属性非只读 ✓、`F:` 为本地盘 ✓，且**读得到、写不了** ⇒ 判定为**活进程持独占写句柄** ✓（现场进程画像：`clion64` + `clangd` + JCEF 均在运行 ✓）。关掉 IDE 后重跑 ⇒ `changed = 27 / failed = 0` ✓。启示：**批量改写前先确认没有索引器/IDE 持有句柄**，报告要区分"未改"与"改了但没生效" ✓。
+
+**边界**：只扫**词边界**形态 ⇒ 带 `pls_` 前缀的旧标识 / 仓名 / 产物名（`pls_tests`、`pls_scenegraph`、`pls_SHADER_DIR`、`pls_RUNTIME_DIR`…）**未动** ✓ —— 与 **C2.5（8 个 `pls_*` shader 文件 + ABI 符号）**一并收口；shader ABI（`pls_abi` / `pls_slices` / `PLS_IBL_*`）属 **D82 冻结契约** ⇒ 改名验收必须含 **GPU 四端对拍** ✓。清扫脚本是**一次性工具**（`.ai_scratch/`，未入库 ✓）。

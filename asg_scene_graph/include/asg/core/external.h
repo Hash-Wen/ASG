@@ -22,12 +22,12 @@
 //   双文件往返"**不同构**，仓内已判"很可能重写"）。
 //
 // 与 VSG 原版的差异（记录于 08_io_mapping.md「Data 体系」段扩展条目）：
-//   - 不提供 traverse(RecordTraversal&)：PLS backend 域自研 RecordTraversal
+//   - 不提供 traverse(RecordTraversal&)：asg backend 域自研 RecordTraversal
 //     非 Visitor 体系，External 是序列化期元数据，无渲染遍历需求。
 //   - class_name() 返回完整名 "asg::External"（同 Group/Options）；写盘名与
 //     ObjectFactory 注册 key（type_name 去前缀 "External"）的桥接靠 create
 //     的剥前缀兼容查找（object_factory.cpp）。
-//   - read 端不迁移 VSG 的 vsg::read(Paths) 多文件并行加载（PLS 无此重载），
+//   - read 端不迁移 VSG 的 vsg::read(Paths) 多文件并行加载（asg 无此重载），
 //     循环调用单文件 asg::read（Result 语义，失败条目置空对象）。
 //   - options 成员仅前向声明 ref_ptr<Options>：本头不 include io/options.h
 //     （构造/析构在 external.cpp 引入完整类型）。

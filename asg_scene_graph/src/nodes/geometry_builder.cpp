@@ -24,7 +24,7 @@ ref_ptr<Geometry> create_box(const box& bb)
     const vec3 v011 = bb.min + dy + dz;
 
     // 每面独立 UV，固定 VSG y_texcoord 默认分支（t_origin=0, t_top=1，(0,0) 左下）；
-    // PLS 无 StateInfo/image origin 感知，翻转需求由 backend 消费时按需处理。
+    // asg 无 StateInfo/image origin 感知，翻转需求由 backend 消费时按需处理。
     const vec2 t00(0.0f, 0.0f);
     const vec2 t01(0.0f, 1.0f);
     const vec2 t10(1.0f, 0.0f);

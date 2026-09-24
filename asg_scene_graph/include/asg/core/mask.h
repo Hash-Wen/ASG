@@ -9,7 +9,7 @@ namespace asg
 // 位掩码类型（对照 vsg::Mask）：64 位掩码，作为场景图节点可见性等位标志的
 // 载体，后续 Switch 节点以 Mask 控制子节点开合。
 // 原版为 vsg::Mask = uint64_t + MASK_OFF/MASK_ALL（UPPER_CASE constexpr），
-// 按 PLS 规范（constexpr 用 snake_case）整改为 mask_off / mask_all。
+// 按 asg 规范（constexpr 用 snake_case）整改为 mask_off / mask_all。
 // ---------------------------------------------------------------------------
 
 using Mask = uint64_t;

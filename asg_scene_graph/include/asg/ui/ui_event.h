@@ -21,7 +21,7 @@ using time_point = clock::time_point;
 // 与「是否已被某个处理器消费」标志：Viewer 分发时，一旦某个 handler 置位
 // handled，后续 handler 不再收到该事件（短路分发）。
 //
-// 与 VSG 的差异：PLS 无 io 序列化（Input/Output）与 type_name 注册需求，
+// 与 VSG 的差异：asg 无 io 序列化（Input/Output）与 type_name 注册需求，
 // 故裁剪掉 read()/write()/VSG_type_name()。
 // ---------------------------------------------------------------------------
 class UIEvent : public Inherit<Object, UIEvent>

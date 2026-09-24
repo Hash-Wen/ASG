@@ -3,17 +3,17 @@
 // ---------------------------------------------------------------------------
 // Array2D<T>：二维数据数组（Data 的子类，dimensions()=2）。
 //
-// 对齐 VSG vsg/core/Array2D.h，与 PLS Array<T> 同范式（roadmap_v2.md C5：
+// 对齐 VSG vsg/core/Array2D.h，与 asg Array<T> 同范式（roadmap_v2.md C5：
 // 棋盘格/纹理像素数据的 2D 容器）。与 VSG 原版的差异（延续 array.h 头注释
 // 的 Data 体系约定）：
 //   - accept() 定义在类内，visitor.apply(*this) 派发到 Visitor::apply(Data&)
 //     兜底重载（元素类型不参与双重派发），与 Array 一致。
-//   - class_name() 用函数内 static 缓存 type_name 结果（PLS type_name 运行时
+//   - class_name() 用函数内 static 缓存 type_name 结果（asg type_name 运行时
 //     demangle，不能直接返回 c_str()）。
 //   - clone 无默认参数（clang-tidy virtual-default-arguments，项目惯例）。
 //   - read()/write() 已回补（io 阶段 6，与 Array 对齐）：Data 元数据后读写
 //     width/height 与存储元素。
-//   - 别名仅保留 PLS maths 现有类型（砍 dvec/bvec/ivec 等 PLS 无对应类型的
+//   - 别名仅保留 asg maths 现有类型（砍 dvec/bvec/ivec 等 asg 无对应类型的
 //     变体）；RGBA8 像素用 ubvec4Array2D（每通道 uint8，stride=4，与
 //     TEX_FORMAT_RGBA8_UNORM 天然匹配）。
 // ---------------------------------------------------------------------------
@@ -115,7 +115,7 @@ public:
     size_t sizeof_object() const noexcept override { return sizeof(Array2D); }
     const char* class_name() const noexcept override
     {
-        // PLS type_name 是运行时 demangle（返回 std::string 临时量），
+        // asg type_name 是运行时 demangle（返回 std::string 临时量），
         // 用函数内 static 缓存每次实例化的类型名（线程安全初始化）。
         static const std::string name = type_name<Array2D<value_type>>();
         return name.c_str();
@@ -242,7 +242,7 @@ public:
         if (size() != 0) output.write(size(), _data);
     }
 
-    // 三态内容比较（对齐 VSG Array2D/PLS Array）：元数据 + 宽高 + 逐元素。
+    // 三态内容比较（对齐 VSG Array2D/asg Array）：元数据 + 宽高 + 逐元素。
     int compare(const Object& rhs) const override
     {
         if (int result = Data::compare(rhs); result != 0)
@@ -367,8 +367,8 @@ private:
     ref_ptr<Data> _storage;
 };
 
-// 二维数组类型别名（PascalCase，PLS 命名规范）。仅 PLS maths 现有类型对应的集合；
-// VSG 的 dvec/bvec/ivec 等变体 PLS 无对应类型，不迁移。
+// 二维数组类型别名（PascalCase，asg 命名规范）。仅 asg maths 现有类型对应的集合；
+// VSG 的 dvec/bvec/ivec 等变体 asg 无对应类型，不迁移。
 // RGBA8 像素（棋盘格等纹理）用 ubvec4Array2D：每像素 4 字节，与 TEX_FORMAT_RGBA8_UNORM 匹配。
 using StringArray2D = Array2D<std::string>;
 using ByteArray2D = Array2D<int8_t>;

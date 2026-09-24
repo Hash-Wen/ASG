@@ -6,7 +6,7 @@
 //（`roadmap_v4.md` §3 MD2「bindless 后置（DG 支持度再评估）」，`decisions.md` D82）。
 // 在事实到手之前，所有「额外纹理」方案都只是猜测。
 //
-// 与 gl_minimal 同分类：独立于 PLS backend、直链 DG 四后端，属"后端能力排障/验证"工具。
+// 与 gl_minimal 同分类：独立于 asg backend、直链 DG 四后端，属"后端能力排障/验证"工具。
 //
 // 它测什么（5 个量级，每个都做**像素级正确性断言**，而不是"没崩就算过"）：
 //   L0   单纹理（非数组）                   —— 对照项。它失败 = 探针自身故障，其余结果不可信。
@@ -40,7 +40,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 
-// Diligent：内部私有引用（本工具直接测 DG，不走 pls 封装）
+// Diligent：内部私有引用（本工具直接测 DG，不走 asg 封装）
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"

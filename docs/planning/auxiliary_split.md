@@ -69,7 +69,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 | `Object::compare` | `object.cpp:127-132` | ① |
 | ~~`Data::set/get_mipmap_layout`~~ | ~~`data.cpp:111-122`；被 `array.h` / `array2d.h` / `array3d.h` 调用~~ —— **已随 `MipmapLayout` 删除（S1，2026-09-18）** | ① |
 | `Options` 构造 | `options.cpp:15,42`（**无条件建容器**） | ① |
-| `External` | **PLS 侧零调用点**（仅 `external.h:11` 抄来的 VSG 原注释）；VSG 侧属文档化用法 | ① |
+| `External` | **asg 侧零调用点**（仅 `external.h:11` 抄来的 VSG 原注释）；VSG 侧属文档化用法 | ① |
 
 ---
 
@@ -128,7 +128,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 | 创建点 | `Object::get_or_create_metadata()`（约 6 行，镜像 `get_or_create_auxiliary`，同样在注释里声明"受控裸 new 点"） | **惰性**：不写元数据就不分配 |
 | 访问器 | `Metadata* metadata()` / `const Metadata* metadata() const`（可能返回 `nullptr`） | 落盘时可**用"有无 metadata"直接判断要不要写 extras** —— 这正是 B 相对 A 的核心收益 |
 | `Object` 公开面 | `set_object/object/ref_object/remove_object/set_value/get_value` **转发到 `metadata_`**；`compare` 改为比 metadata | 使用方签名不变 ⇒ **零迁移成本** |
-| **并发（A1-b，已定）** | **`Metadata` 自带一把锁**（`mutable std::mutex`，逐访问加锁 —— 与现状 `Auxiliary` 对 `user_objects_` 的做法一致），**锁封装在 `Metadata` 内部** | 采"现在就加锁"：**不引入新契约**（不必宣布"元数据只在主线程访问"），行为与今天**一致 ⇒ 零回归**；锁在内部 ⇒ **可逆**（将来确认单线程后删它是局部改动，不动外部 API）。⚠️ **必须标注语义边界**：它保护的是「**已持强引用**前提下 `objects_` 的完整性」，**不是生命周期锁** —— 宿主仍可能在别处被销毁，那必须靠 `observer_ptr`（"有锁就线程安全"是假安全感，写进 `metadata.h` 头注释）。✅ **无死锁**：拆分后**不存在"同时持两把锁"的路径**（逐路径核对：`observer_ptr::operator ref_ptr` 只锁断链锁；元数据访问只锁 `Metadata` 锁；删除协商只读宿主 refcount，与元数据无关）。⚠️ **更正（M3.5，2026-09-18）**：本结论**已过期** —— M2 的 `Metadata::compare` 就是**同时持两把锁**的路径（用 `std::scoped_lock` 的**防死锁算法**、且期间不做任何引用计数增减 ⇒ **安全**，但"不存在"这个判断不再成立）。且 M3.5 查出**第四条纪律**：**不在持锁期间跑析构**（`set_object` 覆写 / `remove_object` / `clear` / `assign` 一律"锁内摘旧值 → **出锁**再析构"）—— 违反它不止会自死锁，实测会**破坏 `std::map` 结构**。现行口径 = `include/pls/core/metadata.h` 头注释「四条派生纪律」 |
+| **并发（A1-b，已定）** | **`Metadata` 自带一把锁**（`mutable std::mutex`，逐访问加锁 —— 与现状 `Auxiliary` 对 `user_objects_` 的做法一致），**锁封装在 `Metadata` 内部** | 采"现在就加锁"：**不引入新契约**（不必宣布"元数据只在主线程访问"），行为与今天**一致 ⇒ 零回归**；锁在内部 ⇒ **可逆**（将来确认单线程后删它是局部改动，不动外部 API）。⚠️ **必须标注语义边界**：它保护的是「**已持强引用**前提下 `objects_` 的完整性」，**不是生命周期锁** —— 宿主仍可能在别处被销毁，那必须靠 `observer_ptr`（"有锁就线程安全"是假安全感，写进 `metadata.h` 头注释）。✅ **无死锁**：拆分后**不存在"同时持两把锁"的路径**（逐路径核对：`observer_ptr::operator ref_ptr` 只锁断链锁；元数据访问只锁 `Metadata` 锁；删除协商只读宿主 refcount，与元数据无关）。⚠️ **更正（M3.5，2026-09-18）**：本结论**已过期** —— M2 的 `Metadata::compare` 就是**同时持两把锁**的路径（用 `std::scoped_lock` 的**防死锁算法**、且期间不做任何引用计数增减 ⇒ **安全**，但"不存在"这个判断不再成立）。且 M3.5 查出**第四条纪律**：**不在持锁期间跑析构**（`set_object` 覆写 / `remove_object` / `clear` / `assign` 一律"锁内摘旧值 → **出锁**再析构"）—— 违反它不止会自死锁，实测会**破坏 `std::map` 结构**。现行口径 = `include/asg/core/metadata.h` 头注释「四条派生纪律」 |
 | 命名 | `Auxiliary` 在 **M3**（元数据迁出后）改名 `ObserverHook`，`Object::auxiliary()` → `observer_hook()` | 拆分的目的就是"名字不再混指两件事"；**改名放 M3**，避免与行为改动混在同一次提交 |
 
 **验收断言（分步落位 —— 2026-09-18 开工时校正）**：
@@ -154,7 +154,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 | 附带 | `Auxiliary::compare` 退化为**指针比较**（`auxiliary.cpp:30` 注释自认） | 可升级为**内容比较** ⇒ round-trip 断言可写（**TF8**） |
 
 **前置动作（2026-09-17，两次更正后的结论）**：全仓 `set_object(` 调用点已穷举 —— **唯一真实消费者是
-`Data::set_mipmap_layout`（`data.cpp:114`，挂 `MipmapLayout`）**；`External` 在 PLS 侧**零调用点**
+`Data::set_mipmap_layout`（`data.cpp:114`，挂 `MipmapLayout`）**；`External` 在 asg 侧**零调用点**
 （`external.h:11` 是抄自 VSG 的注释），`Options` 只 `get_or_create_auxiliary()`、不存任何东西。
 
 ⇒ 收窄的**真前置 = 删除 `MipmapLayout` 全链路**（**A4' 定档版**，见 **§4.3**），而**不是**
@@ -164,18 +164,18 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 > 消费者"——那是**沿用旧说法、未核调用点**。更正依据：全仓 `set_object(` 命中仅 3 处 ——
 > `object.cpp:196`（定义）、`value.h:184`（`set_value` 转发）、**`data.cpp:114`（唯一真调用）**。
 
-### 4.1 「元数据边」在 VSG 是图边，在 PLS 只是侧表（**半搬态**，2026-09-17 查证）
+### 4.1 「元数据边」在 VSG 是图边，在 asg 只是侧表（**半搬态**，2026-09-17 查证）
 
-| | VSG | PLS |
+| | VSG | asg |
 |---|---|---|
 | `Object::write` | **序列化 `userObjects` 表**（`vsg/core/Object.cpp:153-170`：写 `userObjects` 计数 + 逐条 `key`/对象） | **空实现**（`object.h:118-119`）⇒ 元数据**完全不落盘** |
 | `Object::read` | **读回该表**（`vsg/core/Object.cpp:140-151`）⇒ 走 `object_id` 共享去重 ⇒ **是真图边** | 同空 ✓ |
 | `traverse` | 不遍历 | 不遍历（`Object::traverse` 空；`Group::traverse` 只走 `children()`） |
 
-⇒ **结论**：VSG 的元数据容器**是图的一部分**（可序列化、可共享、是边）；**PLS 不是**（既不入档也不被遍历）。
-PLS 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"元数据这块乱"的真正根源。
+⇒ **结论**：VSG 的元数据容器**是图的一部分**（可序列化、可共享、是边）；**asg 不是**（既不入档也不被遍历）。
+asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"元数据这块乱"的真正根源。
 
-### 4.2 元数据边的**实际作用**：PLS 侧为零（休眠件），VSG 侧只有两处
+### 4.2 元数据边的**实际作用**：asg 侧为零（休眠件），VSG 侧只有两处
 
 **VSG（读侧查证：全仓仅 2 个 `getObject<` 读者）**：
 
@@ -185,7 +185,7 @@ PLS 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 | ② **通用持久化通道**（挂上去即入档） | `vsg/core/Object.cpp:140-170` 遍历全表 | **任何**挂在元数据里的对象都跨文件保留；`External` 正靠这条（**它不需要被"读"**：自身 `read` 即加载外链文件） |
 | （附带真读者） | `vsg/core/Data.cpp:146` → `TransferTask.cpp:621` | **GPU 上传**时算各级 mip / 压缩块尺寸与偏移 |
 
-**PLS（三条证据 ⇒ 作用 = 0）**：
+**asg（三条证据 ⇒ 作用 = 0）**：
 
 | 环节 | 证据 | 结论 |
 |---|---|---|
@@ -193,7 +193,7 @@ PLS 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 | 消费者 | `data.cpp:148` / `:195` 两个 `if` | 永远读到 `nullptr` ⇒ **分支永不执行** |
 | 持久化 | `Object::read/write` 空（`object.h:118-119`） | 即使挂了也不落盘 |
 
-⇒ **这条边在 PLS 一次都没生效过**；`MipmapLayout` + 元数据通道 = **半搬件**（照 VSG 形态搬入、
+⇒ **这条边在 asg 一次都没生效过**；`MipmapLayout` + 元数据通道 = **半搬件**（照 VSG 形态搬入、
 消费者从未到达），与 `audit/core` 的"无消费者不补"口径吻合。
 
 ⚠️ **措辞更正**：上一版把"`MipmapLayout` 序列化丢失"写成"**已发生**的实际危害" —— **应为潜在缺陷
@@ -208,7 +208,7 @@ PLS 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 | **c（✅ 已定）** | **删除 `MipmapLayout` 全链路**：类型（`core/mipmap_layout.h`/`.cpp）+ 序列化 + `ObjectFactory` 注册 + 测试（`mipmap_layout_test.cpp`；`rtti_test.cpp` 的断言）+ `Data`（`set/get_mipmap_layout`）+ `Array`/`Array2D`/`Array3D` 的挂载参数 + 两个消费点的 layout 分支 | 代码最干净；那条边与 latent 缺陷**一起消失** | 将来需要时**要重建**（形状很可能不同 —— 届时是"尺寸 + 字节偏移 + 编码"） | ✅ **用户口径**："没有消费者就干掉，等以后碰见了再补上" |
 
 ⚠️ **删除须登记为"与 VSG 的有意偏离"**（`core_different.md`）—— VSG 有 `MipmapLayout` 且**真在用**
-（`TransferTask` 读它算各级偏移）；PLS 删的理由是**零消费者**，不是"这个能力不需要"。
+（`TransferTask` 读它算各级偏移）；asg 删的理由是**零消费者**，不是"这个能力不需要"。
 
 **触发条件（明文，非永久否决）**：
 
@@ -234,7 +234,7 @@ PLS 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 | ✅ **A2** | 元数据值域：**收窄为只 `Value`** / 维持任意 `Object` | ✅ **已定（2026-09-18）并已落地（M4）**：收窄为只 `Value`（目的 = 对应 `extras` 的可序列化值域）。**实施判据** = 「`Data` 派生」∧「`value_kind() != nullptr`」 | —— 已解阻 |
 | ⛔ **A3（已被 D93 推翻）** | `Metadata` 是否 `Object` 派生 | ⛔ **原定"是"（M1 落地），2026-09-18 由 `decisions.md` D93 推翻**：**改为否** —— 它是宿主独占的基础部件（`std::unique_ptr<Metadata>`），不派生 `Object`。理由（用户提出「**元数据自己也要背一份元数据，这没必要吧?**」）：派生会白背一个 `metadata_` 成员（可无限嵌套）＋ 一套**恒为 1** 的空转计数，并且正是"宿主 API 与容器 API 同名遮蔽"陷阱（`md->get_value` 静默 false）的**根因**。落盘改由非虚普通方法 `write/read` 承担（值对象仍是 `Object` ⇒ io 通道不变） | —— 已解阻（按"否"落地） |
 | **A4'（已定）** | ~~升为 `Data` 成员~~ / ~~仅冻结挂载接口~~ → **删除 `MipmapLayout` 全链路** | ✅ **已定（2026-09-18）**：零消费者（§4.2 三条证据）⇒ **干掉**；将来真需要时**按届时需求重建**（§4.3 触发条件）。⚠️ 须登记为"与 VSG 的有意偏离" | **A2 落地的第一步** |
-| ⏸ **A4（建议推迟）** | `External` 的新家 | ⏸ **建议推迟到 D90 档 A**（不改 `Object` 布局）。值域收窄**确实断了它的挂载路**（VSG 用法 = `scene->set_object("external", external)` —— 就挂在元数据上），但：① PLS 侧**零消费者**（"零消费者不补" —— D92 删 `MipmapLayout` 用的正是这条）；② `External` = **glTF 2.1 External Assets / 顶层 `files` 数组**的 PLS 侧对应物（`target_format_mapping.md` §11.3），而 PLS 现形态（主文件写**区间** + 外文件写本体）与 2.1 形态（**顶层 `files` 数组 + 引用**）**未必一致** ⇒ 很可能**重写**而非"加字段即可"。作用 / 现状 / 形态差异详见 `audit/core/core_different.md` 族 7 新增两条 | 不阻塞 A2（**维持挂起**） |
+| ⏸ **A4（建议推迟）** | `External` 的新家 | ⏸ **建议推迟到 D90 档 A**（不改 `Object` 布局）。值域收窄**确实断了它的挂载路**（VSG 用法 = `scene->set_object("external", external)` —— 就挂在元数据上），但：① asg 侧**零消费者**（"零消费者不补" —— D92 删 `MipmapLayout` 用的正是这条）；② `External` = **glTF 2.1 External Assets / 顶层 `files` 数组**的 asg 侧对应物（`target_format_mapping.md` §11.3），而 asg 现形态（主文件写**区间** + 外文件写本体）与 2.1 形态（**顶层 `files` 数组 + 引用**）**未必一致** ⇒ 很可能**重写**而非"加字段即可"。作用 / 现状 / 形态差异详见 `audit/core/core_different.md` 族 7 新增两条 | 不阻塞 A2（**维持挂起**） |
 | ✅ **A5** | `kind` 标签粒度 | ✅ **已定并已落地（M4）**：照 `EXT_structural_metadata` 的 **`type/componentType`**（`SCALAR/INT32`、`VEC3/FLOAT32`、`STRING`、`MATRIX`…），**不照搬其存储形态**；实现 = `ValueKindTraits<T>`（`value.h`），**自定义 T 特化即入域**（扩展槽 `"JSON"`） | —— 已解阻 |
 | ✅ **A6** | ~~`Auxiliary::compare`~~ → **`Metadata::compare`** 语义（**TF8**） | ✅ **已落地（M4）**：升级为**内容比较**（先 kind 序，再 `Data::compare_value`；`std::string` 走字典序）⇒ round-trip 可断言 `compare() == 0`（已在用例中生效） | —— 已解阻 |
 | ✅ **A7** | 元数据枚举 / 快照接口（**TF9**） | ✅ **部分已落（M2）**：`Metadata::snapshot()` / `assign()`（**持锁**整表）；**公开枚举面**（A8）留 M5 | M5 落盘遍历 |

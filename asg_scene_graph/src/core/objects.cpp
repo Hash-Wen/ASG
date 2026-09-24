@@ -35,7 +35,7 @@ void Objects::read(Input& input)
 {
     Object::read(input);
 
-    // readObjects/writeObjects 容器模板 PLS 已裁（08_io_mapping.md），用显式
+    // readObjects/writeObjects 容器模板 asg 已裁（08_io_mapping.md），用显式
     // 循环替代（与 Group::read/write 同构）。
     uint32_t count = 0;
     input.read_value<uint32_t>("child_count", count);

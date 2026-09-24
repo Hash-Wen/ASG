@@ -14,14 +14,14 @@
 //   - Err(其他码 + 消息)   —— 识别格式但解析出错（分发层停止并透传）。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「读写分派（阶段 7）」）：
-//   - 不继承 Inherit：PLS Visitor 的 apply 是虚函数具体重载、无模板兜底，
+//   - 不继承 Inherit：asg Visitor 的 apply 是虚函数具体重载、无模板兜底，
 //     非场景图节点不参与 accept/apply 派发，直接继承 Object（create/析构自备）。
 //   - read 返回 Result 而非 ref_ptr + ReadError：错误处理统一到 Status/Result
 //     值类型体系（废弃 VSG 的 ReadError 对象错误，见 core/status.h）。
-//   - 砍 read(istream)/read(memory)/write(ostream) 重载：PLS 无流式消费者，
+//   - 砍 read(istream)/read(memory)/write(ostream) 重载：asg 无流式消费者，
 //     阶段 8 ascii/binary 插件直接 fopen 文件（字节级 I/O 在 file_system）。
 //   - 砍 read_cast<T> 便捷模板（无消费者，阶段 9 按需回补）。
-//   - 砍 readOptions(Options&, CommandLine&)：PLS 无 CommandLine（utils 域）。
+//   - 砍 readOptions(Options&, CommandLine&)：asg 无 CommandLine（utils 域）。
 //   - 砍 getFeatures/FeatureMask：无消费者，插件自行用 compatible_extension 判定。
 // ---------------------------------------------------------------------------
 

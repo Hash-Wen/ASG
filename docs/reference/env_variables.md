@@ -1,6 +1,6 @@
 # 环境变量清单 / Environment Variables
 
-> 当前 PLS 运行期读取的环境变量集中登记于此。值约定：未列默认即"未设置时不生效"。
+> 当前 asg 运行期读取的环境变量集中登记于此。值约定：未列默认即"未设置时不生效"。
 > 远期计划：收敛进统一 Configuration（本地配置 > 环境变量 > 默认），见 `docs/decisions/backlog.md` B 项；
 > 彼时本清单作为"哪些开关最终会被配置化"的索引保留。
 
@@ -16,11 +16,11 @@
 
 ## PLS_DG_INFO
 
-- **语义**：默认 DG（Diligent）Info 级日志降级到 pls `debug`（不显示）。设置该变量后，
-  DG Info 提级为 pls `info` 显示（保留完整 DG 输出，如 Vulkan layers/extensions 清单）。
+- **语义**：默认 DG（Diligent）Info 级日志降级到 asg `debug`（不显示）。设置该变量后，
+  DG Info 提级为 asg `info` 显示（保留完整 DG 输出，如 Vulkan layers/extensions 清单）。
 - **设置方式**：设置即开启，如 `set PLS_DG_INFO=1`。
 - **消费方**：`src/backend/render_engine.cpp`（DG 日志回调 `dg_message_callback`）。
-- **注意**：DG 的 WARNING/ERROR/FATAL 始终映射到 pls `warn/error/fatal`，不受本开关影响。
+- **注意**：DG 的 WARNING/ERROR/FATAL 始终映射到 asg `warn/error/fatal`，不受本开关影响。
 
 ## PLS_SHADER_PATH
 
@@ -35,7 +35,7 @@
 
 ---
 
-## 通用环境变量 API（非 PLS 专有）
+## 通用环境变量 API（非 asg 专有）
 
-- `pls::env(var)` / `pls::env_paths(var)`（`io/file_system`）：按平台分隔符读取环境变量/
+- `asg::env(var)` / `asg::env_paths(var)`（`io/file_system`）：按平台分隔符读取环境变量/
   路径列表的通用工具。自身不绑定某个固定变量名，供需要读取其它环境变量的模块复用。

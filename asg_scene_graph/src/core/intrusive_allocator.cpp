@@ -126,7 +126,7 @@ void* IntrusiveAllocator::MemoryBlock::allocate(std::size_t size)
             auto& slot = memory_[free_position];
             if (slot.status_ != 1)
             {
-                // VSG 原为 throw，PLS 禁用异常：断言 + 中止本次分配。
+                // VSG 原为 throw，asg 禁用异常：断言 + 中止本次分配。
                 assert(!"allocated slot found in freeList");
                 return nullptr;
             }
@@ -960,7 +960,7 @@ void IntrusiveAllocator::set_block_size(AllocatorAffinity allocator_affinity, si
 {
     if (allocator_affinity >= AllocatorAffinity::Last) return;
 
-    // VSG 原用 vsg::make_string 拼名，PLS 用 to_string 等价实现。
+    // VSG 原用 vsg::make_string 拼名，asg 用 to_string 等价实现。
     std::string name = std::string("MemoryBlocks_") + affinity_name(allocator_affinity);
     allocator_memory_blocks_[static_cast<size_t>(allocator_affinity)] = std::make_unique<MemoryBlocks>(this, name, block_size, default_alignment_);
 }

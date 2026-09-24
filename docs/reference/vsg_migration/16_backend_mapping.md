@@ -1,10 +1,10 @@
 # backend/ —— Diligent 渲染后端（对应 VSG vk 模块）
 
-VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原生，`backend` 域即 `vk`
+VSG `vk` 模块的迁移档案。asg 用 **Diligent Engine** 替代 Vulkan 原生，`backend` 域即 `vk`
 的替代实现：一套代码同时支撑 D3D11 / D3D12 / OpenGL / Vulkan。
 
 > VSG `vk` 模块全部 ➖（已被 DG 替代；原 `15_vk_mapping.md` 空壳清单档案已随收拢删除，
-> 见本目录 `road_mappings.md`「未迁移 / 不迁移模块」）；本文件记录 PLS `backend` 域的
+> 见本目录 `road_mappings.md`「未迁移 / 不迁移模块」）；本文件记录 asg `backend` 域的
 > 实现要点与**多后端踩坑**。
 
 ## Diligent 版本基线
@@ -24,7 +24,7 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 
 ## 对应关系
 
-| VSG（`vsg/vk/`） | PLS（`pls/backend/`） | 说明 |
+| VSG（`vsg/vk/`） | asg（`asg/backend/`） | 说明 |
 |------------------|----------------------|------|
 | Instance / PhysicalDevice / Device | `IRenderDevice` | DG 工厂一步创建 |
 | Surface / Swapchain | `ISwapChain` | DG 交换链 |
@@ -45,8 +45,8 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 - **职责**：遍历场景收集 Geometry 分离数组（position/uv/color/indices），建/复用 DG
   缓冲与纹理资源，提交 `DrawIndexed`（有索引）或 `Draw`（无索引），上传 MVP，呈现。
 - **与 VSG 差异**：VSG 用 Geometry 的 DrawIndexed 命令 + `DescriptorImage` 描述符；
-  PLS（决策 D3 砍 Command 体系）由本类直接消费 Geometry 的分离数组与 `image`/`sampler`
-  纯数据建 DG 资源。VSG 记录到 commandBuffer，PLS 直接在 `IDeviceContext` 执行。
+  asg（决策 D3 砍 Command 体系）由本类直接消费 Geometry 的分离数组与 `image`/`sampler`
+  纯数据建 DG 资源。VSG 记录到 commandBuffer，asg 直接在 `IDeviceContext` 执行。
 - **纹理挂载**：`Geometry` 新增 `ref_ptr<Image> image` + `ref_ptr<Sampler> sampler` 成员
   （纹理随几何走，替代被砍的 StateGroup/DescriptorImage 挂载点）；`image` 空 → 1×1 白
   纹理兜底；`sampler` 空 → 默认线性。
@@ -56,8 +56,8 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 
 ## C4 新踩坑 / 实现注意
 
-- **PLS 枚举 → DG 枚举数值不对齐，禁止强转**：`pls::Filter`（Nearest=0/Linear=1）vs DG
-  `FILTER_TYPE`（UNKNOWN=0/POINT=1/LINEAR=2）；`pls::AddressMode`（Repeat=0/MirrorRepeat=1/
+- **asg 枚举 → DG 枚举数值不对齐，禁止强转**：`asg::Filter`（Nearest=0/Linear=1）vs DG
+  `FILTER_TYPE`（UNKNOWN=0/POINT=1/LINEAR=2）；`asg::AddressMode`（Repeat=0/MirrorRepeat=1/
   ClampToEdge=2）vs DG `TEXTURE_ADDRESS_MODE`（UNKNOWN=0/WRAP=1/MIRROR=2/CLAMP=3）。必须用
   switch 显式映射（`to_dg_filter` / `to_dg_address_mode`）。
 - **DG 枚举是 typed enum 类，不支持链式赋值**：`sd.A = sd.B = X` 编译错（C2659），须逐字段赋值。
@@ -169,7 +169,7 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 ### 问题 1：MVP 乘法约定错位（核心根因，VK/D3D 已修复）
 
 - **现象**：单位矩阵 MVP 时三角形正常；换成真实透视 MVP 后三角形消失（VK/D3D）。
-- **根因**：PLS `mat4` 列主序存储（`view_proj = projection * view`），但 shader 用
+- **根因**：asg `mat4` 列主序存储（`view_proj = projection * view`），但 shader 用
   `mul(float4(pos, 1.0), g_mvp)`（行向量左乘），与列主序不匹配，等于把矩阵转置解释。
   单位矩阵对称不受转置影响，故此前单位矩阵测试显示正常；非对称透视矩阵一上场就崩。
 - **修复**：VS shader 改为 `mul(g_mvp, float4(vs_input.pos, 1.0))`（矩阵 × 列向量），并移除
@@ -180,13 +180,13 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 ### 问题 2：Trackball 缺 Y 翻转（鼠标映射乱，已修复）
 
 - **现象**：初始化不显示三角形、鼠标拖拽映射很乱。
-- **根因**：对照 VSG 原版 `Trackball.cpp`，其 `tbc()` 球面坐标有 `-v.y` 翻转；PLS
+- **根因**：对照 VSG 原版 `Trackball.cpp`，其 `tbc()` 球面坐标有 `-v.y` 翻转；asg
   `src/app/trackball.cpp` 的 `tball()` 漏了 Y 翻转。
 - **修复**：球面坐标 `a(n1.x, -n1.y, ...)`、`b(n2.x, -n2.y, ...)`。
 
 ### 问题 3：perspective 投影 Y 分量符号（已修复）
 
-- `include/pls/maths/transform.h` 投影矩阵 Y 分量 `-f` 改为 `+f`：Diligent 各后端统一
+- `include/asg/maths/transform.h` 投影矩阵 Y 分量 `-f` 改为 `+f`：Diligent 各后端统一
   DirectX 约定，不再手动做 Y 翻转。
 
 ### 问题 4：`create_pipeline_resources` 幂等保护不完整（已修复）
@@ -234,5 +234,5 @@ VSG `vk` 模块的迁移档案。PLS 用 **Diligent Engine** 替代 Vulkan 原�
 > stride/offset/input layout，而是 GL 端 `cbuffer SceneAttribs { float4x4 g_mvp }` 的 MVP
 > uniform 恒读到**全零矩阵**——VS 顶点位置直通 NDC 时三角形能正常显示（证明顶点/attribute/
 > 纹理/PSO/draw 全链路 GL 正常），但用 g_mvp 对角线编码颜色探针显示纯黑。根因怀疑 DG GL
-> 后端 UBO 绑定/反射层与 PLS PSO 资源声明不匹配导致 `glUniformBlockBinding` 静默跳过。
+> 后端 UBO 绑定/反射层与 asg PSO 资源声明不匹配导致 `glUniformBlockBinding` 静默跳过。
 > 该问题已收尾，下里程碑先打印 shader 反射确认 block 实际名再修。

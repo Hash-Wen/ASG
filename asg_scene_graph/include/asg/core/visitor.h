@@ -49,7 +49,7 @@ class ScrollWheelEvent;
 // Visitor
 //
 // 场景图遍历的访问者基类，参考 vsg::Visitor 设计（vsg::Visitor 直接
-// : public Object——VSG 1.1.16 Visitor.h L182 实测；PLS 旧注释曾误记为
+// : public Object——VSG 1.1.16 Visitor.h L182 实测；asg 旧注释曾误记为
 // Inherit<Object, Visitor>，2026-09 勘误）。访问者也是 Object，可被引用计数管理。
 // 与 Object::accept(Visitor&) 成对构成双重派发：调用 obj.accept(visitor) 时，
 // obj 的静态类型在编译期被锁定为具体节点类型（由 Inherit 生成的 accept 覆写

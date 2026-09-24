@@ -18,7 +18,7 @@ namespace
 class CoreStatusCategory final : public StatusCategory
 {
 public:
-    const char* name() const noexcept override { return "pls"; }
+    const char* name() const noexcept override { return "asg"; }
 
     std::string message(int code) const override
     {

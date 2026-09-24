@@ -1,6 +1,6 @@
-# PLS 计划项 × glTF 2.1 对应表
+# asg 计划项 × glTF 2.1 对应表
 
-> **本文件定位**：把 **PLS 计划要实现的能力项**（逐条）与 **glTF 2.1** 的内容做对应，回答"这件事将来用什么表达"。
+> **本文件定位**：把 **asg 计划要实现的能力项**（逐条）与 **glTF 2.1** 的内容做对应，回答"这件事将来用什么表达"。
 >
 > | 项 | 内容 |
 > |---|---|
@@ -30,7 +30,7 @@
 | # | 计划项（`capability_plan.md` §1.1） | glTF 2.1 对应 | 说明 |
 |---|---|---|---|
 | 1.1 | 对象模型 / 引用计数 / 访问者 / 内存池 | **—** | 运行时基础设施 |
-| 1.2 | **数学与包围体（AABB · Sphere）加固** | **★核心 `boundingVolume`（BVH）** | 2.1 新增**节点级 `boundingVolume`**：包围 mesh / 灯 / 相机 / **整个被引用资产**；层级**空间一致**（父包住后代）；松紧由作者控制；可用于**剔除 / 相交 / 按体积触发延迟加载** ⇒ **PLS 的 `dsphere`/AABB 有了标准落点** |
+| 1.2 | **数学与包围体（AABB · Sphere）加固** | **★核心 `boundingVolume`（BVH）** | 2.1 新增**节点级 `boundingVolume`**：包围 mesh / 灯 / 相机 / **整个被引用资产**；层级**空间一致**（父包住后代）；松紧由作者控制；可用于**剔除 / 相交 / 按体积触发延迟加载** ⇒ **asg 的 `dsphere`/AABB 有了标准落点** |
 | 1.3 | 对象指针安全（缓存/索引不持裸指针） | **—** | 运行时 |
 | 1.4 | 能力计划与域审计规程 | **—** | 工程 |
 
@@ -42,9 +42,9 @@
 |---|---|---|---|---|
 | 2.1 | **变换族补全：`Transform` / `AbsoluteTransform` / `CoordinateFrame`** | A | **★扩展 `node.matrix` / TRS**；`CoordinateFrame` **○extras** | `Transform`(TRS) 与 `MatrixTransform`(mat4) 都是标准字段；**AbsoluteTransform / CoordinateFrame 无标准对应**（2.1 未引入组合/绝对变换语义）⇒ 烘焙 或 extras |
 | 2.2 | **条件可见性切换（`Switch`）** | A | **▲晋升 `KHR_node_visibility`** | 该扩展在 **2.1 中成为合规必需**，官方称"标准化节点可见性开关**直接支撑新的复杂场景特性**并改善 DCC 工作流"（确切语法待规范定稿） |
-| 2.3 | **可见性剪枝（`Mask` + visitor 携带 mask）** | — | **▲晋升 `KHR_node_visibility`**（落盘面）；**"mask 位通道 / 多视图并行"为 —** | `pls::Mask` **已存在零使用** ⇒ 现在有标准落点可对齐；位通道本身是运行时机制 |
+| 2.3 | **可见性剪枝（`Mask` + visitor 携带 mask）** | — | **▲晋升 `KHR_node_visibility`**（落盘面）；**"mask 位通道 / 多视图并行"为 —** | `asg::Mask` **已存在零使用** ⇒ 现在有标准落点可对齐；位通道本身是运行时机制 |
 | 2.4 | **显式剔除组 / ROI（`CullGroup` / `CullNode` / `RegionOfInterest`）** | A | **★核心 `boundingVolume`**（剔除用途）；`CullNode` 的显式开关 **○extras** | 2.1 明说 `boundingVolume` 可用于**剔除**；"声明式开关"无标准字段 |
-| 2.5 | **LOD（按屏幕占比/距离选子节点）** | A | **⏸不在 2.1**（LOD 明确不在核心）＋ **★核心 `boundingVolume` 作 `bound` 落点** | 官方口径：LOD / paging / streaming / availability maps 是"**建立在复杂场景之上的未来能力**"，"**已由 OGC 3D Tiles 的 glTF 扩展验证**" ⇒ **LOD 选择语义仍须自己表达**（`extras.pls.lod` / `MSFT_lod`◐），但 **`bound` 有标准落点** |
+| 2.5 | **LOD（按屏幕占比/距离选子节点）** | A | **⏸不在 2.1**（LOD 明确不在核心）＋ **★核心 `boundingVolume` 作 `bound` 落点** | 官方口径：LOD / paging / streaming / availability maps 是"**建立在复杂场景之上的未来能力**"，"**已由 OGC 3D Tiles 的 glTF 扩展验证**" ⇒ **LOD 选择语义仍须自己表达**（`extras.asg.lod` / `MSFT_lod`◐），但 **`bound` 有标准落点** |
 | 2.6 | **合并/批组几何（`QuadGroup` / `Bin`）** | B | **★扩展 `EXT_mesh_gpu_instancing`**；**★核心 External Assets 多实例** | 批组本身是渲染实现（—）；"同一几何多实例"在 2.1 里由 **External Assets 的实例化**承担 |
 | 2.7 | **几何表达收敛（`VertexDraw`/`VertexIndexDraw` ↔ `Geometry` 分离数组）** | B | **★核心 `Shapes`** ＋ `node.mesh`→`primitives` | **`Shapes`（2.1 新顶层数组）**：`box`/`sphere`/`capsule`/`cylinder`/`plane`，**取代待定的 `KHR_implicit_shapes`** ⇒ 你的 `geometry_builder::create_box` 将来可出 **shape** 而非 24 顶点 mesh（省带宽；也可构造 `boundingVolume`）。⚠️ **实核（2026-09-23）**：`boundingVolume` **只能引用 `shapes[]` 的索引**（`{shape: i, TRS}`）⇒ 两者**耦合**，做包围体必先有 `shapes`（见 §11.6） |
 | 2.8 | `PagedLOD` / `TileDatabase`（可缓，G4 触发） | 可缓 | **★核心 External Assets** ＋ **★核心 `boundingVolume`**；**⏸瓦片机制不在 2.1** | 见 §4.6 与 §3 |
@@ -60,9 +60,9 @@
 | 3.5 | **网格量化** | — | **▲晋升 `KHR_mesh_quantization`** | 2.1 合规必需 ⇒ 省带宽 |
 | 3.6 | 纹理压缩（KTX2 / Basis） | — | **★扩展 `KHR_texture_basisu`** | 未晋升（2.1 未列） |
 | 3.7 | **半透明：alpha 混合 + 排序键由消费方** | ❌ | **★扩展 `alphaMode`（OPAQUE/MASK/BLEND）+ `alphaCutoff`**；**排序 —** | 现状（`audit/state`）：材质 opacity **值存了、渲染层丢**（PS 只取 `.rgb`，alpha 恒 1.0）；`alphaMode`/`alphaCutoff`/blend/排序**全仓 0 命中** |
-| 3.8 | **灯光可放置（`Light : Node`）** | ✅ 已落地 | **★扩展 `KHR_lights_punctual`** | **结构同构**：该扩展就是"灯挂 node 上" ⇒ 与 PLS `Light : Node` 天然对齐。**✅ 已落地（2026-09-23，写 + 读）**：灯资源落根级 `extensions.KHR_lights_punctual.lights[]`、节点只放索引 —— 正是"灯挂 node 上" |
-| 3.9 | **光照扩展：点/聚光 + 多光源** | ✅ 上限 4/8/4 | **★扩展 `KHR_lights_punctual`**（`directional`/`point`+`range`/`spot`+内外锥角） | 字段级几乎一一对应。**✅ 已落地（2026-09-23）**：三型 + `color`/`intensity` + spot 内外锥角（**半角，无换算**）；⚠️ `range` **不写**（PLS 的灯无该字段 ⇒ 省略 = 无截断，与引擎行为一致）；取整域外参数 ⇒ 跳过 + warn（不产非法产物） |
-| 3.10 | **环境光 + 环境图（IBL）** | ✅ 已落地 | **○extras**（2.1 核心无 ambient；`KHR_lights_punctual` 也无） | 环境图随 `AmbientLight` 携带是 **PLS 扩展** ⇒ 只能 extras（另有提案分支 `KHR_lights_environment`，**未批准**）。**导出侧现状（2026-09-23）**：**跳过 + warn**（暂未落 extras —— 环境图是二进制资产、需纹理那一步的 `images`/`files` 落点，届时再回填）。**纹理落点已就绪（2026-09-25，C8）**：`images` 的三种承载（外部文件 / 图片 data URI / `bufferView`）与 PNG 编解码已落地并有往返判据 ⇒ 环境图落 extras **不再被"没有图片落点"阻塞** ✓；剩余待定项是 **2.1 `files` / `Packaged`** 与"大资产是否随 extras 内联"的取舍 ✓ |
+| 3.8 | **灯光可放置（`Light : Node`）** | ✅ 已落地 | **★扩展 `KHR_lights_punctual`** | **结构同构**：该扩展就是"灯挂 node 上" ⇒ 与 asg `Light : Node` 天然对齐。**✅ 已落地（2026-09-23，写 + 读）**：灯资源落根级 `extensions.KHR_lights_punctual.lights[]`、节点只放索引 —— 正是"灯挂 node 上" |
+| 3.9 | **光照扩展：点/聚光 + 多光源** | ✅ 上限 4/8/4 | **★扩展 `KHR_lights_punctual`**（`directional`/`point`+`range`/`spot`+内外锥角） | 字段级几乎一一对应。**✅ 已落地（2026-09-23）**：三型 + `color`/`intensity` + spot 内外锥角（**半角，无换算**）；⚠️ `range` **不写**（asg 的灯无该字段 ⇒ 省略 = 无截断，与引擎行为一致）；取整域外参数 ⇒ 跳过 + warn（不产非法产物） |
+| 3.10 | **环境光 + 环境图（IBL）** | ✅ 已落地 | **○extras**（2.1 核心无 ambient；`KHR_lights_punctual` 也无） | 环境图随 `AmbientLight` 携带是 **asg 扩展** ⇒ 只能 extras（另有提案分支 `KHR_lights_environment`，**未批准**）。**导出侧现状（2026-09-23）**：**跳过 + warn**（暂未落 extras —— 环境图是二进制资产、需纹理那一步的 `images`/`files` 落点，届时再回填）。**纹理落点已就绪（2026-09-25，C8）**：`images` 的三种承载（外部文件 / 图片 data URI / `bufferView`）与 PNG 编解码已落地并有往返判据 ⇒ 环境图落 extras **不再被"没有图片落点"阻塞** ✓；剩余待定项是 **2.1 `files` / `Packaged`** 与"大资产是否随 extras 内联"的取舍 ✓ |
 | 3.11 | 材质参数带宽（GL 折入成本 1 标量=+16B/顶点） | ⚠️ 约束 | **—** | 渲染实现 |
 | 3.12 | 阴影（`ShadowSettings`/`SoftShadows`，VSG 有） | 计划中 | **—**（glTF 核心无阴影） | 渲染期概念 |
 
@@ -70,7 +70,7 @@
 
 | # | 计划项（§1.4） | glTF 2.1 对应 | 说明 |
 |---|---|---|---|
-| 4.1 | **域真迁移（`io`/`nodes` 逐族"必搬/可缓"）** | **—**（但 2.1 改变"该搬什么"的判断） | ⚠️ 现况：`src/` **零 ReaderWriter 实现**，`pls::write()` 无插件直接失败；`Ascii/BinaryInput/Output` 存在但只能手工构造（测试如此）⇒ **"文件级自足"是第一缺口** |
+| 4.1 | **域真迁移（`io`/`nodes` 逐族"必搬/可缓"）** | **—**（但 2.1 改变"该搬什么"的判断） | ⚠️ 现况：`src/` **零 ReaderWriter 实现**，`asg::write()` 无插件直接失败；`Ascii/BinaryInput/Output` 存在但只能手工构造（测试如此）⇒ **"文件级自足"是第一缺口** |
 | 4.2 | **JSON 读写（配置与元数据的通用载体）** | **★核心**（glTF 本身即 JSON + **`files` 数组 `mimeType` 必填**，可为元数据 schema 文件提供标准位置） | 与 `backlog.md` 段 B"配置统一 JSON 化"共用同一底层 JSON 层即可 |
 | 4.3 | 内存流 / 逐行读 / 文本读写 | **—** | 工具 |
 | 4.4 | **异步分页加载（不阻塞主循环）** | **★核心 External Assets（声明式 + **可延迟加载**）** ＋ **★核心 `boundingVolume`（按体积触发延迟加载）** | **这是 2.1 对你最直接的价值**：异步加载的"触发语义"与"外部引用"都进了核心 |
@@ -150,7 +150,7 @@
 | `PSOCache` 独立化 | **—** |
 | 遮挡剔除（硬件 Query） | **★核心 `boundingVolume`**（相交/剔除用途，可作输入之一） |
 | 调试工具集成（RenderDoc / Tracy） | **—** |
-| **动画 / 蒙皮 / 动画混合** | **★扩展 `animations` / `skins` / morph `targets`**（glTF 2.0 即有，**2.1 未变**）⇒ 这是 PLS 与 glTF 之间**最大的功能缺口**（PLS 目前零动画） |
+| **动画 / 蒙皮 / 动画混合** | **★扩展 `animations` / `skins` / morph `targets`**（glTF 2.0 即有，**2.1 未变**）⇒ 这是 asg 与 glTF 之间**最大的功能缺口**（asg 目前零动画） |
 
 ---
 
@@ -158,11 +158,11 @@
 
 > 这些是 **2.1 提供、而你的计划文档尚未登记**的东西 —— 它们**正好覆盖你前几轮纠结的痛点**。
 
-| # | 2.1 特性 | 对应的 PLS 计划缺口 | 建议 |
+| # | 2.1 特性 | 对应的 asg 计划缺口 | 建议 |
 |---|---|---|---|
 | 11.1 | **External Assets**（场景层级**声明式引用 + 实例化其它 glTF**；N 实例只加载一次；**可延迟加载**；禁循环引用；**前身 glTFX**） | `PagedLOD` / `External` 外链 / "跨文件引用做不到" | **★ 优先评估**：这是**标准的外部引用 + 延迟加载**，可替代自研 extras 约定 |
 | 11.2 | **Packaging External Assets**（外部 glTF 以 **bufferView 内嵌**，`files` 作**虚拟文件系统**；自包含单文件；**未采用 ZIP / 多 chunk GLB**） | "自包含包 / 资产分发" | ★ 分发形态考虑 |
-| 11.3 | **Unified File References（顶层 `files` 数组）**（任意文件类型 + `mimeType` 必填；工具只需查 **3 个位置**） | `External` 的"外链表" | ★ 简化导出/导入实现。⚠️ **形态未必一致（2026-09-18 查证）**：PLS `External` 现形态 = 「主文件写 **ID 区间** + 外文件写本体」的**双文件往返**；2.1 = 「**顶层 `files` 数组 + 引用**」⇒ 落地时这段机制**很可能重写**，不是"加个字段即可"。且 `External` 目前**零消费者**（作用与现状见 `audit/core/core_different.md` 族 7）⇒ **A4 建议推迟到本档 A 阶段**（`planning/auxiliary_split.md` §5） |
+| 11.3 | **Unified File References（顶层 `files` 数组）**（任意文件类型 + `mimeType` 必填；工具只需查 **3 个位置**） | `External` 的"外链表" | ★ 简化导出/导入实现。⚠️ **形态未必一致（2026-09-18 查证）**：asg `External` 现形态 = 「主文件写 **ID 区间** + 外文件写本体」的**双文件往返**；2.1 = 「**顶层 `files` 数组 + 引用**」⇒ 落地时这段机制**很可能重写**，不是"加个字段即可"。且 `External` 目前**零消费者**（作用与现状见 `audit/core/core_different.md` 族 7）⇒ **A4 建议推迟到本档 A 阶段**（`planning/auxiliary_split.md` §5） |
 | 11.4 | **UID（唯一标识符）**（文件内唯一，不得与任何 `uid` **或 `name`** 冲突；`name` 可作回退） | `Metadata` key 空间 / 对象身份（原写 `Auxiliary`） | ★ 给对象稳定句柄 ⇒ **外部引用的基石**。⚠️ **更正（2026-09-22 实核）**：**draft-2.1 查不到 `uid`** —— 已核七处（`node` / `glTFChildOfRootProperty` / `glTFProperty` / 根 `glTF` / `externalAsset` / `file` 六个 schema + **`ObjectModel.adoc` 全文**）**零命中**；其对象模型明说指针是"**数组下标式索引**……**不具备 UID 的唯一性/稳定性含义**" ⇒ 2.1 的外部引用（`files` / `externalAssets` / node.`externalAsset`）**全是索引**，**没有稳定身份机制**。⇒ **PLAN 改自带身份**：`Asset` 持 **UUIDv7**（16 B，用户拍板），落盘走 `extras` —— 口径见 `planning/gltf_export_modes.md` **§7.1**。**未核**：`asset.schema.json` / `shape.schema.json` / `Specification.adoc` 正文 |
 | 11.5 | **Shapes（隐式形状）**：box / sphere / capsule / cylinder / plane（**取代 `KHR_implicit_shapes`**） | `geometry_builder::create_box` | ★ 省带宽的几何表达 |
 | 11.6 | **BVH `boundingVolume`（节点属性）**（包围任意内容；层级空间一致；**剔除 / 相交 / 按体积触发延迟加载**） | **缺 `ComputeBounds`**；LOD 的 `bound` | **★★ 最高优先**：同时服务 LOD、延迟加载、剔除。⚠️ **形态实核（2026-09-23，`draft-2.1` 的 `specification/2.1/schema/`）**：`node.boundingVolume` **不含几何** —— 它是 `{shape: <索引>, rotation?, scale?, translation?}`（TRS **相对节点本地坐标系**，均默认恒等，**仅 `shape` 必填**），几何外置到**顶层 `shapes[]`**（`{type:"box", box:{size:[3]}}`：轴对齐、**居中原点**、各轴尺寸 `> 0`）⇒ **`boundingVolume` 与 §2.7 的 `Shapes` 耦合**（不能只做其一）。⚠️ 推论：**几何叶子的局部 AABB 恰可无损表达**（box + `translation` = 盒心）⇒ **不需要 `ComputeBounds`**；`ComputeBounds` 是为**子树盒**（组节点）准备的。⚠️ 路径更正：2.1 的 schema 在 **`specification/2.1/`**（`2.0/` 目录在该分支仍是 2.0 内容） |
@@ -197,7 +197,7 @@
 | LOD 的**层序与阈值语义** | **仍无标准落点** | ○extras |
 | `AmbientLight` + 环境图 | **仍无**（提案 `KHR_lights_environment` 未批准） | ○extras |
 | `View` 结构（相机绑定/多视图） | **仍无**（且多场景已弃用） | ○extras |
-| PLS 自定义 `Object` 子类 / 观察者关系 | **仍无** | ○extras |
+| asg 自定义 `Object` 子类 / 观察者关系 | **仍无** | ○extras |
 | 渲染设置 / 宿主配置（`Options`/`WindowTraits`） | **仍无**（应走自有 config JSON） | — |
 
 ⇒ **净效果**：**"外部引用 / 实例化 / 包围体 / 可见性 / 隐式几何 / 外部文件" 六类从"私有 extras"升级为"标准字段"** ⇒ **私有契约面积显著缩小 ⇒ 离"自造格式"更远**。
@@ -257,7 +257,7 @@
 | # | 深坑 | 为什么绕不过 | 三提案落地后 |
 |---|---|---|---|
 | **1** | **引用粒度 = 文件**（2.1 External Assets 只引用"**其它 glTF 文件**"；官方**明确没有**"节点到节点引用"） | 是"引用模型"的根本设计（文件级 + 类型图内索引），不是缺字段 | **元数据侧消失**（提案 1）；真需共享的子树切文件（提案 2） |
-| **2** | **node 层次是"严格树"不能多父**（规范不变量：*no node may be a direct or indirect descendant of more than one node*） | 规范不变量；PLS `Group` 允许共享 ⇒ 文件内共享节点**无法表达** | **文件级共享 + 实例化**（提案 2）；且"共享几何"用 **mesh 多引用**即可，多数情形无需切文件 |
+| **2** | **node 层次是"严格树"不能多父**（规范不变量：*no node may be a direct or indirect descendant of more than one node*） | 规范不变量；asg `Group` 允许共享 ⇒ 文件内共享节点**无法表达** | **文件级共享 + 实例化**（提案 2）；且"共享几何"用 **mesh 多引用**即可，多数情形无需切文件 |
 | **3** | **LOD 选择语义永远不在格式内**（官方：LOD/paging/streaming/availability maps 是"复杂场景之上的未来能力"，已由 3D Tiles 验证） | 官方明确不在 2.1；且**符合本仓库口径**（库给机制、不给策略） | **extras 字段对齐 3D Tiles**（提案 3）⇒ 将来直译；`bound` 已可用 `boundingVolume` |
 
 **另有两条"绕不过但不该绕"**（不算坑）：**任意自定义 `Object` 子类无原生位置**（只能 extras / 切文件）；**运行时与宿主语义不进 glTF**（`View`/`Viewer`/窗口/光栅状态；且 **Multiple Scenes 已弃用**）。
@@ -275,8 +275,8 @@
 | # | 约束 | 理由 |
 |---|---|---|
 | ✅ **1（M4 已落）** | **类型显式带标签 `kind`**（如 `{"k":"vec3","v":[1,2,3]}`） | JSON 无法区分 `int`/`float`、`vec3`/`array`；**靠形状推断必脆**。**已实施**：`ValueKindTraits<T>`（`SCALAR/INT32`、`VEC3/FLOAT32`、`STRING`…，EXT_structural_metadata 风格）+ `Metadata::kind(key)`；`kind` **显式写入流**且读回做一致性校验 |
-| ⏸ **2（已拍板推迟）** | **给 `External` 正式字段** | ⚠️ **更正（2026-09-17）**：`External` **在 PLS 侧零调用点**（仅 `external.h:11` 的 VSG 原注释）；唯一真实的 Object 值消费者曾是 `Data::set_mipmap_layout`（挂 `MipmapLayout`）⇒ **该类型已于 2026-09-18 整件删除**（`decisions.md` D92，零消费者）⇒ **收窄已无前置阻塞**；`External` 升正式字段为**顺手项**（`planning/auxiliary_split.md` **A4**）。**⏸ 2026-09-18 追加**：A4 已拍板**推迟到 D90 档 A** —— 现值域收窄**确实断了它的挂载路**（VSG 用法 = `scene->set_object("external", external)`），但 PLS 现形态（主文件写**区间** + 外文件写本体）与 2.1 的「顶层 `files` 数组」**未必一致** ⇒ 很可能**重写**；作用/现状见 `audit/core/core_different.md` 族 7 新增两条 |
-| ✅ **3（M4 已落）** | **留扩展位 `kind="json"`** | 自定义 T（bridge source info 等）由 T 自己 `to_json/from_json`；既保可映射又不憋死上层。**已实施**：特化 `pls::ValueKindTraits<T>` 返回 `"JSON"` 即入值域（`metadata_test.cpp` 有实测用例） |
+| ⏸ **2（已拍板推迟）** | **给 `External` 正式字段** | ⚠️ **更正（2026-09-17）**：`External` **在 asg 侧零调用点**（仅 `external.h:11` 的 VSG 原注释）；唯一真实的 Object 值消费者曾是 `Data::set_mipmap_layout`（挂 `MipmapLayout`）⇒ **该类型已于 2026-09-18 整件删除**（`decisions.md` D92，零消费者）⇒ **收窄已无前置阻塞**；`External` 升正式字段为**顺手项**（`planning/auxiliary_split.md` **A4**）。**⏸ 2026-09-18 追加**：A4 已拍板**推迟到 D90 档 A** —— 现值域收窄**确实断了它的挂载路**（VSG 用法 = `scene->set_object("external", external)`），但 asg 现形态（主文件写**区间** + 外文件写本体）与 2.1 的「顶层 `files` 数组」**未必一致** ⇒ 很可能**重写**；作用/现状见 `audit/core/core_different.md` 族 7 新增两条 |
+| ✅ **3（M4 已落）** | **留扩展位 `kind="json"`** | 自定义 T（bridge source info 等）由 T 自己 `to_json/from_json`；既保可映射又不憋死上层。**已实施**：特化 `asg::ValueKindTraits<T>` 返回 `"JSON"` 即入值域（`metadata_test.cpp` 有实测用例） |
 
 **⚠️ 不得伤到的既有职责**：`Auxiliary` 现为**两职责合一**（`auxiliary.h:19-28` 明写）：① 元数据容器（← 本提案改造对象）② **观察者断链钩子**（`observer_ptr` 弱引用**全靠它**）⇒ **改造时职责必须拆开**，元数据可落盘、断链钩子留运行时。
 
@@ -308,7 +308,7 @@
 
 | 路径 | 做法 | 评价 |
 |---|---|---|
-| **(a) `extras` + 字段名对齐 3D Tiles** | `extras.pls.lod = { boundingVolume, geometricError, refine, children }` —— 字段名与语义**照抄 3D Tiles** | ✅ **推荐**：零注册成本、保真往返、**将来上 3D Tiles 是直译而非重写** |
+| **(a) `extras` + 字段名对齐 3D Tiles** | `extras.asg.lod = { boundingVolume, geometricError, refine, children }` —— 字段名与语义**照抄 3D Tiles** | ✅ **推荐**：零注册成本、保真往返、**将来上 3D Tiles 是直译而非重写** |
 | (b) 自注册 `EXT_pls_lod` | 走 Khronos 扩展注册 | ⚠️ 成本高、别的工具仍未实现 ⇒ 相比 (a) 只多了"名字更正式" |
 | (c) 顺手写 `MSFT_lod` | `ids` + `extras.MSFT_screencoverage` | ✅ 廉价加分项（Babylon 等会真的切） |
 | (d) LOD 载体直接用 3D Tiles | `tileset.json` 承载 LOD，glb 当 content | ✅ 分页/流式为主诉求时 |
@@ -336,7 +336,7 @@
 
 | 档 | 内容 | 用途 |
 |---|---|---|
-| **档 A：2.1 完整** | `files` / External Assets / Packaging / UID / `boundingVolume` / Shapes / `KHR_node_visibility` / GLB v3 | **PLS 自身往返、未来工具、领先适配** |
+| **档 A：2.1 完整** | `files` / External Assets / Packaging / UID / `boundingVolume` / Shapes / `KHR_node_visibility` / GLB v3 | **asg 自身往返、未来工具、领先适配** |
 | **档 B：2.0 + v2 兼容降级** | 多场景→单场景；External Assets→内联或复制；`boundingVolume`→extras；UID→`name`；Shapes→展开为 mesh；GLB v2 | **Blender / Cesium / 现有工具链**（它们今天读不了 2.1 独有部分） |
 
 **理由**：**双档 ≠ 妥协** —— 它让"率先支持"与"文件有人能读"同时成立；且**降级映射本身就是 2.1 与 2.0 的差值清单**，实现上只是同一份内部模型的两种发射器。
@@ -361,7 +361,7 @@
 | **2** | **入度统计口径**（含 `View` 起点、`External` 条目如何计入） | 切文件策略实现 |
 | **2** | **是否采用 Packaging**（`files` + bufferView 内嵌） | 文件布局与写出器 |
 | **2** | **UID 生成规则**（谁生成、何时生成、与 `Metadata` key 的关系） | External Assets 引用解析 |
-| **3** | **`extras.pls.lod` 字段表**（对齐 3D Tiles 哪几个字段：`boundingVolume`/`geometricError`/`refine`） | LOD 导出实现 |
+| **3** | **`extras.asg.lod` 字段表**（对齐 3D Tiles 哪几个字段：`boundingVolume`/`geometricError`/`refine`） | LOD 导出实现 |
 | — | **TF2 原生格式扩展名 + 版本头**（`.plst`/`.plsb` + magic/version） | 文件级 `ReaderWriter` |
 | — | **TF13** 是否用 External Assets 取代自研外链（与 `External` 对齐） | `External` 改造 |
 | — | ✅ **TF14** `ComputeBounds` 已提到最前并落地（2026-09-16） | 已解阻 —— LOD / 延迟加载 / 剔除三者的公共前置就位 |

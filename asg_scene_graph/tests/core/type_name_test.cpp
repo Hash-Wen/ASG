@@ -4,7 +4,7 @@
 // 当前覆盖：
 //   1. 内置类型：无空格原生名原样保留，含空格展开名统一到 cstdint 别名
 //      （MSVC 展开 unsigned char/short/int → uint8_t/uint16_t/uint32_t）；
-//   2. pls 类型：去 "asg::" 前缀（含模板参数内的）；
+//   2. asg 类型：去 "asg::" 前缀（含模板参数内的）；
 //   3. 嵌套模板："> >" 归一为 ">>"，结果无空格、可作序列化 class_name。
 // 注意断言值按 MSVC typeid 实测（GCC/Clang 侧同走 strip 后应一致）。
 // ---------------------------------------------------------------------------
@@ -31,7 +31,7 @@ TEST_CASE("core/type_name.h 内置类型名", "[core][type_name]")
     REQUIRE(asg::type_name<std::uint32_t>() == "uint32_t"); // unsigned int
 }
 
-TEST_CASE("core/type_name.h pls 类型与嵌套模板", "[core][type_name]")
+TEST_CASE("core/type_name.h asg 类型与嵌套模板", "[core][type_name]")
 {
     // 去命名空间限定。
     REQUIRE(asg::type_name<asg::Object>() == "Object");

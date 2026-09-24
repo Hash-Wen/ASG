@@ -7,7 +7,7 @@
 // （平面列表）的相交/包含测试 intersect/inside。
 //
 // 命名说明：模板类命名为 Plane（PascalCase）；别名保持小写（plane/dplane/
-// ldplane）。依赖 pls/maths/sphere.h（Sphere<T>）。不依赖任何图形 API。
+// ldplane）。依赖 asg/maths/sphere.h（Sphere<T>）。不依赖任何图形 API。
 //
 // 注：原版存在 template<typename R> explicit t_plane(const t_vec4<T>&) 重载，
 // 其模板参数 R 未使用且与非模板版本签名相同（原版笔误），此处删除；功能由
