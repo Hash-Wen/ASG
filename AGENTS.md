@@ -226,9 +226,9 @@ cmake --build --preset default
 
 # 测试（组织/tag/命名规范见 tests/README.md）
 ctest --preset default                    # 全部（单元组 3 条 + GPU 集成组 gpu 15 条 = 18，≈37s）
-ctest --preset default -R pls_core        # 只跑 core 域组
+ctest --preset default -R asg_core        # 只跑 core 域组
 ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
-pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
+asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
 
 # 安装（产出可分发的库包：include/ + lib/ + bin/ + share/asg/shaders）
 cmake --install .build --config Debug      # → <prefix>/（默认 .install，见 CMakePresets）

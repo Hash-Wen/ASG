@@ -22,7 +22,7 @@
 #   ⚠️ 改坏动作本身也要 fail-closed：正则未匹配到 `"POSITION":<int>` ⇒ 直接 FATAL_ERROR，
 #   否则"没改坏"会让该用例变成"对着好资产断言必须报错" ⇒ 恒红、被误判成环境问题。
 #
-# 传参：-DVALIDATOR=<exe> -DTEST_EXE=<pls_tests> -DASSET=<文件名> -DWORK_DIR=<目录>
+# 传参：-DVALIDATOR=<exe> -DTEST_EXE=<asg_tests> -DASSET=<文件名> -DWORK_DIR=<目录>
 #       [-DMUTATE=BOGUS_POSITION]
 # ---------------------------------------------------------------------------
 

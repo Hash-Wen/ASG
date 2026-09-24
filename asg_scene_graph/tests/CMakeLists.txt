@@ -17,33 +17,33 @@ find_package(Catch2 CONFIG REQUIRED)
 
 file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/*.cpp")
 
-add_executable(pls_tests ${test_sources})
+add_executable(asg_tests ${test_sources})
 
-target_link_libraries(pls_tests PRIVATE
+target_link_libraries(asg_tests PRIVATE
     asg::scenegraph
     Catch2::Catch2WithMain
 )
 
 # 多核编译（说明见 src/CMakeLists.txt）：25+ 个测试 TU 并行编译 + /FS 同步写 PDB。
 if(MSVC)
-    target_compile_options(pls_tests PRIVATE /MP /FS)
+    target_compile_options(asg_tests PRIVATE /MP /FS)
 endif()
 
 # 集成 CTest：同一 exe 以不同 Catch2 过滤参数注册分组（TestSpec 按 tag）：
-#   pls_all  全量
-#   pls_core 仅 [core]（后续模块按 [io] / [nodes] 等类推增补对应组）
+#   asg_all  全量
+#   asg_core 仅 [core]（后续模块按 [io] / [nodes] 等类推增补对应组）
 # 用 ctest -R <组名> / ctest -N 挑选运行；也可直接运行
-# pls_tests.exe "[core]" 等（TestSpec 语法见 README.md）。
+# asg_tests.exe "[core]" 等（TestSpec 语法见 README.md）。
 #
 # 注意：add_test 的 COMMAND 必须用生成器表达式 $<TARGET_FILE:...>，裸名在
 # 多配置生成器（Visual Studio）下无法定位实际产物（产物在 bin/<配置>/）。
 include(CTest)
 if(BUILD_TESTING)
-    add_test(NAME pls_all COMMAND $<TARGET_FILE:pls_tests>)
-    add_test(NAME pls_core COMMAND $<TARGET_FILE:pls_tests> "[core]")
-    add_test(NAME pls_io COMMAND $<TARGET_FILE:pls_tests> "[io]") # 首个 io 域测试（object_factory）
-    add_test(NAME pls_nodes COMMAND $<TARGET_FILE:pls_tests> "[nodes]") # 首个 nodes 域测试（compute_bounds）
-    set_tests_properties(pls_all pls_core pls_io pls_nodes PROPERTIES TIMEOUT 30)
+    add_test(NAME asg_all COMMAND $<TARGET_FILE:asg_tests>)
+    add_test(NAME asg_core COMMAND $<TARGET_FILE:asg_tests> "[core]")
+    add_test(NAME asg_io COMMAND $<TARGET_FILE:asg_tests> "[io]") # 首个 io 域测试（object_factory）
+    add_test(NAME asg_nodes COMMAND $<TARGET_FILE:asg_tests> "[nodes]") # 首个 nodes 域测试（compute_bounds）
+    set_tests_properties(asg_all asg_core asg_io asg_nodes PROPERTIES TIMEOUT 30)
 
     # --- 外部校验：官方 Khronos glTF-Validator（门禁；仅 configure 时找到它才注册）--------
     # 对应 `docs/planning/gltf_export_modes.md` §8 验收项 2「**可被第三方读**（唯一真判据）」：
@@ -58,18 +58,18 @@ if(BUILD_TESTING)
     if(ASG_GLTF_VALIDATOR)
         set(_gltf_ext_common
             -DVALIDATOR=${ASG_GLTF_VALIDATOR}
-            -DTEST_EXE=$<TARGET_FILE:pls_tests>)
+            -DTEST_EXE=$<TARGET_FILE:asg_tests>)
         # 正例 ①`.gltf`（`{Compat, External}`）：产物**必须** 0 error
         add_test(NAME gltf_external_validate
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_test.gltf
+                         -DASSET=asg_gltf_test.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 正例 ②`.glb`（`{Compat, Binary}` / GLB v2，单文件容器）：同一官方校验器同样校
         # GLBv2 容器本身（头 / chunk / 载荷）⇒「已落地的两档都在第三方判卷下」。
         add_test(NAME gltf_external_validate_glb
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_test.glb
+                         -DASSET=asg_gltf_test.glb
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-glb
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 正例 ③灯样本（`KHR_lights_punctual`）：根级扩展 `lights[]` 资源 + 节点 `light` 索引 +
@@ -77,7 +77,7 @@ if(BUILD_TESTING)
         # 实测报 2 个 error**，故本用例正是那条约束的常驻证据）。
         add_test(NAME gltf_external_validate_lights
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_lights.gltf
+                         -DASSET=asg_gltf_lights.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-lights
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 正例 ④纹理样本：`images`/`samplers`/`textures` 三件套 + 材质引用 + **旁路 PNG**。
@@ -86,7 +86,7 @@ if(BUILD_TESTING)
         # 半截字节必然报错）⇒ 这条用例是"我们写出的 PNG 是合法图片"的常驻证据。
         add_test(NAME gltf_external_validate_textures
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_tex.gltf
+                         -DASSET=asg_gltf_tex.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-textures
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 元用例：**故意写坏**（POSITION 索引越界）⇒ 校验器**必须报错** ⇒ 反证判据非空转。
@@ -96,7 +96,7 @@ if(BUILD_TESTING)
         #    要变异 GLB 得重算容器（收益低，故不做）。
         add_test(NAME gltf_external_validate_negative
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_test.gltf
+                         -DASSET=asg_gltf_test.gltf
                          -DMUTATE=BOGUS_POSITION
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-neg
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
@@ -104,13 +104,13 @@ if(BUILD_TESTING)
         # ⇒ 校验器会**解码 Data URI 并校资源**（`byteLength` 与解码字节数不一致即 1 error，已实测）。
         add_test(NAME gltf_external_validate_embedded
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_embedded.gltf
+                         -DASSET=asg_gltf_embedded.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-embedded
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 正例 ⑤相机（glTF **核心** `cameras[]`：投影参数 + 节点位姿；无扩展 ⇒ 校验器原生覆盖）
         add_test(NAME gltf_external_validate_camera
                  COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
-                         -DASSET=pls_gltf_camera.gltf
+                         -DASSET=asg_gltf_camera.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-camera
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb

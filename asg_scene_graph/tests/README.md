@@ -33,8 +33,8 @@ TEST_CASE("core/array3d.h 3D 访问/拷贝/比较", "[core][array3d][data][compa
 
 ```bash
 # CTest 组
-ctest --preset default -R pls_core    # 只跑 [core] 组
-ctest --preset default -R pls_all     # 全量
+ctest --preset default -R asg_core    # 只跑 [core] 组
+ctest --preset default -R asg_all     # 全量
 ctest --preset default -N             # 列出已注册测试
 
 # GPU 集成组（**非本目录单测**：跑 tools/scene_diff / dg_array_probe / ibl_probe，注册在 tools/CMakeLists.txt，
@@ -49,14 +49,14 @@ ctest --preset default -LE gpu        # 跳过 GPU 组（只跑本目录单测�
 ctest --preset default -L external    # 只跑外部校验组
 ctest --preset default -LE external   # 跳过外部校验组
 
-# 直接运行二进制（bin/<配置>/pls_tests.exe），TestSpec 语法：
-pls_tests "[core]"                    # 含 [core] 的用例
-pls_tests "[array3d]"                 # 指定文件面（等价“按文件跑”）
-pls_tests "[core][compare]"           # 单 spec 内多 tag = AND
-pls_tests "[core] ~[compare]"         # 排除；多个 spec 空格分隔 = OR
-pls_tests "*array3d*"                 # 用例名通配
-pls_tests --list-tests                # 列出全部用例名
-pls_tests --list-tags                 # 列出全部 tag
+# 直接运行二进制（bin/<配置>/asg_tests.exe），TestSpec 语法：
+asg_tests "[core]"                    # 含 [core] 的用例
+asg_tests "[array3d]"                 # 指定文件面（等价“按文件跑”）
+asg_tests "[core][compare]"           # 单 spec 内多 tag = AND
+asg_tests "[core] ~[compare]"         # 排除；多个 spec 空格分隔 = OR
+asg_tests "*array3d*"                 # 用例名通配
+asg_tests --list-tests                # 列出全部用例名
+asg_tests --list-tags                 # 列出全部 tag
 ```
 
 ## 3.1 常用跑法（**默认精简**；严格 / 全量要显式发话）

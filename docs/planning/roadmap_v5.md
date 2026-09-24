@@ -289,7 +289,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | V5.1.3 | `subtree split` **临时目录演练** | 演练 + 核对文件树 + 演练产物能 configure / build | V5.1.2 | ✅ **2026-09-24（C3b）**：分支 `c3bb17c`，树内顶层 = V5.1.2 清单（无夹带）；导出到**另一路径**后 configure / build 成功 |
 | V5.1.4 | 独立顶层 CMake | `project(asg_scene_graph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；shader 部署等价入口（包侧 `asg_SHADER_DIR` + 模板片段；伞仓内侧为 `asg_deploy_shaders`） | V5.1.3、V5.0.3 | ✅ **2026-09-24（C3）**：独立仓 configure / build / install 成功 |
 | V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(asg)` 编译 / 链接 / 运行三关 | V5.1.4 | ✅ **2026-09-24（C3）**：探针 `EXIT=0`（并抓到/修掉两个导出缺陷：C++20 属性、`find_dependency(RapidJSON)`） |
-| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`pls_tests` 按归属） | V5.1.4 | ✅ **2026-09-24（C3b）**：独立仓 `ctest -C Debug -LE gpu` ⇒ **10/10**（6 external + 4 单测）；顺带修掉独立树 DLL 落点缺陷 |
+| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`asg_tests` 按归属） | V5.1.4 | ✅ **2026-09-24（C3b）**：独立仓 `ctest -C Debug -LE gpu` ⇒ **10/10**（6 external + 4 单测）；顺带修掉独立树 DLL 落点缺陷 |
 
 #### V5.2 `pls_data_bridge` 独立
 

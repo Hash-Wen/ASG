@@ -151,8 +151,8 @@ rapidjson::Document parse_file(const std::filesystem::path& path)
 
 TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", "[io][gltf]")
 {
-    const auto gltf_path = temp_path("pls_gltf_test.gltf");
-    const auto bin_path = temp_path("pls_gltf_test.bin");
+    const auto gltf_path = temp_path("asg_gltf_test.gltf");
+    const auto bin_path = temp_path("asg_gltf_test.bin");
     std::filesystem::remove(gltf_path);
     std::filesystem::remove(bin_path);
 
@@ -210,7 +210,7 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
     REQUIRE(std::string(doc["meshes"][0]["extras"]["source"].GetString()) == "create_box");
 
     // --- 3. buffer / .bin ----------------------------------------------------
-    REQUIRE(std::string(doc["buffers"][0]["uri"].GetString()) == "pls_gltf_test.bin");
+    REQUIRE(std::string(doc["buffers"][0]["uri"].GetString()) == "asg_gltf_test.bin");
     const std::uint64_t byte_length = doc["buffers"][0]["byteLength"].GetUint64();
     REQUIRE(byte_length == std::filesystem::file_size(bin_path));
     REQUIRE(byte_length % 4 == 0); // 整体 4 字节对齐（同 GLB 的 BIN chunk 要求）
@@ -238,7 +238,7 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     const auto scene = make_scene();
 
     // pretty_json：产出可解析且有缩进
-    const auto pretty_path = temp_path("pls_gltf_pretty.gltf");
+    const auto pretty_path = temp_path("asg_gltf_pretty.gltf");
     asg::GltfWriteOptions pretty;
     pretty.pretty_json = true;
     REQUIRE(asg::write_gltf(scene, pretty_path.string(), pretty));
@@ -252,27 +252,27 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     //    "功能落地但旧断言还留着"）。本块只留仍未实现者。
     asg::GltfWriteOptions packaged;
     packaged.container = asg::GltfContainer::Packaged; // 2.1 Packaging（`files`）：TF13 未决
-    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), packaged));
+    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("asg_gltf_unused.gltf").string(), packaged));
 
     asg::GltfWriteOptions native_binary;
     native_binary.profile = asg::GltfProfile::Native;
     native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3（64 位，未实现）
-    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("pls_gltf_unused.glb").string(), native_binary));
+    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("asg_gltf_unused.glb").string(), native_binary));
 
 
     // 根不是场景节点 ⇒ false + warn
     auto not_a_node = asg::Material::create();
-    REQUIRE_FALSE(asg::write_gltf(not_a_node, temp_path("pls_gltf_unused2.gltf").string()));
+    REQUIRE_FALSE(asg::write_gltf(not_a_node, temp_path("asg_gltf_unused2.gltf").string()));
 
     cleanup(pretty_path);
-    cleanup(temp_path("pls_gltf_pretty.bin"));
+    cleanup(temp_path("asg_gltf_pretty.bin"));
 }
 
 TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确定性", "[io][gltf]")
 {
-    const auto glb_path = temp_path("pls_gltf_test.glb");
-    const auto ref_path = temp_path("pls_gltf_glbref.gltf");
-    const auto ref_bin_path = temp_path("pls_gltf_glbref.bin");
+    const auto glb_path = temp_path("asg_gltf_test.glb");
+    const auto ref_path = temp_path("asg_gltf_glbref.gltf");
+    const auto ref_bin_path = temp_path("asg_gltf_glbref.bin");
     std::filesystem::remove(glb_path);
     std::filesystem::remove(ref_path);
     std::filesystem::remove(ref_bin_path);
@@ -336,8 +336,8 @@ TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确�
 
 TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 2.0 不写", "[io][gltf]")
 {
-    const auto native_path = temp_path("pls_gltf_native.gltf");
-    const auto compat_path = temp_path("pls_gltf_native_compat.gltf");
+    const auto native_path = temp_path("asg_gltf_native.gltf");
+    const auto compat_path = temp_path("asg_gltf_native_compat.gltf");
     std::filesystem::remove(native_path);
     std::filesystem::remove(compat_path);
 
@@ -412,11 +412,11 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     // --- 3. Native 的其余容器组合：显式 false + warn（不产半成品）---------------
     asg::GltfWriteOptions native_binary = native;
     native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3
-    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("pls_gltf_unused_v3.glb").string(), native_binary));
+    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("asg_gltf_unused_v3.glb").string(), native_binary));
 
     asg::GltfWriteOptions native_packaged = native;
     native_packaged.container = asg::GltfContainer::Packaged; // 需 `files` + External Assets（TF13）
-    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("pls_gltf_unused_pkg.gltf").string(), native_packaged));
+    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("asg_gltf_unused_pkg.gltf").string(), native_packaged));
 
     // --- 4. 确定性（同路径两次逐字节一致；uuid 固定 ⇒ 可对拍）--------------------
     const std::vector<std::uint8_t> bytes = read_bytes(native_path);
@@ -424,14 +424,14 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE(read_bytes(native_path) == bytes);
 
     cleanup(native_path);
-    cleanup(temp_path("pls_gltf_native.bin"));
+    cleanup(temp_path("asg_gltf_native.bin"));
     cleanup(compat_path);
-    cleanup(temp_path("pls_gltf_native_compat.bin"));
+    cleanup(temp_path("asg_gltf_native_compat.bin"));
 }
 
 TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translation 即盒心）", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_native_nested.gltf");
+    const auto path = temp_path("asg_gltf_native_nested.gltf");
     std::filesystem::remove(path);
 
     // 组(0) → MatrixTransform(1，平移 (4,0,0)) → 几何(2，单位立方体)
@@ -468,13 +468,13 @@ TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translati
     REQUIRE(doc["shapes"].Size() == 1u); // 三个盒同尺寸 ⇒ 一个 shape（去重）
 
     cleanup(path);
-    cleanup(temp_path("pls_gltf_native_nested.bin"));
+    cleanup(temp_path("asg_gltf_native_nested.bin"));
 }
 
 TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写逐字节一致", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_rt.gltf");
-    const auto bin_path = temp_path("pls_gltf_rt.bin");
+    const auto path = temp_path("asg_gltf_rt.gltf");
+    const auto bin_path = temp_path("asg_gltf_rt.bin");
     std::filesystem::remove(path);
     std::filesystem::remove(bin_path);
 
@@ -536,12 +536,12 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     REQUIRE(read_bytes(bin_path) == payload_bytes);
 
     // --- fail-closed：文件不存在 ⇒ nullptr（而非"空场景"）------------------
-    REQUIRE(asg::read_gltf(temp_path("pls_gltf_rt_missing.gltf").string()) == nullptr);
+    REQUIRE(asg::read_gltf(temp_path("asg_gltf_rt_missing.gltf").string()) == nullptr);
 
     // --- `Native`（2.1）档：身份**才**落盘（`extras._pls_uuid`）-----------------
     asg::GltfWriteOptions native;
     native.profile = asg::GltfProfile::Native;
-    const auto native_path = temp_path("pls_gltf_rt_native.gltf");
+    const auto native_path = temp_path("asg_gltf_rt_native.gltf");
     std::filesystem::remove(native_path);
     REQUIRE(asg::write_gltf(transform, native_path.string(), native));
     const std::vector<std::uint8_t> native_bytes = read_bytes(native_path);
@@ -565,7 +565,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     REQUIRE(read_bytes(native_path) == native_bytes);
 
     cleanup(native_path);
-    cleanup(temp_path("pls_gltf_rt_native.bin"));
+    cleanup(temp_path("asg_gltf_rt_native.bin"));
 
     cleanup(path);
     cleanup(bin_path);
@@ -575,9 +575,9 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
 {
     // 带贴图样本：写 `{Compat, External}` ⇒ `.gltf` + `.bin` + `<name>_tex0.png` 三件同目录落盘。
     // 外部判据 = `tests/CMakeLists.txt` 的 `gltf_external_validate_textures`（官方校验器）。
-    const auto path = temp_path("pls_gltf_tex.gltf");
-    const auto bin_path = temp_path("pls_gltf_tex.bin");
-    const auto png_path = temp_path("pls_gltf_tex_tex0.png");
+    const auto path = temp_path("asg_gltf_tex.gltf");
+    const auto bin_path = temp_path("asg_gltf_tex.bin");
+    const auto png_path = temp_path("asg_gltf_tex_tex0.png");
     cleanup(path);
     cleanup(bin_path);
     cleanup(png_path);
@@ -618,7 +618,7 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
     // --- 纹理三件套（去重 + 枚举映射）---------------------------------------
     REQUIRE(doc.HasMember("images"));
     REQUIRE(doc["images"].Size() == 1u); // 两个材质槽引用同一 `Image*` ⇒ 去重
-    REQUIRE(std::string(doc["images"][0]["uri"].GetString()) == "pls_gltf_tex_tex0.png");
+    REQUIRE(std::string(doc["images"][0]["uri"].GetString()) == "asg_gltf_tex_tex0.png");
     REQUIRE(doc.HasMember("samplers"));
     REQUIRE(doc["samplers"].Size() == 1u);
     // ⚠️ 必须写 glTF 数值（引擎枚举是 0/1/2，而实测**校验器不校验这些枚举** ⇒ 写错无人发现）
@@ -689,7 +689,7 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
 
     // ② Embedded：走图片**自己的** data URI（且不产旁路 PNG）
     {
-        const auto emb_path = temp_path("pls_gltf_tex_emb.gltf");
+        const auto emb_path = temp_path("asg_gltf_tex_emb.gltf");
         cleanup(emb_path);
         asg::GltfWriteOptions embedded;
         embedded.container = asg::GltfContainer::Embedded;
@@ -700,7 +700,7 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
 
     // ③ Binary（GLB）：走 `bufferView` + `mimeType`（`bin_` 切片）
     {
-        const auto glb_path = temp_path("pls_gltf_tex.glb");
+        const auto glb_path = temp_path("asg_gltf_tex.glb");
         cleanup(glb_path);
         asg::GltfWriteOptions binary;
         binary.container = asg::GltfContainer::Binary;
@@ -716,8 +716,8 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
 
 TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extensionsUsed）+ 往返", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_lights.gltf");
-    const auto bin_path = temp_path("pls_gltf_lights.bin");
+    const auto path = temp_path("asg_gltf_lights.gltf");
+    const auto bin_path = temp_path("asg_gltf_lights.bin");
     std::filesystem::remove(path);
     std::filesystem::remove(bin_path);
 
@@ -890,7 +890,7 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     REQUIRE(read_sun2->intensity == 2.0f);
 
     // --- fail-closed：`extensionsRequired` 含不支持的扩展 ⇒ **拒绝读取**（规范语义）----
-    const auto required_path = temp_path("pls_gltf_required.gltf");
+    const auto required_path = temp_path("asg_gltf_required.gltf");
     {
         std::ofstream out(required_path, std::ios::binary | std::ios::trunc);
         REQUIRE(out.good());
@@ -903,7 +903,7 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     cleanup(required_path);
 
     // 对照：同文件**只**在 `extensionsUsed` 里出现（非必需）⇒ 可读（几何照读、扩展语义丢失 + warn）
-    const auto used_path = temp_path("pls_gltf_used_only.gltf");
+    const auto used_path = temp_path("asg_gltf_used_only.gltf");
     {
         std::ofstream out(used_path, std::ios::binary | std::ios::trunc);
         REQUIRE(out.good());
@@ -920,8 +920,8 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
 
 TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .bin）+ 确定性 + 往返", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_embedded.gltf");
-    const auto bin_path = temp_path("pls_gltf_embedded.bin");
+    const auto path = temp_path("asg_gltf_embedded.gltf");
+    const auto bin_path = temp_path("asg_gltf_embedded.bin");
 
     auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
@@ -980,7 +980,7 @@ TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .b
     asg::GltfWriteOptions native;
     native.profile = asg::GltfProfile::Native;
     native.container = asg::GltfContainer::Embedded;
-    const auto native_path = temp_path("pls_gltf_native_embedded.gltf");
+    const auto native_path = temp_path("asg_gltf_native_embedded.gltf");
     REQUIRE(asg::write_gltf(transform, native_path.string(), native));
     REQUIRE(asg::read_gltf(native_path.string()) != nullptr);
     cleanup(native_path);
@@ -990,8 +990,8 @@ TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .b
 
 TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖先变换）+ 往返", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_camera.gltf");
-    const auto bin_path = temp_path("pls_gltf_camera.bin");
+    const auto path = temp_path("asg_gltf_camera.gltf");
+    const auto bin_path = temp_path("asg_gltf_camera.bin");
 
     // 场景：MatrixTransform(平移 4) → Group → [几何, 相机]
     // ⚠️ 相机刻意挂在**变换之下**：引擎的视图矩阵是**世界空间**的、而 glTF 节点矩阵要的是**局部**的
@@ -1111,11 +1111,11 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
     off_center->set_projection_matrix(asg::perspective(-0.1f, 1.1f, -0.5f, 0.5f, 0.1f, 100.0f));
     auto scene2 = asg::Group::create();
     scene2->add_child(off_center);
-    REQUIRE(asg::write_gltf(scene2, temp_path("pls_gltf_offcenter.gltf").string(), options));
-    const auto off_doc = parse_file(temp_path("pls_gltf_offcenter.gltf"));
+    REQUIRE(asg::write_gltf(scene2, temp_path("asg_gltf_offcenter.gltf").string(), options));
+    const auto off_doc = parse_file(temp_path("asg_gltf_offcenter.gltf"));
     REQUIRE_FALSE(off_doc.HasMember("cameras")); // 相机被跳过 ⇒ 不产 `cameras[]`
-    cleanup(temp_path("pls_gltf_offcenter.gltf"));
-    cleanup(temp_path("pls_gltf_offcenter.bin"));
+    cleanup(temp_path("asg_gltf_offcenter.gltf"));
+    cleanup(temp_path("asg_gltf_offcenter.bin"));
 
     cleanup(path);
     cleanup(bin_path);
@@ -1123,7 +1123,7 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
 
 TEST_CASE("io/gltf.h 自身往返（GLB）：读回一致 + 同路径重写逐字节一致", "[io][gltf]")
 {
-    const auto path = temp_path("pls_gltf_rt.glb");
+    const auto path = temp_path("asg_gltf_rt.glb");
     std::filesystem::remove(path);
 
     auto group = asg::Group::create();

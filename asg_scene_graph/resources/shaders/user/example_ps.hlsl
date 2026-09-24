@@ -38,6 +38,6 @@ float4 main(in AsgPSInput ps_input) : SV_Target
     const float ndl = max(dot(n, l), 0.0);
 
     // 双段 toon（与内置的 Blinn-Phong + spec 明显不同）。
-    const float3 light = g_ambient.xyz + g_directional.xyz * pls_toon_ramp(ndl);
+    const float3 light = g_ambient.xyz + g_directional.xyz * asg_toon_ramp(ndl);
     return float4(albedo * light, 1.0);
 }

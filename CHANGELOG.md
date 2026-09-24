@@ -1455,3 +1455,24 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：族④ 残留**逐 token 全 0** ✓（13 类；**文档面仅"迁移表"**按设计保留旧名 ✓）；`ctest -LE gpu` ⇒ **13/13** ✓；`-L doc` ⇒ **1/1** ✓。**"不兼容旧名"**已写进 `env_variables.md` 新增的迁移节（旧名设了没有任何效果 ✓）。
 
 **边界**：历史面**保留旧名** ✓（`CHANGELOG.md` / `docs/planning/archive/` / `docs/verification/` / `docs/decisions/` / `docs/audit/` —— 记的是当时的名字 ✓，如 `decisions/backlog.md` 的讨论引文 ✓）。仍单列：**族⑤** 数据键（`pls_uuid`/`pls_kinds`，改即破坏既有 `.gltf` ✗）；**族②**（`pls_tests`/`pls_gltf_*`）与 **族③**（仓名 `pls_scenegraph`/`pls_data_bridge`/`pls_examples`、目录名 `pls_project`）待各自处理 ✓。`shader_contract.md §8` 的 `#ifdef PLS_GL` 是**举例用的假想宏**（仓内无此宏 ✓）⇒ 刻意保留 ✓。
+
+---
+
+## [v5 C12] 测试/产物名收口：`pls_tests` / `pls_<域>` / `pls_gltf_*` → `asg_*` / Test & Fixture Naming
+
+**日期**：2026-09-25 ｜ **依据**：C11 后遗留的**族②**（纯仓内名 ✓ 无外部所有者 ⇒ 改名零兼容风险 ✓）。
+
+**变更（9 文件）**
+- **测试目标与用例名**：`pls_tests` → **`asg_tests`**；四组用例 `pls_all`/`pls_core`/`pls_io`/`pls_nodes` → **`asg_all`/`asg_core`/`asg_io`/`asg_nodes`**。
+- **glTF 夹具基名**：`pls_gltf_*` → **`asg_gltf_*`**（51 处 ✓）：写侧 `tests/io/gltf_test.cpp` 与**外部校验**侧 `tests/CMakeLists.txt` 的 `-DASSET=` **同步改** ✓（两侧不同步就是 7 条 external 直接红 ✗）。
+- **样例 shader 辅助函数**：`pls_toon_ramp` → **`asg_toon_ramp`**（`user/common.hlsli` + `user/example_ps.hlsl`）—— C10 边界里"刻意不动"的这一项**至此收口** ✓。
+- 落点：`tests/CMakeLists.txt`、`tests/io/gltf_test.cpp`、`tests/README.md`、`cmake/validate_gltf.cmake`、`AGENTS.md`、`docs/planning/{roadmap_v5,target_format_mapping}.md`。
+
+**判据**
+- **用例集合不变**：`ctest -N` ⇒ `Total Tests: **44 → 44**` ✓（只换名字，不换集合 ✓）。
+- 非 GPU：`ctest -LE gpu` ⇒ **13/13** ✓（含 7 条**外部校验** ⇒ 夹具基名改名**端到端**已验证 ✓）。
+- GPU 四端：`ctest -L gpu` ⇒ **31/31**（186 s ✓；`gpu_t2a`/`gpu_t2b` 会**实际编译**改名后的样例 shader ⇒ 覆盖 `asg_toon_ramp` ✓）。
+- 族② 残留（历史面之外）**逐 token 全 0** ✓；越界族未触碰 ✓（`pls_uuid`/`pls_kinds`/`pls_scenegraph`/`pls_project`/`pls_data_bridge`/`pls_examples`）。
+- 产物换名：`bin/Debug` 由 `pls_tests.exe` 换成 **`asg_tests.exe`** ✓（旧名已删 —— 清理**限定到目录** ✓，不再全树 glob ✓）。
+
+**边界**：历史面保留旧名 ✓（`CHANGELOG.md` / `archive` / `verification` / `decisions` / `audit`）。仍单列：**族⑤** 数据键（`pls_uuid` / `pls_kinds` ⇒ 需**兼容策略**拍板）；**族③** 仓名与目录名（`pls_scenegraph` / `pls_data_bridge` / `pls_examples` / `pls_project`，含 roadmap 里 **D80「不改名」**的陈旧叙述 ✓）。
