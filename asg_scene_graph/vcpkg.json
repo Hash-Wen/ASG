@@ -1,0 +1,10 @@
+{
+  "name": "asg-scene-graph",
+  "version-string": "0.1.0",
+  "description": "asg — Agnostic Scene Graph（多后端场景图库；本 manifest 只含库仓自身依赖，不含 assimp/stb 等数据桥依赖）。",
+  "dependencies": [
+    "catch2",
+    "glfw3",
+    "rapidjson"
+  ]
+}

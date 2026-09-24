@@ -285,11 +285,11 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.1.1 | 跨仓耦合审计（**只读，先行**） | 全仓 CMake 清点 `${PROJECT_SOURCE_DIR}` / `${CMAKE_SOURCE_DIR}` / `../` / `PROJECT_*`（已知清单见 §4.2） | 无 | 清单与归属落定（可加"零命中"断言） |
-| V5.1.2 | 仓内文件清单定稿 | `include/` + `src/` + `resources/shaders/` + `cmake/pls-config.cmake.in` + `tests/` + `vcpkg.json`(glfw3 / catch2) + `AGENTS.md` 编码约定节 | V5.1.1 | 清单冻结、逐项可核对 |
+| V5.1.2 | 仓内文件清单定稿 | `include/` + `src/` + `resources/shaders/` + `cmake/asg-config.cmake.in` + `tests/` + `vcpkg.json`(glfw3 / catch2 / rapidjson) + `AGENTS.md` 编码约定节 | V5.1.1 | **2026-09-24（C3）**：除 `AGENTS.md` 外全部就位（自带顶层 CMakeLists 亦可 configure） |
 | V5.1.3 | `subtree split` **临时目录演练** | 演练 + 核对文件树 + 演练产物能 configure / build | V5.1.2 | 演练通过（**不可逆动作前必做**） |
-| V5.1.4 | 独立顶层 CMake | `project(pls_scenegraph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；`pls_deploy_shaders` 等价入口落地 | V5.1.3、V5.0.3 | 独立仓 configure 成功 |
-| V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(pls)` 编译 / 链接 / 运行三关 | V5.1.4 | 探针 `EXIT=0` |
-| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`pls_all` / `pls_core` / `pls_io` 按归属） | V5.1.4 | 全绿 |
+| V5.1.4 | 独立顶层 CMake | `project(asg_scene_graph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；shader 部署等价入口（包侧 `asg_SHADER_DIR` + 模板片段；伞仓内侧为 `asg_deploy_shaders`） | V5.1.3、V5.0.3 | ✅ **2026-09-24（C3）**：独立仓 configure / build / install 成功 |
+| V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(asg)` 编译 / 链接 / 运行三关 | V5.1.4 | ✅ **2026-09-24（C3）**：探针 `EXIT=0`（并抓到/修掉两个导出缺陷：C++20 属性、`find_dependency(RapidJSON)`） |
+| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`pls_tests` 按归属） | V5.1.4 | ⬜ **未验**（C3 的独立构建用 `-DASG_BUILD_TESTS=OFF`；伞仓内 11/11 ✅） |
 
 #### V5.2 `pls_data_bridge` 独立
 

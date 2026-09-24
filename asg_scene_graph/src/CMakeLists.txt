@@ -131,13 +131,20 @@ add_library(asg::scenegraph ALIAS asg)
 # libasg.a —— 避免 `scenegraph.dll` 这种过于通用、易与其它库撞名的产物名）。
 set_target_properties(asg PROPERTIES EXPORT_NAME scenegraph)
 
+# C++20：**必须 PUBLIC**（随导出 target 传给消费方）。
+# 实测教训（C3 干净消费方探针）：目录级 `set(CMAKE_CXX_STANDARD 20)` **不外传** ⇒ 消费方按
+# 默认标准（MSVC 默认 C++14）编公开头时直接炸：`core/ref_ptr.h` 报
+# `C7525: 内联变量至少需要 "/std:c++17"` + `C2061: 语法错误: 标识符"ReferenceCounted"`。
+# ⇒ 「本库要求 C++20」是**接口契约**，不是本目录的编译选项。
+target_compile_features(asg PUBLIC cxx_std_20)
+
 # 公共头文件目录（使用方通过 #include <asg/...> 访问）。
 # BUILD_INTERFACE 供源树内使用（examples / tools / tests），INSTALL_INTERFACE 供
 # install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 asg 是顶层
 # 工程，一旦 asg 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
 target_include_directories(asg
     PUBLIC
-        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/asg_scene_graph/include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
 
@@ -311,7 +318,7 @@ if(WIN32)
     )
 endif()
 
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/asg_scene_graph/include/
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/
     DESTINATION include
     FILES_MATCHING PATTERN "*.h"
 )

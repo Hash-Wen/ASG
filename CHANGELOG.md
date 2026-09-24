@@ -1290,3 +1290,20 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程中两处自纠**：① `Camera::clone` **没有**默认参数（与 `Light` 不同）⇒ 读侧必须显式传 `CopyOp`；② "读回再写出逐字节一致"对相机**不成立**（投影参数是 `tan/atan` + 矩阵求逆**反解**来的，末位漂移是 float 的本性）⇒ 判据改为"同一场景重写逐字节一致 + 往返闭环数值等价（1e-5）"，并在测试注释里写明理由。
 
 **边界**：正交相机 / 偏心投影不表达（跳过 + warn）；缺 `aspectRatio` / `zfar` 的 glTF 相机不读；Packaged（TF13）/ GLB v3 / 纹理仍未做。
+
+---
+
+## [v5 C3] 库仓独立可构建 / Repository-Standalone Build of `asg_scene_graph`
+
+**日期**：2026-09-24 ｜ **依据**：`docs/planning/roadmap_v5.md` V5.1.4 / V5.1.5（消 §4.2 的 ① ② 两个断裂点）。
+
+**变更**：库仓自带顶层 CMakeLists（`project(asg_scene_graph VERSION 0.1.0)` + `DILIGENT_INSTALL_DIR` **显式必填** + validator 发现 + shader 安装 + tests 自注册 ⇒ 独立与"被伞仓纳入"共用一份定义，库内路径一律锚 `PROJECT_SOURCE_DIR`）；`cmake/{asg-config.cmake.in,validate_gltf.cmake}` 移入 `asg_scene_graph/cmake/`、`asg_data_bridge-config.cmake.in` 移入 `asg_data_bridge/cmake/`；新增 `asg_scene_graph/vcpkg.json`；伞仓顶层瘦身为工程级；`pls_deploy_shaders` → `asg_deploy_shaders`。
+
+**判据**
+- **库仓独立**：`cmake -S asg_scene_graph`（自带 manifest）→ `--target INSTALL` 成功 ⇒ `include/asg/**` + `lib/cmake/asg/{asg-config,asgTargets,asg-config-version}.cmake` + `share/asg/shaders`（18 文件）。
+- **干净消费方探针**（`find_package(asg)` 三关）：编译 / 链接 / 运行全过，输出 `asg probe: asg::MatrixTransform / asg::DirectionalLight / children=1`，**`EXIT=0`**。
+- **伞仓无回归**：`ctest -LE gpu` **11/11** ✓。
+
+🧭 **探针抓到两个真缺陷（已修 —— 这正是探针存在的意义）**：① **C++20 未随 target 导出**：目录级 `CMAKE_CXX_STANDARD` 不外传 ⇒ 消费方按默认标准编公开头当场炸（`ref_ptr.h` 报 `C7525`）⇒ 改 `target_compile_features(asg PUBLIC cxx_std_20)`；② **PUBLIC 依赖缺 `find_dependency`**：导出接口里是裸名 `RapidJSON` ⇒ 消费方 `LNK1104: 无法打开文件"RapidJSON.lib"`（纯头文件本无 .lib）⇒ 包配置补 `find_dependency(RapidJSON CONFIG)`。
+
+**边界**：`Packaged`（2.1 `files` / TF13）仍未做；V5.1.3（`subtree split` 演练）与 V5.1.6（独立仓跑测试）**未验**（本次独立构建用 `-DASG_BUILD_TESTS=OFF`）；库仓尚无自带 `AGENTS.md` / `LICENSE`。

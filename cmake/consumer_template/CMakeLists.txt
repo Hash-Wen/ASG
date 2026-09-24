@@ -1,5 +1,5 @@
 # ===========================================================================
-# PLS 消费方工程模板 / PLS consumer project template
+# asg 消费方工程模板 / asg consumer project template
 #
 # 用法：把本目录整个拷进你的工程（或按需摘取本文件），把工程名 `my_app` 与源文件
 #       换成你自己的。依赖：**只用 asg 的 install 产物**，不需要 asg 源码树。
@@ -38,6 +38,14 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 find_package(asg CONFIG REQUIRED)
 # 需要读 obj/gltf/图片时再打开（它自身会 find_dependency(asg, assimp)）：
 # find_package(asg_data_bridge CONFIG REQUIRED)
+
+# 变量齐备性断言（照 C3「干净消费方探针」的做法）：包配置一旦漏暴露这两个变量，
+# 这里立刻报错，而不是让下面的 copy_directory 拿空路径去报一个难定位的错。
+foreach(_asg_var asg_SHADER_DIR asg_RUNTIME_DIR)
+    if(NOT DEFINED ${_asg_var})
+        message(FATAL_ERROR "asg-config.cmake 未暴露 ${_asg_var}（见 asg_scene_graph/cmake/asg-config.cmake.in）")
+    endif()
+endforeach()
 
 add_executable(my_app main.cpp)          # ← 改成本工程的源文件
 target_link_libraries(my_app PRIVATE asg::scenegraph)

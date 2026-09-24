@@ -64,7 +64,7 @@ install(EXPORT asg_data_bridgeTargets
 include(CMakePackageConfigHelpers)
 
 configure_package_config_file(
-    ${PROJECT_SOURCE_DIR}/cmake/asg_data_bridge-config.cmake.in
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/asg_data_bridge-config.cmake.in
     ${CMAKE_CURRENT_BINARY_DIR}/asg_data_bridge-config.cmake
     INSTALL_DESTINATION lib/cmake/asg_data_bridge
 )

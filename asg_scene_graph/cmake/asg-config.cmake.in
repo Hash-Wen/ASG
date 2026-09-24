@@ -11,6 +11,14 @@
 #   target_link_libraries(app PRIVATE asg::scenegraph)     # 自动带 ASG_USE_DLL 与 include 路径
 # ---------------------------------------------------------------------------
 
+# PUBLIC 依赖必须先解析（否则导出的 INTERFACE_LINK_LIBRARIES 里那个名字无人认领）。
+# 实证（C3 干净消费方探针）：本库 link 的是 vcpkg 端口的别名 `rapidjson`，`install(EXPORT)`
+# 记录的是它的**真名** `RapidJSON`（见 asgTargets.cmake 的 INTERFACE_LINK_LIBRARIES）；
+# 不在此 find_dependency ⇒ 消费方把它当**裸库名** ⇒ 链接期
+# `LNK1104: 无法打开文件"RapidJSON.lib"`（rapidjson 是纯头文件，本无 .lib）。
+include(CMakeFindDependencyMacro)
+find_dependency(RapidJSON CONFIG)
+
 include("${CMAKE_CURRENT_LIST_DIR}/asgTargets.cmake")
 
 # shader 契约资产目录（install 时由顶层 CMakeLists.txt 来自 resources/shaders/）。
@@ -43,20 +51,20 @@ set(asg_RUNTIME_DIR "${PACKAGE_PREFIX_DIR}/bin/$<CONFIG>")
 # 被读取去初始化属性，而此处必须等 include(Targets) 之后才知道装了哪些配置——那时目标
 # 早已创建，变量set 太晚（实测无效）。目标属性则与顺序无关，且可逐个加。
 # ---------------------------------------------------------------------------
-get_property(_pls_imported_configs TARGET asg::scenegraph PROPERTY IMPORTED_CONFIGURATIONS)
-if(_pls_imported_configs)
-    list(GET _pls_imported_configs 0 _pls_fallback_config)
-    foreach(_pls_config Debug Release MinSizeRel RelWithDebInfo)
-        string(TOUPPER "${_pls_config}" _pls_config_upper)
-        if(NOT "${_pls_config_upper}" IN_LIST _pls_imported_configs)
-            set_property(TARGET asg::scenegraph APPEND PROPERTY MAP_IMPORTED_CONFIG_${_pls_config_upper}
-                         "${_pls_fallback_config}")
+get_property(_asg_imported_configs TARGET asg::scenegraph PROPERTY IMPORTED_CONFIGURATIONS)
+if(_asg_imported_configs)
+    list(GET _asg_imported_configs 0 _asg_fallback_config)
+    foreach(_asg_config Debug Release MinSizeRel RelWithDebInfo)
+        string(TOUPPER "${_asg_config}" _asg_config_upper)
+        if(NOT "${_asg_config_upper}" IN_LIST _asg_imported_configs)
+            set_property(TARGET asg::scenegraph APPEND PROPERTY MAP_IMPORTED_CONFIG_${_asg_config_upper}
+                         "${_asg_fallback_config}")
         endif()
     endforeach()
-    unset(_pls_fallback_config)
+    unset(_asg_fallback_config)
 endif()
-unset(_pls_imported_configs)
-unset(_pls_config)
-unset(_pls_config_upper)
+unset(_asg_imported_configs)
+unset(_asg_config)
+unset(_asg_config_upper)
 
 check_required_components(asg)

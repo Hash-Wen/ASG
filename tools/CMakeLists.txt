@@ -26,7 +26,7 @@ add_executable(scene_diff
 )
 target_link_libraries(scene_diff PRIVATE asg::scenegraph asg_data_bridge)
 target_link_libraries(scene_diff PRIVATE glfw)
-pls_deploy_shaders(scene_diff)
+asg_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
 add_custom_command(TARGET scene_diff POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -48,7 +48,7 @@ add_executable(material_diff
     material_diff/main.cpp
 )
 target_link_libraries(material_diff PRIVATE asg::scenegraph)
-pls_deploy_shaders(material_diff)
+asg_deploy_shaders(material_diff)
 
 # E.1 压测：程序化大场景（--count 个独立立方体 draw），验证 deferred 并行录制
 # （--threads 0/1/4）的 cpu_submit 加速比。统计需 ASG_BENCH=1。
@@ -56,7 +56,7 @@ add_executable(mt_stress
     mt_stress/main.cpp
 )
 target_link_libraries(mt_stress PRIVATE asg::scenegraph)
-pls_deploy_shaders(mt_stress)
+asg_deploy_shaders(mt_stress)
 
 # 多后端最小验证：对照 DG 官方 Tutorial01，独立于 PLS backend 验证 Diligent 在
 # D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
