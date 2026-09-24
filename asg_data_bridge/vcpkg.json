@@ -1,0 +1,9 @@
+{
+  "name": "asg-data-bridge",
+  "version-string": "0.1.0",
+  "description": "asg 数据桥（外部模型 / 图片 → asg 纯数据）。只含本仓自身依赖：assimp（模型解析）+ stb（图片解码/编码）。",
+  "dependencies": [
+    "assimp",
+    "stb"
+  ]
+}

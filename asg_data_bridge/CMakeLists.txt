@@ -1,14 +1,42 @@
+cmake_minimum_required(VERSION 3.24)
+
 # ---------------------------------------------------------------------------
-# asg_data_bridge：数据桥工程（对齐 vsgXchange），外部数据（模型/图片）→ asg 纯数据。
+# asg_data_bridge：数据桥（对齐 vsgXchange），外部数据（模型 / 图片）→ asg 纯数据。
 #
-# 命名空间 asg_data_bridge::，不并入 asg::；依赖 asg 库 + assimp（vcpkg manifest）。
-# 当前为静态库（最简：避免 DLL 导出宏额外工作，示例直接链接；后续如需 DLL 再转）。
+# 命名空间 asg::db（不并入 asg::）；当前为**静态库**（最简：避免 DLL 导出宏额外工作）。
+#
+# ⚠️ 本文件**既是独立仓的顶层**，也可被总集以 `add_subdirectory(asg_data_bridge)` 纳入：
+#   · 独立：`cmake -S asg_data_bridge -B build`（自带 `vcpkg.json` / `CMakePresets.json`），
+#     库依赖经 **find_package(asg CONFIG)** 取得（先构建+安装库仓，或用 CMAKE_PREFIX_PATH 指过去）；
+#   · 总集：`asg::scenegraph` 已由库仓的 `add_subdirectory` 定义 ⇒ 直接复用，**不做** find_package。
+#   两种形态共用同一份定义；本文件路径一律锚 `CMAKE_CURRENT_SOURCE_DIR`（= 本目录）。
 #
 # assimp：vcpkg 提供 CONFIG 包，target 为 assimp::assimp（含其传递依赖）。
-# stb：header-only 图片解码（stb_image.h）。vcpkg 的 stb port 不提供 CMake config 包
-# （无 stbConfig.cmake，无法 find_package），改由 vcpkg toolchain 自动把其 include
-# 目录加入编译，代码里 #include <stb_image.h> 即可（stb_image_impl.cpp 定义实现）。
+# stb：header-only（stb_image.h）。vcpkg 的 stb port **不提供** CMake config 包（无法
+#   find_package），改由 vcpkg toolchain 自动把其 include 目录加入编译，代码里
+#   `#include <stb_image.h>` 即可（`stb_image_impl.cpp` 定义实现）。
 # ---------------------------------------------------------------------------
+project(asg_data_bridge
+        VERSION 0.1.0
+        DESCRIPTION "asg 数据桥：外部模型 / 图片 → asg 纯数据（assimp + stb）"
+        LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/utf-8) # 本仓与库头均含中文注释：缺它 MSVC 有"行连接"风险
+endif()
+
+# 运行期产物落 `bin/<配置>`（与库仓同一约定；本仓是静态库，受益的是链接它的 exe 与测试）
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+
+# 库依赖：总集内 target 已存在 ⇒ 跳过；独立构建 ⇒ 从**安装产物**取（V5.2.3 的"发布态"）。
+# （开发态的 FetchContent 变体见 roadmap_v5 V5.2.3 / MD2，需要时再加，不影响此处。）
+if(NOT TARGET asg::scenegraph)
+    find_package(asg CONFIG REQUIRED)
+endif()
 
 find_package(assimp CONFIG REQUIRED)
 

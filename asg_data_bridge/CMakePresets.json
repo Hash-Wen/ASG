@@ -1,0 +1,25 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "asg_data_bridge 独立仓（Default）",
+      "description": "桥仓独立构建：Windows + vcpkg manifest。机器相关项走环境变量（不入库）：VCPKG_ROOT（vcpkg 根）、ASG_PREFIX_PATH（库仓 asg 的 install 前缀，供 find_package(asg) 用）。",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/.build",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "CMAKE_PREFIX_PATH": "$env{ASG_PREFIX_PATH}",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default",
+      "configurePreset": "default"
+    }
+  ]
+}
