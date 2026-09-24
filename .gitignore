@@ -67,4 +67,4 @@ Thumbs.db
 *.log
 
 # 数据桥模型资源：Wavefront OBJ 是模型文件（非 C++ 编译产物 *.obj），需从上方 *.obj 忽略规则中豁免
-!pls_data_bridge/resource/**/*.obj
+!asg_data_bridge/resource/**/*.obj

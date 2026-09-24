@@ -30,7 +30,7 @@ pls_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
 add_custom_command(TARGET scene_diff POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/../pls_data_bridge/resource/model/gltf/ToyCar
+        ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/gltf/ToyCar
         $<TARGET_FILE_DIR:scene_diff>/ToyCar
 )
 
@@ -235,7 +235,7 @@ if(BUILD_TESTING)
     # 六视角 `vk vs gl` 全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
     # ⇒ 判据：**资产必须带超出 [0,1] 的 UV**；换资产时要重新确认这一点，否则本用例退化成恒真的摆设。
     gpu_case(gpu_uv_tiled --scene toycar
-             --model ${CMAKE_CURRENT_SOURCE_DIR}/../pls_data_bridge/resource/model/obj/female02/female02.obj
+             --model ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/obj/female02/female02.obj
              --out ${_scene_diff_out}/uv-tiled)
 
     # 元断言（**成片度判据的正例**，2026-09-15）：往 `gl` 的读回图中央注入一块 48×48（= 2304 px =

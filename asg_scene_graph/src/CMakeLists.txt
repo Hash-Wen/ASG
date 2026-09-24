@@ -31,7 +31,10 @@
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 # ---------------------------------------------------------------------------
 set(DILIGENT_INSTALL_DIR
-    "${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL"
+    # ⚠️ 锚在**仓根**（`CMAKE_SOURCE_DIR`）而非本文件相对层级：本文件随目录归位会下沉，
+    # 用 `CMAKE_CURRENT_LIST_DIR/../..` 会少一级（= 归位后 configure 直接找不到 Diligent，
+    # 且报错与"目录归位"表面无关，极难联想）。C3（库仓独立）时改为**显式必填**。
+    "${CMAKE_SOURCE_DIR}/../.github_codes/DiligentEngine/INSTALL"
     CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
 
 # ---------------------------------------------------------------------------
@@ -131,7 +134,7 @@ add_library(pls::pls ALIAS pls)
 # 工程，一旦 pls 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
 target_include_directories(pls
     PUBLIC
-        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/asg_scene_graph/include>
         $<INSTALL_INTERFACE:include>
 )
 
@@ -305,7 +308,7 @@ if(WIN32)
     )
 endif()
 
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/asg_scene_graph/include/
     DESTINATION include
     FILES_MATCHING PATTERN "*.h"
 )

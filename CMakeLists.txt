@@ -120,14 +120,14 @@ endif()
 # ---------------------------------------------------------------------------
 # 核心库（单库 + 功能域划分：core / maths / nodes / io / backend）
 # ---------------------------------------------------------------------------
-add_subdirectory(src)
+add_subdirectory(asg_scene_graph/src)
 
 # ---------------------------------------------------------------------------
 # 数据桥（外部模型/图片 → pls 纯数据，依赖 assimp）。
 # 在 examples 之前添加，使 examples 里依赖 pls_data_bridge 的示例可引用其 target。
 # ---------------------------------------------------------------------------
 if(PLS_BUILD_DATA_BRIDGE)
-    add_subdirectory(pls_data_bridge)
+    add_subdirectory(asg_data_bridge)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -139,7 +139,7 @@ endif()
 # 源目录经 PLS_SHADER_SOURCE_DIR 暴露（可覆盖）：将来 examples/ 或 tools/ 迁出为独立
 # 工程时，改由 pls 库分发（share/pls/shaders）并覆盖此变量即可，无需改下游 CMake。
 if(NOT DEFINED PLS_SHADER_SOURCE_DIR)
-    set(PLS_SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/resources/shaders"
+    set(PLS_SHADER_SOURCE_DIR "${PROJECT_SOURCE_DIR}/asg_scene_graph/resources/shaders"
         CACHE PATH "shader 契约资产源目录（部署到各 target 运行目录的 shaders/）")
 endif()
 
@@ -154,7 +154,7 @@ endfunction()
 # shader 契约资产随库安装（share/pls/shaders），供外部工程经 find_package(pls) 的
 # pls_SHADER_DIR 消费（见 cmake/pls-config.cmake.in）。这些文件是**库的契约产物**
 # （ABI 头 + PLS 包装源 + 用户样板），不随 examples 走。
-install(DIRECTORY ${PROJECT_SOURCE_DIR}/resources/shaders/
+install(DIRECTORY ${PROJECT_SOURCE_DIR}/asg_scene_graph/resources/shaders/
     DESTINATION share/pls/shaders
 )
 
@@ -162,7 +162,7 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/resources/shaders/
 # 示例程序（面向使用方演示 API 用法）
 # ---------------------------------------------------------------------------
 if(PLS_BUILD_EXAMPLES)
-    add_subdirectory(examples)
+    add_subdirectory(asg_examples)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -177,5 +177,5 @@ endif()
 # ---------------------------------------------------------------------------
 if(PLS_BUILD_TESTS)
     enable_testing()
-    add_subdirectory(tests)
+    add_subdirectory(asg_scene_graph/tests)
 endif()

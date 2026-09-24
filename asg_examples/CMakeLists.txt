@@ -48,6 +48,6 @@ pls_deploy_shaders(model_viewer)
 # 拷贝 female02 模型资源（obj + mtl + 贴图）到运行目录，示例用相对路径读取。
 add_custom_command(TARGET model_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/../pls_data_bridge/resource/model/obj/female02
+        ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/obj/female02
         $<TARGET_FILE_DIR:model_viewer>/female02
 )
