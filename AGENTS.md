@@ -62,7 +62,7 @@ pls_project/
 │   └── audit/              #   ⑦ 审计：core/（core 域 ↔ VSG 逐项对照审计工作区）
 ├── include/                # 公共头文件（使用方通过 #include <asg/...> 访问）
 │   └── asg/
-│       ├── export.h        # 统一导出宏 PLS_API
+│       ├── export.h        # 统一导出宏 ASG_API
 │       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
 │       ├── maths/          #   数学（vec/mat/quat/transform…）
 │       ├── nodes/          #   场景图（Node/Group/Geometry）
@@ -167,9 +167,9 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 5. **数学/矩阵约定**：矩阵采用列主序（column-major），与 Diligent/Vulkan/OpenGL 一致；`maths` 域类型不依赖 Diligent 类型，若需互转在 `backend` 域做显式转换。
 
 6. **跨平台与动态库导出（Linux 兼容）**：
-   - 单库 `asg` 使用**一个统一导出宏 `PLS_API`**，定义在 `include/asg/export.h`。
+   - 单库 `asg` 使用**一个统一导出宏 `ASG_API`**，定义在 `include/asg/export.h`。
    - 导出宏必须**同时兼容 Windows 与 Linux**：Windows 动态库用 `__declspec(dllexport/dllimport)`，Linux/macOS 用 `__attribute__((visibility("default")))`，其他编译器退化为空宏。
-   - 构建动态库时由 CMake 定义 `PLS_BUILD_DLL`；使用方定义 `PLS_USE_DLL`；构建静态库时不定义任何导出宏（空宏）。
+   - 构建动态库时由 CMake 定义 `ASG_BUILD_DLL`；使用方定义 `ASG_USE_DLL`；构建静态库时不定义任何导出宏（空宏）。
    - 模板类 / header-only 类型（如 `ref_ptr`、`Vec2/3/4`）**不加导出宏**。
    - 平台相关代码用 `#if defined(_WIN32)` / `#else` 隔离，避免直接引用平台专属头文件到公共接口。
 
@@ -234,7 +234,7 @@ pls_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（
 cmake --install .build --config Debug      # → <prefix>/（默认 .install，见 CMakePresets）
 
 # 外部工程消费（以 install 产物为唯一依赖，不需要源码树）
-#   find_package(asg CONFIG REQUIRED) → asg::asg / pls_SHADER_DIR / pls_RUNTIME_DIR
+#   find_package(asg CONFIG REQUIRED) → asg::asg / asg_SHADER_DIR / asg_RUNTIME_DIR
 #   配置：-DCMAKE_PREFIX_PATH=<prefix>；消费方须自带 /utf-8 并拷贝运行期 DLL
 #   （完整前置清单见 docs/decisions/backlog.md「examples 独立成工程」）
 

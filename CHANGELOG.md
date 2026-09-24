@@ -1441,3 +1441,17 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 2. **两个"看着像但刻意不动"**：`pls_toon_ramp`（用户侧样例 shader 名）与 `pls_uuid` / `pls_kinds`（**glTF extras 数据键**）不属 ABI 面 ⇒ 改名会破坏用户资产 / 既有 `.gltf` ✗。
 
 **边界（四族单列，各需单独拍板）**：② **测试/产物名** `pls_tests` / `pls_all` / `pls_core` / `pls_io` / `pls_nodes` / `pls_gltf_*`；③ **仓名/目录名** `pls_scenegraph` / `pls_data_bridge` / `pls_examples`（⚠️ roadmap 仓名段仍写 **D80「不改名」** ✗，与现状矛盾 ⇒ 需口径校正）；④ **环境变量/CMake 开关** `PLS_SHADER_PATH` / `PLS_BENCH` / `PLS_DG_INFO` / `PLS_API` / `PLS_USE_DLL` / `PLS_BUILD_DLL`（对外配置面，破坏性）；⑤ **数据键** `pls_uuid` / `pls_kinds`。本项**无对应 roadmap 行**（属 D80/D82 命名口径的收尾）。
+
+---
+
+## [v5 C11] 配置面改名：`PLS_*` → `ASG_*`（**不兼容旧名**）/ Config-Surface Rename
+
+**日期**：2026-09-25 ｜ **依据**：C10 后遗留的族④；用户拍板「**不兼容旧名**」。
+
+**关键事实（先实测再动手）**：**代码侧早在 C2 就已是 `ASG_*`** ✓ —— `include/asg/export.h` 用 `ASG_BUILD_DLL`/`ASG_USE_DLL` 判定导出宏 `ASG_API` ✓；`shader_loader.cpp` 读 `ASG_SHADER_PATH` ✓；`modern_path.cpp`/`gl_compat_path.cpp` 读 `ASG_BENCH` ✓；`render_engine.cpp` 读 `ASG_DG_INFO` ✓；`cmake/validate_gltf.cmake` 设 `ASG_TEST_OUTPUT_DIR` ✓。**残留全部在文档/README** ✗ ⇒ 本次是**文档对齐**，**零运行时改动** ✓（故无需 GPU 组 ✓）。
+
+**变更（17 文件）**：`AGENTS.md`（导出宏 / 构建宏 / `pls_SHADER_DIR`·`pls_RUNTIME_DIR` 实为包变量 `asg_*` ✓）、`cmake/consumer_template/README.md`、`asg_scene_graph/tests/README.md`、`docs/reference/{env_variables,shader_contract}.md` + `vsg_migration/*`(6)、`docs/planning/{roadmap_v5,capability_plan,gltf_export_modes,repo_readmes,auxiliary_split}.md`、`docs/troubleshooting/gl_backend.md`。映射：`PLS_API`→`ASG_API`、`PLS_BENCH`→`ASG_BENCH`、`PLS_DG_INFO`→`ASG_DG_INFO`、`PLS_SHADER_PATH`→`ASG_SHADER_PATH`、`PLS_TEST_OUTPUT_DIR`→`ASG_TEST_OUTPUT_DIR`、`PLS_GLTF_VALIDATOR`/`PLS_REQUIRE_GLTF_VALIDATOR`→`ASG_*`、`PLS_SHADER_SOURCE_DIR`→`ASG_SHADER_SOURCE_DIR`、`PLS_BUILD_DLL`/`PLS_USE_DLL`→`ASG_*`、`pls_deploy_shaders`→`asg_deploy_shaders`、`pls_SHADER_DIR`/`pls_RUNTIME_DIR`/`pls_DIR`/`pls_VERSION`→`asg_*`、`FETCHCONTENT_SOURCE_DIR_PLS_SCENEGRAPH`→`.._ASG_SCENE_GRAPH`。
+
+**判据**：族④ 残留**逐 token 全 0** ✓（13 类；**文档面仅"迁移表"**按设计保留旧名 ✓）；`ctest -LE gpu` ⇒ **13/13** ✓；`-L doc` ⇒ **1/1** ✓。**"不兼容旧名"**已写进 `env_variables.md` 新增的迁移节（旧名设了没有任何效果 ✓）。
+
+**边界**：历史面**保留旧名** ✓（`CHANGELOG.md` / `docs/planning/archive/` / `docs/verification/` / `docs/decisions/` / `docs/audit/` —— 记的是当时的名字 ✓，如 `decisions/backlog.md` 的讨论引文 ✓）。仍单列：**族⑤** 数据键（`pls_uuid`/`pls_kinds`，改即破坏既有 `.gltf` ✗）；**族②**（`pls_tests`/`pls_gltf_*`）与 **族③**（仓名 `pls_scenegraph`/`pls_data_bridge`/`pls_examples`、目录名 `pls_project`）待各自处理 ✓。`shader_contract.md §8` 的 `#ifdef PLS_GL` 是**举例用的假想宏**（仓内无此宏 ✓）⇒ 刻意保留 ✓。

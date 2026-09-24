@@ -685,9 +685,11 @@ GL stride 增量），**不是**因为有需求。若将来要把它作为正式
 asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hlsli` /
 `asg_ps_modern.hlsl` / `asg_ps_gl.hlsl` / `asg_ps_gl_cull.hlsl`）随库分发，用户不直接引用。
 
-> **不在本次范围**：环境变量与 CMake 开关（`PLS_SHADER_PATH` / `PLS_DG_INFO` / `PLS_BENCH` …）
-> 属**对外配置面**，改名是破坏性变更，需单独拍板；glTF extras 数据键（`pls_uuid` / `pls_kinds`）
-> 属**序列化契约**，改名会破坏既有 `.gltf`，同样单列。
+> **已在 C11 一并收口（2026-09-25）**：环境变量与 CMake 开关（`ASG_SHADER_PATH` / `ASG_DG_INFO` /
+> `ASG_BENCH` / `ASG_API` / `ASG_BUILD_DLL` / `ASG_USE_DLL` / `ASG_GLTF_VALIDATOR` …）已统一为 `ASG_*`，
+> **且不兼容旧名**（`PLS_*` 不再被读取）；迁移表见 `docs/reference/env_variables.md`。
+> **仍单列**：glTF extras 数据键（`pls_uuid` / `pls_kinds`）属**序列化契约**，改名会破坏既有 `.gltf`，
+> 需专门拍板（本次刻意未动 ✓）。
 
 ---
 

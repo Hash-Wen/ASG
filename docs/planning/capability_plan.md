@@ -180,7 +180,7 @@
 | `ShaderSet` / 变体抽象 | 外部建议 | 与现有「一变体一文件 + 契约校验 + 四条接入轨」是否重复（⚠️ 外部建议的 `#define` 宏变体与实测结论冲突） |
 | `PSOCache` 独立化 | 外部建议 | 现有 PSO 缓存键已含 shader + 双面，SRB 键含 PSO 指针 → 是否只需文档化 |
 | 遮挡剔除（硬件 Query） | 外部建议 | 属策略还是机制；DG `IQuery` 支持度**未实测** |
-| 调试工具集成（RenderDoc / Tracy） | 外部建议 | 与 `PLS_BENCH` / DG debug callback 的关系 |
+| 调试工具集成（RenderDoc / Tracy） | 外部建议 | 与 `ASG_BENCH` / DG debug callback 的关系 |
 | 动画 / 蒙皮 / 动画混合 | 外部建议 | 是否有真实需求；与实例化的关系 |
 
 ---

@@ -139,11 +139,11 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 
 > **验收项 2 的执行方式（2026-09-22 落地，已扩到两档）**：`ctest -L external` **三条**用例 ——
 > ① `gltf_external_validate`（`.gltf` / `{Compat, External}`）与 ② `…_glb`（`.glb` / `{Compat, Binary}`）：
-> 清工作目录 → 跑 `[io][gltf]` 产样本（`PLS_TEST_OUTPUT_DIR` 令测试**保留**产物 ⇒ 不另造"样本导出 API"）→
+> 清工作目录 → 跑 `[io][gltf]` 产样本（`ASG_TEST_OUTPUT_DIR` 令测试**保留**产物 ⇒ 不另造"样本导出 API"）→
 > **解析报告断言 `numErrors == 0`**（不只信退出码）。**两档产物均 0 error**（`numInfos=1` = 无贴图仍导 UV）。
 > ③ `gltf_external_validate_negative`（**元用例**）：把 `.gltf` 产物 `POSITION` 索引改越界 ⇒ **必须报错**，
 > 反证"判据非空转"（对齐 `gpu_t1_params_identity` 做法；GLB 内改文本会破坏 chunk 长度 ⇒ 变异只在纯文本形态做）。
-> 实现 = `cmake/validate_gltf.cmake`（fail-closed）；开关 = `PLS_GLTF_VALIDATOR` + `PLS_REQUIRE_GLTF_VALIDATOR`；
+> 实现 = `cmake/validate_gltf.cmake`（fail-closed）；开关 = `ASG_GLTF_VALIDATOR` + `ASG_REQUIRE_GLTF_VALIDATOR`；
 > **未装工具的机器不注册该用例**（照常 `ctest` 全绿）。
 > **工具**：官方预编译 `gltf_validator-2.0.0-dev.3.10-win64.zip`（Apache-2.0，Dart AOT ⇒ 零运行时依赖）；
 > ⚠️ 它**只校 glTF 2.0 + GLBv2** —— 这恰好是 Compat 两档的形态。

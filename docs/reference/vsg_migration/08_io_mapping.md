@@ -188,7 +188,7 @@ VSG `io` 模块的迁移档案。
 - **`class_name()` 用函数内 static 缓存 `type_name`**：asg `type_name<T>()` 是运行时 demangle（返回 `std::string` 临时量），不能直接返回 c_str()。序列化类名形如 `"Array<vec3>"`（去 `asg::` 前缀），与 `ObjectFactory::add<T>()` 的注册 key 同源，round-trip 一致。
 - **`Array::accept` 派发到 `Visitor::apply(Data&)` 兜底重载**：asg Visitor/ConstVisitor 各补一个 `apply(Data&)`/`apply(const Data&)`（数组元素类型不参与双重派发，数据访问者以 Data 基类统一处理）；不迁移 VSG Visitor.h 的逐数组类型模板重载机制。
 - **数组别名 PascalCase + 仅 asg maths 现有类型**：`Vec3Array` 等 18 个别名；砍 VSG 的 dvec/bvec/ivec 等 asg 无对应类型的变体。
-- **嵌套 `Properties` 单独标 `PLS_API`**：`compare`/`operator=` 为 out-of-line（data.cpp），跨 DLL 需显式导出（构建期抓出，测试链接失败暴露）。
+- **嵌套 `Properties` 单独标 `ASG_API`**：`compare`/`operator=` 为 out-of-line（data.cpp），跨 DLL 需显式导出（构建期抓出，测试链接失败暴露）。
 - **分配三态**：`Array::_allocate`/`_delete` 按 `allocator_type` 分流——NewDelete（new[]/delete[]）、MallocFree（malloc/free）、VsgAllocator（`asg::allocate(Data)`/`asg::deallocate`）、NoDelete（分配但不释放，静态数据）。
 - **`face_depth_and_count` 的 Cube 面数分支**（`depth()/6`）语义留待 Array2D/Image（C2）验证：1D Array 的 `depth()` 恒 1。
 - **`Array2D`/`Array3D` 同范式扩展（C5 / 2026-09「完整 core」第三项）**：`Array2D<T>`（dimensions()=2，棋盘格等 2D 像素容器）与 `Array3D<T>`（dimensions()=3，体素等 3D 数据容器）与 Array 同构，差异约定全部一致（accept 类内派发兜底 / class_name static 缓存 / clone 无默认参数 / read/write 简化不搬 VSG storage 分支 / 别名照 asg 现有类型）。注意 `block64`/`block128` 为纯字节 struct（无 `==`/`<`），其数组/2D/3D 变体的 `compare()` 逐元素比较无法实例化（与 Array 相同，库测试不实例化 block 变体）。

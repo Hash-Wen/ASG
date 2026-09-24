@@ -42,7 +42,7 @@ VSG `app` 模块的迁移档案。
 - `ViewMatrix` / `LookAt`（**已实现，B2，header-only**）：
   - `ViewMatrix : Inherit<Object, ViewMatrix>`：抽象基类，纯虚 `mat4 transform()`，把「相机位置/朝向」抽象为可插拔策略。
   - `LookAt : Inherit<ViewMatrix, LookAt>`：公有 `vec3 eye/center/up`，构造时正交化 up（对齐 VSG），`transform()` 复用 `maths::lookAt`。
-  - **与 VSG 差异（有意裁剪）**：无 io 序列化（裁剪 read/write/type_name）；用 float 而非 VSG 的 double + origin 大坐标平移（无天文尺度需求）；故 header-only 不加 `PLS_API`（虚函数全 inline，vtable 靠 COMDAT 折叠，与 ui 域事件类同一约定）。
+  - **与 VSG 差异（有意裁剪）**：无 io 序列化（裁剪 read/write/type_name）；用 float 而非 VSG 的 double + origin 大坐标平移（无天文尺度需求）；故 header-only 不加 `ASG_API`（虚函数全 inline，vtable 靠 COMDAT 折叠，与 ui 域事件类同一约定）。
 
 - `View`（视图，`Inherit<Group, View>`）：
   - ✅ **已实现**：`explicit View(ref_ptr<Camera> camera = {}, ref_ptr<Node> scene_graph = {})` 配对相机 + 场景子图（作为子节点加入）；`camera()` getter + `set_camera()` setter；拷贝构造 + `clone` 覆写（防切片）。

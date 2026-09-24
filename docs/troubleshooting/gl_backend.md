@@ -494,7 +494,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
     会把**合法输入误判为违约**（第 2 轮对抗审查的 HIGH，见 `planning/t1_contract_abi.md` §10）。
 18. **改 shader 不重建 → A/B 假阴性**（F.4b-3）：运行期从 **exe 目录**的 `shaders/` 加载（`resources/shaders`
     由 POST_BUILD `copy_directory` 部署），改源文件不重建则部署副本未更新 → 首次 A/B 得到"哈希完全相同"
-    的假象。做法：**重建**，或设 `PLS_SHADER_PATH=<repo>/resources` 直接读源码树。
+    的假象。做法：**重建**，或设 `ASG_SHADER_PATH=<repo>/resources` 直接读源码树。
 19. **"渲染成功 / PASS" 不能证明轨道生效**（F.4b-3）：契约拒绝后是**回退内置**（不是报错退出），两种
     情况下都"正常出图"→ 必须靠轨道日志 / `UserShaderState` 三态区分（T2a 同理）。
 

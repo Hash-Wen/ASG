@@ -122,7 +122,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 
 | 项 | 决定 | 理由 |
 |---|---|---|
-| `Metadata` 类型 | `class PLS_API Metadata : public Inherit<Object, Metadata>`（`core/metadata.h`） | **它是要落盘的数据对象**：需 `read/write` + `ObjectFactory` 注册 + 可被 `ref_ptr` 持有 ⇒ 必须 `Object` 派生（**A3 = 是**）。与 `Auxiliary`（不派生 `Object`，纯生命周期工具）**不对称是合理的** |
+| `Metadata` 类型 | `class ASG_API Metadata : public Inherit<Object, Metadata>`（`core/metadata.h`） | **它是要落盘的数据对象**：需 `read/write` + `ObjectFactory` 注册 + 可被 `ref_ptr` 持有 ⇒ 必须 `Object` 派生（**A3 = 是**）。与 `Auxiliary`（不派生 `Object`，纯生命周期工具）**不对称是合理的** |
 | `Object` 成员 | `Metadata* metadata_{nullptr};`（**裸指针**；`object.h` 前向声明即可） | 与 `auxiliary_` **同构**；且**每宿主独占自己的 Metadata**（从不共享）⇒ `ref_ptr` 的自动 ref/unref **无语义可用**，反而引入"不完整类型的 `ref_ptr` 成员"这一需要额外解释的细节 |
 | 计数与释放 | 直接用 `Object` 自带的 `ref()/unref()`；`~Object()` 里 `metadata_->unref()` ⇒ 归零时 `_attempt_delete()` 自删 | **零新机制**（`Metadata` 继承 `Object` 即得），不需要 `Auxiliary` 那套手写计数 |
 | 创建点 | `Object::get_or_create_metadata()`（约 6 行，镜像 `get_or_create_auxiliary`，同样在注释里声明"受控裸 new 点"） | **惰性**：不写元数据就不分配 |
@@ -274,7 +274,7 @@ asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 
 | # | 风险 | 处置 |
 |---|---|---|
-| 1 | **API/ABI 变更**：`Auxiliary` 是 `PLS_API` 导出类、`Object::auxiliary()` 是 public | **现在最便宜**（G5 未拆仓）；拆仓后按 MD4 须 bump minor + 更新总集 pin |
+| 1 | **API/ABI 变更**：`Auxiliary` 是 `ASG_API` 导出类、`Object::auxiliary()` 是 public | **现在最便宜**（G5 未拆仓）；拆仓后按 MD4 须 bump minor + 更新总集 pin |
 | 2 | 断链竞态被"顺手改坏" | 明文禁止（§6 尾注）；`observer_ptr_test` 是闸 |
 | 3 | `compare` 语义不定 ⇒ round-trip 断言写不出 | A6 必拍（**TF8**） |
 | 4 | 元数据"独立分配"带来的额外一次分配 | 与 A1 的体积账一起用 `sizeof` 实测判定，不靠估计 |

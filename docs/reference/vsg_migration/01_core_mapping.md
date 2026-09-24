@@ -18,7 +18,7 @@ VSG `core` 模块 → asg `core` 域的迁移档案。记录命名整改、bug �
 | contains.h | | 容器包含判断工具 | ✅已实现（contains.h，对照说明见下）|
 | Data.h | Data.cpp | 数据抽象基类（format/stride）| |
 | Exception.h | | 异常类型定义（{message,result}）| ✅已实现（改为 Status/StatusCategory/Result，见对照说明「Status/Result」）|
-| Export.h | | 动态库导出宏 | ✅已实现（export.h，单库单宏 PLS_API）|
+| Export.h | | 动态库导出宏 | ✅已实现（export.h，单库单宏 ASG_API）|
 | External.h | External.cpp | 外部对象加载容器（序列化外链，跨 scene 共享资源）| ✅已实现（external.h/external.cpp，2026-09「完整 core」第四项，见 roadmap_v2.md §9.5）|
 | Inherit.h | | CRTP 派生模板（create/RTTI/accept）| ✅已实现（inherit.h，create 已支持带参）|
 | IntrusiveAllocator.h | IntrusiveAllocator.cpp | 侵入式块分配器（Allocator 默认实现）| ✅已实现 |
@@ -83,7 +83,7 @@ VSG `core` 模块 → asg `core` 域的迁移档案。记录命名整改、bug �
   - **命名整改**：`MemoryTracking` 枚举值由全大写宏风格改 PascalCase（`NoChecks`/`ReportActions`/`CheckActions`，数值 0/1/2 不变）；方法 `maximumAvailableSpace`→`maximum_available_space`、`totalAvailableSize`→`total_available_size` 等；protected 成员加 `_` 后缀（`available_memory_`/`offset_sizes_`/`reserved_memory_`）。
   - **report(LogOutput&) 裁剪**：asg 无 `LogOutput`（08_io_mapping Logger 阶段 3 已裁）；`ReportActions` 枚举值保留以对齐 API 但不产生输出（无 logger 依赖，实现零 io 引用）。
   - **check() 静默**：自检失败仅返回 false，不输出 warn/report 明细（VSG 会 warn + report）。
-  - 类标 `PLS_API`（构造/析构/reserve/release 等 out-of-line 跨 DLL 导出）。
+  - 类标 `ASG_API`（构造/析构/reserve/release 等 out-of-line 跨 DLL 导出）。
 - `Objects`（2026-09「完整 core」第六项收尾，对齐 VSG core/Objects.h）：**Object 集合容器**——`Objects : Inherit<Object, Objects>` 持 `std::vector<ref_ptr<Object>> children`（无类型约束，比 Group 的 Node 列表通用，可承载任意 Object 派生对象）。差异点：
   - **序列化用显式循环**：`readObjects`/`writeObjects` 容器模板 asg io 阶段 6 已裁（08_io_mapping.md），read/write 改 `child_count`/`child` 逐条读写（与 `Group::read/write` 同构）；child 为任意 `ref_ptr<Object>`（`read_object<Object>`）。
   - **不提供 `traverse(RecordTraversal&)`**：同 External 决策（asg backend RecordTraversal 非 Visitor 体系）。

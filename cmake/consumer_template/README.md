@@ -58,15 +58,15 @@ info: root children = 1
 | # | 坑 | 后果 | 处置 |
 |---|---|---|---|
 | ① | 消费方未带 `/utf-8` | asg 头里的 UTF-8 CJK 注释可能被解出末尾反斜杠 → **行连接**吞代码（报错行号还偏小） | `if(MSVC) add_compile_options(/utf-8)` |
-| ② | 用 `$<TARGET_RUNTIME_DLLS:>` 拷 DLL | 它**不递归**，只给直接链接的 DLL → 加载期 `0xC0000135`，**无可读报错** | **整目录拷** `pls_RUNTIME_DIR` |
+| ② | 用 `$<TARGET_RUNTIME_DLLS:>` 拷 DLL | 它**不递归**，只给直接链接的 DLL → 加载期 `0xC0000135`，**无可读报错** | **整目录拷** `asg_RUNTIME_DIR` |
 | ③ | 多配置生成器的未安装配置 | 生成期 `IMPORTED_IMPLIB not set ... "MinSizeRel"` | 包配置已用 `MAP_IMPORTED_CONFIG_<配置>` **目标属性**兜底；**消费方别去覆盖它** |
 
 ## 5. 环境变量（可选）
 
 | 变量 | 作用 |
 |---|---|
-| `PLS_SHADER_PATH` | 覆盖 shader 搜索目录（默认 = **exe 同目录** `shaders/`） |
-| `PLS_DG_INFO` | 回看 Diligent 的 INFO 级日志（默认已降噪到 debug） |
-| `PLS_BENCH` | 输出 CPU 提交耗时统计 |
+| `ASG_SHADER_PATH` | 覆盖 shader 搜索目录（默认 = **exe 同目录** `shaders/`） |
+| `ASG_DG_INFO` | 回看 Diligent 的 INFO 级日志（默认已降噪到 debug） |
+| `ASG_BENCH` | 输出 CPU 提交耗时统计 |
 
 完整登记见 `docs/reference/env_variables.md`。

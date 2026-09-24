@@ -45,11 +45,11 @@ VSG 的 `VSG_DECLSPEC` 不是「每个类都加」，而是**严格区分两类*
 | **有数据成员、需序列化** | `VSG_DECLSPEC` + `.cpp` 实现 `read/write` | `UIEvent`、`WindowEvent`、`ExposeWindowEvent`、`ConfigureWindowEvent`、`PointerEvent`、`ButtonPressEvent`、`ButtonReleaseEvent`、`KeyEvent`、`ScrollWheelEvent` |
 | **纯标记类（无额外数据，仅表事件类型）** | **不加** `VSG_DECLSPEC`、**无** `.cpp`、完全 header-only | `TerminateEvent`、`CloseWindowEvent`、`FocusInEvent`、`FocusOutEvent`、`MoveEvent`、`KeyPressEvent`、`KeyReleaseEvent`、`TouchDownEvent`/`TouchUpEvent`/`TouchMoveEvent`、`DropLeaveEvent`/`DropFilesEvent` |
 
-**asg 现状（路线 A，已修正）**：asg 砍掉序列化后所有类都是「纯数据/标记类」，本质全是 header-only，已**去掉全部 `PLS_API`**（13 个类），符合 VSG「纯标记类不加导出宏」规律 + `AGENTS.md`「header-only 不加导出宏」约定。
+**asg 现状（路线 A，已修正）**：asg 砍掉序列化后所有类都是「纯数据/标记类」，本质全是 header-only，已**去掉全部 `ASG_API`**（13 个类），符合 VSG「纯标记类不加导出宏」规律 + `AGENTS.md`「header-only 不加导出宏」约定。
 
 > **vtable 锚定与 RTTI 说明（路线 A 的决策依据 + 回补约定）**：
 > asg 事件类虽是多态类（经 `Inherit` 覆写 `accept` + 自覆写 `class_name`），但这些虚函数全部 inline，无 out-of-line key function，vtable/typeinfo 靠 COMDAT/弱符号按翻译单元折叠生成。当前事件流走 `Inherit::accept` 的 `static_cast` 静态双重派发，**不跨 DLL 边界使用 `dynamic_cast`/`type_info`**，故去掉导出宏是安全的。
-> **回补约定**：待 `io` 域实现序列化（`Input`/`Output`）后，事件类将补 `read/write`（成为 out-of-line 符号）并**加回 `PLS_API` + 建 `.cpp`**，届时 vtable 由 out-of-line 符号锚定、跨 DSO RTTI 严格一致。在此之前若需跨 `.so` 比较事件类型，须先补 `.cpp` 锚定 vtable。
+> **回补约定**：待 `io` 域实现序列化（`Input`/`Output`）后，事件类将补 `read/write`（成为 out-of-line 符号）并**加回 `ASG_API` + 建 `.cpp`**，届时 vtable 由 out-of-line 符号锚定、跨 DSO RTTI 严格一致。在此之前若需跨 `.so` 比较事件类型，须先补 `.cpp` 锚定 vtable。
 
 ### 3. 类型细节差异
 
@@ -116,7 +116,7 @@ VSG 的 `VSG_DECLSPEC` 不是「每个类都加」，而是**严格区分两类*
 
 ## 已修正项（路线 A）
 
-1. ✅ **去掉 `asg/ui` 下 13 个类的 `PLS_API`**：asg 无序列化，全部 header-only，符合 VSG「纯标记类不加导出宏」规律 + `AGENTS.md`「header-only 不加导出宏」约定。
+1. ✅ **去掉 `asg/ui` 下 13 个类的 `ASG_API`**：asg 无序列化，全部 header-only，符合 VSG「纯标记类不加导出宏」规律 + `AGENTS.md`「header-only 不加导出宏」约定。
 2. ✅ **`ButtonMask` 底层类型 `uint32_t` → `uint16_t`**：对齐 VSG 原版（`enum ButtonMask : uint16_t`）。
 
-> **后续回补约定（不堵死演进）**：`io` 域实现序列化后，事件类将补 `read/write` 并**加回 `PLS_API` + 建 `.cpp`**（届时 out-of-line 符号锚定 vtable，跨 DSO RTTI 严格一致）。详见上文第 2 节。
+> **后续回补约定（不堵死演进）**：`io` 域实现序列化后，事件类将补 `read/write` 并**加回 `ASG_API` + 建 `.cpp`**（届时 out-of-line 符号锚定 vtable，跨 DSO RTTI 严格一致）。详见上文第 2 节。

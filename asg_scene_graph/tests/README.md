@@ -44,7 +44,7 @@ ctest --preset default -LE gpu        # 跳过 GPU 组（只跑本目录单测�
 
 # 外部校验组（**非单测**：跑官方 Khronos glTF-Validator 校我们导出的 `.gltf`；
 #            注册在 tests/CMakeLists.txt，label=external，6 条、秒级）
-#            ⚠️ 仅当 configure 时找到校验器才注册（顶层 CMakeLists 的 PLS_GLTF_VALIDATOR；
+#            ⚠️ 仅当 configure 时找到校验器才注册（顶层 CMakeLists 的 ASG_GLTF_VALIDATOR；
 #               未找到 ⇒ 该用例不存在，`-LE external` 只是把"跳过"写明）
 ctest --preset default -L external    # 只跑外部校验组
 ctest --preset default -LE external   # 跳过外部校验组

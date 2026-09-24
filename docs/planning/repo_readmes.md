@@ -45,7 +45,7 @@
 ## 两种连接方式
 
 - **发布态**（默认）：`FetchContent` + `GIT_TAG <tag>`（**不用分支**）；
-- **开发态**：`-DFETCHCONTENT_SOURCE_DIR_PLS_SCENEGRAPH=<本地源码树>` 等，免"改库→装库→编示例"摩擦。
+- **开发态**：`-DFETCHCONTENT_SOURCE_DIR_ASG_SCENE_GRAPH=<本地源码树>` 等，免"改库→装库→编示例"摩擦。
 
 ## 文档与工具
 
@@ -91,7 +91,7 @@ asg 的**库本体**：场景图 + 渲染后端 + app。命名空间 `asg::`。
 
     find_package(asg CONFIG REQUIRED)
     target_link_libraries(app PRIVATE asg::asg)
-    # 暴露：pls_SHADER_DIR（shader 契约资产）、pls_RUNTIME_DIR（运行期 DLL）
+    # 暴露：asg_SHADER_DIR（shader 契约资产）、asg_RUNTIME_DIR（运行期 DLL）
     # 接入模板见 cmake/consumer_template/
 
 ## 随库文档

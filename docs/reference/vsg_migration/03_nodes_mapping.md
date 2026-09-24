@@ -60,6 +60,6 @@ VSG `nodes` 模块的迁移档案。
 ## 几何体生成器（C3，对齐 VSG `utils/Builder.h` 的 `createBox`）
 
 - **位置**：VSG 的 `Builder` 在 `vsg/utils` 域；asg 无 utils 域（roadmap C3 域标注 maths/nodes），生成器落 `nodes` 域——`include/asg/nodes/geometry_builder.h` + `src/nodes/geometry_builder.cpp`。
-- **接口**：自由函数 `PLS_API ref_ptr<Geometry> create_box(const box& bb = 单位立方体)`，复用 `maths::Box`（`box = Box<float>`），返回分离数组 `Geometry`（vertex_array + tex_coord_array + indices）。
+- **接口**：自由函数 `ASG_API ref_ptr<Geometry> create_box(const box& bb = 单位立方体)`，复用 `maths::Box`（`box = Box<float>`），返回分离数组 `Geometry`（vertex_array + tex_coord_array + indices）。
 - **数据**：24 顶点（6 面 × 4，顺序 front/right/far/left/bottom/top 逐字对齐 VSG 非 wireframe 分支）+ 36 索引（每面 `(0,1,2)(0,2,3)`，基址偏移 4）+ 每面独立 UV（固定 VSG `y_texcoord` 默认分支：`(0,0)(1,0)(1,1)(0,1)`，(0,0) 左下）。
 - **裁剪**：VSG `Builder::createBox` 依赖 `GeometryInfo`/`StateInfo`/`ShaderSet`/`VertexIndexDraw`/实例化/transform/缓存（`_boxes`）与 `decorateAndCompileIfRequired`——asg 全砍，仅保留纯几何数据生成；normals 不产出（光照里程碑再接 `normal_array`，D3 模型加载同样丢法线）；UV 翻转（`Origin::TOP_LEFT` 感知）裁剪，需翻转时 backend 消费阶段处理。

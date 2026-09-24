@@ -31,6 +31,6 @@ VSG `maths` 模块 → asg `maths` 域的迁移档案。记录命名整改、bug
 - **移除 Vulkan glue**：`clamp.h` 的 `VkSamplerAddressMode` 重载、`vec4.h` 的 `VkClearColorValue` 4 项、`color.h` 的 `VkBorderColor` 重载——Diligent 枚举转换留待 render 层，maths 层不依赖图形 API。
 - **修复 VSG 原版 bug**：`opaque_white()` 返回 `{0,0,1,1}`（蓝）→ `{1,1,1,1}`（白）；`mat4*plane` 返回类型 `t_plane<R>`/`t_plane<T>` 不一致统一为 `Plane<R>`；`plane.h` 重复的无用模板重载 `template<typename R> explicit t_plane(const t_vec4<T>&)` 删除。
 - **C++20 改进**：`[[nodiscard]]` + `noexcept` 激进标注；`std::span`/`std::optional` 按需。
-- `transform.h` 中 extern 函数（`transform`/`inverse_*`/`determinant`/`decompose`/`computeFrustumBound`）拆到 `maths/transform.cpp` 单独编译并加 `PLS_API` 导出；模板部分（`rotate`/`translate`/`scale`/`perspective`/`lookAt`/`computeBillboardMatrix` 等）保持 header-only。
+- `transform.h` 中 extern 函数（`transform`/`inverse_*`/`determinant`/`decompose`/`computeFrustumBound`）拆到 `maths/transform.cpp` 单独编译并加 `ASG_API` 导出；模板部分（`rotate`/`translate`/`scale`/`perspective`/`lookAt`/`computeBillboardMatrix` 等）保持 header-only。
 - `common.h` 的 `native_long_double_bits()` 拆到 `maths/common.cpp`（用 `<cfloat>` 的 `LDBL_MANT_DIG`/`DBL_MANT_DIG`）；精简原版冗余 include（mat3/mat4/quat/vec3/ConstVisitor/visit）；`PI`/`PIf` 保留大写（延续 `Numbers<T>::PI()` 惯例）；`smoothstep`/`mix` 加 `constexpr` + `noexcept`。
 - **暂缓项**：`ComputeTransform` 结构体与 `computeTransform` 模板（依赖 nodes/app 层，待场景图定稿后补）；`sample.h`（采样工具，依赖后续使用场景）。

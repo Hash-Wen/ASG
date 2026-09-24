@@ -172,9 +172,9 @@ asg（总集，最外层）
 
 | 能力 | 证据 |
 |---|---|
-| 库可被 `find_package(asg CONFIG REQUIRED)` 消费（`pls_DIR` / `pls_VERSION` / `pls_SHADER_DIR`） | 试抽探针三关全通；`CHANGELOG.md`「asg 包导出」节 |
+| 库可被 `find_package(asg CONFIG REQUIRED)` 消费（`asg_DIR` / `asg_VERSION` / `asg_SHADER_DIR`） | 试抽探针三关全通；`CHANGELOG.md`「asg 包导出」节 |
 | `pls_data_bridge` 包导出（含 `find_dependency(asg, assimp)` + `MAP_IMPORTED_CONFIG` 修法） | 试抽探针 2（走 vcpkg）；「data_bridge 包导出」节 |
-| shader 契约资产随库安装到 `share/asg/shaders` | `pls_SHADER_DIR` 暴露 |
+| shader 契约资产随库安装到 `share/asg/shaders` | `asg_SHADER_DIR` 暴露 |
 | `install` 产物**自包含**（`asg.dll` 运行期依赖随库装） | 同上 |
 | `tools/` 已与 `examples/` 分家，且不引用 `${CMAKE_SOURCE_DIR}`（抽取预留） | **D79**；`tools/CMakeLists.txt` |
 | 契约已冻结 → 不会天天"改库→装库→编示例" | **D82** |
@@ -186,12 +186,12 @@ asg（总集，最外层）
 | # | 前置项 | 状态 |
 |---|---|---|
 | 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 asg 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ✅ 已写进 `cmake/consumer_template/` + 根 `README.md`（2026-09-14） |
-| 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `pls_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
+| 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `asg_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
 | 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 包配置已修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）＋ ✅ 模板内已说明（同上） |
 | 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ⬜ V5.1~V5.3 |
 | 5 | `tools/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ 随 MD1 定论 |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
-| 7 | **`pls_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `pls_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
+| 7 | **`asg_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `pls_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
 | 8 | **运行期资产跨目录相对复制**——`tools/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../pls_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
 | 9 | **`DILIGENT_INSTALL_DIR` 相对默认值**（`src/CMakeLists.txt:32`）脱离现布局即失效 | ⬜ V5.1.4（§4.2 ②） |
 
@@ -255,7 +255,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 
 | # | 断裂点 | 位置（现状） | 拆仓后后果 | 处置（落到哪一步） |
 |---|---|---|---|---|
-| ① | **`pls_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`PLS_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `pls_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
+| ① | **`asg_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`ASG_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `pls_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
 | ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`tools/gl_minimal` 同因（§2 前置 5） |
 | ③ | **运行期资产按相对路径跨目录拷** | `tools/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../pls_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
 | ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`pls_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/asg-config.cmake.in` 要进 `pls_scenegraph`） |
@@ -271,12 +271,12 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.0.1 | `LICENSE`(MIT) + 第三方依赖声明 | 四仓统一 MIT（D85）；README 逐项列出 **DiligentEngine / glfw3 / assimp / stb / Catch2** 的许可证与链接方式（**须逐个核对上游 LICENSE 原文，不得凭印象**） | 无 | ✅ **2026-09-24（C6）**：四仓 `LICENSE`（MIT，同一版权行）就位；根 README 依赖表补"链接方式"列；上游原文已复核（Diligent `INSTALL/Licenses/` + vcpkg `share/<port>/copyright` 抽查） |
-| V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(asg)` + `pls_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
-| V5.0.3 | shader 部署的**对外形态定案** | `pls_deploy_shaders()` 的替代形态（§4.2 ① 三候选选一） | 无 | 口径落定并写进模板 |
+| V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `asg_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(asg)` + `asg_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
+| V5.0.3 | shader 部署的**对外形态定案** | `asg_deploy_shaders()` 的替代形态（§4.2 ① 三候选选一） | 无 | 口径落定并写进模板 |
 | V5.0.4 | 四仓 README 骨架 | 各仓"从零 clone → 配置 → 构建 → 跑"最短路径；总集 README 含四仓关系图 | V5.0.2 | 陌生人判据（§5.3）可执行 |
 | V5.0.5 | 版本策略落地 | 三仓 `project(<name> VERSION 0.1.0)` 写法 + 总集 pin 规则（MD4）；契约变更须 bump 库 minor | 无 | 写进总集 CMake 注释与 README |
 
-> **状态（2026-09-14）**：✅ V5.0.1（`LICENSE`(MIT) + **依赖许可逐项核对上游原文**）；✅ V5.0.3（**采纳「模板内给等价片段」**——`pls_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案「随包安装 `cmake/asg-deploy.cmake`」与「库侧 target 级函数」**记为将来可选**）；✅ V5.0.4（`planning/repo_readmes.md`）；✅ V5.0.5（版本策略写入四仓 README 骨架）。
+> **状态（2026-09-14）**：✅ V5.0.1（`LICENSE`(MIT) + **依赖许可逐项核对上游原文**）；✅ V5.0.3（**采纳「模板内给等价片段」**——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案「随包安装 `cmake/asg-deploy.cmake`」与「库侧 target 级函数」**记为将来可选**）；✅ V5.0.4（`planning/repo_readmes.md`）；✅ V5.0.5（版本策略写入四仓 README 骨架）。
 > ✅ **V5.0.2 已完成并验收（2026-09-14 实测）**：模板落地（`cmake/consumer_template/` + `main.cpp` + `README.md`）；**三关复跑全通**——不接 vcpkg、仅 install 产物：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件）。**反证**：删 `plsd.dll` → 静默无输出、退出码 **`0xC0000135`** ⇒ 「整目录拷贝」非装饰。证据 → `docs/verification/README.md`。
 > **V5.0 至此全部完成**（V5.0.1~V5.0.5 皆 ✅）；**未开始** = V5.1~V5.5（含全部不可逆搬迁）。
 
@@ -305,7 +305,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / pls_data_bridge；`/utf-8` + DLL 整目录拷 + `pls_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
+| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / pls_data_bridge；`/utf-8` + DLL 整目录拷 + `asg_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
 | V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（`female02` 按 V5.2.4 定案取） | V5.2.4 | 四个示例默认参数即可运行 |
 | V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
 
