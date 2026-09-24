@@ -1341,3 +1341,39 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程中一个真坑（值得单记）**：`file(STRINGS)` 在本仓**含中文注释的 UTF-8 文件**上会**按非行边界切分** —— 333 行的文件读成 **758 个元素**（一条注释被拆成 4 段）⇒ 行号/内容全错，审计凭空报 3 处命中、看着像真耦合 ✗。改为 `file(READ)` + 自己按 `\n` 切（`;` 先换占位符）⇒ 行号与真实文件一一对应。（`check_changelog.cmake` 用的正是 `file(READ)`，故未受此影响 ✓。）
 
 **边界**：审计暂未覆盖 `cmake/*.cmake.in` 模板（glob 未含 `.in`，可随时加）；`tools/` 与 `cmake/` 属伞仓、不在扫描范围；V5.2.4 资产归属未定 ⇒ 允许清单保留 1 条。
+
+---
+
+## [v5 C5] 四仓 README 落地 + 根 README 对齐现状 / Per-Repo READMEs & Root README Refresh
+
+**日期**：2026-09-24 ｜ **依据**：`roadmap_v5` V5.0.4 + `docs/planning/repo_readmes.md` §6（各节 → 该仓 README）。
+
+**落地**：三仓 `README.md` —— `asg_scene_graph/` 给出**实测过**的最短路径（环境变量 + `cmake --preset default` + `ctest -C Debug -LE gpu` ⇒ 10/10）与"**三条只有独立构建/消费方才暴露的坑**"；`asg_data_bridge/` 与 `asg_examples/` **如实标注"尚未独立可构建"**（V5.2 / V5.3）并点名已登记在允许清单里的跨仓耦合。根 README 对齐现状：**四仓关系图 + 状态表**、目录树改 `asg_*` 形态、进展段与门禁 **12/12**、库消费段（`find_package(asg)` + `asg::scenegraph` + 两个变量）、Diligent 集成段（**库仓顶层 + 显式必填 + 含 DiligentFX**），并补"**目录名待改**（`pls_project` → `asg_engine`）"的操作提示。暂存位文件按 §6 登记进度（§1~§4 已落）。
+
+**判据**：`ctest --preset default -LE gpu` ⇒ **12/12** ✓（纯文档改动，无构建影响）；根 README 的旧字形残留只剩 3 处**有意保留**（历史说明 1 处 + "目录名待改" 2 处）。
+
+**边界**：`asg_scene_graph/AGENTS.md`（V5.1.2 最后一格）与 §5 版本策略未落；桥/示例两仓独立化仍是 V5.2 / V5.3；各仓 `LICENSE` 待拆仓时复制（V5.0.1）。
+
+---
+
+## [v5 C6] 四仓 LICENSE（MIT）+ 依赖"链接方式"表（V5.0.1）/ Per-Repo LICENSE & Dependency Terms
+
+**日期**：2026-09-24 ｜ **依据**：`roadmap_v5` V5.0.1（四仓统一 **MIT**，`decisions.md` D85）+ `docs/planning/repo_readmes.md` 的**许可证核对表**（逐项核对上游原文，带来源）。
+
+**落地**：根 `LICENSE`（MIT，`Copyright (c) 2026 HASH-WEN`）复制到三个子仓目录（`asg_scene_graph/` / `asg_data_bridge/` / `asg_examples/`）⇒ 拆仓时各仓即刻是"自带许可证的独立仓"；根 `README.md` 依赖表补 **"链接方式"** 列（Diligent 静态 + PRIVATE；glfw3 动态 `glfw3.dll` 走 `asg_RUNTIME_DIR`；assimp 随桥库进导出接口；stb / RapidJSON header-only；Catch2 仅测试期；VSG 仅架构参照）+ 指向核对来源。
+
+**判据（上游复核，不凭印象）**：`INSTALL/Licenses/DiligentEngine-License.txt`（+ `ThirdParty/`）存在 ✓；vcpkg `share/{assimp,stb,catch2,rapidjson}/copyright` 抽查命中（stb 明示 "ALTERNATIVE A - MIT License" ✓；rapidjson 版权行 = "THL A29 / Milo Yip" ✓）。
+
+**边界**：四仓 LICENSE **版权行相同**（同作者 + 同 MIT ⇒ 四仓统一 ✓，拆仓后无需再改）；若真迁移 VSG 代码须另附其版权声明（已在表中注明 ✓）。
+
+---
+
+## [v5 C7] 桥仓独立化（V5.2.1 ~ V5.2.3 发布态）/ Data-Bridge Standalone Build
+
+**日期**：2026-09-25 ｜ **依据**：`roadmap_v5` V5.2.x（V5.2.1 包配置随仓已在 C3 完成）。
+
+**变更**：`asg_data_bridge/CMakeLists.txt` 补**顶层身份**（`cmake_minimum_required` + `project(asg_data_bridge VERSION 0.1.0)` + C++20 + `/utf-8` + 运行期产物目录），库依赖改**双形态** —— `if(NOT TARGET asg::scenegraph) find_package(asg CONFIG REQUIRED) endif()`：总集内复用库仓已定义的 target（**不做** find_package），独立构建从**安装产物**取（V5.2.3 的"发布态"）；新增**自带** `vcpkg.json`（assimp + stb，去掉 catch2 / glfw3 = V5.2.2）与 `CMakePresets.json`（库前缀走环境变量 `ASG_PREFIX_PATH` ⇒ 机器相关项不入库）。
+
+**判据**：独立 `cmake -S asg_data_bridge` ⇒ `vcpkg install - done` + `Configuring done` / `Generating done` ✓；`--target asg_data_bridge` ⇒ 产出 `asg_data_bridge.lib` ✓（其间经 `find_package(asg)` = V5.2.3 发布态路径 ✓）；伞仓 `ctest -LE gpu` ⇒ **12/12** ✓ 无回归。
+
+**边界**：V5.2.3 的**开发态**（`FETCHCONTENT_SOURCE_DIR_*`，MD2）未做；V5.2.4 资产归属仍待定（允许清单里那条跨仓耦合照旧）；桥的**消费方探针**（V5.2.5）与 `write_png` 落盘判据未做。

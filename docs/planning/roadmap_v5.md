@@ -270,7 +270,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.0.1 | `LICENSE`(MIT) + 第三方依赖声明 | 四仓统一 MIT（D85）；README 逐项列出 **DiligentEngine / glfw3 / assimp / stb / Catch2** 的许可证与链接方式（**须逐个核对上游 LICENSE 原文，不得凭印象**） | 无 | `LICENSE` 就位；声明与上游一致 |
+| V5.0.1 | `LICENSE`(MIT) + 第三方依赖声明 | 四仓统一 MIT（D85）；README 逐项列出 **DiligentEngine / glfw3 / assimp / stb / Catch2** 的许可证与链接方式（**须逐个核对上游 LICENSE 原文，不得凭印象**） | 无 | ✅ **2026-09-24（C6）**：四仓 `LICENSE`（MIT，同一版权行）就位；根 README 依赖表补"链接方式"列；上游原文已复核（Diligent `INSTALL/Licenses/` + vcpkg `share/<port>/copyright` 抽查） |
 | V5.0.2 | 消费方 CMake 模板 | 固化三条实测坑：① 必带 `/utf-8`；② DLL **整目录拷** `pls_RUNTIME_DIR`（`$<TARGET_RUNTIME_DLLS:>` **不递归**）；③ `MAP_IMPORTED_CONFIG` 说明。含 `find_package(pls)` + `pls_SHADER_DIR` 部署 | 无 | 模板可直接套用到探针工程并通过 |
 | V5.0.3 | shader 部署的**对外形态定案** | `pls_deploy_shaders()` 的替代形态（§4.2 ① 三候选选一） | 无 | 口径落定并写进模板 |
 | V5.0.4 | 四仓 README 骨架 | 各仓"从零 clone → 配置 → 构建 → 跑"最短路径；总集 README 含四仓关系图 | V5.0.2 | 陌生人判据（§5.3）可执行 |
@@ -296,7 +296,7 @@ V5.1 pls_scenegraph ──┬──> V5.2 pls_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.2.1 | 包配置模板**随仓** | `cmake/pls_data_bridge-config.cmake.in` 搬进本仓（现经 `${PROJECT_SOURCE_DIR}` 指仓根，§4.2 ④） | V5.1.5 | 独立 configure 无路径错位 |
-| V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | manifest 安装通过 |
+| V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | ✅ **2026-09-25（C7）**：manifest 安装通过（`vcpkg install - done`）；并补顶层 `project()` / C++20 / `/utf-8` 与 `if(NOT TARGET asg::scenegraph) find_package(asg)` **双形态**⇒ 独立 build 产出 `asg_data_bridge.lib` ✓ |
 | V5.2.3 | 与 `pls_scenegraph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(pls)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
 | V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 6.27 MB、`obj/female02`、`obj/test_2quad`）去留：大资产**不进库仓**；拆仓后 `../pls_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | 定案落 `decisions.md` / 本文；消费侧改路径变量 |
 | V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | 三关全通、`write_png` 落盘 |

@@ -1,10 +1,42 @@
-# PLS — Please, Let it show
+# asg — Agnostic Scene Graph
 
-PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设计上借鉴了
-[VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）的架构
-思想——侵入式引用计数、`Object`/`ref_ptr`、节点树与状态集——但底层渲染交给
-[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨
-平台（D3D11/D3D12/OpenGL/Vulkan/Metal）。
+`asg` 是一个个人渲染**场景图**（scene graph）项目，C++20 编写。设计上借鉴
+[VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）的架构思想——侵入式引用计数、
+`Object`/`ref_ptr`、节点树与状态集——但底层渲染交给
+[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨平台（D3D11/D3D12/OpenGL/Vulkan）。
+
+> 历史：本仓与库/命名空间原名 `pls`（Please, Let it show）；2026-09-24 统一改名为 `asg` ——
+> 命名空间 `asg::`（桥 `asg::db::`）、头路径 `<asg/...>`、导出宏 `ASG_API`、包/目标
+> `asg` / `asg::scenegraph`、选项与环境变量 `ASG_*`。
+
+## 仓库构成（四仓形态）
+
+本仓是**总集（assembly）**：自身不含库代码，负责组装三个子仓并提供项目文档、质量保障工具与门禁。
+拆仓（`roadmap_v5` 的 **G5**）尚未执行 —— 四个仓当前以**目录**形态共存于同一工作副本；其中库仓已完成
+"可独立构建 / 可安装 / 可被 `find_package` 消费"。
+
+| 目录 | 角色 | 状态（2026-09-24） |
+|---|---|---|
+| `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（独立门禁 10/10；干净探针 `EXIT=0`） |
+| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`） | ⬜ 仍由总集构建（V5.2 待做） |
+| `asg_examples/` | 面向使用方的演示（四例，需 GPU） | ⬜ 仍由总集构建（V5.3 待做） |
+| `tools/` · `cmake/` · `docs/` | 质量保障工具 / 构建胶片 / 文档 | 随总集（归属部分待定，见 `roadmap_v5` MD1） |
+
+## 进展
+
+- **已收官**：里程碑 A~F（最小 Viewer + 多后端 → 相机交互 → 纹理 → 模型加载 → 渲染演进 →
+  **GL 与现代化的分离**，v4 于 2026-09-12 收官）。
+- **glTF 现状**（D90：目标格式 = glTF 2.1，双档输出）：写侧 `{Compat, External/Binary/Embedded}`
+  与 `Native`(2.1) 首步（`shapes` / 节点 `boundingVolume` / 稳定身份）；读侧自身往返；**灯**
+  `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；外部判据 = **官方 Khronos
+  校验器**（6 条 external 用例）。逐条对应表见
+  [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
+- **未做**：纹理（`images`/`textures`）· `Packaged`（2.1 `files` / TF13）· GLB v3 · shader 资产改名
+  （C2.5，属 D82 冻结契约，验收须含 GPU 四端对拍）。
+- **门禁**：`ctest --preset default -LE gpu` ⇒ **12/12**（单元组 + 6 条官校 external + 跨仓耦合审计 +
+  文档断言）；GPU 组（`-L gpu`）需本机 GPU 环境。
+- 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
+  [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
 > 已完成的里程碑：A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、
 > D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）、
@@ -34,37 +66,39 @@ PLS 是一个个人渲染场景图（scene graph）项目，C++20 编写。设�
 ## 目录结构
 
 ```
-pls_project/
-├── CMakeLists.txt          # 顶层 CMake（C++20）
-├── CMakePresets.json       # 构建预设（vcpkg toolchain）
-├── vcpkg.json              # vcpkg manifest 依赖清单
-├── LICENSE                 # MIT（D85）
-├── docs/                   # 文档（按性质分类：standards/decisions/planning/reference/
-│                           #   troubleshooting/verification/audit；总入口 docs/README.md）
-├── include/pls/            # 公共头文件（功能域划分）
-│   ├── core/               #   基础设施（Object / ref_ptr / allocator）
-│   ├── maths/              #   数学（vec3 / vec4 / mat4）
-│   ├── nodes/              #   场景图（Node / Group / Geometry）
-│   ├── state/              #   渲染状态纯数据（Image / Sampler / Material / Light）
-│   ├── io/                 #   日志 + 序列化（Logger / Input / Output）
-│   ├── ui/                 #   事件数据（PointerEvent / KeyEvent 等）
-│   ├── app/                #   应用控制（Viewer / Camera / Trackball / Window）
-│   └── backend/            #   渲染后端（RenderEngine / RenderPath，Diligent）
-├── src/                    # 源文件（与 include 功能域对应）
-├── resources/shaders/      # shader 契约资产（随库安装到 share/pls/shaders）
-├── cmake/                  # 包配置模板 + consumer_template/（消费方工程模板）
-├── examples/               # 示例程序（将来独立成 pls_examples 仓）
-├── tools/                  # 质量保障工具：对拍 / 基准 / 排障（随库走）
-├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange；将来独立成仓）
-└── tests/                  # 单元测试
+asg_engine/                     # 总集（⚠️ 当前工作副本目录名仍为 pls_project/ —— 待改，见下方注）
+├── CMakeLists.txt              # 顶层 CMake（C++20）：选项 / Diligent 默认值 / 校验器发现 / 子目录 / 门禁
+├── CMakePresets.json           # 总集 presets（vcpkg toolchain）
+├── vcpkg.json                  # 总集 manifest（assimp / catch2 / glfw3 / rapidjson / stb）
+├── LICENSE                     # MIT（D85；拆仓时复制到各仓）
+├── asg_scene_graph/            # ★ 库本体 —— **自带**顶层 CMake / presets / vcpkg.json / cmake/ / tests/ / README
+│   ├── CMakeLists.txt          #   独立仓顶层：DILIGENT_INSTALL_DIR 显式必填 + 校验器发现 + shader 安装 + tests 自注册
+│   ├── CMakePresets.json       #   库仓 presets（VCPKG_ROOT / DILIGENT_INSTALL_DIR 走环境变量，不入库）
+│   ├── vcpkg.json              #   库仓依赖（glfw3 / rapidjson / catch2）
+│   ├── include/asg/            #   公共头（core / maths / nodes / state / io / ui / app / backend）
+│   ├── src/                    #   实现（单库 asg，SHARED；target 在此定义）
+│   ├── resources/shaders/      #   shader 契约资产（随库安装到 share/asg/shaders）
+│   ├── cmake/                  #   包配置模板 + 外部校验脚本
+│   └── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
+├── asg_data_bridge/            # 数据桥（静态库；自带 cmake/ 包配置；待 V5.2 独立化）
+├── asg_examples/               # 示例（四例；待 V5.3 独立化）
+├── tools/                      # 质量保障工具：对拍 / 基准 / 排障（归属待定，MD1）
+├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / consumer_template）
+├── docs/                       # 文档（standards / decisions / planning / reference /
+│                               #   troubleshooting / verification / audit；总入口 docs/README.md）
+└── .build/ · .install/ · .ai_scratch/   # 构建产物与本地临时目录（已忽略，不入库）
 ```
+
+> ⚠️ **目录名待改**：总集工作副本目录当前仍为 `pls_project/`（改名前的遗留），计划改为 `asg_engine/`。
+> 改名前请先关 IDE，并清掉 `.build/` 与 `vcpkg_installed/` —— 缓存里存的是**旧绝对路径**，改名后必须
+> `cmake --preset default --fresh` 或直接删除重建。
 
 ### 库结构
 
-PLS 采用**单库 + 功能域划分**（对齐 VSG 的模块划分），命名空间统一为 `pls::`：
+库采用**单库 + 功能域划分**（对齐 VSG 的模块划分），命名空间 `asg::`（数据桥为 `asg::db`）：
 
 ```
-pls::  （单库 pls，动态库）
+asg::  （单库 asg，动态库；导出名 asg::scenegraph）
 ├── core      —— 基础设施（Object / ref_ptr / allocator），零外部依赖
 ├── maths     —— 数学（vec / mat），header-only
 ├── nodes     —— 场景图节点（Node / Group / Geometry），依赖 core
@@ -89,12 +123,13 @@ cmake --build --preset default
 
 ### Diligent Engine 集成
 
-DiligentEngine 已迁出**独立构建**，不再由 PLS 在配置阶段拉取。基线 = **官方 master 分支**
+DiligentEngine 已迁出**独立构建**，不再由 asg 在配置阶段拉取。基线 = **官方 master 分支**
 （2026-09 切源；原 v2.5.6 已弃置；master 无 release tag，官方最新 tag 仍为 v2.5.6）：
 源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（submodule 结构），
 独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`。
-PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 引用该产物
-（头文件 + 静态库），不再下载/编译源码。当前只集成 DiligentCore，后续有需要再扩展 Tools/FX。
+asg 通过**库仓顶层**（`asg_scene_graph/CMakeLists.txt`）的 `DILIGENT_INSTALL_DIR` 缓存变量引用该产物
+（头文件 + 静态库），不再下载/编译源码。该变量**显式必填**：总集算默认值后以 CACHE 变量传入，独立
+构建由 presets / `-D` 提供，未设会以明确信息 FATAL。当前集成 DiligentCore 与 **DiligentFX**（IBL 预计算）。
 
 > install 布局注意：头文件按组件分层在 `include/DiligentCore/` 子目录；各图形后端独立产出
 > `GraphicsEngine*_64<d|r>.lib`（不合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`；
@@ -102,23 +137,26 @@ PLS 通过 `src/CMakeLists.txt` 的 `DILIGENT_INSTALL_DIR` 缓存变量 PRIVATE 
 
 ### 作为库被消费（install 产物）
 
-PLS 可作为库安装并由外部工程消费，无需源码树：
+库仓**自带** presets 与 install（不依赖总集）⇒ 最短路径见
+[`asg_scene_graph/README.md`](asg_scene_graph/README.md)；在总集内亦可：
 
-```bash
-cmake --install .build --config Debug      # → <prefix>（默认 .install）
+```powershell
+cmake --build .build --config Debug --target INSTALL   # → <prefix>（默认 .install）
 ```
 
 消费方侧：
 
 ```cmake
-find_package(pls CONFIG REQUIRED)
-target_link_libraries(app PRIVATE pls::pls)
+find_package(asg CONFIG REQUIRED)
+target_link_libraries(app PRIVATE asg::scenegraph)     # 导出名 scenegraph，产物名仍是 asg
 ```
 
-暴露变量：`pls_SHADER_DIR`（shader 契约资产）、`pls_RUNTIME_DIR`（运行期 DLL）。
-**可直接套用的最小工程模板**见 [`cmake/consumer_template/`](cmake/consumer_template/README.md)——
-它固化了三条实测踩过的坑（消费方必带 `/utf-8`；DLL 需整目录拷；多配置生成器的
-`MAP_IMPORTED_CONFIG` 回退）。
+暴露变量：`asg_SHADER_DIR`（shader 契约资产）、`asg_RUNTIME_DIR`（运行期 DLL）。
+**可直接套用的最小工程模板**见 [`cmake/consumer_template/`](cmake/consumer_template/README.md) ——
+它固化了三条实测坑（`/utf-8`；DLL **整目录**拷；`MAP_IMPORTED_CONFIG` 回退），并对上述两个变量加了
+**齐备性断言**（缺失即 configure 失败）。另有两条**库侧**已修、只有独立消费才暴露的坑 —— C++20 必须
+随 target 导出、PUBLIC 依赖必须在包配置里 `find_dependency` —— 见 `asg_scene_graph/README.md` 与
+CHANGELOG 的 C3 节。
 
 ## 运行测试
 
@@ -129,9 +167,9 @@ ctest --preset default -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可�
 
 ## 设计要点
 
-- **侵入式引用计数**：`pls::Object` 提供 `ref()/unref()`，配合 `pls::ref_ptr<T>`
+- **侵入式引用计数**：`asg::Object` 提供 `ref()/unref()`，配合 `asg::ref_ptr<T>`
   管理生命周期，语义对齐 `vsg::ref_ptr`。
-- **可插拔分配器**：`pls::Allocator` 抽象内存分配。
+- **可插拔分配器**：`asg::Allocator` 抽象内存分配。
 - **场景图 DAG**：`Group` 通过 `ref_ptr<Node>` 持有子节点，节点可共享。
 - **分层解耦**：`core`/`maths`/`nodes`/`state`/`io`/`ui` 不依赖任何图形 API，Diligent 类型仅
   出现在 `backend` 层（PRIVATE 依赖），保持编译隔离与可测试性。
@@ -143,12 +181,16 @@ ctest --preset default -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可�
 第三方依赖及其许可证（**已逐项核对上游原文**，核对记录见
 [docs/planning/repo_readmes.md](docs/planning/repo_readmes.md)）：
 
-| 依赖 | 许可证 | 用途 |
-|---|---|---|
-| [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Apache-2.0 | 渲染后端（PRIVATE 集成） |
-| [glfw3](https://www.glfw.org/) | zlib/libpng | 窗口 |
-| [assimp](https://github.com/assimp/assimp) | BSD-3-Clause | 模型解析（数据桥） |
-| [stb](https://github.com/nothings/stb) | MIT 或 Public Domain（二选一） | 图片解码/编码（数据桥） |
-| [RapidJSON](https://github.com/Tencent/rapidjson) | MIT | glTF `extras` 的 JSON 读写（io 域，D94） |
-| [Catch2](https://github.com/catchorg/Catch2) | BSL-1.0 | 单元测试 |
-| [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph) | MIT | 架构参照（**真迁移取其代码时须保留其版权声明**） |
+| 依赖 | 许可证 | 用途 | 链接方式 |
+|---|---|---|---|
+| [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | Apache-2.0 | 渲染后端 | **静态**库，库内 **PRIVATE**（头不外泄） |
+| [glfw3](https://www.glfw.org/) | zlib/libpng | 窗口 | **动态**（`glfw3.dll` 随包安装，由 `asg_RUNTIME_DIR` 拷到 exe 旁） |
+| [assimp](https://github.com/assimp/assimp) | BSD-3-Clause | 模型解析（数据桥） | 随桥库**进导出接口** ⇒ 包配置里 `find_dependency(assimp)` |
+| [stb](https://github.com/nothings/stb) | MIT 或 Public Domain（二选一） | 图片解码/编码（数据桥） | header-only，实现编入桥库（公开头不泄漏） |
+| [RapidJSON](https://github.com/Tencent/rapidjson) | MIT | glTF `extras` 的 JSON 读写（io 域，D94） | header-only，库内 **PUBLIC** ⇒ 包配置 `find_dependency(RapidJSON)` |
+| [Catch2](https://github.com/catchorg/Catch2) | BSL-1.0 | 单元测试 | 仅测试期（不进产物） |
+| [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph) | MIT | 架构参照 | 无链接（**真迁移取其代码时须保留其版权声明**） |
+
+> 各子仓目录已各带一份 **MIT** `LICENSE`（`Copyright (c) 2026 HASH-WEN`，四仓同一版权行 —— D85）；
+> 逐仓的依赖清单与许可证见其 `README.md`。核对来源（`INSTALL/Licenses/` 与 vcpkg `share/<port>/copyright`）
+> 记录在 [docs/planning/repo_readmes.md](docs/planning/repo_readmes.md)。
