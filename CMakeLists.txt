@@ -50,6 +50,32 @@ option(ASG_BUILD_DATA_BRIDGE "Build asg_data_bridge (external data bridge, depen
 # 这两块从伞仓顶层移入库仓：校验用例属于**库自己的判据**（tests 随库），shader 契约资产是
 # **库的产物**（随库安装到 share/asg/shaders）。伞仓只负责"把库拉进来"。
 # 传参沿用同名 CACHE 变量（`-DASG_GLTF_VALIDATOR=...` / `-DASG_SHADER_SOURCE_DIR=...` 照旧可用）。
+# 校验器：库仓只在自己的目录里找 ⇒ 伞仓先在自己的工具位找一次，找到就以 CACHE 变量传下去
+#（V5.1.1 审计要求：库侧不得用 ${CMAKE_SOURCE_DIR} 去够伞仓，工具位归属必须各归各）。
+if(NOT ASG_GLTF_VALIDATOR)
+    find_program(_asg_gltf_validator_local
+        NAMES gltf_validator gltf_validator.exe
+        HINTS
+            "${CMAKE_SOURCE_DIR}/.tools/gltf_validator"
+            "${CMAKE_SOURCE_DIR}/.ai_scratch/gltfval"
+        NO_CACHE)
+    if(_asg_gltf_validator_local)
+        set(ASG_GLTF_VALIDATOR "${_asg_gltf_validator_local}" CACHE FILEPATH
+            "官方 glTF-Validator 可执行文件（伞仓工具位发现）" FORCE)
+    endif()
+endif()
+
+# ---------------------------------------------------------------------------
+# V5.1.1 跨仓耦合审计（只读断言）：三个待拆仓的 CMake 文件里不得出现"锚伞仓根"或
+# "向上跳出自身仓"的路径 —— 这类耦合在**同一构建树内完全看不出**，只有拆仓/独立构建才炸。
+# ---------------------------------------------------------------------------
+if(BUILD_TESTING)
+    add_test(NAME repo_coupling_audit
+             COMMAND ${CMAKE_COMMAND}
+                     -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_coupling.cmake)
+    set_tests_properties(repo_coupling_audit PROPERTIES LABELS audit TIMEOUT 60)
+endif()
 
 # ---------------------------------------------------------------------------
 # CTest 开关（必须在**源码根**启用）

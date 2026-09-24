@@ -23,6 +23,14 @@ if(MSVC)
     add_compile_options(/utf-8 /W4 /permissive-)
 endif()
 
+# 所有运行期产物落同一个 bin/<配置>（asg.dll 与消费它的 exe 同目录 ⇒ Windows 加载期才找得到）。
+# ⚠️ 实测教训（V5.1.6）：独立构建时若不设此变量，VS 生成器会把 exe 放到各 target 自己的
+#    子目录（tests/Debug/）、把 asg.dll 放到 src/Debug/ ⇒ **两者不同目录** ⇒ 测试一跑就
+#    STATUS_DLL_NOT_FOUND（10/10 全失败，且报错里看不出是 DLL 问题）。伞仓原先把这行写在
+#    仓根，拆分后必须由库仓自己保证（${CMAKE_BINARY_DIR} 在两种用法下都是**构建根**，
+#    故与伞仓取值一致、行为不变）。
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+
 # ---------------------------------------------------------------------------
 # Diligent Engine install 目录：**显式必填**
 #
@@ -69,11 +77,12 @@ if(NOT ASG_GLTF_VALIDATOR)
     # NO_CACHE：每次 configure 重新搜索（否则删除工具后仍命中旧缓存结果）
     find_program(_asg_gltf_validator
         NAMES gltf_validator gltf_validator.exe
+        # ⚠️ 只看**本仓自己**的工具位（`PROJECT_SOURCE_DIR`）：用 `${CMAKE_SOURCE_DIR}` 去够
+        # 伞仓根属**跨仓耦合**（独立仓里它就是库自己 ⇒ 指向错目录），已由 V5.1.1 审计拦下。
+        # 伞仓侧的工具位由伞仓自己找一次，并以 `ASG_GLTF_VALIDATOR` CACHE 变量传进来。
         HINTS
-            "${CMAKE_SOURCE_DIR}/.tools/gltf_validator"   # 伞仓 / 独立仓的稳定工具位
-            "${PROJECT_SOURCE_DIR}/.tools/gltf_validator"
-            "${CMAKE_SOURCE_DIR}/.ai_scratch/gltfval"     # 临时下载位（见 .gitignore）
-            "${PROJECT_SOURCE_DIR}/.ai_scratch/gltfval"
+            "${PROJECT_SOURCE_DIR}/.tools/gltf_validator"   # 库仓稳定工具位
+            "${PROJECT_SOURCE_DIR}/.ai_scratch/gltfval"     # 临时下载位（见 .gitignore）
         NO_CACHE
         DOC "官方 glTF-Validator 可执行文件")
     if(_asg_gltf_validator)

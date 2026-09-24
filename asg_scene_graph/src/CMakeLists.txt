@@ -30,12 +30,14 @@
 #   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 # ---------------------------------------------------------------------------
-set(DILIGENT_INSTALL_DIR
-    # ⚠️ 锚在**仓根**（`CMAKE_SOURCE_DIR`）而非本文件相对层级：本文件随目录归位会下沉，
-    # 用 `CMAKE_CURRENT_LIST_DIR/../..` 会少一级（= 归位后 configure 直接找不到 Diligent，
-    # 且报错与"目录归位"表面无关，极难联想）。C3（库仓独立）时改为**显式必填**。
-    "${CMAKE_SOURCE_DIR}/../.github_codes/DiligentEngine/INSTALL"
-    CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
+# ⚠️ **已停用相对默认值**（V5.1.4 / V5.1.1）：值由**库仓顶层**校验（空 / 不存在 ⇒ 明确 FATAL，
+# 见 asg_scene_graph/CMakeLists.txt）——伞仓以同名 CACHE 变量传入，独立构建由 -D 或 presets 提供。
+# 此处只声明缓存变量（供 `-DDILIGENT_INSTALL_DIR=` 与 IDE 缓存界面可见），**不给默认路径**：
+# 给了就等于把"库依赖相邻目录布局"重新种回来（正是本仓待拆的耦合之一）。
+# 历史：该默认值曾锚 `${CMAKE_SOURCE_DIR}/../.github_codes/...`（= 伞仓根的上跳）——
+# 独立仓里 `CMAKE_SOURCE_DIR` 是**库自己**，那条路径不存在；且它会让 V5.1.1 审计报 R1/R2。
+set(DILIGENT_INSTALL_DIR "" CACHE PATH
+    "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
 
 # ---------------------------------------------------------------------------
 # asg 库

@@ -1307,3 +1307,37 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **探针抓到两个真缺陷（已修 —— 这正是探针存在的意义）**：① **C++20 未随 target 导出**：目录级 `CMAKE_CXX_STANDARD` 不外传 ⇒ 消费方按默认标准编公开头当场炸（`ref_ptr.h` 报 `C7525`）⇒ 改 `target_compile_features(asg PUBLIC cxx_std_20)`；② **PUBLIC 依赖缺 `find_dependency`**：导出接口里是裸名 `RapidJSON` ⇒ 消费方 `LNK1104: 无法打开文件"RapidJSON.lib"`（纯头文件本无 .lib）⇒ 包配置补 `find_dependency(RapidJSON CONFIG)`。
 
 **边界**：`Packaged`（2.1 `files` / TF13）仍未做；V5.1.3（`subtree split` 演练）与 V5.1.6（独立仓跑测试）**未验**（本次独立构建用 `-DASG_BUILD_TESTS=OFF`）；库仓尚无自带 `AGENTS.md` / `LICENSE`。
+
+---
+
+## [v5 C3b] 库仓闭环：独立跑测试 + 拆仓演练 / Standalone Test Run & Subtree-Split Dry-Run
+
+**日期**：2026-09-24 ｜ **依据**：`roadmap_v5.md` V5.1.3 / V5.1.6（承接 C3 的库仓独立构建）。
+
+**变更**：库仓顶层补 `set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")` —— 运行期产物（`asg.dll` 与加载它的 exe）必须同目录；该行原写在伞仓仓根，拆分后须由库仓自己保证（两种用法下 `${CMAKE_BINARY_DIR}` 都是**构建根** ⇒ 取值一致、伞仓行为不变）。
+
+**判据**
+- **独立跑门禁**：`cmake -S asg_scene_graph -DASG_BUILD_TESTS=ON` → `ctest -C Debug -LE gpu` ⇒ **100% passed, 0 failed out of 10**（6 条官校 external + 4 组单测；无 `doc` 用例属正确 —— CHANGELOG 篇幅断言归伞仓）。
+- **拆仓演练**：`git subtree split --prefix=asg_scene_graph` ⇒ 分支 `c3bb17c`，树内顶层恰为 `CMakeLists.txt / cmake / include / resources / src / tests / vcpkg.json`（= V5.1.2 清单，无夹带）；导出到**另一路径**后 configure / build 成功 ⇒ 无跨目录绝对路径假设。
+- **伞仓无回归**：`ctest --preset default -LE gpu` ⇒ **11/11** ✓。
+
+🧭 **V5.1.6 又抓到一个只有独立构建才暴露的缺陷**：独立树里 exe 落在 `tests/Debug/`、`asg.dll` 却在 `src/Debug/` ⇒ 测试**一跑就挂**，退出码 `0xC0000135 (STATUS_DLL_NOT_FOUND)` 且**没有任何可读报错**（10/10 全失败）—— 与 `cmake/consumer_template/` 记录的第 ② 条坑同源。修复即上面那一行。
+
+**边界**：`subtree split` 仅**演练**（临时分支 `tmp_v513` 保留未推送）；正式拆仓、以及 `-L gpu` 的独立跑（需 GPU）仍待定。
+
+---
+
+## [v5 C4] 库仓自带 presets + V5.1.1 跨仓耦合审计 / Library Presets & Cross-Repo Coupling Audit
+
+**日期**：2026-09-24 ｜ **依据**：`roadmap_v5.md` V5.1.1（+ V5.1.2 的清单补入 `CMakePresets.json`）。
+
+**变更**
+- **库仓自带 `asg_scene_graph/CMakePresets.json`**：`cmake --preset default` 即可独立配置；机器相关的两项走**环境变量**、不入库（`DILIGENT_INSTALL_DIR` / `VCPKG_ROOT`）⇒ 保持"显式必填"口径的同时免于手敲长命令。
+- **审计用例 `repo_coupling_audit`**（`cmake/check_coupling.cmake`，label `audit`）：只扫三个待拆仓的 CMake（**跳过注释行**），拒绝两类耦合 —— R1 越权用 `${CMAKE_SOURCE_DIR}`、R2 向上跳出自身仓的相对路径；已归因的历史耦合进**棘轮式允许清单**（新增即失败；清单项消失只提示）。
+- **修掉两处真实越权**：① `asg_scene_graph/src/CMakeLists.txt` 的 Diligent **相对默认值**（`${CMAKE_SOURCE_DIR}/../.github_codes/...`）删除 —— 由库仓顶层 FATAL 兜底、伞仓以 CACHE 变量传入；② C3 里自用 `${CMAKE_SOURCE_DIR}` 去够**伞仓**的校验器工具位 ⇒ 改为只看本仓，伞仓侧先找一次再以 `ASG_GLTF_VALIDATOR` 传入。
+
+**判据**：审计用例 **Passed**（`扫描 6 个 CMake 文件，命中 1 处（全部在允许清单内）` —— 该 1 处 = `asg_examples` 取桥仓 female02，待 V5.2.4 资产归属定案收口）；库仓 `cmake --preset default` ⇒ Configuring / Generating done ✓；伞仓 `ctest -LE gpu` ⇒ **12/12**（原 11 + 新审计）且校验器仍被自动发现 ✓。
+
+🧭 **过程中一个真坑（值得单记）**：`file(STRINGS)` 在本仓**含中文注释的 UTF-8 文件**上会**按非行边界切分** —— 333 行的文件读成 **758 个元素**（一条注释被拆成 4 段）⇒ 行号/内容全错，审计凭空报 3 处命中、看着像真耦合 ✗。改为 `file(READ)` + 自己按 `\n` 切（`;` 先换占位符）⇒ 行号与真实文件一一对应。（`check_changelog.cmake` 用的正是 `file(READ)`，故未受此影响 ✓。）
+
+**边界**：审计暂未覆盖 `cmake/*.cmake.in` 模板（glob 未含 `.in`，可随时加）；`tools/` 与 `cmake/` 属伞仓、不在扫描范围；V5.2.4 资产归属未定 ⇒ 允许清单保留 1 条。

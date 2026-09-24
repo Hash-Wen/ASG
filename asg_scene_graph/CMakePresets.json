@@ -1,0 +1,44 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "asg_scene_graph 独立仓（Default）",
+      "description": "库仓独立构建：Windows + vcpkg manifest。两处**机器相关**路径走环境变量（不入库）：DILIGENT_INSTALL_DIR（Diligent install 产物）与 VCPKG_ROOT（vcpkg 根）。未设置 DILIGENT_INSTALL_DIR 时 configure 会以明确信息 FATAL —— 这是有意的：库仓不猜相对布局。",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/.build",
+      "cacheVariables": {
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-windows",
+        "DILIGENT_INSTALL_DIR": "$env{DILIGENT_INSTALL_DIR}",
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "default",
+      "configurePreset": "default"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "default",
+      "configurePreset": "default",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Release Tests",
+      "configurePreset": "default",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}
