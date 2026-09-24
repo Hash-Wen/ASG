@@ -1,8 +1,8 @@
-#include <pls/io/read.h>
+#include <asg/io/read.h>
 
-#include <pls/io/reader_writer.h>
+#include <asg/io/reader_writer.h>
 
-namespace pls
+namespace asg
 {
 
 Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options)
@@ -23,4 +23,4 @@ Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> option
     return StatusCode::NotSupported;
 }
 
-} // namespace pls
+} // namespace asg

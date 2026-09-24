@@ -21,10 +21,10 @@
 
 #include <cstddef>
 
-#include <pls/maths/mat4.h>
-#include <pls/maths/transform.h> // pls::inverse
+#include <asg/maths/mat4.h>
+#include <asg/maths/transform.h> // asg::inverse
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -39,9 +39,9 @@ inline constexpr std::size_t k_sky_params_floats = 16;
 //    所以在此显式写清（`mat4` 的存储就是列主序 `value[c][r]`，见 `light_params.h` 的用法）。
 //
 // 相机缺失时调用方传单位阵即可（背景退化为固定朝向，不崩）。
-inline void pack_sky_params(const pls::mat4& view_proj, float* out)
+inline void pack_sky_params(const asg::mat4& view_proj, float* out)
 {
-    const pls::mat4 inv = pls::inverse(view_proj);
+    const asg::mat4 inv = asg::inverse(view_proj);
     for (int c = 0; c < 4; ++c)
     {
         for (int r = 0; r < 4; ++r)
@@ -52,4 +52,4 @@ inline void pack_sky_params(const pls::mat4& view_proj, float* out)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

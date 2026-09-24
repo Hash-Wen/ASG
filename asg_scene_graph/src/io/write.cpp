@@ -1,8 +1,8 @@
-#include <pls/io/write.h>
+#include <asg/io/write.h>
 
-#include <pls/io/reader_writer.h>
+#include <asg/io/reader_writer.h>
 
-namespace pls
+namespace asg
 {
 
 bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const Options> options)
@@ -21,4 +21,4 @@ bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const Options> 
     return false;
 }
 
-} // namespace pls
+} // namespace asg

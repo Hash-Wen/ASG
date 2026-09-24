@@ -1,0 +1,43 @@
+@PACKAGE_INIT@
+
+# ---------------------------------------------------------------------------
+# asg_data_bridge 包配置（find_package(asg_data_bridge CONFIG) 入口）
+#
+# 本库是**静态库**，其 PRIVATE 依赖会以 $<LINK_ONLY:...> 形式进入导出接口（最终链接
+# 确实需要），故必须先解析出它们：
+#   - asg::scenegraph       —— 公开头直接 include <asg/...>
+#   - assimp::assimp —— assimp_reader_writer.cpp 引用的符号在最终链接期解析
+# stb 不在此处理：header-only，实现已编译进本静态库，且公开头不泄漏 stb。
+#
+# 因此消费方需要能提供 assimp（通常即使用同一套 vcpkg：toolchain + manifest）。
+# ---------------------------------------------------------------------------
+include(CMakeFindDependencyMacro)
+
+find_dependency(asg CONFIG)
+find_dependency(assimp CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/asg_data_bridgeTargets.cmake")
+
+# ---------------------------------------------------------------------------
+# 未安装配置的回退映射（原因详见 cmake/asg-config.cmake.in 的同名段落）
+#
+# 本包与 asg 包各自独立处理：asg 包被缓存命中时其配置文件不会重复执行，故不能依赖它。
+# 用**目标属性**（逐个挂在本包目标上），互不干扰。
+# ---------------------------------------------------------------------------
+get_property(_pdb_imported_configs TARGET asg_data_bridge::asg_data_bridge PROPERTY IMPORTED_CONFIGURATIONS)
+if(_pdb_imported_configs)
+    list(GET _pdb_imported_configs 0 _pdb_fallback_config)
+    foreach(_pdb_config Debug Release MinSizeRel RelWithDebInfo)
+        string(TOUPPER "${_pdb_config}" _pdb_config_upper)
+        if(NOT "${_pdb_config_upper}" IN_LIST _pdb_imported_configs)
+            set_property(TARGET asg_data_bridge::asg_data_bridge APPEND PROPERTY
+                         MAP_IMPORTED_CONFIG_${_pdb_config_upper} "${_pdb_fallback_config}")
+        endif()
+    endforeach()
+    unset(_pdb_fallback_config)
+endif()
+unset(_pdb_imported_configs)
+unset(_pdb_config)
+unset(_pdb_config_upper)
+
+check_required_components(asg_data_bridge)

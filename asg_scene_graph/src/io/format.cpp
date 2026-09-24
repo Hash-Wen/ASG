@@ -8,12 +8,12 @@
 // 与 stream.cpp 同为「模板自检单元」，不导出任何运行时行为。
 // ---------------------------------------------------------------------------
 
-#include <pls/io/format.h>
-#include <pls/io/logger.h>
+#include <asg/io/format.h>
+#include <asg/io/logger.h>
 
-#include <pls/maths/transform.h>
+#include <asg/maths/transform.h>
 
-namespace pls
+namespace asg
 {
 
 namespace detail
@@ -80,4 +80,4 @@ namespace detail
 
 } // namespace detail
 
-} // namespace pls
+} // namespace asg

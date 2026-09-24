@@ -1,6 +1,6 @@
-#include <pls/core/memory_slots.h>
+#include <asg/core/memory_slots.h>
 
-namespace pls
+namespace asg
 {
 
 MemorySlots::MemorySlots(size_t available_memory_size, int tracking) :
@@ -192,4 +192,4 @@ bool MemorySlots::release(size_t offset, size_t size)
     return true;
 }
 
-} // namespace pls
+} // namespace asg

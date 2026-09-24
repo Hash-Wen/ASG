@@ -12,7 +12,7 @@
 
 #include <cstdint>
 
-namespace pls
+namespace asg
 {
 
 inline constexpr std::uint32_t k_vertex_stride = 92; // 12+8+12+12+4+4+12+16+8+4（见上）
@@ -45,4 +45,4 @@ inline constexpr std::uint32_t k_mr_slice_offset = 88;
 // ---------------------------------------------------------------------------
 inline constexpr std::uint32_t k_modern_vertex_stride = 44; // 12(pos) + 8(uv) + 12(color) + 12(normal)
 
-} // namespace pls
+} // namespace asg

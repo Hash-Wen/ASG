@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/io/extras.h（D94，2026-09-22）：`Metadata` ↔ glTF `extras` 的 JSON 桥。
+// 测 include/asg/io/extras.h（D94，2026-09-22）：`Metadata` ↔ glTF `extras` 的 JSON 桥。
 //
 // 覆盖：
 //   写侧  1. 值域全集 19 类的 **kind 驱动映射**（标量/字符串 → JSON 原生；vec/quat/mat →
@@ -15,9 +15,9 @@
 //            "rapidjson 有并发风险吗"：**风险不在库、在共享同一个 Document**，而本桥不共享。
 // ---------------------------------------------------------------------------
 
-#include <pls/io/extras.h>
+#include <asg/io/extras.h>
 
-#include <pls/core/value.h>
+#include <asg/core/value.h>
 
 #include <rapidjson/document.h>
 
@@ -52,7 +52,7 @@ std::string as_string(const rapidjson::Value& value)
 }
 
 // 向表里写满 19 类值域（写侧/读侧共用，保证两侧是同一张全集表）。
-void fill_all_kinds(pls::Metadata& md)
+void fill_all_kinds(asg::Metadata& md)
 {
     REQUIRE(md.add_entry("b", true));
     REQUIRE(md.add_entry("s", "text"));
@@ -66,30 +66,30 @@ void fill_all_kinds(pls::Metadata& md)
     REQUIRE(md.add_entry("u64", static_cast<std::uint64_t>(18446744073709551615ull)));
     REQUIRE(md.add_entry("f32", 0.25f));
     REQUIRE(md.add_entry("f64", 0.125));
-    REQUIRE(md.add_entry("v2", pls::vec2(1.0f, 2.0f)));
-    REQUIRE(md.add_entry("v3", pls::vec3(1.0f, -2.5f, 3.0f)));
-    REQUIRE(md.add_entry("v4", pls::vec4(1.0f, 2.0f, 3.0f, 4.0f)));
-    REQUIRE(md.add_entry("q", pls::quat(1.0f, 0.0f, 0.0f, 0.0f)));
-    REQUIRE(md.add_entry("m4", pls::mat4{}));
-    REQUIRE(md.add_entry("blob64", pls::block64{}));
-    REQUIRE(md.add_entry("blob128", pls::block128{}));
+    REQUIRE(md.add_entry("v2", asg::vec2(1.0f, 2.0f)));
+    REQUIRE(md.add_entry("v3", asg::vec3(1.0f, -2.5f, 3.0f)));
+    REQUIRE(md.add_entry("v4", asg::vec4(1.0f, 2.0f, 3.0f, 4.0f)));
+    REQUIRE(md.add_entry("q", asg::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+    REQUIRE(md.add_entry("m4", asg::mat4{}));
+    REQUIRE(md.add_entry("blob64", asg::block64{}));
+    REQUIRE(md.add_entry("blob128", asg::block128{}));
 }
 
 } // namespace
 
 // 扩展槽：特化后即入值域、带自有标签。⚠️ 须在首次实例化前声明。
 template<>
-struct pls::ValueKindTraits<Jsonish>
+struct asg::ValueKindTraits<Jsonish>
 {
     static constexpr const char* kind() noexcept { return "JSON"; }
 };
 
 TEST_CASE("io/extras.h 写侧：19 类值域的 kind 驱动映射（形状 + 值）+ 保留键", "[io][extras]")
 {
-    pls::Metadata md;
+    asg::Metadata md;
     fill_all_kinds(md);
 
-    const rapidjson::Document doc = parse(pls::extras_to_string(md));
+    const rapidjson::Document doc = parse(asg::extras_to_string(md));
     REQUIRE(doc.IsObject());
     REQUIRE(doc.MemberCount() == 20u); // 19 条值 + 1 个保留键
 
@@ -142,22 +142,22 @@ TEST_CASE("io/extras.h 写侧：19 类值域的 kind 驱动映射（形状 + 值
     REQUIRE(as_string(doc["blob128"]) == "AAAAAAAAAAAAAAAAAAAAAA==");
 
     // --- 保留键：`<键 → kind>` 表（读侧保真的载体）---
-    REQUIRE(doc.HasMember(pls::kExtrasKindsKey));
-    REQUIRE(doc[pls::kExtrasKindsKey].IsObject());
-    REQUIRE(as_string(doc[pls::kExtrasKindsKey]["u64"]) == "SCALAR/UINT64");
-    REQUIRE(as_string(doc[pls::kExtrasKindsKey]["m4"]) == "MAT4/FLOAT32");
-    REQUIRE(as_string(doc[pls::kExtrasKindsKey]["blob64"]) == "BLOB/64");
+    REQUIRE(doc.HasMember(asg::kExtrasKindsKey));
+    REQUIRE(doc[asg::kExtrasKindsKey].IsObject());
+    REQUIRE(as_string(doc[asg::kExtrasKindsKey]["u64"]) == "SCALAR/UINT64");
+    REQUIRE(as_string(doc[asg::kExtrasKindsKey]["m4"]) == "MAT4/FLOAT32");
+    REQUIRE(as_string(doc[asg::kExtrasKindsKey]["blob64"]) == "BLOB/64");
 }
 
 TEST_CASE("io/extras.h 确定性：元数据键按字典序、保留键最后、两次输出一致", "[io][extras]")
 {
-    pls::Metadata md;
+    asg::Metadata md;
     REQUIRE(md.add_entry("zeta", 1));
     REQUIRE(md.add_entry("alpha", 2));
     REQUIRE(md.add_entry("mid", 3));
 
-    const std::string first = pls::extras_to_string(md);
-    REQUIRE(first == pls::extras_to_string(md)); // 可重复（无遍历歧义）
+    const std::string first = asg::extras_to_string(md);
+    REQUIRE(first == asg::extras_to_string(md)); // 可重复（无遍历歧义）
 
     // 元数据键逐字节确定（只用整数 ⇒ 不涉浮点格式）；保留键固定追加在**最后**。
     REQUIRE(first == R"({"alpha":2,"mid":3,"zeta":1,"_pls_kinds":{"alpha":"SCALAR/INT32","mid":"SCALAR/INT32","zeta":"SCALAR/INT32"}})");
@@ -169,34 +169,34 @@ TEST_CASE("io/extras.h 确定性：元数据键按字典序、保留键最后、
 
 TEST_CASE("io/extras.h 空表 ⇒ 空对象 `{}`（「要不要写 extras」的判据）", "[io][extras]")
 {
-    const pls::Metadata empty;
-    REQUIRE(pls::extras_to_string(empty) == "{}");
+    const asg::Metadata empty;
+    REQUIRE(asg::extras_to_string(empty) == "{}");
 }
 
 TEST_CASE("io/extras.h 跳过的条目：扩展槽 `JSON` 与保留键同名冲突", "[io][extras]")
 {
-    pls::Metadata md;
-    REQUIRE(md.add_entry("custom", pls::Value<Jsonish>::create(Jsonish{1})));
+    asg::Metadata md;
+    REQUIRE(md.add_entry("custom", asg::Value<Jsonish>::create(Jsonish{1})));
     REQUIRE(md.add_entry("count", 1));
-    REQUIRE(md.add_entry(pls::kExtrasKindsKey, 9)); // 用户占用保留键名 ⇒ 写侧跳过该条
+    REQUIRE(md.add_entry(asg::kExtrasKindsKey, 9)); // 用户占用保留键名 ⇒ 写侧跳过该条
 
     // 自定义 kind 无 JSON 映射 ⇒ 只出 `count`；保留键只含 count（`custom`/同名条都不在其内）。
-    REQUIRE(pls::extras_to_string(md) == R"({"count":1,"_pls_kinds":{"count":"SCALAR/INT32"}})");
+    REQUIRE(asg::extras_to_string(md) == R"({"count":1,"_pls_kinds":{"count":"SCALAR/INT32"}})");
 }
 
 TEST_CASE("io/extras.h 读侧 (a) 保真：带保留键 ⇒ 19 类值域逐位往返（compare == 0）", "[io][extras]")
 {
-    pls::Metadata src;
+    asg::Metadata src;
     fill_all_kinds(src);
 
-    const std::string json = pls::extras_to_string(src);
-    pls::Metadata dst;
-    REQUIRE(pls::extras_from_string(dst, json));
+    const std::string json = asg::extras_to_string(src);
+    asg::Metadata dst;
+    REQUIRE(asg::extras_from_string(dst, json));
 
     // 条目数一致（保留键**不是**元数据条目 ⇒ 不入表）。
     REQUIRE(dst.size() == src.size());
     REQUIRE(dst.size() == 19u);
-    REQUIRE_FALSE(dst.has_key(pls::kExtrasKindsKey));
+    REQUIRE_FALSE(dst.has_key(asg::kExtrasKindsKey));
 
     // ★ 类型保真（kind 逐条相同）+ 内容保真（逐位）⇒ 整表比较为 0。
     //  这正是不靠形状推断才能成立的那条断言（如 `f32` 不会退化成 INT32）。
@@ -222,8 +222,8 @@ TEST_CASE("io/extras.h 读侧 (b) 回退：无保留键 ⇒ 形状推断（canon
         "bad": [1, 2, 3, 4, 5]
     })";
 
-    pls::Metadata md;
-    REQUIRE(pls::extras_from_string(md, json));
+    asg::Metadata md;
+    REQUIRE(asg::extras_from_string(md, json));
 
     const auto kind_is = [&md](const char* key, const char* expected) {
         const char* k = md.kind(key);
@@ -253,29 +253,29 @@ TEST_CASE("io/extras.h 读侧 (b) 回退：无保留键 ⇒ 形状推断（canon
 TEST_CASE("io/extras.h 保留键优先于形状推断；保留键自身不入表", "[io][extras]")
 {
     // 形状像 int32，但 kind 表指明 INT64 ⇒ 必须取 INT64（保真优先）。
-    pls::Metadata md;
-    REQUIRE(pls::extras_from_string(md, R"({"n":1,"_pls_kinds":{"n":"SCALAR/INT64"}})"));
+    asg::Metadata md;
+    REQUIRE(asg::extras_from_string(md, R"({"n":1,"_pls_kinds":{"n":"SCALAR/INT64"}})"));
     REQUIRE(std::string(md.kind("n")) == "SCALAR/INT64");
-    REQUIRE_FALSE(md.has_key(pls::kExtrasKindsKey));
+    REQUIRE_FALSE(md.has_key(asg::kExtrasKindsKey));
     REQUIRE(md.size() == 1u);
 
     // 保留键存在但**不是对象**（坏数据）⇒ 忽略该表、退回形状推断（不因此整表失败）。
-    pls::Metadata fallback;
-    REQUIRE(pls::extras_from_string(fallback, R"({"n":1,"_pls_kinds":"oops"})"));
+    asg::Metadata fallback;
+    REQUIRE(asg::extras_from_string(fallback, R"({"n":1,"_pls_kinds":"oops"})"));
     REQUIRE(std::string(fallback.kind("n")) == "SCALAR/INT32");
     REQUIRE(fallback.size() == 1u);
 
     // kind 与值形状不符（`kind` 说 INT32、值是字符串）⇒ 跳过该条 + warn，其余照常。
-    pls::Metadata mismatch;
-    REQUIRE(pls::extras_from_string(mismatch, R"({"bad":"x","ok":2,"_pls_kinds":{"bad":"SCALAR/INT32"}})"));
+    asg::Metadata mismatch;
+    REQUIRE(asg::extras_from_string(mismatch, R"({"bad":"x","ok":2,"_pls_kinds":{"bad":"SCALAR/INT32"}})"));
     REQUIRE_FALSE(mismatch.has_key("bad"));
     REQUIRE(mismatch.has_key("ok"));
     REQUIRE(mismatch.size() == 1u);
 
     // 入参不是对象 ⇒ 解析成功、但 read_extras warn 后**不改动**表。
-    pls::Metadata untouched;
+    asg::Metadata untouched;
     REQUIRE(untouched.add_entry("keep", 1));
-    REQUIRE(pls::extras_from_string(untouched, "[1,2,3]"));
+    REQUIRE(asg::extras_from_string(untouched, "[1,2,3]"));
     REQUIRE(untouched.has_key("keep")); // 未被清空
 }
 
@@ -284,7 +284,7 @@ TEST_CASE("io/extras.h 并发：发射（持锁快照）与并发写入互不撕
     // 直接回应"rapidjson 有并发风险吗"：本桥每次调用只构造**局部** Document/Writer，
     // 唯一共享的是 Metadata —— 而它在 snapshot() 里一次性持锁 ⇒ 发射期不受并发增删影响。
     // 判据：读到的一律是**完整可解析**的 JSON 对象（撕裂/半写会产生解析失败或非对象）。
-    pls::Metadata md;
+    asg::Metadata md;
     REQUIRE(md.add_entry("k", 0));
 
     std::atomic<bool> stop{false};
@@ -303,7 +303,7 @@ TEST_CASE("io/extras.h 并发：发射（持锁快照）与并发写入互不撕
     std::thread reader([&md, &stop, &parsed_objects] {
         while (!stop)
         {
-            const std::string json = pls::extras_to_string(md);
+            const std::string json = asg::extras_to_string(md);
             rapidjson::Document document;
             document.Parse(json.c_str(), json.size());
             if (!document.HasParseError() && document.IsObject())

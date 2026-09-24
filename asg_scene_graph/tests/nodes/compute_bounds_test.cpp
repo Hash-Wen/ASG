@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/nodes/compute_bounds.h（glTF 2.1 `boundingVolume` 的标准落点，
+// 测 include/asg/nodes/compute_bounds.h（glTF 2.1 `boundingVolume` 的标准落点，
 // 同时服务 LOD / 延迟加载 / 可见性剔除 —— 三者的公共前置）。
 //
 // 当前覆盖：
@@ -17,15 +17,15 @@
 // 说明：期望值一律先落成具名变量再进 REQUIRE —— 避免 Catch2 宏参数里的花括号逗号。
 // ---------------------------------------------------------------------------
 
-#include <pls/nodes/compute_bounds.h>
+#include <asg/nodes/compute_bounds.h>
 
-#include <pls/core/array.h>
-#include <pls/core/visit.h>
-#include <pls/maths/transform.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/geometry_builder.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/matrix_transform.h>
+#include <asg/core/array.h>
+#include <asg/core/visit.h>
+#include <asg/maths/transform.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/geometry_builder.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -33,13 +33,13 @@ namespace
 {
 
 // 四点几何：前三点是一个三角形，第四点是**远离原点的孤立顶点**（索引口径用）。
-pls::ref_ptr<pls::Geometry> make_triangle_with_orphan()
+asg::ref_ptr<asg::Geometry> make_triangle_with_orphan()
 {
-    auto geometry = pls::Geometry::create();
-    geometry->assign(pls::Vec3Array::create({pls::vec3{-1.0f, 0.0f, 0.0f},
-                                             pls::vec3{1.0f, 0.0f, 0.0f},
-                                             pls::vec3{0.0f, 1.0f, 0.0f},
-                                             pls::vec3{100.0f, 100.0f, 100.0f}}));
+    auto geometry = asg::Geometry::create();
+    geometry->assign(asg::Vec3Array::create({asg::vec3{-1.0f, 0.0f, 0.0f},
+                                             asg::vec3{1.0f, 0.0f, 0.0f},
+                                             asg::vec3{0.0f, 1.0f, 0.0f},
+                                             asg::vec3{100.0f, 100.0f, 100.0f}}));
     return geometry;
 }
 
@@ -47,12 +47,12 @@ pls::ref_ptr<pls::Geometry> make_triangle_with_orphan()
 
 TEST_CASE("nodes/compute_bounds.h 单几何（无变换）", "[nodes][compute_bounds][bounds]")
 {
-    auto geometry = pls::create_box(); // [-0.5, 0.5]^3，24 顶点 + 36 索引
+    auto geometry = asg::create_box(); // [-0.5, 0.5]^3，24 顶点 + 36 索引
 
-    const auto result = pls::visit<pls::ComputeBounds>(geometry);
+    const auto result = asg::visit<asg::ComputeBounds>(geometry);
 
-    const pls::dvec3 expected_min{-0.5, -0.5, -0.5};
-    const pls::dvec3 expected_max{0.5, 0.5, 0.5};
+    const asg::dvec3 expected_min{-0.5, -0.5, -0.5};
+    const asg::dvec3 expected_max{0.5, 0.5, 0.5};
     REQUIRE(result.bounds.valid());
     REQUIRE(result.bounds.min == expected_min);
     REQUIRE(result.bounds.max == expected_max);
@@ -60,30 +60,30 @@ TEST_CASE("nodes/compute_bounds.h 单几何（无变换）", "[nodes][compute_bo
 
 TEST_CASE("nodes/compute_bounds.h 单个 MatrixTransform：世界平移", "[nodes][compute_bounds][transform]")
 {
-    auto transform = pls::MatrixTransform::create(pls::translate(pls::vec3{1.0f, 2.0f, 3.0f}));
-    transform->add_child(pls::create_box());
+    auto transform = asg::MatrixTransform::create(asg::translate(asg::vec3{1.0f, 2.0f, 3.0f}));
+    transform->add_child(asg::create_box());
 
-    const auto result = pls::visit<pls::ComputeBounds>(transform);
+    const auto result = asg::visit<asg::ComputeBounds>(transform);
 
     // ±0.5 平移 (1,2,3)。
-    const pls::dvec3 expected_min{0.5, 1.5, 2.5};
-    const pls::dvec3 expected_max{1.5, 2.5, 3.5};
+    const asg::dvec3 expected_min{0.5, 1.5, 2.5};
+    const asg::dvec3 expected_max{1.5, 2.5, 3.5};
     REQUIRE(result.bounds.min == expected_min);
     REQUIRE(result.bounds.max == expected_max);
 }
 
 TEST_CASE("nodes/compute_bounds.h 嵌套 MatrixTransform：累乘顺序 parent * child", "[nodes][compute_bounds][transform]")
 {
-    auto parent = pls::MatrixTransform::create(pls::translate(pls::vec3{10.0f, 0.0f, 0.0f}));
-    auto child = pls::MatrixTransform::create(pls::scale(pls::vec3{2.0f, 2.0f, 2.0f}));
-    child->add_child(pls::create_box());
+    auto parent = asg::MatrixTransform::create(asg::translate(asg::vec3{10.0f, 0.0f, 0.0f}));
+    auto child = asg::MatrixTransform::create(asg::scale(asg::vec3{2.0f, 2.0f, 2.0f}));
+    child->add_child(asg::create_box());
     parent->add_child(child);
 
-    const auto result = pls::visit<pls::ComputeBounds>(parent);
+    const auto result = asg::visit<asg::ComputeBounds>(parent);
 
     // parent * child * (±0.5) = 先缩放到 ±1、再平移 10 ⇒ x ∈ [9, 11]、y/z ∈ [-1, 1]。
-    const pls::dvec3 expected_min{9.0, -1.0, -1.0};
-    const pls::dvec3 expected_max{11.0, 1.0, 1.0};
+    const asg::dvec3 expected_min{9.0, -1.0, -1.0};
+    const asg::dvec3 expected_max{11.0, 1.0, 1.0};
     REQUIRE(result.bounds.min == expected_min);
     REQUIRE(result.bounds.max == expected_max);
 
@@ -97,21 +97,21 @@ TEST_CASE("nodes/compute_bounds.h 索引口径：孤立顶点不撑大盒", "[no
     {
         auto geometry = make_triangle_with_orphan();
 
-        const auto result = pls::visit<pls::ComputeBounds>(geometry);
+        const auto result = asg::visit<asg::ComputeBounds>(geometry);
 
-        const pls::dvec3 expected_max{100.0, 100.0, 100.0};
+        const asg::dvec3 expected_max{100.0, 100.0, 100.0};
         REQUIRE(result.bounds.max == expected_max);
     }
 
     SECTION("32 位 indices：只计被索引到的顶点（与 DrawIndexed 一致）")
     {
         auto geometry = make_triangle_with_orphan();
-        geometry->indices = pls::UIntArray::create({0u, 1u, 2u}); // 不引用第 4 个顶点
+        geometry->indices = asg::UIntArray::create({0u, 1u, 2u}); // 不引用第 4 个顶点
 
-        const auto result = pls::visit<pls::ComputeBounds>(geometry);
+        const auto result = asg::visit<asg::ComputeBounds>(geometry);
 
-        const pls::dvec3 expected_min{-1.0, 0.0, 0.0};
-        const pls::dvec3 expected_max{1.0, 1.0, 0.0};
+        const asg::dvec3 expected_min{-1.0, 0.0, 0.0};
+        const asg::dvec3 expected_max{1.0, 1.0, 0.0};
         REQUIRE(result.bounds.min == expected_min);
         REQUIRE(result.bounds.max == expected_max);
     }
@@ -119,22 +119,22 @@ TEST_CASE("nodes/compute_bounds.h 索引口径：孤立顶点不撑大盒", "[no
     SECTION("16 位 indices：按实际索引宽度读取")
     {
         auto geometry = make_triangle_with_orphan();
-        geometry->indices = pls::UShortArray::create({0, 1, 2});
+        geometry->indices = asg::UShortArray::create({0, 1, 2});
 
-        const auto result = pls::visit<pls::ComputeBounds>(geometry);
+        const auto result = asg::visit<asg::ComputeBounds>(geometry);
 
-        const pls::dvec3 expected_max{1.0, 1.0, 0.0};
+        const asg::dvec3 expected_max{1.0, 1.0, 0.0};
         REQUIRE(result.bounds.max == expected_max);
     }
 
     SECTION("越界索引被跳过（不崩、不 UB）")
     {
         auto geometry = make_triangle_with_orphan();
-        geometry->indices = pls::UIntArray::create({0u, 1u, 99u}); // 99 越界
+        geometry->indices = asg::UIntArray::create({0u, 1u, 99u}); // 99 越界
 
-        const auto result = pls::visit<pls::ComputeBounds>(geometry);
+        const auto result = asg::visit<asg::ComputeBounds>(geometry);
 
-        const pls::dvec3 expected_max{1.0, 0.0, 0.0};
+        const asg::dvec3 expected_max{1.0, 0.0, 0.0};
         REQUIRE(result.bounds.valid());
         REQUIRE(result.bounds.max == expected_max);
     }
@@ -144,25 +144,25 @@ TEST_CASE("nodes/compute_bounds.h 空场景 / 无位置数据：空盒", "[nodes
 {
     SECTION("空 Group")
     {
-        auto group = pls::Group::create();
-        REQUIRE_FALSE(pls::visit<pls::ComputeBounds>(group).bounds.valid());
+        auto group = asg::Group::create();
+        REQUIRE_FALSE(asg::visit<asg::ComputeBounds>(group).bounds.valid());
     }
 
     SECTION("无 vertex_array 的 Geometry")
     {
-        auto geometry = pls::Geometry::create();
-        REQUIRE_FALSE(pls::visit<pls::ComputeBounds>(geometry).bounds.valid());
+        auto geometry = asg::Geometry::create();
+        REQUIRE_FALSE(asg::visit<asg::ComputeBounds>(geometry).bounds.valid());
     }
 
     SECTION("无位置数据的几何不影响同树其它几何的盒")
     {
-        auto group = pls::Group::create();
-        group->add_child(pls::Geometry::create());
-        group->add_child(pls::create_box());
+        auto group = asg::Group::create();
+        group->add_child(asg::Geometry::create());
+        group->add_child(asg::create_box());
 
-        const auto result = pls::visit<pls::ComputeBounds>(group);
+        const auto result = asg::visit<asg::ComputeBounds>(group);
 
-        const pls::dvec3 expected_min{-0.5, -0.5, -0.5};
+        const asg::dvec3 expected_min{-0.5, -0.5, -0.5};
         REQUIRE(result.bounds.valid());
         REQUIRE(result.bounds.min == expected_min);
     }
@@ -175,15 +175,15 @@ TEST_CASE("nodes/compute_bounds.h 层级一致性：父盒包住子的子树盒"
     // visit(child) 在 parent 系 —— 两者**不能直接比**（本用例的原稿正是在这里写错过）。
     SECTION("父无变换：两帧重合，直接逐分量断言包含")
     {
-        auto parent = pls::Group::create();
-        parent->add_child(pls::create_box()); // parent 系下 y ∈ [-0.5, 0.5]
+        auto parent = asg::Group::create();
+        parent->add_child(asg::create_box()); // parent 系下 y ∈ [-0.5, 0.5]
 
-        auto child = pls::MatrixTransform::create(pls::translate(pls::vec3{0.0f, 1.0f, 0.0f}));
-        child->add_child(pls::create_box());
+        auto child = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}));
+        child->add_child(asg::create_box());
         parent->add_child(child); // parent 系下 y ∈ [0.5, 1.5]
 
-        const auto root_bounds = pls::visit<pls::ComputeBounds>(parent).bounds;
-        const auto child_bounds = pls::visit<pls::ComputeBounds>(child).bounds;
+        const auto root_bounds = asg::visit<asg::ComputeBounds>(parent).bounds;
+        const auto child_bounds = asg::visit<asg::ComputeBounds>(child).bounds;
 
         REQUIRE(child_bounds.valid());
         REQUIRE(root_bounds.min.x <= child_bounds.min.x);
@@ -202,21 +202,21 @@ TEST_CASE("nodes/compute_bounds.h 层级一致性：父盒包住子的子树盒"
 
     SECTION("父带平移：子盒处于 parent 系（不被父的平移污染），抬升后被父盒包含")
     {
-        const pls::vec3 parent_translation{5.0f, 0.0f, 0.0f};
+        const asg::vec3 parent_translation{5.0f, 0.0f, 0.0f};
 
-        auto parent = pls::MatrixTransform::create(pls::translate(parent_translation));
-        parent->add_child(pls::create_box());
+        auto parent = asg::MatrixTransform::create(asg::translate(parent_translation));
+        parent->add_child(asg::create_box());
 
-        auto child = pls::MatrixTransform::create(pls::translate(pls::vec3{0.0f, 1.0f, 0.0f}));
-        child->add_child(pls::create_box());
+        auto child = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}));
+        child->add_child(asg::create_box());
         parent->add_child(child);
 
-        const auto root_bounds = pls::visit<pls::ComputeBounds>(parent).bounds; // parent 的父系（此处 = 世界系）
-        const auto child_bounds = pls::visit<pls::ComputeBounds>(child).bounds; // parent 系
+        const auto root_bounds = asg::visit<asg::ComputeBounds>(parent).bounds; // parent 的父系（此处 = 世界系）
+        const auto child_bounds = asg::visit<asg::ComputeBounds>(child).bounds; // parent 系
 
         // 判别点：子盒**没有**被父的 +5 污染（若被污染，min.x 会是 4.5）。
-        const pls::dvec3 expected_child_min{-0.5, 0.5, -0.5};
-        const pls::dvec3 expected_child_max{0.5, 1.5, 0.5};
+        const asg::dvec3 expected_child_min{-0.5, 0.5, -0.5};
+        const asg::dvec3 expected_child_max{0.5, 1.5, 0.5};
         REQUIRE(child_bounds.min == expected_child_min);
         REQUIRE(child_bounds.max == expected_child_max);
 

@@ -43,13 +43,13 @@
 // 两版（同几何/相机/灯光），逐后端按 `exact` 档互比 —— 用于判定 T1 的 `pls_*()` ABI 语义零偏差
 // （见 docs/planning/t1_contract_abi.md §6 T1-P1 的比较对象②）。
 //
-// `--repeat N`：重复渲染同一帧（只保留最后一帧对拍），配合 PLS_BENCH=1 量测每帧 CPU 提交耗时。
+// `--repeat N`：重复渲染同一帧（只保留最后一帧对拍），配合 ASG_BENCH=1 量测每帧 CPU 提交耗时。
 // ⚠️ Vulkan **离屏**下重复帧不触发帧完成回收，DG 动态堆（默认 8MB）会累积耗尽 → 该模式下
 //    请用 D3D12/D3D11 量吞吐（或减小 N）。
 //
 // 退出码：0 = 全部通过；1 = 渲染失败或对拍超限。
 //
-// 离屏渲染依赖 pls::RenderEngine::initialize_offscreen（窗口 / 离屏目标解耦，backend 域）。
+// 离屏渲染依赖 asg::RenderEngine::initialize_offscreen（窗口 / 离屏目标解耦，backend 域）。
 // GL 后端受 DG 限制（无「无窗口创建设备」API），须借一个隐藏 GLFW 窗口取 GL context——本工具
 // 负责创建该窗口；其余后端不需要。
 
@@ -59,30 +59,30 @@
 #define NOMINMAX
 #endif
 
-#include <pls_data_bridge/assimp_reader_writer.h>
-#include <pls_data_bridge/read_image.h> // v5 G3：--env 的 HDR 环境图解码
-#include <pls_data_bridge/write_image.h>
+#include <asg/db/assimp_reader_writer.h>
+#include <asg/db/read_image.h> // v5 G3：--env 的 HDR 环境图解码
+#include <asg/db/write_image.h>
 
-#include <pls/app/camera.h>
-#include <pls/app/view.h>
-#include <pls/backend/render_engine.h>
-#include <pls/core/array.h>
-#include <pls/core/array2d.h>
-#include <pls/io/file_system.h>
-#include <pls/io/logger.h>
-#include <pls/io/options.h>
-#include <pls/io/path.h>
-#include <pls/io/read.h>
-#include <pls/maths/transform.h>
-#include <pls/maths/vec3.h>
-#include <pls/maths/vec4.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/geometry_builder.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/matrix_transform.h>
-#include <pls/nodes/node.h>
-#include <pls/state/light.h>
-#include <pls/state/material.h>
+#include <asg/app/camera.h>
+#include <asg/app/view.h>
+#include <asg/backend/render_engine.h>
+#include <asg/core/array.h>
+#include <asg/core/array2d.h>
+#include <asg/io/file_system.h>
+#include <asg/io/logger.h>
+#include <asg/io/options.h>
+#include <asg/io/path.h>
+#include <asg/io/read.h>
+#include <asg/maths/transform.h>
+#include <asg/maths/vec3.h>
+#include <asg/maths/vec4.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/geometry_builder.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/node.h>
+#include <asg/state/light.h>
+#include <asg/state/material.h>
 
 #include <GLFW/glfw3.h>
 #if defined(_WIN32)
@@ -104,7 +104,7 @@
 namespace
 {
 
-using Backend = pls::RenderEngine::Backend;
+using Backend = asg::RenderEngine::Backend;
 
 constexpr float k_pi = 3.14159265f;
 // 对拍相机统一垂直视野（弧度）：所有场景共用，避免相机差异污染像素对拍。
@@ -140,7 +140,7 @@ struct Options
     int inject_blob_w = 0;
     int inject_blob_h = 0;
     int grid_side = 40;          // --scene grid 的边长（N×N 个 draw；默认 40 → 1600）
-    int repeat = 1;              // 重复渲染帧数（只保留最后一帧对拍；配合 PLS_BENCH 量吞吐）
+    int repeat = 1;              // 重复渲染帧数（只保留最后一帧对拍；配合 ASG_BENCH 量吞吐）
     // 环绕方位的**环分辨率**（默认 1 = 简单模式：只比正面）。三种档位：
     //   简单（默认，快）：`--views 1` —— 只比"正面"（= 场景自带机位 = 历史单视角）⇒ 多数问题能出；
     //   严格（门禁用）：  `--views 6` —— 绕焦点水平环 N 个方位，每个方位各跑一轮完整四端对拍；
@@ -163,7 +163,7 @@ struct Options
     // 用户自定义 shader 参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）：写进
     // `Material::shader_params`，经槽（现代端）/顶点折入（GL）送达 `PlsFragmentIn::params`。
     // 默认 (1,1,1,1) = 恒等 → 与内置画面**逐位一致**（不改变任何既有验收）。
-    pls::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
+    asg::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
     // 副本对照的**期望**（仅 `--scene t1` 有意义）：
     //   false（默认）→ 副本必须与内置**逐位一致**（T1 复刻的判定锚点）；
     //   true（`--expect-replica differ`）→ 副本必须与内置**不同**——用于断言自定义参数
@@ -205,13 +205,13 @@ const char* backend_tag(Backend backend)
     return "?";
 }
 
-const char* shader_state_name(pls::UserShaderState state)
+const char* shader_state_name(asg::UserShaderState state)
 {
     switch (state)
     {
-        case pls::UserShaderState::Active: return "active";
-        case pls::UserShaderState::Rejected: return "rejected";
-        case pls::UserShaderState::NotRequested: return "not-requested";
+        case asg::UserShaderState::Active: return "active";
+        case asg::UserShaderState::Rejected: return "rejected";
+        case asg::UserShaderState::NotRequested: return "not-requested";
     }
     return "?";
 }
@@ -240,7 +240,7 @@ bool parse_backends(const char* value, std::vector<Backend>& out)
             Backend backend{};
             if (!parse_backend_name(item, backend))
             {
-                pls::error("[scene_diff] unknown backend '{}' (expect vk/d3d12/d3d11/gl)", item);
+                asg::error("[scene_diff] unknown backend '{}' (expect vk/d3d12/d3d11/gl)", item);
                 return false;
             }
             out.push_back(backend);
@@ -270,7 +270,7 @@ bool parse_options(int argc, char* argv[], Options& opts)
         int h = 0;
         if (std::sscanf(value, "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0)
         {
-            pls::error("[scene_diff] invalid --size '{}' (expect WxH, e.g. 1280x720)", value);
+            asg::error("[scene_diff] invalid --size '{}' (expect WxH, e.g. 1280x720)", value);
             return false;
         }
         opts.width = w;
@@ -328,14 +328,14 @@ bool parse_options(int argc, char* argv[], Options& opts)
         if (colon == std::string::npos || x_pos == std::string::npos ||
             !parse_backend_name(text.substr(0, colon), opts.inject_backend))
         {
-            pls::error("[scene_diff] --inject-blob expects BACKEND:WxH (e.g. gl:48x48), got '{}'", text);
+            asg::error("[scene_diff] --inject-blob expects BACKEND:WxH (e.g. gl:48x48), got '{}'", text);
             return false;
         }
         opts.inject_blob_w = std::atoi(text.substr(colon + 1, x_pos - colon - 1).c_str());
         opts.inject_blob_h = std::atoi(text.substr(x_pos + 1).c_str());
         if (opts.inject_blob_w <= 0 || opts.inject_blob_h <= 0)
         {
-            pls::error("[scene_diff] --inject-blob size must be positive, got '{}'", text);
+            asg::error("[scene_diff] --inject-blob size must be positive, got '{}'", text);
             return false;
         }
     }
@@ -378,13 +378,13 @@ bool parse_options(int argc, char* argv[], Options& opts)
         }
         else
         {
-            pls::error("[scene_diff] invalid --expect '{}' (expect active|rejected)", text);
+            asg::error("[scene_diff] invalid --expect '{}' (expect active|rejected)", text);
             return false;
         }
         // `--expect rejected` 断言的是"点名那个 shader 被拒"——没点名就无从判起。
         if (opts.expect_shader_rejected && opts.shader_override.empty())
         {
-            pls::error("[scene_diff] --expect rejected requires --shader <file>（要断言哪个 shader 被拒）");
+            asg::error("[scene_diff] --expect rejected requires --shader <file>（要断言哪个 shader 被拒）");
             return false;
         }
     }
@@ -396,15 +396,15 @@ bool parse_options(int argc, char* argv[], Options& opts)
         float a = 0.0f;
         if (std::sscanf(value, "%f,%f,%f,%f", &r, &g, &b, &a) != 4)
         {
-            pls::error("[scene_diff] invalid --params '{}' (expect r,g,b,a)", value);
+            asg::error("[scene_diff] invalid --params '{}' (expect r,g,b,a)", value);
             return false;
         }
-        opts.shader_params = pls::vec4{r, g, b, a};
+        opts.shader_params = asg::vec4{r, g, b, a};
         // 仅 custom / customvs / t1 三个场景消费 shader_params（其余场景静默忽略会让人误判
         // "参数无效果"）→ 显式拒绝。
         if (opts.scene != "custom" && opts.scene != "customvs" && opts.scene != "t1")
         {
-            pls::error("[scene_diff] --params only applies to --scene custom|customvs|t1 (got '{}')",
+            asg::error("[scene_diff] --params only applies to --scene custom|customvs|t1 (got '{}')",
                        opts.scene);
             return false;
         }
@@ -423,7 +423,7 @@ bool parse_options(int argc, char* argv[], Options& opts)
         opts.env_intensity = static_cast<float>(std::strtod(value, nullptr));
         if (!(opts.env_intensity >= 0.0f))
         {
-            pls::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", value);
+            asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", value);
             return false;
         }
     }
@@ -440,12 +440,12 @@ bool parse_options(int argc, char* argv[], Options& opts)
         }
         else
         {
-            pls::error("[scene_diff] invalid --expect-replica '{}' (expect match|differ)", text);
+            asg::error("[scene_diff] invalid --expect-replica '{}' (expect match|differ)", text);
             return false;
         }
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights")
         {
-            pls::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights "
+            asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights "
                        "(replica baseline)");
             return false;
         }
@@ -459,8 +459,8 @@ bool parse_options(int argc, char* argv[], Options& opts)
 
 struct SceneSetup
 {
-    pls::ref_ptr<pls::Node> scene;
-    pls::ref_ptr<pls::Camera> camera;
+    asg::ref_ptr<asg::Node> scene;
+    asg::ref_ptr<asg::Camera> camera;
     // 本场景为材质指定的**用户 shader**（文件名，相对 shaders/；空 = 全部走内置着色）。
     // 由场景构建方**如实填写**（勿在别处另抄一份"场景 → shader"映射），供下方「shader 落地断言」
     // 使用：不填则断言不生效，静默回退内置又会被放过。
@@ -468,23 +468,23 @@ struct SceneSetup
     // 场景**额外**的灯（在 attach_lights 的"环境 + 平行光"之上追加）。用于 `--scene lights`：
     // 与 `materials` 场景**同几何同相机**，只有灯不同 → 两次运行的 mean rgb 差即"多灯确实进了
     // 画面"的直接证据；四端一致性则由 `gpu_lights` 断言（跨端 cbuffer 布局的判据）。
-    std::vector<pls::ref_ptr<pls::Light>> extra_lights;
+    std::vector<asg::ref_ptr<asg::Light>> extra_lights;
     // 环绕相机的**焦点**与**包围球半径**（由 `make_orbit_camera` 记录，供多视角扫描复用——
     // 各场景构建方无须各自再抄一遍焦点/半径）。
     // `orbit_radius == 0` = 该场景用固定相机 → 视角扫描自动退化为单视角（不擅动相机）。
-    pls::vec3 focus{0.0f, 0.0f, 0.0f};
+    asg::vec3 focus{0.0f, 0.0f, 0.0f};
     float orbit_radius = 0.0f;
 };
 
 // 环绕相机的**基准方向**（即"视角 0"的 eye 方向）。多视角扫描绕它旋转；用函数而非全局常量，
-// 避免依赖 `pls::normalize` 的静态初始化顺序。
-inline pls::vec3 orbit_dir0()
+// 避免依赖 `asg::normalize` 的静态初始化顺序。
+inline asg::vec3 orbit_dir0()
 {
-    return pls::normalize(pls::vec3{0.45f, 0.35f, 1.0f});
+    return asg::normalize(asg::vec3{0.45f, 0.35f, 1.0f});
 }
 
 // 绕包围球自动摆位相机（与 model_viewer 同一策略：按真实尺寸显示，不归一化顶点）。
-pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radius, float aspect,
+asg::ref_ptr<asg::Camera> make_orbit_camera(const asg::vec3& center, float radius, float aspect,
                                             SceneSetup* record = nullptr)
 {
     // 记录焦点/半径：多视角扫描（`aim_orbit_camera`）要用，且**只在此处**产生（单一真源）。
@@ -494,13 +494,13 @@ pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radiu
         record->orbit_radius = radius;
     }
     const float dist = radius / std::tan(k_fov_y * 0.5f) * 1.2f;
-    const pls::vec3 eye = center + orbit_dir0() * dist;
+    const asg::vec3 eye = center + orbit_dir0() * dist;
     const float z_near = std::max((dist - radius) * 0.05f, radius * 0.001f);
     const float z_far = dist + radius * 2.0f;
 
-    auto camera = pls::Camera::create();
+    auto camera = asg::Camera::create();
     camera->set_perspective(k_fov_y, aspect, z_near, z_far);
-    camera->set_look_at(eye, center, pls::vec3{0.0f, 1.0f, 0.0f});
+    camera->set_look_at(eye, center, asg::vec3{0.0f, 1.0f, 0.0f});
     return camera;
 }
 
@@ -509,51 +509,51 @@ pls::ref_ptr<pls::Camera> make_orbit_camera(const pls::vec3& center, float radiu
 //   其余   → 绕世界 Y 轴均匀旋转 2π·index/views（水平环），距离/朝向不变。
 // `dist` 同式 ⇒ 近/远平面仍由 `make_orbit_camera` 设好的值有效，此处无须重算透视。
 // ⚠️ 已知边界：只扫**水平环**（俯仰固定），不含顶/底视角（记在 backlog）。
-void aim_orbit_camera(pls::Camera& camera, const pls::vec3& focus, float radius, int index, int views)
+void aim_orbit_camera(asg::Camera& camera, const asg::vec3& focus, float radius, int index, int views)
 {
     const float dist = radius / std::tan(k_fov_y * 0.5f) * 1.2f;
-    const pls::vec3 dir0 = orbit_dir0();
-    pls::vec3 dir = dir0;
+    const asg::vec3 dir0 = orbit_dir0();
+    asg::vec3 dir = dir0;
     if (index > 0)
     {
         const float angle = 2.0f * k_pi * static_cast<float>(index) / static_cast<float>(views);
         const float c = std::cos(angle);
         const float s = std::sin(angle);
         // 绕 Y 轴：x' = x·c + z·s，z' = -x·s + z·c（始终注视焦点）。
-        dir = pls::vec3{dir0.x * c + dir0.z * s, dir0.y, -dir0.x * s + dir0.z * c};
+        dir = asg::vec3{dir0.x * c + dir0.z * s, dir0.y, -dir0.x * s + dir0.z * c};
     }
-    camera.set_look_at(focus + dir * dist, focus, pls::vec3{0.0f, 1.0f, 0.0f});
+    camera.set_look_at(focus + dir * dist, focus, asg::vec3{0.0f, 1.0f, 0.0f});
 }
 
 // 世界空间 AABB 收集（沿 MatrixTransform 累乘局部矩阵，与 backend collect_draw_items 同语义）。
-bool collect_bounds_rec(const pls::Node& node, const pls::mat4& world, pls::vec3& mn, pls::vec3& mx)
+bool collect_bounds_rec(const asg::Node& node, const asg::mat4& world, asg::vec3& mn, asg::vec3& mx)
 {
     bool found = false;
-    if (const auto* geometry = dynamic_cast<const pls::Geometry*>(&node))
+    if (const auto* geometry = dynamic_cast<const asg::Geometry*>(&node))
     {
-        const auto* vertices = dynamic_cast<const pls::Vec3Array*>(geometry->vertex_array.get());
+        const auto* vertices = dynamic_cast<const asg::Vec3Array*>(geometry->vertex_array.get());
         if (vertices)
         {
             for (const auto& v : *vertices)
             {
-                const pls::vec3 w = world * v;
-                mn = pls::vec3{std::min(mn.x, w.x), std::min(mn.y, w.y), std::min(mn.z, w.z)};
-                mx = pls::vec3{std::max(mx.x, w.x), std::max(mx.y, w.y), std::max(mx.z, w.z)};
+                const asg::vec3 w = world * v;
+                mn = asg::vec3{std::min(mn.x, w.x), std::min(mn.y, w.y), std::min(mn.z, w.z)};
+                mx = asg::vec3{std::max(mx.x, w.x), std::max(mx.y, w.y), std::max(mx.z, w.z)};
             }
             found = true;
         }
         return found;
     }
-    if (const auto* mt = dynamic_cast<const pls::MatrixTransform*>(&node))
+    if (const auto* mt = dynamic_cast<const asg::MatrixTransform*>(&node))
     {
-        const pls::mat4 child_world = world * mt->matrix;
+        const asg::mat4 child_world = world * mt->matrix;
         for (const auto& child : mt->children())
         {
             found = collect_bounds_rec(*child, child_world, mn, mx) || found;
         }
         return found;
     }
-    if (const auto* group = dynamic_cast<const pls::Group*>(&node))
+    if (const auto* group = dynamic_cast<const asg::Group*>(&node))
     {
         for (const auto& child : group->children())
         {
@@ -566,9 +566,9 @@ bool collect_bounds_rec(const pls::Node& node, const pls::mat4& world, pls::vec3
 // 把整棵场景树（真实资产）的材质挂上指定用户 shader —— `--scene t1mr` 用。
 // 只为**已有材质**的几何设置：没有材质的几何保持既有回退语义（`double_sided` 等缺省与
 // "无 material" 不同，凭空造一个 Material 会改变剔除行为 → 基线不再可比）。
-void set_material_shader_rec(pls::Node& node, const char* shader)
+void set_material_shader_rec(asg::Node& node, const char* shader)
 {
-    if (auto* geometry = dynamic_cast<pls::Geometry*>(&node))
+    if (auto* geometry = dynamic_cast<asg::Geometry*>(&node))
     {
         if (geometry->material)
         {
@@ -576,7 +576,7 @@ void set_material_shader_rec(pls::Node& node, const char* shader)
         }
         return;
     }
-    if (auto* group = dynamic_cast<pls::Group*>(&node))
+    if (auto* group = dynamic_cast<asg::Group*>(&node))
     {
         for (const auto& child : group->children())
         {
@@ -590,20 +590,20 @@ void set_material_shader_rec(pls::Node& node, const char* shader)
 
 // 单位立方体 + 指定主色 + 径向外法线（与 material_diff 同一做法：法线折进顶点，
 // 保证 GL 与现代化端在光照下有可比像素）。
-pls::ref_ptr<pls::Geometry> make_colored_box(pls::vec4 factor)
+asg::ref_ptr<asg::Geometry> make_colored_box(asg::vec4 factor)
 {
-    auto geometry = pls::create_box();
-    auto* vertices = dynamic_cast<pls::Vec3Array*>(geometry->vertex_array.get());
+    auto geometry = asg::create_box();
+    auto* vertices = dynamic_cast<asg::Vec3Array*>(geometry->vertex_array.get());
     if (vertices != nullptr)
     {
-        auto normals = pls::Vec3Array::create(static_cast<uint32_t>(vertices->size()));
+        auto normals = asg::Vec3Array::create(static_cast<uint32_t>(vertices->size()));
         for (size_t i = 0; i < vertices->size(); ++i)
         {
-            (*normals)[i] = pls::normalize((*vertices)[i]);
+            (*normals)[i] = asg::normalize((*vertices)[i]);
         }
         geometry->normal_array = normals;
     }
-    auto material = pls::Material::create();
+    auto material = asg::Material::create();
     material->base_color_factor = factor;
     // 显式取电介质：这些程序化几何没有 PBR 信息，本组用例意在区分 **base color**（全金属会让
     // 漫反射归零、颜色只以反射色调体现，削弱该意图）。与 `Material::metallic_factor` 的构造默认
@@ -618,37 +618,37 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 {
     // 资产随 exe 部署（CMake POST_BUILD copy_directory）：优先按可执行文件目录解析，
     // 使工具在任意工作目录下都能跑（相对 cwd 的路径在 IDE/CI 下不可靠）。
-    pls::Path model_file(model_path);
-    const pls::Path exe_candidate = pls::file_path(pls::executable_file_path()) / pls::Path(model_path);
-    if (pls::file_exists(exe_candidate))
+    asg::Path model_file(model_path);
+    const asg::Path exe_candidate = asg::file_path(asg::executable_file_path()) / asg::Path(model_path);
+    if (asg::file_exists(exe_candidate))
     {
         model_file = exe_candidate;
     }
 
-    auto options = pls::Options::create(pls_data_bridge::AssimpReaderWriter::create());
-    auto result = pls::read(model_file, options);
+    auto options = asg::Options::create(asg::db::AssimpReaderWriter::create());
+    auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
-        pls::error("[scene_diff] failed to read '{}': {}", model_file.string(), result.status().to_string());
+        asg::error("[scene_diff] failed to read '{}': {}", model_file.string(), result.status().to_string());
         return false;
     }
-    auto scene = result.value().cast<pls::Node>();
+    auto scene = result.value().cast<asg::Node>();
     if (!scene)
     {
-        pls::error("[scene_diff] '{}' did not produce a scene node", model_path);
+        asg::error("[scene_diff] '{}' did not produce a scene node", model_path);
         return false;
     }
 
-    pls::vec3 mn{1e9f, 1e9f, 1e9f};
-    pls::vec3 mx{-1e9f, -1e9f, -1e9f};
-    if (!collect_bounds_rec(*scene, pls::mat4{}, mn, mx))
+    asg::vec3 mn{1e9f, 1e9f, 1e9f};
+    asg::vec3 mx{-1e9f, -1e9f, -1e9f};
+    if (!collect_bounds_rec(*scene, asg::mat4{}, mn, mx))
     {
-        pls::error("[scene_diff] '{}' has no vertex data", model_path);
+        asg::error("[scene_diff] '{}' has no vertex data", model_path);
         return false;
     }
-    const pls::vec3 center = (mn + mx) * 0.5f;
-    const float radius = pls::length(mx - mn) * 0.5f;
-    pls::info("[scene_diff] toycar AABB center=({:.2f},{:.2f},{:.2f}) radius={:.2f}", center.x, center.y,
+    const asg::vec3 center = (mn + mx) * 0.5f;
+    const float radius = asg::length(mx - mn) * 0.5f;
+    asg::info("[scene_diff] toycar AABB center=({:.2f},{:.2f},{:.2f}) radius={:.2f}", center.x, center.y,
               center.z, radius);
 
     out.scene = scene;
@@ -657,7 +657,7 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 }
 
 // 场景 ②：材质球矩阵（4×4 = 16 个立方体，base_color_factor 覆盖色相 × 亮度）。
-pls::vec4 hsv_to_rgb(float h, float s, float v)
+asg::vec4 hsv_to_rgb(float h, float s, float v)
 {
     const float i = std::floor(h * 6.0f);
     const float f = h * 6.0f - i;
@@ -681,16 +681,16 @@ SceneSetup build_materials(float aspect)
     constexpr int k_rows = 4;
     constexpr float k_spacing = 1.7f;
 
-    auto root = pls::Group::create();
+    auto root = asg::Group::create();
     for (int row = 0; row < k_rows; ++row)
     {
         for (int col = 0; col < k_cols; ++col)
         {
             const float hue = static_cast<float>(col) / static_cast<float>(k_cols);
             const float value = 0.3f + 0.7f * static_cast<float>(row) / static_cast<float>(k_rows - 1);
-            const pls::vec3 position{(static_cast<float>(col) - 1.5f) * k_spacing,
+            const asg::vec3 position{(static_cast<float>(col) - 1.5f) * k_spacing,
                                      (static_cast<float>(row) - 1.5f) * k_spacing, 0.0f};
-            auto mt = pls::MatrixTransform::create(pls::translate(position));
+            auto mt = asg::MatrixTransform::create(asg::translate(position));
             mt->add_child(make_colored_box(hsv_to_rgb(hue, 0.85f, value)));
             root->add_child(mt);
         }
@@ -698,7 +698,7 @@ SceneSetup build_materials(float aspect)
 
     SceneSetup setup;
     setup.scene = root;
-    setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
                                      (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
                                      &setup);
     return setup;
@@ -709,27 +709,27 @@ SceneSetup build_materials(float aspect)
 // ⚠️ GL 端**不支持**自定义 shader（会告警并回退内置）→ 该场景请在
 //    `--backends vk,d3d12,d3d11` 下判定（验证现代三端一致）；含 GL 跑时差异属预期。
 SceneSetup build_custom(const char* shader, float aspect,
-                        const pls::vec4& shader_params = pls::vec4{1.0f, 1.0f, 1.0f, 1.0f})
+                        const asg::vec4& shader_params = asg::vec4{1.0f, 1.0f, 1.0f, 1.0f})
 {
     constexpr int k_cols = 3;
     constexpr int k_rows = 3;
     constexpr float k_spacing = 2.0f;
 
-    auto root = pls::Group::create();
+    auto root = asg::Group::create();
     for (int row = 0; row < k_rows; ++row)
     {
         for (int col = 0; col < k_cols; ++col)
         {
             const float hue = static_cast<float>(col) / static_cast<float>(k_cols);
             const float value = 0.4f + 0.6f * static_cast<float>(row) / static_cast<float>(k_rows - 1);
-            const pls::vec3 position{(static_cast<float>(col) - 1.0f) * k_spacing,
+            const asg::vec3 position{(static_cast<float>(col) - 1.0f) * k_spacing,
                                      (static_cast<float>(row) - 1.0f) * k_spacing, 0.0f};
             auto geometry = make_colored_box(hsv_to_rgb(hue, 0.85f, value));
             // 材质级自定义着色程序（文件名相对 shaders/；子目录与同级 include 亦支持）。
             geometry->material->shader = shader;
             // v4 F.4 收尾（验证实例）：自定义参数按几何写进材质（缺省 = 恒等）。
             geometry->material->shader_params = shader_params;
-            auto mt = pls::MatrixTransform::create(pls::translate(position));
+            auto mt = asg::MatrixTransform::create(asg::translate(position));
             mt->add_child(geometry);
             root->add_child(mt);
         }
@@ -737,7 +737,7 @@ SceneSetup build_custom(const char* shader, float aspect,
 
     SceneSetup setup;
     setup.scene = root;
-    setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
                                      (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
                                      &setup);
     return setup;
@@ -751,26 +751,26 @@ SceneSetup build_transform(float aspect)
     constexpr int k_rows = 3;
     constexpr float k_spacing = 2.2f;
 
-    auto root = pls::Group::create();
+    auto root = asg::Group::create();
     for (int row = 0; row < k_rows; ++row)
     {
         for (int col = 0; col < k_cols; ++col)
         {
             const int index = row * k_cols + col;
             const float angle = static_cast<float>(index) * (k_pi / 12.0f);
-            const pls::vec3 position{(static_cast<float>(col) - 1.0f) * k_spacing,
+            const asg::vec3 position{(static_cast<float>(col) - 1.0f) * k_spacing,
                                      (static_cast<float>(row) - 1.0f) * k_spacing, 0.0f};
-            const pls::mat4 world =
-                pls::translate(position) * pls::rotate(angle, pls::vec3{0.3f, 1.0f, 0.2f});
-            auto mt = pls::MatrixTransform::create(world);
-            mt->add_child(make_colored_box(pls::vec4{0.8f, 0.82f, 0.88f, 1.0f}));
+            const asg::mat4 world =
+                asg::translate(position) * asg::rotate(angle, asg::vec3{0.3f, 1.0f, 0.2f});
+            auto mt = asg::MatrixTransform::create(world);
+            mt->add_child(make_colored_box(asg::vec4{0.8f, 0.82f, 0.88f, 1.0f}));
             root->add_child(mt);
         }
     }
 
     SceneSetup setup;
     setup.scene = root;
-    setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
                                      (static_cast<float>(k_cols) + 1.0f) * k_spacing * 0.5f, aspect,
                                      &setup);
     return setup;
@@ -779,14 +779,14 @@ SceneSetup build_transform(float aspect)
 // 场景 ⑤：材质球矩阵**扫描**（v4 F.3：per-draw 参数带宽）——N×N 个立方体，每个自带
 // 「色相 × 亮度」材质 + 逐 draw 世界矩阵（平移 × 微旋转），用途：
 //   ① 验证槽位通道在 **> 单块（256 draw）** 时的正确性：`--grid 40` → 1600 draw（跨 7 块）；
-//   ② 量测 per-draw 参数吞吐（配合 `PLS_BENCH=1` 的 CPU 提交耗时）。
+//   ② 量测 per-draw 参数吞吐（配合 `ASG_BENCH=1` 的 CPU 提交耗时）。
 SceneSetup build_grid(int n, float aspect)
 {
     const int side = std::max(n, 1);
     constexpr float k_spacing = 1.35f;
     const float half = (static_cast<float>(side) - 1.0f) * 0.5f;
 
-    auto root = pls::Group::create();
+    auto root = asg::Group::create();
     for (int row = 0; row < side; ++row)
     {
         for (int col = 0; col < side; ++col)
@@ -794,13 +794,13 @@ SceneSetup build_grid(int n, float aspect)
             const float hue = static_cast<float>(col) / static_cast<float>(side);
             const float value =
                 0.35f + 0.65f * static_cast<float>(row) / static_cast<float>(std::max(side - 1, 1));
-            const pls::vec3 position{(static_cast<float>(col) - half) * k_spacing,
+            const asg::vec3 position{(static_cast<float>(col) - half) * k_spacing,
                                      (static_cast<float>(row) - half) * k_spacing, 0.0f};
             // 逐 draw 世界矩阵：平移 × 微旋转（确保每份 per-draw 槽内容都不同，不是重复数据）。
             const float angle = 0.35f * static_cast<float>((row * side + col) % 7);
-            const pls::mat4 world =
-                pls::translate(position) * pls::rotate(angle, pls::vec3{0.3f, 1.0f, 0.2f});
-            auto mt = pls::MatrixTransform::create(world);
+            const asg::mat4 world =
+                asg::translate(position) * asg::rotate(angle, asg::vec3{0.3f, 1.0f, 0.2f});
+            auto mt = asg::MatrixTransform::create(world);
             mt->add_child(make_colored_box(hsv_to_rgb(hue, 0.85f, value)));
             root->add_child(mt);
         }
@@ -808,7 +808,7 @@ SceneSetup build_grid(int n, float aspect)
 
     SceneSetup setup;
     setup.scene = root;
-    setup.camera = make_orbit_camera(pls::vec3{0.0f, 0.0f, 0.0f},
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
                                      (static_cast<float>(side) + 1.0f) * k_spacing * 0.5f, aspect,
                                      &setup);
     return setup;
@@ -822,10 +822,10 @@ SceneSetup build_lights(float aspect, bool use_rig)
 {
     SceneSetup setup = build_materials(aspect);
 
-    auto light_rig = pls::MatrixTransform::create(
-        pls::translate(pls::vec3{0.6f, 0.4f, 0.0f}) * pls::rotate(0.6f, pls::vec3{0.0f, 1.0f, 0.0f}));
+    auto light_rig = asg::MatrixTransform::create(
+        asg::translate(asg::vec3{0.6f, 0.4f, 0.0f}) * asg::rotate(0.6f, asg::vec3{0.0f, 1.0f, 0.0f}));
 
-    auto attach = [&](pls::ref_ptr<pls::Light> light) {
+    auto attach = [&](asg::ref_ptr<asg::Light> light) {
         if (use_rig)
         {
             light_rig->add_child(std::move(light));
@@ -838,28 +838,28 @@ SceneSetup build_lights(float aspect, bool use_rig)
 
     for (int i = 0; i < 2; ++i)
     {
-        auto dir = pls::DirectionalLight::create();
-        dir->color = pls::vec3{0.3f, 0.5f, 1.0f};
+        auto dir = asg::DirectionalLight::create();
+        dir->color = asg::vec3{0.3f, 0.5f, 1.0f};
         dir->intensity = 0.6f;
-        dir->direction = pls::normalize(pls::vec3{0.6f * (i == 0 ? 1.0f : -1.0f), -0.7f, 0.4f});
+        dir->direction = asg::normalize(asg::vec3{0.6f * (i == 0 ? 1.0f : -1.0f), -0.7f, 0.4f});
         attach(dir);
     }
     for (int i = 0; i < 3; ++i)
     {
-        auto point = pls::PointLight::create();
-        point->color = pls::vec3{1.0f, 0.4f, 0.2f};
+        auto point = asg::PointLight::create();
+        point->color = asg::vec3{1.0f, 0.4f, 0.2f};
         point->intensity = 1.6f;
-        point->position = pls::vec3{-2.2f + 2.2f * static_cast<float>(i), 1.4f, 1.6f};
+        point->position = asg::vec3{-2.2f + 2.2f * static_cast<float>(i), 1.4f, 1.6f};
         point->radius = 0.15f;
         attach(point);
     }
     for (int i = 0; i < 2; ++i)
     {
-        auto spot = pls::SpotLight::create();
-        spot->color = pls::vec3{0.4f, 1.0f, 0.5f};
+        auto spot = asg::SpotLight::create();
+        spot->color = asg::vec3{0.4f, 1.0f, 0.5f};
         spot->intensity = 3.0f;
-        spot->position = pls::vec3{0.0f, 2.6f, 2.4f - 2.0f * static_cast<float>(i)};
-        spot->direction = pls::normalize(pls::vec3{0.0f, -1.0f, -0.4f});
+        spot->position = asg::vec3{0.0f, 2.6f, 2.4f - 2.0f * static_cast<float>(i)};
+        spot->direction = asg::normalize(asg::vec3{0.0f, -1.0f, -0.4f});
         spot->inner_angle = 0.35f;
         spot->outer_angle = 0.6f;
         spot->radius = 0.1f;
@@ -869,7 +869,7 @@ SceneSetup build_lights(float aspect, bool use_rig)
     if (use_rig)
     {
         // `build_materials` 的根是 Group → 灯架成为场景图的一部分，遍历期被收集（含世界变换）。
-        if (auto* root_group = dynamic_cast<pls::Group*>(setup.scene.get()))
+        if (auto* root_group = dynamic_cast<asg::Group*>(setup.scene.get()))
         {
             root_group->add_child(light_rig);
         }
@@ -882,9 +882,9 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "toycar")
     {
-        // 资产默认由 CMake POST_BUILD 拷到运行目录（`pls_data_bridge/resource/model/gltf/ToyCar`）；
+        // 资产默认由 CMake POST_BUILD 拷到运行目录（`asg_data_bridge/resource/model/gltf/ToyCar`）；
         // `--model <path>` 可换成任意 assimp 可读资产（路径解析见 build_toycar：先试 exe 目录，
-        // 再按原样交给 pls::read，故绝对路径最稳）。
+        // 再按原样交给 asg::read，故绝对路径最稳）。
         return build_toycar(opts.model_path, aspect, out);
     }
     if (opts.scene == "materials")
@@ -962,7 +962,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_grid(opts.grid_side, aspect);
         return true;
     }
-    pls::error("[scene_diff] unknown --scene '{}' (expect "
+    asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid)",
                opts.scene);
     return false;
@@ -973,20 +973,20 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
 // v5 G3：`environment` 非空 → 挂到环境光上作 **IBL 的环境来源**（等距柱状 HDR）。
 // ⚠️ **两个 view（主 + 复刻基线）必须传同一个 `ref_ptr<Image>`**：`IblCache::bake_if_changed`
 //    按指针做变更检测，不同指针会让同一条渲染路径每帧重烘（~200ms/帧的灾难）。
-void attach_lights(pls::View& view, const pls::ref_ptr<pls::Image>& environment = {},
+void attach_lights(asg::View& view, const asg::ref_ptr<asg::Image>& environment = {},
                    float ambient_intensity = 0.2f)
 {
-    auto ambient = pls::AmbientLight::create();
-    ambient->color = pls::vec3{1.0f, 1.0f, 1.0f};
+    auto ambient = asg::AmbientLight::create();
+    ambient->color = asg::vec3{1.0f, 1.0f, 1.0f};
     // 强度/色调**同时是 IBL 的强度/色调旋钮**（见 state/light.h）：默认 0.2 = 环境贡献压到 20%，
     // 让平行光仍是主光（对拍场景的可比性优先）；`--env-intensity` 可显式覆盖（看 HDR 效果用 1）。
     ambient->intensity = ambient_intensity;
     ambient->environment_image = environment;
 
-    auto sun = pls::DirectionalLight::create();
-    sun->color = pls::vec3{1.0f, 0.98f, 0.92f};
+    auto sun = asg::DirectionalLight::create();
+    sun->color = asg::vec3{1.0f, 0.98f, 0.92f};
     sun->intensity = 1.1f;
-    sun->direction = pls::normalize(pls::vec3{-0.4f, -1.0f, 0.3f});
+    sun->direction = asg::normalize(asg::vec3{-0.4f, -1.0f, 0.3f});
 
     view.add_light(ambient);
     view.add_light(sun);
@@ -1006,11 +1006,11 @@ GLFWwindow* create_hidden_window()
     GLFWwindow* window = glfwCreateWindow(1, 1, "scene_diff-gl", nullptr, nullptr);
     if (window == nullptr)
     {
-        pls::error("[scene_diff] failed to create hidden GLFW window (needed by OpenGL backend)");
+        asg::error("[scene_diff] failed to create hidden GLFW window (needed by OpenGL backend)");
     }
     return window;
 #else
-    pls::error("[scene_diff] OpenGL backend offscreen needs a native window; not implemented on this platform");
+    asg::error("[scene_diff] OpenGL backend offscreen needs a native window; not implemented on this platform");
     return nullptr;
 #endif
 }
@@ -1083,7 +1083,7 @@ void print_diff_map(const DiffStats& stats)
     {
         return;
     }
-    pls::info("[scene_diff]   差异分布（{}x{} 格；bbox x[{},{}] y[{},{}]；超限共 {} px = 全图 {:.4f}%）",
+    asg::info("[scene_diff]   差异分布（{}x{} 格；bbox x[{},{}] y[{},{}]；超限共 {} px = 全图 {:.4f}%）",
               k_map_cols, k_map_rows, stats.bbox_min_x, stats.bbox_max_x, stats.bbox_min_y,
               stats.bbox_max_y, stats.over_pixels, stats.over_ratio * 100.0);
     for (int row = 0; row < k_map_rows; ++row)
@@ -1105,24 +1105,24 @@ void print_diff_map(const DiffStats& stats)
                 line += '*';
             }
         }
-        pls::info("[scene_diff]   {}", line);
+        asg::info("[scene_diff]   {}", line);
     }
 }
 
-const pls::Array2D<pls::ubvec4>* rgba_pixels(const pls::Image& image)
+const asg::Array2D<asg::ubvec4>* rgba_pixels(const asg::Image& image)
 {
-    return dynamic_cast<const pls::Array2D<pls::ubvec4>*>(image.data.get());
+    return dynamic_cast<const asg::Array2D<asg::ubvec4>*>(image.data.get());
 }
 
 // 「已知答案注入」的落地：把 image **中央** WxH 区域的 RGB 各 **+128（模 256）**。
 // 为什么 +128 而不是画纯色：每通道恰好差 **128**（> `k_big_amplitude`）且**与画面内容无关**
 // ⇒ 注入区在任何场景下都必然进超限集，不需要预知那里原本画的是什么（否则"正例"会随资产而失效）。
-void inject_blob_center(pls::Image& image, int blob_w, int blob_h)
+void inject_blob_center(asg::Image& image, int blob_w, int blob_h)
 {
-    auto* pixels = dynamic_cast<pls::Array2D<pls::ubvec4>*>(image.data.get());
+    auto* pixels = dynamic_cast<asg::Array2D<asg::ubvec4>*>(image.data.get());
     if (pixels == nullptr)
     {
-        pls::error("[scene_diff][inject-blob] image 不是 Array2D<ubvec4> — 注入跳过");
+        asg::error("[scene_diff][inject-blob] image 不是 Array2D<ubvec4> — 注入跳过");
         return;
     }
     auto* data = reinterpret_cast<uint8_t*>(pixels->data());
@@ -1144,13 +1144,13 @@ void inject_blob_center(pls::Image& image, int blob_w, int blob_h)
         }
     }
     const int area = (x1 - x0) * (y1 - y0);
-    pls::info("[scene_diff][inject-blob] 中央 {}x{} = {} px（全图 {:.4f}%）已注入 —— 预期**仅** "
+    asg::info("[scene_diff][inject-blob] 中央 {}x{} = {} px（全图 {:.4f}%）已注入 —— 预期**仅** "
               "max_blob 判据不达标（over 占比应仍低于占比门限）",
               x1 - x0, y1 - y0, area,
               static_cast<double>(area) / static_cast<double>(width * height) * 100.0);
 }
 
-DiffStats diff_images(const pls::Image& reference, const pls::Image& candidate, int tolerance)
+DiffStats diff_images(const asg::Image& reference, const asg::Image& candidate, int tolerance)
 {
     DiffStats stats;
     const auto* ref = rgba_pixels(reference);
@@ -1274,7 +1274,7 @@ DiffStats diff_images(const pls::Image& reference, const pls::Image& candidate, 
 // 画面「内容占比」：把 RGB 各量化到 4bit（4096 桶）后取最高频桶占比，content = 1 - 该占比
 //（最高频桶 ≈ 背景色）。用途——**防止假 PASS**：若整批 draw 被静默跳过（绑定失败 / 资源被剔除 /
 // 槽位越界），所有后端都会输出同一张纯背景图，逐像素对拍反而「完美一致」地通过。内容占比过低即判失败。
-double content_ratio(const pls::Image& image)
+double content_ratio(const asg::Image& image)
 {
     const auto* pixels = rgba_pixels(image);
     if (pixels == nullptr)
@@ -1305,7 +1305,7 @@ double content_ratio(const pls::Image& image)
 
 // 打印整图平均 RGB 与内容占比（诊断用：区分「整体亮度/编码偏移」与「局部结构差异」）。
 // 返回内容占比（供调用方做「空画面」门禁）。
-double report_image_stats(const char* tag, const pls::Image& image)
+double report_image_stats(const char* tag, const asg::Image& image)
 {
     const auto* pixels = rgba_pixels(image);
     if (pixels == nullptr)
@@ -1323,7 +1323,7 @@ double report_image_stats(const char* tag, const pls::Image& image)
         }
     }
     const double content = content_ratio(image);
-    pls::info("[scene_diff] {} mean rgb = ({:.2f}, {:.2f}, {:.2f}) content = {:.2f}%", tag, sum[0] / count,
+    asg::info("[scene_diff] {} mean rgb = ({:.2f}, {:.2f}, {:.2f}) content = {:.2f}%", tag, sum[0] / count,
               sum[1] / count, sum[2] / count, content * 100.0);
     return content;
 }
@@ -1338,14 +1338,14 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
 {
     if (!stats.valid)
     {
-        pls::error("[scene_diff][{}] {} vs {}: image mismatch (render failed / size differs)", stage,
+        asg::error("[scene_diff][{}] {} vs {}: image mismatch (render failed / size differs)", stage,
                    ref_tag, cand_tag);
         return false;
     }
     const bool over_ok = stats.over_ratio <= over_ratio_limit;
     const bool blob_ok = stats.blob_ratio <= blob_ratio_limit;
     const bool pass = over_ok && blob_ok;
-    pls::info("[scene_diff][{}] {} vs {}: max={} mean={:.3f} over({})={:.4f}%/{:.4f}% "
+    asg::info("[scene_diff][{}] {} vs {}: max={} mean={:.3f} over({})={:.4f}%/{:.4f}% "
               "big(>{})={:.4f}% maxblob={}({:.4f}%/{:.4f}%) -> {}",
               stage, ref_tag, cand_tag, stats.max_diff, stats.mean_diff, tolerance,
               stats.over_ratio * 100.0, over_ratio_limit * 100.0, k_big_amplitude,
@@ -1364,7 +1364,7 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
             why += why.empty() ? "" : " + ";
             why += "成片度超限（局部剧烈差异，肉眼可见）";
         }
-        pls::error("[scene_diff][{}] {} vs {}: FAIL 判据 = {}", stage, ref_tag, cand_tag, why);
+        asg::error("[scene_diff][{}] {} vs {}: FAIL 判据 = {}", stage, ref_tag, cand_tag, why);
         print_diff_map(stats);
     }
     return pass;
@@ -1379,7 +1379,7 @@ int main(int argc, char* argv[])
     {
         return 1;
     }
-    pls::info("[scene_diff] scene={} size={}x{} backends={} threads={} modern_tol={} gl_tol={} gl_over={}% "
+    asg::info("[scene_diff] scene={} size={}x{} backends={} threads={} modern_tol={} gl_tol={} gl_over={}% "
               "max_blob={}%",
               opts.scene, opts.width, opts.height, opts.backends.size(), opts.worker_threads,
               opts.modern_tol, opts.gl_tol, opts.gl_over_ratio * 100.0, opts.blob_ratio_limit * 100.0);
@@ -1391,34 +1391,34 @@ int main(int argc, char* argv[])
     }
 
     // 输出目录（对拍产物属临时验证输出，默认落 .ai_scratch/scene_diff，见 AGENTS §7.8）。
-    const pls::Path out_dir(opts.out_dir);
-    if (!pls::make_directory(out_dir))
+    const asg::Path out_dir(opts.out_dir);
+    if (!asg::make_directory(out_dir))
     {
-        pls::error("[scene_diff] failed to create output directory '{}'", opts.out_dir);
+        asg::error("[scene_diff] failed to create output directory '{}'", opts.out_dir);
         return 1;
     }
 
     // v5 G3：`--env` 的 HDR 环境图**只加载一次**，供主 view 与复刻基线 view 共享同一 `Image`
     // 指针（`IblCache` 按指针做变更检测，见 attach_lights 注释）。加载失败不判失败：
     // 退化为 backend 程序生成的天空（画面仍可用，且四端仍一致）。
-    pls::ref_ptr<pls::Image> environment;
+    asg::ref_ptr<asg::Image> environment;
     if (!opts.env_path.empty())
     {
-        const pls::Path env_file{opts.env_path};
-        environment = pls_data_bridge::read_hdr(env_file);
+        const asg::Path env_file{opts.env_path};
+        environment = asg::db::read_hdr(env_file);
         if (environment)
         {
-            pls::info("[scene_diff] environment '{}' loaded ({}x{})", opts.env_path,
+            asg::info("[scene_diff] environment '{}' loaded ({}x{})", opts.env_path,
                       environment->width(), environment->height());
         }
         else
         {
-            pls::warn("[scene_diff] --env '{}' could not be loaded; using procedural sky", opts.env_path);
+            asg::warn("[scene_diff] --env '{}' could not be loaded; using procedural sky", opts.env_path);
         }
     }
 
     // 同一 View 供所有后端共享：场景 / 相机 / 光照一致是像素可比的前提。
-    auto view = pls::View::create(setup.camera, setup.scene);
+    auto view = asg::View::create(setup.camera, setup.scene);
     attach_lights(*view, environment, opts.env_intensity);
     // 场景自带的额外灯（`--scene lights`）：叠加在 attach_lights 之上。
     for (const auto& light : setup.extra_lights)
@@ -1435,10 +1435,10 @@ int main(int argc, char* argv[])
     // 用来断言"**灯随变换确实生效**"。默认（不带该 flag）只做四端一致，不建基线。
     const bool replica_mode = (opts.scene == "t1" || opts.scene == "t1mr") ||
                               (opts.scene == "lights" && opts.expect_replica_differ);
-    pls::ref_ptr<pls::View> replica_base_view;
+    asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
-    pls::ref_ptr<pls::Camera> replica_base_camera;
-    pls::vec3 replica_base_focus{0.0f, 0.0f, 0.0f};
+    asg::ref_ptr<asg::Camera> replica_base_camera;
+    asg::vec3 replica_base_focus{0.0f, 0.0f, 0.0f};
     float replica_base_radius = 0.0f;
     if (replica_mode)
     {
@@ -1453,10 +1453,10 @@ int main(int argc, char* argv[])
                                        : ((base_setup = build_custom("", aspect)), true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
-            pls::error("[scene_diff] failed to build replica baseline (built-in materials)");
+            asg::error("[scene_diff] failed to build replica baseline (built-in materials)");
             return 1;
         }
-        replica_base_view = pls::View::create(base_setup.camera, base_setup.scene);
+        replica_base_view = asg::View::create(base_setup.camera, base_setup.scene);
         // 记下基线的相机/环绕参数：多视角扫描时**必须跟着一起摆位**（见视角循环）。漏了这步时
         // 主视图转了、基线没转 → 视角 1..N-1 变成"两个机位互比" → `exact` 档必然失败。
         // （2026-09-15 实测代价：gpu_t1 / gpu_t1_mt / gpu_t1mr 三个用例全红。）
@@ -1476,7 +1476,7 @@ int main(int argc, char* argv[])
     {
         if (glfwInit() != GLFW_TRUE)
         {
-            pls::error("[scene_diff] glfwInit failed; OpenGL backend unavailable");
+            asg::error("[scene_diff] glfwInit failed; OpenGL backend unavailable");
             return 1;
         }
         gl_window = create_hidden_window();
@@ -1491,7 +1491,7 @@ int main(int argc, char* argv[])
     struct Rendered
     {
         Backend backend = Backend::Vulkan;
-        pls::ref_ptr<pls::Image> image;
+        asg::ref_ptr<asg::Image> image;
     };
     bool render_failed = false;
     int failures = 0; // **跨视角累计**（任一视角失败即整例失败）⇒ 绝不在视角循环内清零
@@ -1519,7 +1519,7 @@ int main(int argc, char* argv[])
     {
         if (index < 0 || index >= views)
         {
-            pls::warn("[scene_diff] --view-list 的方位编号 {} 越界（环分辨率 {}）→ 已忽略", index, views);
+            asg::warn("[scene_diff] --view-list 的方位编号 {} 越界（环分辨率 {}）→ 已忽略", index, views);
             continue;
         }
         view_indices.push_back(index);
@@ -1545,14 +1545,14 @@ int main(int argc, char* argv[])
             }
             angles += std::to_string(view_indices[i]) + "(" + std::to_string(deg) + "°)";
         }
-        pls::info("[scene_diff] 多视角扫描（严格）：环 {} 个方位，本次对拍 {} 个 = [{}]；"
+        asg::info("[scene_diff] 多视角扫描（严格）：环 {} 个方位，本次对拍 {} 个 = [{}]；"
                   "焦点 ({:.2f},{:.2f},{:.2f}) 半径 {:.2f}",
                   views, view_indices.size(), angles, setup.focus.x, setup.focus.y, setup.focus.z,
                   setup.orbit_radius);
     }
     else
     {
-        pls::info("[scene_diff] 单视角（简单模式：只比正面）—— 扫多方位用 `--views N`，"
+        asg::info("[scene_diff] 单视角（简单模式：只比正面）—— 扫多方位用 `--views N`，"
                   "定向复查用 `--views N --view-list i,j`");
     }
 
@@ -1578,16 +1578,16 @@ int main(int argc, char* argv[])
         const char* tag = backend_tag(backend);
         // 引擎在**本次迭代末**析构 ⇒ 回到"同一时刻只有 1 个引擎"（约束 ②）；
         // 同时也满足"每个引擎只建一次、渲染完它全部视角"（约束 ①）。
-        auto engine_holder = std::make_unique<pls::RenderEngine>(backend);
+        auto engine_holder = std::make_unique<asg::RenderEngine>(backend);
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
                                                  static_cast<uint32_t>(opts.worker_threads)))
         {
-            pls::error("[scene_diff] {} initialize_offscreen failed", tag);
+            asg::error("[scene_diff] {} initialize_offscreen failed", tag);
             render_failed = true;
             continue;
         }
-        pls::RenderEngine& engine = *engine_holder;
+        asg::RenderEngine& engine = *engine_holder;
 
         // 该后端的全部视角：逐视角摆相机 → 渲染 → 落盘 → 暂存图像（对拍统一放到后面）。
         for (size_t vi = 0; vi < view_indices.size(); ++vi)
@@ -1612,7 +1612,7 @@ int main(int argc, char* argv[])
                                      view_index, views);
                 }
             }
-        // --repeat N：重复渲染同一帧（**只保留最后一帧参与对拍**）。用于让 PLS_BENCH 的
+        // --repeat N：重复渲染同一帧（**只保留最后一帧参与对拍**）。用于让 ASG_BENCH 的
         // 每帧提交耗时统计（需 ≥30 帧才输出）在离屏工具里也可用 → per-draw 参数吞吐「可测」。
         //
         // ⚠️ replica 模式（t1 / t1mr / lights A/B）必须 **≥2 帧**，理由与下方基线视图**完全相同**
@@ -1624,7 +1624,7 @@ int main(int argc, char* argv[])
         //   （`gpu_t1mr`：`vk vs gl` 与 `replica` 同时 8.1165% / max=255）。
         //   非 replica 场景只有**一个**视图、首帧即正确 ⇒ 帧数与 `--repeat` 完全一致（零扰动）。
         const int main_frames = replica_mode ? std::max(2, opts.repeat) : opts.repeat;
-        pls::ref_ptr<pls::Image> image;
+        asg::ref_ptr<asg::Image> image;
         for (int frame = 0; frame < main_frames; ++frame)
         {
             image = engine.render_to_image(view);
@@ -1635,23 +1635,23 @@ int main(int argc, char* argv[])
         }
         if (!image)
         {
-            pls::error("[scene_diff] {} render_to_image failed", tag);
+            asg::error("[scene_diff] {} render_to_image failed", tag);
             render_failed = true;
             continue;
         }
-        const pls::Path file =
-            out_dir / pls::Path(std::string(opts.scene) + "_" + tag + view_suffix + ".png");
-        if (!pls_data_bridge::write_png(*image, file))
+        const asg::Path file =
+            out_dir / asg::Path(std::string(opts.scene) + "_" + tag + view_suffix + ".png");
+        if (!asg::db::write_png(*image, file))
         {
-            pls::error("[scene_diff] {} write_png failed: {}", tag, file.string());
+            asg::error("[scene_diff] {} write_png failed: {}", tag, file.string());
             render_failed = true;
             continue;
         }
-        pls::info("[scene_diff] {} rendered -> {}", tag, file.string());
+        asg::info("[scene_diff] {} rendered -> {}", tag, file.string());
         const double content = report_image_stats(tag, *image);
         if (content < opts.min_content)
         {
-            pls::error("[scene_diff] {} content ratio {:.2f}% < {:.2f}% — 画面近乎纯背景，"
+            asg::error("[scene_diff] {} content ratio {:.2f}% < {:.2f}% — 画面近乎纯背景，"
                        "整批 draw 可能被静默跳过；判失败以防「空画面假 PASS」",
                        tag, content * 100.0, opts.min_content * 100.0);
             render_failed = true;
@@ -1663,18 +1663,18 @@ int main(int argc, char* argv[])
         // 都不再有意义（T1 场景下 `[replica] builtin vs t1: max=0` 会平凡成立 = 典型假绿）。
         if (!setup.user_shader.empty())
         {
-            const pls::UserShaderState state = engine.user_shader_state(setup.user_shader);
-            const bool as_expected = opts.expect_shader_rejected ? (state == pls::UserShaderState::Rejected)
-                                                                : (state == pls::UserShaderState::Active);
+            const asg::UserShaderState state = engine.user_shader_state(setup.user_shader);
+            const bool as_expected = opts.expect_shader_rejected ? (state == asg::UserShaderState::Rejected)
+                                                                : (state == asg::UserShaderState::Active);
             const char* expect_text = opts.expect_shader_rejected ? "rejected" : "active";
             if (as_expected)
             {
-                pls::info("[scene_diff][shader] {} '{}': state={} (expect {}) -> OK", tag, setup.user_shader,
+                asg::info("[scene_diff][shader] {} '{}': state={} (expect {}) -> OK", tag, setup.user_shader,
                           shader_state_name(state), expect_text);
             }
             else
             {
-                pls::error("[scene_diff][shader] {} '{}': state={} but expect {} -> FAIL"
+                asg::error("[scene_diff][shader] {} '{}': state={} but expect {} -> FAIL"
                            "（用户 shader 未生效时会静默回退内置，本端图像对拍结果不可信）",
                            tag, setup.user_shader, shader_state_name(state), expect_text);
                 render_failed = true;
@@ -1688,7 +1688,7 @@ int main(int argc, char* argv[])
         // 只需 1 帧是因为"白层就是正确结果"，这个坑一直没被触发。
         if (replica_mode)
         {
-            pls::ref_ptr<pls::Image> base_image;
+            asg::ref_ptr<asg::Image> base_image;
             const int base_frames = std::max(2, opts.repeat);
             for (int frame = 0; frame < base_frames; ++frame)
             {
@@ -1700,19 +1700,19 @@ int main(int argc, char* argv[])
             }
             if (!base_image)
             {
-                pls::error("[scene_diff] {} render_to_image failed (replica baseline)", tag);
+                asg::error("[scene_diff] {} render_to_image failed (replica baseline)", tag);
                 render_failed = true;
                 continue;
             }
-            const pls::Path base_file =
-                out_dir / pls::Path(std::string(opts.scene) + "base_" + tag + view_suffix + ".png");
-            if (!pls_data_bridge::write_png(*base_image, base_file))
+            const asg::Path base_file =
+                out_dir / asg::Path(std::string(opts.scene) + "base_" + tag + view_suffix + ".png");
+            if (!asg::db::write_png(*base_image, base_file))
             {
-                pls::error("[scene_diff] {} write_png failed: {}", tag, base_file.string());
+                asg::error("[scene_diff] {} write_png failed: {}", tag, base_file.string());
                 render_failed = true;
                 continue;
             }
-            pls::info("[scene_diff] {} baseline rendered -> {}", tag, base_file.string());
+            asg::info("[scene_diff] {} baseline rendered -> {}", tag, base_file.string());
             views_data[vi].base.push_back({backend, base_image});
         }
     }
@@ -1723,7 +1723,7 @@ int main(int argc, char* argv[])
     // 改动指定后端的缓存图 ⇒ 落盘图仍是该后端的真实渲染，只有判据看到注入。
     if (opts.inject_blob_w > 0 && opts.inject_blob_h > 0)
     {
-        pls::info("[scene_diff][inject-blob] 目标后端 = {}（{}x{}）",
+        asg::info("[scene_diff][inject-blob] 目标后端 = {}（{}x{}）",
                   backend_tag(opts.inject_backend), opts.inject_blob_w, opts.inject_blob_h);
         for (auto& view_images : views_data)
         {
@@ -1747,7 +1747,7 @@ int main(int argc, char* argv[])
     const std::vector<Rendered>& rendered = views_data[static_cast<size_t>(view_index)].main;
     const std::vector<Rendered>& rendered_base = views_data[static_cast<size_t>(view_index)].base;
     // 一切以 VK 为基准。
-    const pls::Image* reference = nullptr;
+    const asg::Image* reference = nullptr;
     for (const auto& item : rendered)
     {
         if (item.backend == Backend::Vulkan)
@@ -1758,7 +1758,7 @@ int main(int argc, char* argv[])
 
     if (reference == nullptr)
     {
-        pls::warn("[scene_diff] no Vulkan result — cross-backend comparison skipped");
+        asg::warn("[scene_diff] no Vulkan result — cross-backend comparison skipped");
         ++failures;
     }
     else
@@ -1819,14 +1819,14 @@ int main(int argc, char* argv[])
                 // 二者逐位相同时说明参数没有送达 shader（静默失效）→ 判失败。
                 if (matched)
                 {
-                    pls::error("[scene_diff][replica] {} builtin vs t1 逐位相同，但期望不同"
+                    asg::error("[scene_diff][replica] {} builtin vs t1 逐位相同，但期望不同"
                                "（自定义参数疑似未送达 shader）-> FAIL",
                                backend_tag(item.backend));
                     ++failures;
                 }
                 else
                 {
-                    pls::info("[scene_diff][replica] {} 存在差异（符合 --expect-replica differ）-> OK",
+                    asg::info("[scene_diff][replica] {} 存在差异（符合 --expect-replica differ）-> OK",
                               backend_tag(item.backend));
                 }
             }
@@ -1851,10 +1851,10 @@ int main(int argc, char* argv[])
 
     if (render_failed || failures > 0)
     {
-        pls::error("[scene_diff] FAILED (render_failed={} diff_failures={})", render_failed, failures);
+        asg::error("[scene_diff] FAILED (render_failed={} diff_failures={})", render_failed, failures);
         return 1;
     }
-    pls::info("[scene_diff] PASSED ({} backend(s) × {} view(s) compared against VK)",
+    asg::info("[scene_diff] PASSED ({} backend(s) × {} view(s) compared against VK)",
               opts.backends.size(), static_cast<size_t>(views));
     return 0;
 }

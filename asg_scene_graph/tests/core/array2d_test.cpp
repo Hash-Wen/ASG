@@ -1,18 +1,18 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/array2d.h（Array2D<T> 二维数据数组，族 3 数据族补测）。
+// 测 include/asg/core/array2d.h（Array2D<T> 二维数据数组，族 3 数据族补测）。
 // 当前覆盖：宽高构造与元数据、行主序 index、set/operator()/at 2D 访问、
 // 范围迭代、拷贝构造/clone 一致、compare 逐元素差异。
 // 深化方向：data_release、read/write 序列化。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/array2d.h>
+#include <asg/core/array2d.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 TEST_CASE("core/array2d.h 二维访问/迭代/比较", "[core][array2d][data][compare]")
 {
     // 宽高构造 + 元数据。
-    auto m = pls::IntArray2D::create(3, 2);
+    auto m = asg::IntArray2D::create(3, 2);
     REQUIRE(m->dimensions() == 2);
     REQUIRE(m->width() == 3);
     REQUIRE(m->height() == 2);
@@ -51,14 +51,14 @@ TEST_CASE("core/array2d.h 二维访问/迭代/比较", "[core][array2d][data][co
     REQUIRE(total == 43);
 
     // 拷贝构造 / clone 一致。
-    auto copy = pls::IntArray2D::create(*m);
+    auto copy = asg::IntArray2D::create(*m);
     REQUIRE(copy->compare(*m) == 0);
-    auto cloned = m->clone(pls::CopyOp{}).cast<pls::IntArray2D>();
+    auto cloned = m->clone(asg::CopyOp{}).cast<asg::IntArray2D>();
     REQUIRE(cloned != nullptr);
     REQUIRE(cloned->compare(*m) == 0);
 
     // 逐元素差异导致 compare 非零（diff 同样先清零再制造一处差异）。
-    auto diff = pls::IntArray2D::create(3, 2);
+    auto diff = asg::IntArray2D::create(3, 2);
     for (uint32_t j = 0; j < 2; ++j)
     {
         for (uint32_t i = 0; i < 3; ++i)

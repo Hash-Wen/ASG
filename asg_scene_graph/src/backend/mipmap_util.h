@@ -18,7 +18,7 @@
 #include <cstring>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -89,4 +89,4 @@ inline std::uint32_t mip_level_count(std::uint32_t width, std::uint32_t height)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

@@ -34,7 +34,7 @@ struct Rect;
 struct Viewport;
 } // namespace Diligent
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -98,7 +98,7 @@ private:
     bool initialized_ = false;
     bool slot_overflow_reported_ = false;
 
-    // [bench] PLS_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
+    // [bench] ASG_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
     bool bench_ = false;
     std::string bench_label_;
     double bench_ms_ = 0.0;
@@ -106,4 +106,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

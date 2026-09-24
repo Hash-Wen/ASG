@@ -2,9 +2,9 @@
 
 #include "modern_path.h"
 
-#include <pls/app/view.h>
-#include <pls/io/logger.h>
-#include <pls/nodes/geometry.h>
+#include <asg/app/view.h>
+#include <asg/io/logger.h>
+#include <asg/nodes/geometry.h>
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +21,7 @@
 #include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -40,7 +40,7 @@ ModernPath::ModernPath(const DgContext& dg_context) :
     target_desc_(dg_context.target_desc),
     context_(dg_context.context)
 {
-    bench_ = std::getenv("PLS_BENCH") != nullptr;
+    bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 
     if (dg_context.worker_contexts != nullptr)
@@ -68,7 +68,7 @@ void ModernPath::report_bench()
         return;
     }
     const double avg_ms = bench_ms_ / static_cast<double>(bench_frames_);
-    pls::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
+    asg::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
               bench_frames_);
     bench_ms_ = 0.0;
     bench_frames_ = 0;
@@ -120,7 +120,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     {
         std::vector<LightInstance> ibl_lights;
         collect_lights(view, ibl_lights);
-        const pls::Image* env = environment_image(ibl_lights);
+        const asg::Image* env = environment_image(ibl_lights);
         const auto ibl_t0 = std::chrono::steady_clock::now();
         switch (ibl_cache_->bake_if_changed(env))
         {
@@ -129,14 +129,14 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 const double ibl_ms =
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ibl_t0)
                         .count();
-                pls::info("[ibl][{}] baked from {} ({} mips) in {:.1f} ms", bench_label_,
+                asg::info("[ibl][{}] baked from {} ({} mips) in {:.1f} ms", bench_label_,
                           env != nullptr ? "HDR environment image" : "procedural sky",
                           ibl_cache_->prefiltered_mip_count(), ibl_ms);
                 break;
             }
             case IblCache::BakeResult::Failed:
                 // 失败不阻断渲染：三张图退化为 1×1 黑 ⇒ 环境项贡献 0、只剩直接光（画面可见地变暗）。
-                pls::warn("[ibl][{}] bake failed: {} — environment term is black", bench_label_,
+                asg::warn("[ibl][{}] bake failed: {} — environment term is black", bench_label_,
                           ibl_cache_->last_error());
                 break;
             case IblCache::BakeResult::Unchanged:
@@ -197,7 +197,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     {
         if (!slot_overflow_reported_)
         {
-            pls::error("[modern] per-draw slot capacity exceeded ({} > {}): extra draws skipped "
+            asg::error("[modern] per-draw slot capacity exceeded ({} > {}): extra draws skipped "
                        "(raise k_draw_item_max_blocks to lift the capacity)",
                        slot_data.size(), slot_capacity);
             slot_overflow_reported_ = true;
@@ -234,7 +234,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 {
                     pso = pipeline_->pso(two_sided);
                 }
-                const pls::Sampler* sampler_desc =
+                const asg::Sampler* sampler_desc =
                     geometry.material ? geometry.material->sampler.get() : nullptr;
                 pipeline_->material_srb(path, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
                                         texture_cache_->ensure_srv(emissive_image(geometry)),
@@ -260,7 +260,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             MapHelper<float> mvp(input.context, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!mvp)
             {
-                pls::error("[modern] MVP Map failed, MVP not updated this frame");
+                asg::error("[modern] MVP Map failed, MVP not updated this frame");
             }
             else
             {
@@ -271,7 +271,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             MapHelper<float> light(input.context, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!light)
             {
-                pls::error("[modern] LightParams Map failed, lights not updated this frame");
+                asg::error("[modern] LightParams Map failed, lights not updated this frame");
             }
             else
             {
@@ -284,7 +284,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                                     MAP_FLAG_DISCARD);
             if (!lights)
             {
-                pls::error("[modern] LightArray Map failed, multi-light not updated this frame");
+                asg::error("[modern] LightArray Map failed, multi-light not updated this frame");
             }
             else
             {
@@ -355,7 +355,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     {
         pso = pipeline_->pso(two_sided);
     }
-    const pls::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
+    const asg::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
     Diligent::IShaderResourceBinding* srb =
         pipeline_->material_srb(path_index, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
                                 texture_cache_->ensure_srv(emissive_image(geometry)),
@@ -453,7 +453,7 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!mvp)
             {
-                pls::error("[modern] worker {} MVP Map on deferred ctx failed", w);
+                asg::error("[modern] worker {} MVP Map on deferred ctx failed", w);
             }
             else
             {
@@ -464,7 +464,7 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             MapHelper<float> light(worker_ctx, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!light)
             {
-                pls::error("[modern] worker {} LightParams Map on deferred ctx failed", w);
+                asg::error("[modern] worker {} LightParams Map on deferred ctx failed", w);
             }
             else
             {
@@ -477,7 +477,7 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
                                     MAP_FLAG_DISCARD);
             if (!lights)
             {
-                pls::error("[modern] worker {} LightArray Map on deferred ctx failed", w);
+                asg::error("[modern] worker {} LightArray Map on deferred ctx failed", w);
             }
             else
             {
@@ -556,4 +556,4 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

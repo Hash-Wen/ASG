@@ -1,7 +1,7 @@
-#include <pls/core/allocator.h>
-#include <pls/core/intrusive_allocator.h>
+#include <asg/core/allocator.h>
+#include <asg/core/intrusive_allocator.h>
 
-namespace pls
+namespace asg
 {
 // 全局分配器单例：默认使用 IntrusiveAllocator（侵入式块分配器，对照 VSG 行为），
 // 可通过返回的引用替换为其他实现。
@@ -23,4 +23,4 @@ void deallocate(void* ptr, std::size_t size)
     Allocator::instance()->deallocate(ptr, size);
 }
 
-} // namespace pls
+} // namespace asg

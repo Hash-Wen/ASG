@@ -1,15 +1,15 @@
-#include <pls/core/metadata.h>
+#include <asg/core/metadata.h>
 
-#include <pls/core/data.h>
-#include <pls/core/value.h>
-#include <pls/io/input.h>
-#include <pls/io/logger.h>
-#include <pls/io/output.h>
+#include <asg/core/data.h>
+#include <asg/core/value.h>
+#include <asg/io/input.h>
+#include <asg/io/logger.h>
+#include <asg/io/output.h>
 
 #include <cstring>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 Metadata::Metadata() = default;
@@ -314,4 +314,4 @@ int Metadata::compare(const Metadata& rhs) const
     return lhs_itr == entries_.end() ? -1 : 1;
 }
 
-} // namespace pls
+} // namespace asg

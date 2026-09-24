@@ -1,13 +1,13 @@
-#include <pls/state/material.h>
+#include <asg/state/material.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <cstdint>
 #include <cstring>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -101,7 +101,7 @@ ref_ptr<Object> Material::clone(const CopyOp& copyop) const
 
 const char* Material::class_name() const noexcept
 {
-    return "pls::Material";
+    return "asg::Material";
 }
 
 void Material::read(Input& input)
@@ -210,4 +210,4 @@ int Material::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

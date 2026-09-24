@@ -6,12 +6,12 @@
 // 渲染用贴图统一取「material 有效 ? material->base_color_image : geometry.image」，
 // 保证 TextureBank（collect/resolve）与 GeometryCache（打包 image_key）解析一致。
 
-#include <pls/nodes/geometry.h>
-#include <pls/state/image.h>
-#include <pls/state/material.h>
-#include <pls/state/sampler.h> // address_mode()：材质采样器的寻址模式（v5 G3 收尾）
+#include <asg/nodes/geometry.h>
+#include <asg/state/image.h>
+#include <asg/state/material.h>
+#include <asg/state/sampler.h> // address_mode()：材质采样器的寻址模式（v5 G3 收尾）
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -30,9 +30,9 @@ inline const Image* base_color_image(const Geometry& geometry)
 // 隐式材质/纯几何）为白 1，保证不改变既有行为。
 // 消费方式（attribute 路线，DG GL 无法按 draw 改 uniform）：GeometryCache 打包时把
 // factor.rgb 乘进每顶点的 color 属性——per-geometry 常量按顶点冗余表达，四后端一致。
-inline pls::vec4 base_color_factor(const Geometry& geometry)
+inline asg::vec4 base_color_factor(const Geometry& geometry)
 {
-    return geometry.material ? geometry.material->base_color_factor : pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+    return geometry.material ? geometry.material->base_color_factor : asg::vec4{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
 // 返回某几何的自发光贴图（v4 F.2）：仅 material 显式挂载时有值，无则 nullptr。
@@ -42,9 +42,9 @@ inline const Image* emissive_image(const Geometry& geometry)
 }
 
 // 返回某几何的自发光系数（v4 F.2）：无 material 时为黑 0（不自发光，保持既有画面）。
-inline pls::vec4 emissive_factor(const Geometry& geometry)
+inline asg::vec4 emissive_factor(const Geometry& geometry)
 {
-    return geometry.material ? geometry.material->emissive_factor : pls::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    return geometry.material ? geometry.material->emissive_factor : asg::vec4{0.0f, 0.0f, 0.0f, 1.0f};
 }
 
 // 返回某几何的金属度系数（v5 G2 PBR）：无 material 时为 **0.0（电介质，安全默认）**。
@@ -72,9 +72,9 @@ inline const Image* metallic_roughness_image(const Geometry& geometry)
 // 返回某几何的用户自定义 shader 参数（v4 F.4 收尾验证实例）：无 material 时为恒等 (1,1,1,1)。
 // 消费：现代端写进 per-draw 槽、GL 端折进顶点（见 draw_item.h / geometry_cache.cpp）——
 // 两条路径共用本函数，勿各写一份解析（双轨漂移）。
-inline pls::vec4 shader_params(const Geometry& geometry)
+inline asg::vec4 shader_params(const Geometry& geometry)
 {
-    return geometry.material ? geometry.material->shader_params : pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+    return geometry.material ? geometry.material->shader_params : asg::vec4{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
 // 返回某几何是否**双面渲染**（v4 收官欠账；承接 glTF `material.doubleSided`）。
@@ -104,10 +104,10 @@ inline bool double_sided(const Geometry& geometry)
 //
 // ⚠️ 三轴不同（U/V/W 各异）是罕见情形：GL 侧只能烤**一个**三轴同值的采样器，故按 U 轴取；
 //    现代端按材质三轴各绑（不受影响）。该限制记在 docs/troubleshooting/gl_backend.md。
-inline pls::AddressMode address_mode(const Geometry& geometry) noexcept
+inline asg::AddressMode address_mode(const Geometry& geometry) noexcept
 {
-    const pls::Sampler* sampler = geometry.material ? geometry.material->sampler.get() : nullptr;
-    return sampler != nullptr ? sampler->address_mode_u : pls::AddressMode::ClampToEdge;
+    const asg::Sampler* sampler = geometry.material ? geometry.material->sampler.get() : nullptr;
+    return sampler != nullptr ? sampler->address_mode_u : asg::AddressMode::ClampToEdge;
 }
 
 // 返回某几何指定的自定义着色程序文件名（v4 F.4b-2，T2a）：**空串 = 使用 PLS 内置材质**。
@@ -123,4 +123,4 @@ inline const std::string& shader_name(const Geometry& geometry)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

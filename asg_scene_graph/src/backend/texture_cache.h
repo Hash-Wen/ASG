@@ -19,7 +19,7 @@
 #include "Graphics/GraphicsEngine/interface/Texture.h"
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
 
-namespace pls
+namespace asg
 {
 
 class Image;
@@ -39,12 +39,12 @@ public:
     // 取 image 的 SRV（含 mip；按 Image 指针缓存）。image 为空 / 无数据 / 非 RGBA8 /
     // 创建失败 → 返回白纹理 SRV（调用方无需再判空）。
     // **sRGB 格式**：用于颜色贴图（base / emissive），采样时自动 decode 到线性。
-    Diligent::ITextureView* ensure_srv(const pls::Image* image);
+    Diligent::ITextureView* ensure_srv(const asg::Image* image);
 
     // v5 G2 收尾：**线性（非 sRGB）**版本，用于 MR 贴图——roughness/metallic 是线性数据，
     // 若按 sRGB 采会被误解码（G/B 值被提亮）→ 粗糙度/金属度取值错误。缓存与白色兜底均与
     // sRGB 版**分离**（同一 Image 在两套缓存里各有一份纹理，格式不同）。
-    Diligent::ITextureView* ensure_srv_linear(const pls::Image* image);
+    Diligent::ITextureView* ensure_srv_linear(const asg::Image* image);
 
     // 共享 1×1 白纹理 SRV（无贴图几何兜底；sRGB 白 = 采样返回 1.0）。
     Diligent::ITextureView* white_srv();
@@ -59,10 +59,10 @@ private:
     };
 
     // 创建含 mip 链的独立纹理（CPU box filter；失败返回 false）。srgb 决定像素格式。
-    bool create_texture(const pls::Image& image, Cached& out, bool srgb);
+    bool create_texture(const asg::Image& image, Cached& out, bool srgb);
 
     // ensure_srv(_linear) / white_srv(_linear) 的共用实现（linear 表示不按 sRGB 采）。
-    Diligent::ITextureView* ensure_srv_impl(const pls::Image* image, bool linear);
+    Diligent::ITextureView* ensure_srv_impl(const asg::Image* image, bool linear);
     Diligent::ITextureView* white_srv_impl(bool linear);
 
     Diligent::IRenderDevice* device_ = nullptr;
@@ -74,4 +74,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

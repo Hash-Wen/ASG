@@ -1,12 +1,12 @@
-#include <pls/nodes/matrix_transform.h>
+#include <asg/nodes/matrix_transform.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <string>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -46,7 +46,7 @@ ref_ptr<Object> MatrixTransform::clone(const CopyOp& copyop) const
 
 const char* MatrixTransform::class_name() const noexcept
 {
-    return "pls::MatrixTransform";
+    return "asg::MatrixTransform";
 }
 
 void MatrixTransform::read(Input& input)
@@ -86,4 +86,4 @@ int MatrixTransform::compare(const Object& rhs) const
     return compare_mat(matrix, other.matrix);
 }
 
-} // namespace pls
+} // namespace asg

@@ -12,12 +12,12 @@
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 
-#include <pls/core/array2d.h>
-#include <pls/io/logger.h>
-#include <pls/maths/vec4.h>
-#include <pls/state/image.h>
+#include <asg/core/array2d.h>
+#include <asg/io/logger.h>
+#include <asg/maths/vec4.h>
+#include <asg/state/image.h>
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -158,7 +158,7 @@ bool IblCache::create_environment(const Sky& sky, Cached& out)
                                       "IBL environment (procedural sky)", out);
 }
 
-bool IblCache::create_environment_from_image(const pls::Image& image, Cached& out)
+bool IblCache::create_environment_from_image(const asg::Image& image, Cached& out)
 {
     if (device_ == nullptr)
     {
@@ -168,7 +168,7 @@ bool IblCache::create_environment_from_image(const pls::Image& image, Cached& ou
 
     // float 像素识别用 dynamic_cast（**不看 `Image::format` 数值**，与 TextureCache 的做法一致：
     // 那个 VkFormat 数值只是描述性元数据，本机也无 Vulkan 头可逐字校验）。
-    const auto* pixels = dynamic_cast<const pls::Vec4Array2D*>(image.data.get());
+    const auto* pixels = dynamic_cast<const asg::Vec4Array2D*>(image.data.get());
     if (pixels == nullptr)
     {
         last_error_ = "environment image is not float (Array2D<vec4>) pixels";
@@ -273,7 +273,7 @@ bool IblCache::create_environment_texture(const float* pixels, Diligent::Uint32 
     return true;
 }
 
-IblCache::BakeResult IblCache::bake_if_changed(const pls::Image* environment_image)
+IblCache::BakeResult IblCache::bake_if_changed(const asg::Image* environment_image)
 {
     // 变更检测：同一张环境图（含"两次都为空 = 程序天空"）→ 不重烘（每帧调用 = 一次指针比较）。
     if (ever_baked_ && baked_from_ == environment_image)
@@ -308,7 +308,7 @@ IblCache::BakeResult IblCache::bake_if_changed(const pls::Image* environment_ima
         if (!env_ready)
         {
             // "给了图但用不了"（像素不是 float）→ 警告后回退程序天空（**不中断渲染**）。
-            pls::warn("[ibl] environment image unusable ({}); falling back to procedural sky",
+            asg::warn("[ibl] environment image unusable ({}); falling back to procedural sky",
                       last_error_);
         }
     }
@@ -393,7 +393,7 @@ IblCache::BakeResult IblCache::bake_if_changed(const pls::Image* environment_ima
     // 对拍发现不了 ⇒ 只能靠这里报警。改 FX 的预过滤尺寸时务必同步这两个常量。
     if (prefiltered_mip_count_ != k_ibl_prefiltered_mip_levels)
     {
-        pls::warn("[ibl] prefiltered mip count {} != shader constant {} — sync "
+        asg::warn("[ibl] prefiltered mip count {} != shader constant {} — sync "
                   "PLS_IBL_PREFILTERED_MIP_LEVELS (pls_ibl.hlsli) with ibl_cache.h",
                   prefiltered_mip_count_, k_ibl_prefiltered_mip_levels);
     }
@@ -401,4 +401,4 @@ IblCache::BakeResult IblCache::bake_if_changed(const pls::Image* environment_ima
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

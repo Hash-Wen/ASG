@@ -1,8 +1,8 @@
-#include <pls/app/camera.h>
+#include <asg/app/camera.h>
 
-#include <pls/maths/transform.h>
+#include <asg/maths/transform.h>
 
-namespace pls
+namespace asg
 {
 
 Camera::Camera()
@@ -39,7 +39,7 @@ void Camera::set_look_at(const vec3& eye, const vec3& center, const vec3& up) no
 
 const char* Camera::class_name() const noexcept
 {
-    return "pls::Camera";
+    return "asg::Camera";
 }
 
-} // namespace pls
+} // namespace asg

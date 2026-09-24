@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
-# pls_data_bridge：数据桥工程（对齐 vsgXchange），外部数据（模型/图片）→ pls 纯数据。
+# asg_data_bridge：数据桥工程（对齐 vsgXchange），外部数据（模型/图片）→ asg 纯数据。
 #
-# 命名空间 pls_data_bridge::，不并入 pls::；依赖 pls 库 + assimp（vcpkg manifest）。
+# 命名空间 asg_data_bridge::，不并入 asg::；依赖 asg 库 + assimp（vcpkg manifest）。
 # 当前为静态库（最简：避免 DLL 导出宏额外工作，示例直接链接；后续如需 DLL 再转）。
 #
 # assimp：vcpkg 提供 CONFIG 包，target 为 assimp::assimp（含其传递依赖）。
@@ -12,7 +12,7 @@
 
 find_package(assimp CONFIG REQUIRED)
 
-add_library(pls_data_bridge STATIC
+add_library(asg_data_bridge STATIC
     src/assimp_reader_writer.cpp
     src/stb_image_impl.cpp
     # F.1 对拍基建：图片写出（stb_image_write，PNG）。
@@ -23,30 +23,30 @@ add_library(pls_data_bridge STATIC
 )
 
 # 公开头目录：BUILD_INTERFACE 供源树内使用，INSTALL_INTERFACE 供导出的包使用。
-# 公开头只 include <pls/...>（不泄漏 assimp/stb），故消费方无需它们的头文件。
-target_include_directories(pls_data_bridge
+# 公开头只 include <asg/...>（不泄漏 assimp/stb），故消费方无需它们的头文件。
+target_include_directories(asg_data_bridge
     PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
 
-target_link_libraries(pls_data_bridge
+target_link_libraries(asg_data_bridge
     PRIVATE
-        pls::pls
+        asg::scenegraph
         assimp::assimp
 )
 
 # 头文件按 pubic 依赖可用（assimp 头文件仅 cpp 内部使用，不泄漏到接口）。
 
 # ---------------------------------------------------------------------------
-# 安装与包导出（find_package(pls_data_bridge CONFIG) 支持）
+# 安装与包导出（find_package(asg_data_bridge CONFIG) 支持）
 #
 # 静态库会把 PRIVATE 依赖以 $<LINK_ONLY:...> 形式写入接口（最终链接确实需要它们），
-# 故消费方必须能解析出 pls 与 assimp → 配置文件里 find_dependency 两者
-#（见 cmake/pls_data_bridge-config.cmake.in）。stb 无需处理：实现已编译进本静态库。
+# 故消费方必须能解析出 asg 与 assimp → 配置文件里 find_dependency 两者
+#（见 cmake/asg_data_bridge-config.cmake.in）。stb 无需处理：实现已编译进本静态库。
 # ---------------------------------------------------------------------------
-install(TARGETS pls_data_bridge
-    EXPORT pls_data_bridgeTargets
+install(TARGETS asg_data_bridge
+    EXPORT asg_data_bridgeTargets
     ARCHIVE DESTINATION lib/$<CONFIG>
     INCLUDES DESTINATION include
 )
@@ -56,27 +56,27 @@ install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/include/
     FILES_MATCHING PATTERN "*.h"
 )
 
-install(EXPORT pls_data_bridgeTargets
-    NAMESPACE pls_data_bridge::
-    DESTINATION lib/cmake/pls_data_bridge
+install(EXPORT asg_data_bridgeTargets
+    NAMESPACE asg_data_bridge::
+    DESTINATION lib/cmake/asg_data_bridge
 )
 
 include(CMakePackageConfigHelpers)
 
 configure_package_config_file(
-    ${PROJECT_SOURCE_DIR}/cmake/pls_data_bridge-config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/pls_data_bridge-config.cmake
-    INSTALL_DESTINATION lib/cmake/pls_data_bridge
+    ${PROJECT_SOURCE_DIR}/cmake/asg_data_bridge-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/asg_data_bridge-config.cmake
+    INSTALL_DESTINATION lib/cmake/asg_data_bridge
 )
 
 write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/pls_data_bridge-config-version.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/asg_data_bridge-config-version.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
 
 install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/pls_data_bridge-config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/pls_data_bridge-config-version.cmake
-    DESTINATION lib/cmake/pls_data_bridge
+    ${CMAKE_CURRENT_BINARY_DIR}/asg_data_bridge-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/asg_data_bridge-config-version.cmake
+    DESTINATION lib/cmake/asg_data_bridge
 )

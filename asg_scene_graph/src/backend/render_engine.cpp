@@ -2,14 +2,14 @@
 // 绘制链路已拆到 backend/record_traversal（场景遍历 → DG 命令），本类只保留
 // 「设备 + 交换链 + 呈现」职责（roadmap_v2.md 2.3 拆分结论）。
 
-#include <pls/backend/render_engine.h>
+#include <asg/backend/render_engine.h>
 
-#include <pls/backend/record_traversal.h>
-#include <pls/app/view.h>
-#include <pls/core/array2d.h>
-#include <pls/io/logger.h>
-#include <pls/maths/vec4.h>
-#include <pls/state/image.h>
+#include <asg/backend/record_traversal.h>
+#include <asg/app/view.h>
+#include <asg/core/array2d.h>
+#include <asg/io/logger.h>
+#include <asg/maths/vec4.h>
+#include <asg/state/image.h>
 
 #include "dg_context.h"
 #include "draw_item.h"
@@ -31,7 +31,7 @@
 #include <memory>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -52,9 +52,9 @@ Uint32 dynamic_heap_size_for_slots()
 }
 
 // DG 日志重定向到 pls Logger（severity 映射 + 级别过滤），避免 DG info 刷屏：
-//   - DG INFO   → pls::debug（默认 Level::Info 不显示；设环境变量 PLS_DG_INFO=1 时
-//     提级为 pls::info 保留完整 DG 信息）
-//   - DG WARNING/ERROR/FATAL → pls::warn / error / fatal
+//   - DG INFO   → asg::debug（默认 Level::Info 不显示；设环境变量 ASG_DG_INFO=1 时
+//     提级为 asg::info 保留完整 DG 信息）
+//   - DG WARNING/ERROR/FATAL → asg::warn / error / fatal
 // 用 pls Logger 的过滤/前缀体系统一输出（warn 起走 stderr），不再让 DG 默认回调
 // 直接写 stdout。
 void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY severity,
@@ -67,27 +67,27 @@ void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY sev
     {
         return;
     }
-    const bool keep_dg_info = std::getenv("PLS_DG_INFO") != nullptr;
+    const bool keep_dg_info = std::getenv("ASG_DG_INFO") != nullptr;
     switch (severity)
     {
         case Diligent::DEBUG_MESSAGE_SEVERITY_INFO:
             if (keep_dg_info)
             {
-                pls::info("[dg] {}", message);
+                asg::info("[dg] {}", message);
             }
             else
             {
-                pls::debug("[dg] {}", message);
+                asg::debug("[dg] {}", message);
             }
             break;
         case Diligent::DEBUG_MESSAGE_SEVERITY_WARNING:
-            pls::warn("[dg] {}", message);
+            asg::warn("[dg] {}", message);
             break;
         case Diligent::DEBUG_MESSAGE_SEVERITY_ERROR:
-            pls::error("[dg] {}", message);
+            asg::error("[dg] {}", message);
             break;
         case Diligent::DEBUG_MESSAGE_SEVERITY_FATAL_ERROR:
-            pls::fatal("[dg] {}", message);
+            asg::fatal("[dg] {}", message);
             break;
     }
 }
@@ -418,7 +418,7 @@ struct RenderEngine::Impl
         // RecordTraversal（traversal 内 addref 拷贝保存，生命周期归本 Impl）。
         if (deferred_contexts.size() > 0)
         {
-            pls::info("[render_engine] created {} deferred context(s) for worker recording",
+            asg::info("[render_engine] created {} deferred context(s) for worker recording",
                       deferred_contexts.size());
         }
         // 关键生命周期要求：raw 的存活必须覆盖下方 make_unique<RecordTraversal>(dg_context)
@@ -466,7 +466,7 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     {
         if (num_worker_threads > 0)
         {
-            pls::warn("[render_engine] OpenGL backend does not support deferred contexts; "
+            asg::warn("[render_engine] OpenGL backend does not support deferred contexts; "
                       "ignoring {} worker thread(s)", num_worker_threads);
         }
     }
@@ -540,7 +540,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     {
         if (num_worker_threads > 0)
         {
-            pls::warn("[render_engine] OpenGL backend does not support deferred contexts; "
+            asg::warn("[render_engine] OpenGL backend does not support deferred contexts; "
                       "ignoring {} worker thread(s)", num_worker_threads);
         }
     }
@@ -577,7 +577,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->offscreen = true;
     if (!impl_->create_offscreen_targets(width, height))
     {
-        pls::error("[render_engine] failed to create offscreen render targets ({}x{})", width, height);
+        asg::error("[render_engine] failed to create offscreen render targets ({}x{})", width, height);
         return false;
     }
 
@@ -592,7 +592,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     const bool created = impl_->create_traversal(target_desc, &target);
     if (created)
     {
-        pls::info("[render_engine] offscreen targets initialized {}x{}", width, height);
+        asg::info("[render_engine] offscreen targets initialized {}x{}", width, height);
     }
     return created;
 }
@@ -610,7 +610,7 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     // 交给对拍 —— 否则会变成"假 PASS / 假 FAIL"（对拍最怕的静默错误）。
     if (!impl_->traversal->record(view))
     {
-        pls::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
+        asg::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
         return {};
     }
     if (!impl_->offscreen_color || !impl_->offscreen_staging)
@@ -640,7 +640,7 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
                                           nullptr, mapped);
     if (mapped.pData == nullptr)
     {
-        pls::error("[render_engine] offscreen readback failed (map returned null)");
+        asg::error("[render_engine] offscreen readback failed (map returned null)");
         return {};
     }
 
@@ -672,7 +672,7 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     impl_->context->FinishFrame();
 
     // 字节已是 sRGB 编码（离屏颜色纹理为 UNORM_SRGB，与显示口径一致），写 PNG 无需再处理。
-    // format 用 RGBA8 UNORM 的 VkFormat 数值（37），与 pls_data_bridge 的解码产物一致。
+    // format 用 RGBA8 UNORM 的 VkFormat 数值（37），与 asg_data_bridge 的解码产物一致。
     auto image = Image::create(pixels);
     image->format = 37;
     return image;
@@ -720,4 +720,4 @@ bool RenderEngine::is_initialized() const noexcept
     return impl_->initialized;
 }
 
-} // namespace pls
+} // namespace asg

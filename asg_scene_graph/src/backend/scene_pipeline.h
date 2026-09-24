@@ -12,9 +12,9 @@
 // 与 TextureBank 解耦：本组件不认识纹理资源本身，只接收"当前 array 的 SRV"做绑定。
 // 与 GeometryCache 解耦：顶点打包在 GeometryCache（共享 vertex_layout.h 常量）。
 
-#include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
-#include <pls/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
-#include <pls/state/sampler.h>         // pls::AddressMode（v5 G3 收尾：PSO 的寻址模式变体维度）
+#include <asg/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
+#include <asg/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
+#include <asg/state/sampler.h>         // asg::AddressMode（v5 G3 收尾：PSO 的寻址模式变体维度）
 
 #include <map>
 #include <set>
@@ -37,7 +37,7 @@ struct IShaderResourceBinding;
 struct ITextureView;
 } // namespace Diligent
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -46,13 +46,13 @@ namespace backend
 // 索引顺序只在本头文件内约定（**勿与 pls 枚举值混淆**：pls 里 Repeat=0 / Mirror=1 / Clamp=2）；
 // IBL 三张图不参与本维度（cube/LUT 恒 clamp，见 scene_pipeline.cpp 的采样器表）。
 inline constexpr unsigned k_pso_address_variants = 3;
-inline unsigned pso_address_variant(pls::AddressMode mode) noexcept
+inline unsigned pso_address_variant(asg::AddressMode mode) noexcept
 {
     switch (mode)
     {
-        case pls::AddressMode::ClampToEdge: return 0;
-        case pls::AddressMode::Repeat: return 1;
-        case pls::AddressMode::MirrorRepeat: return 2;
+        case asg::AddressMode::ClampToEdge: return 0;
+        case asg::AddressMode::Repeat: return 1;
+        case asg::AddressMode::MirrorRepeat: return 2;
     }
     return 0;
 }
@@ -94,13 +94,13 @@ public:
     // 调用时机：**清屏之后、任何物体之前**（关深度测试，不做深度比较 ⇒ 无跨端差异源）。
     // 为什么它不碰「DG GL 不按 draw 重放状态」那条约束（gl_backend.md §8.3/§8.5）：整帧只有这
     // 一遍，且它自带完整状态集（SetPipelineState → Commit → Draw），前后不存在"同 PSO 内换状态"。
-    void draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+    void draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& view_proj,
                   Diligent::ITextureView* sky_srv);
 
     // 内置 PSO：按 **(是否双面 × 阵列寻址模式)** 取——两者都是**材质级常量**且**都只能落在 PSO
     // 状态里**（DG GL 不按 draw 重放状态）⇒ 与 `double_sided` 同一套路（见 material_util.h）。
     // 索引：剔除 [0]=单面（背面剔除）/[1]=双面（不剔除）；寻址由 pso_address_variant() 给（0..2）。
-    Diligent::IPipelineState* pso(bool double_sided, pls::AddressMode address) const noexcept
+    Diligent::IPipelineState* pso(bool double_sided, asg::AddressMode address) const noexcept
     {
         return pso_[double_sided ? 1u : 0u][pso_address_variant(address)];
     }
@@ -110,7 +110,7 @@ public:
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
     // ⚠️ 创建 GPU 资源 → 必须**主线程**调用（worker 录制期传 create_if_missing=false 只查缓存）。
     Diligent::IPipelineState* t1_pso_for(const std::string& shader_file, bool double_sided,
-                                         pls::AddressMode address, bool create_if_missing);
+                                         asg::AddressMode address, bool create_if_missing);
     // 指定用户 shader（文件名，相对 shaders/）在本管线的落地状态（v4 F.4 收尾）。
     // T1 轨：成功建 PSO → t1_psos_；被契约校验拒绝（含非 T1 的 T2 文件）→ rejected_shaders_。
     [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const
@@ -133,7 +133,7 @@ public:
     // ⚠️ 必须与本次 draw 所用 PSO **同寻址变体**：immutable sampler 的描述是 DG **资源签名**的
     // 组成部分，变体之间签名不同 ⇒ 拿别的变体的 SRB 去 draw 会触发 DG 的 SRB 兼容性断言
     //（2026-09-15 实测）。展平规则：path_index * k_pso_address_variants + pso_address_variant(address)。
-    Diligent::IShaderResourceBinding* srb(size_t path_index, pls::AddressMode address) const noexcept;
+    Diligent::IShaderResourceBinding* srb(size_t path_index, asg::AddressMode address) const noexcept;
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     // E.4 灯光参数 uniform（DYNAMIC，每帧每录制 ctx Map 一次；帧粒度，GL 安全）。
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
@@ -157,7 +157,7 @@ private:
     bool has_pso_template_ = false;
     // T1 材质 PSO 缓存（key = (**shader 文件名**, 是否双面, 阵列寻址模式)）与"已拒绝"备忘
     //（避免重复报错刷屏）。三个维度都是 PSO 状态 ⇒ 任一变化都必须另建 PSO。
-    std::map<std::tuple<std::string, bool, pls::AddressMode>,
+    std::map<std::tuple<std::string, bool, asg::AddressMode>,
              Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
         t1_psos_;
     std::set<std::string> rejected_shaders_;
@@ -177,4 +177,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

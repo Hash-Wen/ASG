@@ -1,11 +1,11 @@
-#include <pls/state/image.h>
+#include <asg/state/image.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -59,7 +59,7 @@ ref_ptr<Object> Image::clone(const CopyOp& copyop) const
 
 const char* Image::class_name() const noexcept
 {
-    return "pls::Image";
+    return "asg::Image";
 }
 
 void Image::read(Input& input)
@@ -98,4 +98,4 @@ int Image::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

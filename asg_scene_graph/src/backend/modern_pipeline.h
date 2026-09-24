@@ -24,8 +24,8 @@
 //      槽缓冲 + DISCARD 整块（未写尾部槽不被引用）；
 //   ③ 不能在「已 Commit」之后再 Map 同一块槽缓冲 → 槽写入必须先于任何 Commit（两阶段）。
 
-#include <pls/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
-#include <pls/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
+#include <asg/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
+#include <asg/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
 
 #include <cstddef>
 #include <set>
@@ -52,7 +52,7 @@ struct IShaderResourceBinding;
 struct ITextureView;
 } // namespace Diligent
 
-namespace pls
+namespace asg
 {
 
 class Sampler;
@@ -99,8 +99,8 @@ public:
     // 重绑（重复 Set/SetBufferRange 会让 DG 无法复用已提交的绑定，实测 CPU 成本约翻倍）。
     void begin_frame_slot_binding();
 
-    // 采样器缓存（按 pls::Sampler 指针；空 → 默认 linear+clamp+三线性 mip）。
-    Diligent::ISampler* sampler(const pls::Sampler* sampler_desc);
+    // 采样器缓存（按 asg::Sampler 指针；空 → 默认 linear+clamp+三线性 mip）。
+    Diligent::ISampler* sampler(const asg::Sampler* sampler_desc);
 
     // 取（或创建）指定自定义着色程序对应的 PSO（v4 F.4b-2，T2a）。
     //   - shader_file 为空 → 返回内置 PSO（pso(double_sided)）；
@@ -124,7 +124,7 @@ public:
     //            所以每帧都要重写这个逆矩阵（64 字节，与 MVP 同级的开销）。
     //
     // 幂等：shader / PSO / SRB / SkyParams buffer 懒建一次；失败只报错并**静默跳过**（不阻断渲染）。
-    void draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+    void draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& view_proj,
                   Diligent::ITextureView* sky_srv);
 
     // 取得某材质组合的 SRB（path_index 决定绑哪块槽缓冲）。
@@ -216,8 +216,8 @@ private:
     // 槽位通道：per 录制路径 → per 块（每块 64KB；块 0 在 create 时建，其余按需补）。
     std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>>> draw_item_blocks_;
 
-    // 采样器缓存（key = pls::Sampler 指针；空采样器用 default_sampler_）。
-    std::map<const pls::Sampler*, Diligent::RefCntAutoPtr<Diligent::ISampler>> samplers_;
+    // 采样器缓存（key = asg::Sampler 指针；空采样器用 default_sampler_）。
+    std::map<const asg::Sampler*, Diligent::RefCntAutoPtr<Diligent::ISampler>> samplers_;
 
     // 「本帧某 SRB 已绑定哪个槽块」备忘：**每录制路径一份**（并行录制时各 worker 只碰自己那份，
     // 避免 map 并发写；每帧清空，见 begin_frame_slot_binding）。
@@ -231,4 +231,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

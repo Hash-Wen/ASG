@@ -25,10 +25,10 @@
 #include "scene_pipeline.h"
 #include "texture_array.h"
 
-namespace pls
+namespace asg
 {
 class Geometry;
-} // namespace pls
+} // namespace asg
 
 namespace Diligent
 {
@@ -40,7 +40,7 @@ struct Rect;
 struct Viewport;
 } // namespace Diligent
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -112,16 +112,16 @@ private:
     {
         std::string shader;             // 该几何当时的 `Material::shader`（空 = 内置）
         bool double_sided = true;       // 该几何当时的剔除模式（PSO 状态，见 material_util.h）
-        pls::AddressMode address_mode = // 该几何当时的阵列寻址模式（同为 PSO 状态）
-            pls::AddressMode::ClampToEdge;
+        asg::AddressMode address_mode = // 该几何当时的阵列寻址模式（同为 PSO 状态）
+            asg::AddressMode::ClampToEdge;
         Diligent::IPipelineState* pso = nullptr;
     };
     // per-geometry 的材质 PSO：key = 几何（主线程预热填充，worker 只读）。
     // 存 shader 名 / double_sided / address_mode 是为了在材质运行期被改过时**正确失效**
     //（三者都是 PSO 状态维度，任一变化都必须换 PSO）。
-    std::map<const pls::Geometry*, MaterialPso> t1_psos_;
+    std::map<const asg::Geometry*, MaterialPso> t1_psos_;
 
-    // [bench] PLS_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
+    // [bench] ASG_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
     bool bench_ = false;
     std::string bench_label_;
     double bench_ms_ = 0.0;
@@ -129,4 +129,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

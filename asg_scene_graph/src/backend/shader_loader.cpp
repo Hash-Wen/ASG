@@ -7,8 +7,8 @@
 
 #include "shader_loader.h"
 
-#include <pls/io/file_system.h>
-#include <pls/io/path.h>
+#include <asg/io/file_system.h>
+#include <asg/io/path.h>
 
 #include <cctype>
 #include <cstddef>
@@ -18,7 +18,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -29,9 +29,9 @@ namespace
 // 按**完整路径**读取文本（不做搜索路径解析）。include 展开内部用它，避免对已解析出的
 // 完整路径再走一遍 resolve_shader_file（那会把 "shaders/user/x.hlsli" 拼成
 // "shaders/shaders/user/x.hlsli"）。
-std::string read_text_file(const pls::Path& full)
+std::string read_text_file(const asg::Path& full)
 {
-    FILE* f = pls::fopen(full, "rb");
+    FILE* f = asg::fopen(full, "rb");
     if (f == nullptr)
     {
         return {};
@@ -165,12 +165,12 @@ std::string redirect_include(const std::string& name, shader_contract::Platform 
 
 // 解析 include：**优先相对 includer 所在目录**（支持用户把 shader 放子目录并 include
 // 同级文件），失败再回退 shaders/ 搜索路径（见 resolve_shader_file）。
-pls::Path resolve_include(const pls::Path& base_dir, const pls::Path& include_name)
+asg::Path resolve_include(const asg::Path& base_dir, const asg::Path& include_name)
 {
     if (!base_dir.empty())
     {
-        const pls::Path candidate = base_dir / include_name;
-        if (pls::file_exists(candidate))
+        const asg::Path candidate = base_dir / include_name;
+        if (asg::file_exists(candidate))
         {
             return candidate;
         }
@@ -178,13 +178,13 @@ pls::Path resolve_include(const pls::Path& base_dir, const pls::Path& include_na
     return resolve_shader_file(include_name);
 }
 
-bool expand_file(const pls::Path& file_name, const pls::Path& base_dir, shader_contract::Platform platform,
+bool expand_file(const asg::Path& file_name, const asg::Path& base_dir, shader_contract::Platform platform,
                  std::unordered_set<std::string>& open_set, std::string& out, std::string& error);
 
 // 逐行展开 `#include "..."`（只认双引号形式）。展开后的源不再残留 include 指令，
 // 因此交给 DG 的始终是自包含文本（DG 不参与 include 解析）。
 // base_dir = 本文件所在目录，作为其 include 的解析基准（空 = 顶层，走 shaders/ 搜索路径）。
-bool expand_text(const std::string& text, const pls::Path& base_dir, shader_contract::Platform platform,
+bool expand_text(const std::string& text, const asg::Path& base_dir, shader_contract::Platform platform,
                  std::unordered_set<std::string>& open_set, std::string& out, std::string& error)
 {
     std::size_t pos = 0;
@@ -208,7 +208,7 @@ bool expand_text(const std::string& text, const pls::Path& base_dir, shader_cont
             if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1 + 1)
             {
                 const std::string include_name = trimmed.substr(q1 + 1, q2 - q1 - 1);
-                if (!expand_file(pls::Path(redirect_include(include_name, platform)), base_dir, platform,
+                if (!expand_file(asg::Path(redirect_include(include_name, platform)), base_dir, platform,
                                  open_set, out, error))
                 {
                     return false;
@@ -223,11 +223,11 @@ bool expand_text(const std::string& text, const pls::Path& base_dir, shader_cont
     return true;
 }
 
-bool expand_file(const pls::Path& file_name, const pls::Path& base_dir, shader_contract::Platform platform,
+bool expand_file(const asg::Path& file_name, const asg::Path& base_dir, shader_contract::Platform platform,
                  std::unordered_set<std::string>& open_set, std::string& out, std::string& error)
 {
     // 顶层（base_dir 空）走 shaders/ 搜索路径；被 include 的文件优先相对 includer 目录。
-    const pls::Path full = resolve_include(base_dir, file_name);
+    const asg::Path full = resolve_include(base_dir, file_name);
     const std::string key = full.string();
     if (!open_set.insert(key).second)
     {
@@ -237,12 +237,12 @@ bool expand_file(const pls::Path& file_name, const pls::Path& base_dir, shader_c
     const std::string text = read_text_file(full);
     if (text.empty())
     {
-        error = "无法读取 shader 文件（检查 cwd / exe 目录 / PLS_SHADER_PATH）: " + key;
+        error = "无法读取 shader 文件（检查 cwd / exe 目录 / ASG_SHADER_PATH）: " + key;
         open_set.erase(key);
         return false;
     }
     // 本文件所在目录作为其 include 的基准（子目录组织下可 include 同级文件）。
-    const bool ok = expand_text(text, pls::file_path(full), platform, open_set, out, error);
+    const bool ok = expand_text(text, asg::file_path(full), platform, open_set, out, error);
     open_set.erase(key);
     return ok;
 }
@@ -443,33 +443,33 @@ std::string validate_t1_user_source(const std::string& scan_text)
 
 } // namespace
 
-pls::Path resolve_shader_file(const pls::Path& file_name)
+asg::Path resolve_shader_file(const asg::Path& file_name)
 {
-    if (const auto base = pls::env("PLS_SHADER_PATH"); !base.empty())
+    if (const auto base = asg::env("ASG_SHADER_PATH"); !base.empty())
     {
-        const pls::Path candidate = pls::Path(base) / "shaders" / file_name;
-        if (pls::file_exists(candidate))
+        const asg::Path candidate = asg::Path(base) / "shaders" / file_name;
+        if (asg::file_exists(candidate))
         {
             return candidate;
         }
     }
-    if (!pls::executable_file_path().empty())
+    if (!asg::executable_file_path().empty())
     {
-        const pls::Path candidate = pls::file_path(pls::executable_file_path()) / "shaders" / file_name;
-        if (pls::file_exists(candidate))
+        const asg::Path candidate = asg::file_path(asg::executable_file_path()) / "shaders" / file_name;
+        if (asg::file_exists(candidate))
         {
             return candidate;
         }
     }
-    return pls::Path("shaders") / file_name;
+    return asg::Path("shaders") / file_name;
 }
 
-std::string load_shader_text(const pls::Path& file_name)
+std::string load_shader_text(const asg::Path& file_name)
 {
     return read_text_file(resolve_shader_file(file_name));
 }
 
-ShaderLoadResult load_shader(const pls::Path& file_name, shader_contract::Platform platform,
+ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platform platform,
                              shader_contract::Stage stage)
 {
     ShaderLoadResult result;
@@ -477,7 +477,7 @@ ShaderLoadResult load_shader(const pls::Path& file_name, shader_contract::Platfo
     std::unordered_set<std::string> open_set;
     std::string expanded;
     std::string error;
-    if (!expand_file(file_name, pls::Path{}, platform, open_set, expanded, error))
+    if (!expand_file(file_name, asg::Path{}, platform, open_set, expanded, error))
     {
         result.error = error;
         return result;
@@ -495,7 +495,7 @@ ShaderLoadResult load_shader(const pls::Path& file_name, shader_contract::Platfo
     return result;
 }
 
-ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform,
+ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contract::Platform platform,
                                         bool cull_backface)
 {
     ShaderProgramResult result;
@@ -503,11 +503,11 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
 
     // 轨道判据（T1）：**用户源原文**（include 展开前）是否 include 了 ABI 头。
     // 必须在展开前判定——展开后 ABI 头的内容会混入文本，届时无法区分"用户写的"与"ABI 提供的"。
-    const pls::Path resolved = resolve_shader_file(file_name);
+    const asg::Path resolved = resolve_shader_file(file_name);
     const std::string raw_user = read_text_file(resolved);
     if (raw_user.empty())
     {
-        result.error = "无法读取 shader 文件（检查 cwd / exe 目录 / PLS_SHADER_PATH）: " + resolved.string();
+        result.error = "无法读取 shader 文件（检查 cwd / exe 目录 / ASG_SHADER_PATH）: " + resolved.string();
         return result;
     }
     if (raw_user.find(std::string("#include \"") + shader_contract::k_abi_include + "\"") != std::string::npos)
@@ -525,7 +525,7 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
         // ② 展开用户源（平台重定向在此把 pls_abi.hlsli 换成 GL 实现）
         std::unordered_set<std::string> user_open;
         std::string user_expanded;
-        if (!expand_text(raw_user, pls::file_path(resolved), platform, user_open, user_expanded, error))
+        if (!expand_text(raw_user, asg::file_path(resolved), platform, user_open, user_expanded, error))
         {
             result.error = error;
             return result;
@@ -540,7 +540,7 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
                 : shader_contract::k_abi_wrapper_modern;
         std::unordered_set<std::string> wrapper_open;
         std::string wrapper_expanded;
-        if (!expand_file(pls::Path(wrapper_name), pls::Path{}, platform, wrapper_open, wrapper_expanded, error))
+        if (!expand_file(asg::Path(wrapper_name), asg::Path{}, platform, wrapper_open, wrapper_expanded, error))
         {
             result.error = error;
             return result;
@@ -567,7 +567,7 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
 
     std::unordered_set<std::string> open_set;
     std::string expanded;
-    if (!expand_file(file_name, pls::Path{}, platform, open_set, expanded, error))
+    if (!expand_file(file_name, asg::Path{}, platform, open_set, expanded, error))
     {
         result.error = error;
         return result;
@@ -639,4 +639,4 @@ ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contr
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

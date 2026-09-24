@@ -6,8 +6,8 @@
 
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp" // v5 G3：draw_sky 写 SkyParams
 
-#include <pls/io/logger.h>
-#include <pls/io/path.h>
+#include <asg/io/logger.h>
+#include <asg/io/path.h>
 
 #include "shader_contract.h"
 #include "shader_loader.h"
@@ -27,7 +27,7 @@
 #include "Graphics/GraphicsEngine/interface/SwapChain.h"
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -38,7 +38,7 @@ namespace
 // GL 材质阵列（base/emissive/mr）的 immutable sampler 表 —— **按寻址模式各一套** + IBL 三张（恒 clamp）。
 //
 // 为什么寻址模式必须成为 PSO 维度（2026-09-15 定位，完整推导见 material_util.h::address_mode）：
-//   材质携带 `pls::Sampler`（assimp 桥"只要材质有 base color 贴图"就挂一个**默认** Sampler，
+//   材质携带 `asg::Sampler`（assimp 桥"只要材质有 base color 贴图"就挂一个**默认** Sampler，
 //   而默认寻址 = Repeat，见 state/sampler.h）；现代端按 draw 绑材质采样器，而 **DG GL 的 combined
 //   模式只能把采样器烤进 PSO、不按 draw 重放** ⇒ 拿 CLAMP 顶替 Repeat 会把 UV 超出 [0,1] 的材质
 //   采成"边沿那一个纹素"：**female02 头发（UV 达 110）整片发黑的实证根因**，而门禁用例的 UV 全在
@@ -66,7 +66,7 @@ public:
         const char* const ibl_names[k_ibl_images] = {shader_contract::k_ibl_irradiance,
                                                      shader_contract::k_ibl_prefiltered,
                                                      shader_contract::k_ibl_brdf};
-        const auto make_desc = [](pls::AddressMode mode) {
+        const auto make_desc = [](asg::AddressMode mode) {
             Diligent::SamplerDesc desc;
             desc.MinFilter = Diligent::FILTER_TYPE_LINEAR;
             desc.MagFilter = Diligent::FILTER_TYPE_LINEAR;
@@ -76,13 +76,13 @@ public:
             desc.AddressW = to_dg_address(mode);
             return desc;
         };
-        const pls::AddressMode modes[k_pso_address_variants] = {pls::AddressMode::ClampToEdge,
-                                                                pls::AddressMode::Repeat,
-                                                                pls::AddressMode::MirrorRepeat};
+        const asg::AddressMode modes[k_pso_address_variants] = {asg::AddressMode::ClampToEdge,
+                                                                asg::AddressMode::Repeat,
+                                                                asg::AddressMode::MirrorRepeat};
         for (unsigned m = 0; m < k_pso_address_variants; ++m)
         {
             const Diligent::SamplerDesc material_desc = make_desc(modes[m]);
-            const Diligent::SamplerDesc ibl_desc = make_desc(pls::AddressMode::ClampToEdge);
+            const Diligent::SamplerDesc ibl_desc = make_desc(asg::AddressMode::ClampToEdge);
             unsigned slot = 0;
             for (const char* name : material_names)
             {
@@ -112,7 +112,7 @@ ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, const RenderTarget
 ScenePipeline::~ScenePipeline() = default;
 
 Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t path_index,
-                                                    pls::AddressMode address) const noexcept
+                                                    asg::AddressMode address) const noexcept
 {
     const size_t index = path_index * k_pso_address_variants + pso_address_variant(address);
     return (index < srbs_.size()) ? srbs_[index] : nullptr;
@@ -142,12 +142,12 @@ bool ScenePipeline::create()
     // 故 GL 端保持两文件，切分职责在 PLS 一侧）。
     // v4 F.4：经 load_shader 加载——GL 平台会把 `pls_psinput.hlsli` 重定向为 GL 实现
     // （成员名相同、语义索引保持现状），并做契约校验。
-    const ShaderLoadResult vs_loaded = load_shader(pls::Path("record_vs_gl.hlsl"),
+    const ShaderLoadResult vs_loaded = load_shader(asg::Path("record_vs_gl.hlsl"),
                                                    shader_contract::Platform::gl,
                                                    shader_contract::Stage::vertex);
     if (!vs_loaded.ok)
     {
-        pls::error("[record] load record_vs_gl.hlsl failed: {}", vs_loaded.error);
+        asg::error("[record] load record_vs_gl.hlsl failed: {}", vs_loaded.error);
         return false;
     }
     const std::string& vs_source = vs_loaded.source;
@@ -162,7 +162,7 @@ bool ScenePipeline::create()
     device_->CreateShader(vs_ci, &vs);
     if (!vs)
     {
-        pls::error("[record] CreateShader(VS) failed");
+        asg::error("[record] CreateShader(VS) failed");
         return false;
     }
 
@@ -173,10 +173,10 @@ bool ScenePipeline::create()
     // 用同一份 desc 建两个 shader（一处改、两处同步，避免"改了不报错"的复制粘贴型偏差）。
     auto create_ps = [this](const char* file, Diligent::RefCntAutoPtr<Diligent::IShader>& out) -> bool {
         const ShaderLoadResult loaded =
-            load_shader(pls::Path(file), shader_contract::Platform::gl, shader_contract::Stage::pixel);
+            load_shader(asg::Path(file), shader_contract::Platform::gl, shader_contract::Stage::pixel);
         if (!loaded.ok)
         {
-            pls::error("[record] load {} failed: {}", file, loaded.error);
+            asg::error("[record] load {} failed: {}", file, loaded.error);
             return false;
         }
         Diligent::ShaderCreateInfo ci;
@@ -189,7 +189,7 @@ bool ScenePipeline::create()
         device_->CreateShader(ci, &out);
         if (!out)
         {
-            pls::error("[record] CreateShader(PS) failed: {}", file);
+            asg::error("[record] CreateShader(PS) failed: {}", file);
             return false;
         }
         return true;
@@ -319,7 +319,7 @@ bool ScenePipeline::create()
             device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
             if (!new_pso)
             {
-                pls::error("[record] CreateGraphicsPipelineState failed (address variant {})", m);
+                asg::error("[record] CreateGraphicsPipelineState failed (address variant {})", m);
                 return false;
             }
             pso_[i][m] = std::move(new_pso);
@@ -377,7 +377,7 @@ bool ScenePipeline::create()
 }
 
 Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_file, bool double_sided,
-                                                    pls::AddressMode address, bool create_if_missing)
+                                                    asg::AddressMode address, bool create_if_missing)
 {
     if (shader_file.empty())
     {
@@ -398,7 +398,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     }
     if (!has_pso_template_ || !vs_shader_)
     {
-        pls::error("[gl] t1_pso_for called before create()");
+        asg::error("[gl] t1_pso_for called before create()");
         return nullptr;
     }
 
@@ -406,7 +406,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     // rejected（供 user_shader_state 判定），由调用方统一告警"GL 不支持 + 回退内置"。
     // 单面材质取**剔除变体**包装源（GL 无 PSO 级剔除可用；见 `pls_ps_gl_cull.hlsl` 文件头）。
     const ShaderProgramResult program =
-        load_shader_program(pls::Path(shader_file), shader_contract::Platform::gl, !double_sided);
+        load_shader_program(asg::Path(shader_file), shader_contract::Platform::gl, !double_sided);
     if (!program.is_t1)
     {
         // GL **显式拒绝** T2 轨（T2 只覆盖现代三端）——必须记入 rejected，否则"被拒"与
@@ -417,7 +417,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     if (!program.ok)
     {
         rejected_shaders_.insert(shader_file);
-        pls::error("[gl] T1 shader '{}' rejected by contract check: {}", shader_file, program.error);
+        asg::error("[gl] T1 shader '{}' rejected by contract check: {}", shader_file, program.error);
         return nullptr;
     }
 
@@ -433,7 +433,7 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     device_->CreateShader(ps_ci, &user_ps);
     if (!user_ps)
     {
-        pls::error("[gl] CreateShader(PS) failed for T1 shader '{}'", shader_file);
+        asg::error("[gl] CreateShader(PS) failed for T1 shader '{}'", shader_file);
         return nullptr;
     }
 
@@ -447,12 +447,12 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     device_->CreateGraphicsPipelineState(ci, &new_pso);
     if (!new_pso)
     {
-        pls::error("[gl] CreateGraphicsPipelineState failed (T1 shader '{}')", shader_file);
+        asg::error("[gl] CreateGraphicsPipelineState failed (T1 shader '{}')", shader_file);
         return nullptr;
     }
     auto& stored = t1_psos_[cache_key];
     stored = std::move(new_pso);
-    pls::info("[gl] user shader '{}' → T1：契约 ABI（内置 GL VS + PLS 包装 PS）", shader_file);
+    asg::info("[gl] user shader '{}' → T1：契约 ABI（内置 GL VS + PLS 包装 PS）", shader_file);
     return stored;
 }
 
@@ -534,7 +534,7 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITe
     return true;
 }
 
-void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& view_proj,
                              Diligent::ITextureView* sky_srv)
 {
     if (ctx == nullptr || sky_srv == nullptr || sky_unavailable_)
@@ -547,15 +547,15 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
     {
         // 与 GL 内置同形态：**一阶段一文件**，入口 "main"，走天空盒自己的契约档位
         //（Stage::sky_vertex / sky_pixel，见 shader_loader 的 validate_contract）。
-        const ShaderLoadResult vs_loaded = load_shader(pls::Path("sky_vs.hlsl"),
+        const ShaderLoadResult vs_loaded = load_shader(asg::Path("sky_vs.hlsl"),
                                                        shader_contract::Platform::gl,
                                                        shader_contract::Stage::sky_vertex);
-        const ShaderLoadResult ps_loaded = load_shader(pls::Path("sky_ps.hlsl"),
+        const ShaderLoadResult ps_loaded = load_shader(asg::Path("sky_ps.hlsl"),
                                                        shader_contract::Platform::gl,
                                                        shader_contract::Stage::sky_pixel);
         if (!vs_loaded.ok || !ps_loaded.ok)
         {
-            pls::error("[gl] sky shader rejected: VS={} PS={}",
+            asg::error("[gl] sky shader rejected: VS={} PS={}",
                        vs_loaded.ok ? std::string{"ok"} : vs_loaded.error,
                        ps_loaded.ok ? std::string{"ok"} : ps_loaded.error);
             sky_unavailable_ = true;
@@ -584,7 +584,7 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
 
         if (!vs || !ps)
         {
-            pls::error("[gl] sky CreateShader failed");
+            asg::error("[gl] sky CreateShader failed");
             sky_unavailable_ = true;
             return;
         }
@@ -633,7 +633,7 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
         device_->CreateGraphicsPipelineState(pso_ci, &sky_pso_);
         if (!sky_pso_)
         {
-            pls::error("[gl] sky CreateGraphicsPipelineState failed");
+            asg::error("[gl] sky CreateGraphicsPipelineState failed");
             sky_unavailable_ = true;
             return;
         }
@@ -647,7 +647,7 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
         device_->CreateBuffer(bd, nullptr, &sky_params_buffer_);
         if (!sky_params_buffer_)
         {
-            pls::error("[gl] sky CreateBuffer failed");
+            asg::error("[gl] sky CreateBuffer failed");
             sky_unavailable_ = true;
             return;
         }
@@ -655,7 +655,7 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
         sky_pso_->CreateShaderResourceBinding(&sky_srb_, true);
         if (!sky_srb_)
         {
-            pls::error("[gl] sky CreateShaderResourceBinding failed");
+            asg::error("[gl] sky CreateShaderResourceBinding failed");
             sky_unavailable_ = true;
             return;
         }
@@ -689,4 +689,4 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vie
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

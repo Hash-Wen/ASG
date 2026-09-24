@@ -1,9 +1,9 @@
-#include <pls/io/ascii_output.h>
+#include <asg/io/ascii_output.h>
 
 #include <cmath>
 #include <cstring>
 
-namespace pls
+namespace asg
 {
 
 AsciiOutput::AsciiOutput(std::ostream& output, ref_ptr<const Options> options) :
@@ -144,4 +144,4 @@ void AsciiOutput::write(const Object* object)
     }
 }
 
-} // namespace pls
+} // namespace asg

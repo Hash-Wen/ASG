@@ -1,6 +1,6 @@
-#include <pls/io/input.h>
+#include <asg/io/input.h>
 
-namespace pls
+namespace asg
 {
 
 Input::Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const Options> in_options) :
@@ -11,4 +11,4 @@ Input::Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const Options> in
 
 Input::~Input() = default;
 
-} // namespace pls
+} // namespace asg

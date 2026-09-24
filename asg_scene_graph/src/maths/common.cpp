@@ -4,11 +4,11 @@
 // 通过 <cfloat> 的 LDBL_MANT_DIG / DBL_MANT_DIG 宏判断 long double 位宽。
 // ---------------------------------------------------------------------------
 
-#include <pls/maths/common.h>
+#include <asg/maths/common.h>
 
 #include <cfloat>
 
-namespace pls
+namespace asg
 {
 
 uint32_t native_long_double_bits()
@@ -20,4 +20,4 @@ uint32_t native_long_double_bits()
     return LDBL_MANT_DIG <= 64 ? 80 : 128;
 }
 
-} // namespace pls
+} // namespace asg

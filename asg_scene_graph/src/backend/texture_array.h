@@ -27,7 +27,7 @@
 #include "Graphics/GraphicsEngine/interface/Texture.h"
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
 
-namespace pls
+namespace asg
 {
 
 class Geometry;
@@ -89,4 +89,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

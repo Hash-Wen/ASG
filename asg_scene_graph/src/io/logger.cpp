@@ -1,8 +1,8 @@
-#include <pls/io/logger.h>
+#include <asg/io/logger.h>
 
 #include <cstdio>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -51,7 +51,7 @@ ref_ptr<Logger>& Logger::instance()
 
 const char* Logger::class_name() const noexcept
 {
-    return "pls::Logger";
+    return "asg::Logger";
 }
 
 Logger::~Logger() = default;
@@ -99,7 +99,7 @@ void StdLogger::fatal_implementation(const std::string_view& message)
 
 const char* StdLogger::class_name() const noexcept
 {
-    return "pls::StdLogger";
+    return "asg::StdLogger";
 }
 
-} // namespace pls
+} // namespace asg

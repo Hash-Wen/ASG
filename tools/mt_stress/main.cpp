@@ -6,25 +6,25 @@
 //
 // 用法：
 //   mt_stress [--count N] [-m d3d11|d3d12|gl|vk] [--threads N]
-//   （统计输出需 PLS_BENCH=1；如 PowerShell: $env:PLS_BENCH=1）
+//   （统计输出需 ASG_BENCH=1；如 PowerShell: $env:ASG_BENCH=1）
 //
 // 例（Vulkan，1500 draw，1 worker）：
 //   mt_stress --count 1500 -m vk --threads 1
 // 例（同上 4 worker）：
 //   mt_stress --count 1500 -m vk --threads 4
 
-#include <pls/app/camera.h>
-#include <pls/app/close_handler.h>
-#include <pls/app/trackball.h>
-#include <pls/app/view.h>
-#include <pls/app/viewer.h>
-#include <pls/backend/render_engine.h>
-#include <pls/core/array.h>
-#include <pls/maths/vec3.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/geometry_builder.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/node.h>
+#include <asg/app/camera.h>
+#include <asg/app/close_handler.h>
+#include <asg/app/trackball.h>
+#include <asg/app/view.h>
+#include <asg/app/viewer.h>
+#include <asg/backend/render_engine.h>
+#include <asg/core/array.h>
+#include <asg/maths/vec3.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/geometry_builder.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/node.h>
 
 #include <cmath>
 #include <cstdio>
@@ -36,22 +36,22 @@ namespace
 {
 
 // 解析命令行后端参数（-m d3d11/d3d12/gl/vk），默认 Vulkan（与 model_viewer 一致）。
-pls::RenderEngine::Backend parse_backend(int argc, char* argv[])
+asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
 {
     for (int i = 1; i + 1 < argc; ++i)
     {
         if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
         {
             const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0) return pls::RenderEngine::Backend::D3D11;
-            if (std::strcmp(mode, "d3d12") == 0) return pls::RenderEngine::Backend::D3D12;
+            if (std::strcmp(mode, "d3d11") == 0) return asg::RenderEngine::Backend::D3D11;
+            if (std::strcmp(mode, "d3d12") == 0) return asg::RenderEngine::Backend::D3D12;
             if (std::strcmp(mode, "gl") == 0 || std::strcmp(mode, "opengl") == 0)
-                return pls::RenderEngine::Backend::OpenGL;
+                return asg::RenderEngine::Backend::OpenGL;
             if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-                return pls::RenderEngine::Backend::Vulkan;
+                return asg::RenderEngine::Backend::Vulkan;
         }
     }
-    return pls::RenderEngine::Backend::Vulkan;
+    return asg::RenderEngine::Backend::Vulkan;
 }
 
 // --count N：几何数量（每几何一个 draw call），默认 1000。
@@ -85,13 +85,13 @@ int parse_threads(int argc, char* argv[])
 // 构建立方体集群场景：count 个独立立方体铺在 XZ 平面网格。每个立方体顶点各自
 // 平移（独立顶点缓冲 → 独立 draw），索引/UV 为各几何独立副本（record 按几何处理）。
 // 共享同一切片位置产生的 draw 数即 count——用于放大 CPU 录制成本。
-pls::ref_ptr<pls::Group> build_scene(int count)
+asg::ref_ptr<asg::Group> build_scene(int count)
 {
     constexpr float k_spacing = 2.2f; // 立方体边长 1，留 1.2 间隙防视觉粘连
     const int per_row = static_cast<int>(std::ceil(std::sqrt(static_cast<double>(count))));
     const float total = static_cast<float>(per_row - 1) * k_spacing;
 
-    auto root = pls::Group::create();
+    auto root = asg::Group::create();
     for (int i = 0; i < count; ++i)
     {
         const int col = i % per_row;
@@ -99,13 +99,13 @@ pls::ref_ptr<pls::Group> build_scene(int count)
         const float ox = static_cast<float>(col) * k_spacing - total * 0.5f;
         const float oz = static_cast<float>(row) * k_spacing - total * 0.5f;
 
-        auto geom = pls::create_box(); // 单位立方体，24 顶点 / 36 索引 + UV
-        auto* verts = dynamic_cast<pls::Vec3Array*>(geom->vertex_array.get());
+        auto geom = asg::create_box(); // 单位立方体，24 顶点 / 36 索引 + UV
+        auto* verts = dynamic_cast<asg::Vec3Array*>(geom->vertex_array.get());
         if (verts != nullptr)
         {
             for (auto& v : *verts)
             {
-                v = pls::vec3{v.x + ox, v.y, v.z + oz};
+                v = asg::vec3{v.x + ox, v.y, v.z + oz};
             }
             verts->dirty(); // 标记数据变动（record 按需重建上传）
         }
@@ -125,10 +125,10 @@ int main(int argc, char* argv[])
     const char* backend_tag = "?";
     switch (backend)
     {
-        case pls::RenderEngine::Backend::D3D11: backend_tag = "d3d11"; break;
-        case pls::RenderEngine::Backend::D3D12: backend_tag = "d3d12"; break;
-        case pls::RenderEngine::Backend::OpenGL: backend_tag = "gl"; break;
-        case pls::RenderEngine::Backend::Vulkan: backend_tag = "vk"; break;
+        case asg::RenderEngine::Backend::D3D11: backend_tag = "d3d11"; break;
+        case asg::RenderEngine::Backend::D3D12: backend_tag = "d3d12"; break;
+        case asg::RenderEngine::Backend::OpenGL: backend_tag = "gl"; break;
+        case asg::RenderEngine::Backend::Vulkan: backend_tag = "vk"; break;
     }
     std::printf("[mt_stress] count=%d threads=%d backend=%s\n", count, worker_threads,
                 backend_tag);
@@ -146,20 +146,20 @@ int main(int argc, char* argv[])
     const float z_near = std::max(dist - radius, radius * 0.01f);
     const float z_far = dist + radius * 2.0f;
 
-    auto camera = pls::Camera::create();
+    auto camera = asg::Camera::create();
     camera->set_perspective(k_fov_y, k_aspect, z_near, z_far);
-    const pls::vec3 center{0.0f, 0.0f, 0.0f};
-    const pls::vec3 eye = center + pls::normalize(pls::vec3{0.6f, 0.5f, 1.0f}) * dist;
-    camera->set_look_at(eye, center, pls::vec3{0.0f, 1.0f, 0.0f});
+    const asg::vec3 center{0.0f, 0.0f, 0.0f};
+    const asg::vec3 eye = center + asg::normalize(asg::vec3{0.6f, 0.5f, 1.0f}) * dist;
+    camera->set_look_at(eye, center, asg::vec3{0.0f, 1.0f, 0.0f});
 
-    auto viewer = pls::Viewer::create();
+    auto viewer = asg::Viewer::create();
     viewer->window_traits().width = 1280;
     viewer->window_traits().height = 720;
     viewer->window_traits().backend = backend;
     viewer->window_traits().num_worker_threads = worker_threads;
     viewer->set_view(camera, scene);
-    viewer->add_event_handler(pls::CloseHandler::create());
-    viewer->add_event_handler(pls::Trackball::create(camera));
+    viewer->add_event_handler(asg::CloseHandler::create());
+    viewer->add_event_handler(asg::Trackball::create(camera));
 
     viewer->run();
     return 0;

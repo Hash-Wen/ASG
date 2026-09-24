@@ -1,13 +1,13 @@
-#include <pls/io/object_factory.h>
+#include <asg/io/object_factory.h>
 
-#include <pls/core/array.h>
-#include <pls/core/external.h>
-#include <pls/core/objects.h>
-#include <pls/core/value.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
+#include <asg/core/array.h>
+#include <asg/core/external.h>
+#include <asg/core/objects.h>
+#include <asg/core/value.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
 
-namespace pls
+namespace asg
 {
 
 ref_ptr<ObjectFactory>& ObjectFactory::instance()
@@ -85,10 +85,10 @@ ref_ptr<Object> ObjectFactory::create(const std::string& class_name)
         return it->second();
     }
 
-    // 序列化写端写出 class_name() 完整名（如 "pls::Options"，见 Object::class_name），
-    // 而注册 key 是 type_name<T>() 去前缀名（"Options"）——未命中时剥离 "pls::" 前缀
+    // 序列化写端写出 class_name() 完整名（如 "asg::Options"，见 Object::class_name），
+    // 而注册 key 是 type_name<T>() 去前缀名（"Options"）——未命中时剥离 "asg::" 前缀
     // 再查一次（阶段 8 格式实现引入的兼容查找，见 08_io_mapping.md）。
-    if (class_name.compare(0, 5, "pls::") == 0)
+    if (class_name.compare(0, 5, "asg::") == 0)
     {
         if (auto it = create_map_.find(class_name.substr(5)); it != create_map_.end())
         {
@@ -100,4 +100,4 @@ ref_ptr<Object> ObjectFactory::create(const std::string& class_name)
     return {};
 }
 
-} // namespace pls
+} // namespace asg

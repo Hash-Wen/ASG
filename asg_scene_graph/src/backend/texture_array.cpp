@@ -8,17 +8,17 @@
 #include <cstring>
 #include <memory>
 
-#include <pls/app/view.h>
-#include <pls/core/data.h>
-#include <pls/io/logger.h>
-#include <pls/nodes/geometry.h>
+#include <asg/app/view.h>
+#include <asg/core/data.h>
+#include <asg/io/logger.h>
+#include <asg/nodes/geometry.h>
 
 #include "scene_collect.h"
 // v5 G3 续（2026-09-15）：与现代化端**共用同一套** box filter / mip 链构建（见该文件头注释）。
 #include "mipmap_util.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -88,7 +88,7 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
     uint32_t target_h = 1;
     for (const void* key : keys)
     {
-        const auto* pixel = static_cast<const pls::Data*>(key);
+        const auto* pixel = static_cast<const asg::Data*>(key);
         target_w = std::max(target_w, pixel->width());
         target_h = std::max(target_h, pixel->height());
     }
@@ -116,14 +116,14 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
         std::string sources;
         for (Diligent::Uint32 i = 0; i < num_images; ++i)
         {
-            const auto* pixel = static_cast<const pls::Data*>(keys[i]);
+            const auto* pixel = static_cast<const asg::Data*>(keys[i]);
             if (i != 0)
             {
                 sources += ", ";
             }
             sources += std::to_string(pixel->width()) + "x" + std::to_string(pixel->height());
         }
-        pls::info("[gl] array '{}' ({}): {} image(s) [{}] -> {}x{} x {} layers, {} mips", name,
+        asg::info("[gl] array '{}' ({}): {} image(s) [{}] -> {}x{} x {} layers, {} mips", name,
                   srgb ? "sRGB" : "linear", num_images, sources, target_w, target_h, num_layers,
                   mip_count);
     }
@@ -132,7 +132,7 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
     std::vector<std::vector<std::uint8_t>> slices(num_layers, std::vector<std::uint8_t>(layer_bytes, 255));
     for (Diligent::Uint32 i = 0; i < num_images; ++i)
     {
-        const auto* pixel = static_cast<const pls::Data*>(keys[i]);
+        const auto* pixel = static_cast<const asg::Data*>(keys[i]);
         bilinear_resize_rgba8(static_cast<const uint8_t*>(pixel->data_pointer()), pixel->width(),
                               pixel->height(), slices[i].data(), target_w, target_h);
     }
@@ -270,4 +270,4 @@ float TextureBank::resolve_mr_slice(Geometry& geometry)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

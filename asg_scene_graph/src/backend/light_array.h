@@ -36,14 +36,14 @@
 
 #include <cmath>
 
-#include <pls/app/view.h>
-#include <pls/io/logger.h>
-#include <pls/maths/vec3.h>
-#include <pls/state/light.h>
+#include <asg/app/view.h>
+#include <asg/io/logger.h>
+#include <asg/maths/vec3.h>
+#include <asg/state/light.h>
 
 #include "scene_collect.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -187,7 +187,7 @@ inline void pack_light_array(const std::vector<LightInstance>& lights,
         if (!warned)
         {
             warned = true;
-            pls::warn("[lights] light count exceeds LightArray capacity (dir {} / point {} / spot {}): "
+            asg::warn("[lights] light count exceeds LightArray capacity (dir {} / point {} / spot {}): "
                       "extra lights are dropped — raise k_*_light_cap (see backend/light_array.h)",
                       k_dir_light_cap, k_point_light_cap, k_spot_light_cap);
         }
@@ -195,4 +195,4 @@ inline void pack_light_array(const std::vector<LightInstance>& lights,
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

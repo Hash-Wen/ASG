@@ -1,11 +1,11 @@
-#include <pls/nodes/geometry.h>
+#include <asg/nodes/geometry.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -77,7 +77,7 @@ void Geometry::assign(ref_ptr<Data> vertices)
 
 const char* Geometry::class_name() const noexcept
 {
-    return "pls::Geometry";
+    return "asg::Geometry";
 }
 
 void Geometry::read(Input& input)
@@ -158,4 +158,4 @@ int Geometry::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

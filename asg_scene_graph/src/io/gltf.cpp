@@ -1,19 +1,19 @@
-#include <pls/io/gltf.h>
+#include <asg/io/gltf.h>
 
-#include <pls/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
-#include <pls/core/array.h>
-#include <pls/core/asset.h> // `Asset`：extras 里稳定身份 `_pls_uuid` 的来源
-#include <pls/io/extras.h>
-#include <pls/io/logger.h>
-#include <pls/maths/mat4.h>
-#include <pls/maths/quat.h> // 灯方向 ⇒ 节点旋转（`quat(本地 −Z, 方向)`，见 build_node）
-#include <pls/maths/transform.h> // `inverse(mat4)`：相机视图矩阵 → 相机世界矩阵
-#include <pls/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/matrix_transform.h>
-#include <pls/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
-#include <pls/state/material.h>
+#include <asg/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
+#include <asg/core/array.h>
+#include <asg/core/asset.h> // `Asset`：extras 里稳定身份 `_pls_uuid` 的来源
+#include <asg/io/extras.h>
+#include <asg/io/logger.h>
+#include <asg/maths/mat4.h>
+#include <asg/maths/quat.h> // 灯方向 ⇒ 节点旋转（`quat(本地 −Z, 方向)`，见 build_node）
+#include <asg/maths/transform.h> // `inverse(mat4)`：相机视图矩阵 → 相机世界矩阵
+#include <asg/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
+#include <asg/state/material.h>
 
 #include "base64.h" // Data URI（`{Compat, Embedded}`）内联载荷；与 extras 的 BLOB 共用同一实现
 
@@ -31,7 +31,7 @@
 #include <utility>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace
 {
@@ -1220,4 +1220,4 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
     return true;
 }
 
-} // namespace pls
+} // namespace asg

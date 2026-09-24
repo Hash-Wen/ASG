@@ -1,9 +1,9 @@
-#include <pls/nodes/node.h>
+#include <asg/nodes/node.h>
 
-#include <pls/core/allocator.h>
-#include <pls/core/copy_op.h>
+#include <asg/core/allocator.h>
+#include <asg/core/copy_op.h>
 
-namespace pls
+namespace asg
 {
 
 Node::Node(const Node& rhs, const CopyOp& copyop) : Inherit<Asset, Node>(rhs, copyop)
@@ -21,17 +21,17 @@ ref_ptr<Object> Node::clone(const CopyOp& copyop) const
 
 void* Node::operator new(std::size_t count)
 {
-    return pls::allocate(count, AllocatorAffinity::Nodes);
+    return asg::allocate(count, AllocatorAffinity::Nodes);
 }
 
 void Node::operator delete(void* ptr)
 {
-    pls::deallocate(ptr);
+    asg::deallocate(ptr);
 }
 
 const char* Node::class_name() const noexcept
 {
-    return "pls::Node";
+    return "asg::Node";
 }
 
-} // namespace pls
+} // namespace asg

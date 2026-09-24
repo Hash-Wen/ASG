@@ -1,6 +1,6 @@
 // backend 域内部私有头：强类型声明 Diligent 渲染资源交接。
 //
-// 仅供 src/backend/ 内的实现文件 include，不对外暴露（不进 include/pls/）。
+// 仅供 src/backend/ 内的实现文件 include，不对外暴露（不进 include/asg/）。
 // 用途：RenderEngine（持有 DG 设备/上下文/交换链）与 RecordTraversal（持有
 // PSO/缓冲/纹理）之间传递强类型 DG 指针，避免公共头泄漏 Diligent 类型，同时
 // 杜绝此前用裸 void* 强转的类型不安全问题。
@@ -16,7 +16,7 @@
 #include "Graphics/GraphicsEngine/interface/SwapChain.h"
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
 
-namespace pls
+namespace asg
 {
 
 namespace backend
@@ -78,4 +78,4 @@ struct DgContext
     bool legacy_gl = false;
 };
 
-} // namespace pls
+} // namespace asg

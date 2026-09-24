@@ -1,9 +1,9 @@
-#include <pls/core/objects.h>
+#include <asg/core/objects.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
-namespace pls
+namespace asg
 {
 
 Objects::Objects(size_t num_children) :
@@ -59,7 +59,7 @@ void Objects::write(Output& output) const
 
 const char* Objects::class_name() const noexcept
 {
-    return "pls::Objects";
+    return "asg::Objects";
 }
 
-} // namespace pls
+} // namespace asg

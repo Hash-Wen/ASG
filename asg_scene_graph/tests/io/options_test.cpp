@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/io/options.h 与元数据的关系（D93，2026-09-18）。
+// 测 include/asg/io/options.h 与元数据的关系（D93，2026-09-18）。
 //
 // ⚠️ 本文件此前测的是 M2 的「`Options` 预建元数据容器 + 解耦」—— **该行为已按 D93 撤销**：
 //    元数据只挂在「会被写出到 glTF 的资产对象」（`Asset` 派生）上，而 `Options` 是 io
@@ -7,17 +7,17 @@
 //    故本文件改为把该结论**钉住**（防回归）。
 // ---------------------------------------------------------------------------
 
-#include <pls/io/options.h>
+#include <asg/io/options.h>
 
-#include <pls/core/copy_op.h>
-#include <pls/core/metadata.h>
-#include <pls/core/object.h>
+#include <asg/core/copy_op.h>
+#include <asg/core/metadata.h>
+#include <asg/core/object.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 TEST_CASE("io/options.h 不参与元数据（D93：运行时配置不进 glTF）", "[io][options][metadata]")
 {
-    auto options = pls::Options::create();
+    auto options = asg::Options::create();
 
     // `Object` 的虚只读访问器恒为 nullptr —— `Options` 不是 `Asset` ⇒ 无 extras 载体。
     REQUIRE(options->metadata() == nullptr);
@@ -25,7 +25,7 @@ TEST_CASE("io/options.h 不参与元数据（D93：运行时配置不进 glTF）
     // 这一条是**编译期**保证，无法在运行期断言，故以注释记录。
 
     // 拷贝（含浅/深路径）同样不引入元数据。
-    auto copy = options->clone(pls::CopyOp{}).cast<pls::Options>();
+    auto copy = options->clone(asg::CopyOp{}).cast<asg::Options>();
     REQUIRE(copy != nullptr);
     REQUIRE(copy.get() != options.get());
     REQUIRE(copy->metadata() == nullptr);

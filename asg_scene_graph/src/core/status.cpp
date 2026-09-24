@@ -6,9 +6,9 @@
 // 是「状态码序列化为英文」的权威来源。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/status.h>
+#include <asg/core/status.h>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -99,4 +99,4 @@ std::string Status::to_string() const
     return result;
 }
 
-} // namespace pls
+} // namespace asg

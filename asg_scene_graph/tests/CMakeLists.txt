@@ -20,7 +20,7 @@ file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/*.cpp")
 add_executable(pls_tests ${test_sources})
 
 target_link_libraries(pls_tests PRIVATE
-    pls::pls
+    asg::scenegraph
     Catch2::Catch2WithMain
 )
 
@@ -48,16 +48,16 @@ if(BUILD_TESTING)
     # --- 外部校验：官方 Khronos glTF-Validator（门禁；仅 configure 时找到它才注册）--------
     # 对应 `docs/planning/gltf_export_modes.md` §8 验收项 2「**可被第三方读**（唯一真判据）」：
     # 产物由**独立第三方实现**判卷 —— 自己写的解析断言再严，也只是自己给自己判卷。
-    # 注册开关 / 路径指定见顶层 CMakeLists 的 PLS_GLTF_VALIDATOR（找不到 ⇒ 本用例不存在，
+    # 注册开关 / 路径指定见顶层 CMakeLists 的 ASG_GLTF_VALIDATOR（找不到 ⇒ 本用例不存在，
     # 无此工具的机器照常 `ctest` 全绿）。
     #
     # 跑法：ctest --preset default -L external        （只跑本组）
     #       ctest --preset default -LE external       （跳过本组）
-    # 流程（cmake/validate_gltf.cmake）：清工作目录 → 跑 [io][gltf]（靠 `PLS_TEST_OUTPUT_DIR`
+    # 流程（cmake/validate_gltf.cmake）：清工作目录 → 跑 [io][gltf]（靠 `ASG_TEST_OUTPUT_DIR`
     # 让测试**保留**产物）→ 断言产物存在 → 校验器断言 `numErrors == 0`（解析报告，不只信退出码）。
-    if(PLS_GLTF_VALIDATOR)
+    if(ASG_GLTF_VALIDATOR)
         set(_gltf_ext_common
-            -DVALIDATOR=${PLS_GLTF_VALIDATOR}
+            -DVALIDATOR=${ASG_GLTF_VALIDATOR}
             -DTEST_EXE=$<TARGET_FILE:pls_tests>)
         # 正例 ①`.gltf`（`{Compat, External}`）：产物**必须** 0 error
         add_test(NAME gltf_external_validate

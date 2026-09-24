@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/data.h（族 3 数据族收尾补测，2026-09-04）。
+// 测 include/asg/core/data.h（族 3 数据族收尾补测，2026-09-04）。
 // 覆盖：
 //   1. Properties 三态 compare（同/异/互逆）与 operator= 整表复制；
 //   2. Properties::operator= 的 stride 保留语义（rhs.stride==0 时不覆盖目标）；
@@ -7,16 +7,16 @@
 //      dynamic() 随 data_variance 变化、width()。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/array.h>
-#include <pls/core/data.h>
+#include <asg/core/array.h>
+#include <asg/core/data.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 TEST_CASE("core/data.h Properties compare 与 stride 保留", "[core][data][compare]")
 {
     // 三态 compare：同构为 0；任一字段差异非 0（互逆亦非 0）。
-    pls::Data::Properties a;
-    pls::Data::Properties b;
+    asg::Data::Properties a;
+    asg::Data::Properties b;
     REQUIRE(a.compare(b) == 0);
     a.format = 37;
     REQUIRE(a.compare(b) != 0);
@@ -27,16 +27,16 @@ TEST_CASE("core/data.h Properties compare 与 stride 保留", "[core][data][comp
     REQUIRE(a.compare(b) == 0);
 
     // stride 保留语义：目标已有 stride 时，赋值的 rhs.stride==0 不覆盖目标。
-    pls::Data::Properties target;
+    asg::Data::Properties target;
     target.stride = 32;
-    pls::Data::Properties rhs;
+    asg::Data::Properties rhs;
     target = rhs;
     REQUIRE(target.stride == 32);
 
     // rhs.stride 非 0 时正常覆盖，其余字段一并复制。
-    pls::Data::Properties t2;
+    asg::Data::Properties t2;
     t2.stride = 1;
-    pls::Data::Properties r2;
+    asg::Data::Properties r2;
     r2.stride = 64;
     r2.format = 9;
     t2 = r2;
@@ -46,7 +46,7 @@ TEST_CASE("core/data.h Properties compare 与 stride 保留", "[core][data][comp
 
 TEST_CASE("core/data.h Data 便捷访问器（Array 实例）", "[core][data][compare]")
 {
-    auto arr = pls::UByteArray::create({1, 2, 3});
+    auto arr = asg::UByteArray::create({1, 2, 3});
     REQUIRE(arr->width() == 3);
     REQUIRE(arr->value_size() == 1);
 
@@ -62,8 +62,8 @@ TEST_CASE("core/data.h Data 便捷访问器（Array 实例）", "[core][data][co
 
     // dynamic() 随 data_variance 变化。
     REQUIRE_FALSE(arr->dynamic());
-    arr->properties.data_variance = pls::DataVariance::DynamicData;
+    arr->properties.data_variance = asg::DataVariance::DynamicData;
     REQUIRE(arr->dynamic());
-    arr->properties.data_variance = pls::DataVariance::StaticData;
+    arr->properties.data_variance = asg::DataVariance::StaticData;
     REQUIRE_FALSE(arr->dynamic());
 }

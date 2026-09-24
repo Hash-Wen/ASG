@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/io/gltf.h（首期 = `{Compat, External}`：`.gltf` + `.bin`）。
+// 测 include/asg/io/gltf.h（首期 = `{Compat, External}`：`.gltf` + `.bin`）。
 //
 // 覆盖：
 //   1. 结构：`asset.version = "2.0"` / `scene`+`scenes` / `nodes`（`matrix` 列主序 16 数）
@@ -20,25 +20,25 @@
 //      会为该键建 `extras`）；`Compat` 档**不写**身份；`{Native,Binary}`（需 GLB v3）与
 //      `{Native,Packaged}`（需 `files`/External Assets）显式拒绝；确定性（uuid 固定 ⇒ 可对拍）。
 //
-// 产物去向（`PLS_TEST_OUTPUT_DIR`）：默认写系统临时目录、用例结束即删（单测本色：零残留）；
+// 产物去向（`ASG_TEST_OUTPUT_DIR`）：默认写系统临时目录、用例结束即删（单测本色：零残留）；
 // 设该 env 为某目录 ⇒ 改写到那里且**不删**，供 **CTest 的 `gltf_external_validate`**（官方
 // Khronos glTF-Validator 门禁，见 tests/CMakeLists.txt + cmake/validate_gltf.cmake）消费。
 // 测试自身**不调用**校验器：那是"独立第三方实现"的集成验证，与零依赖纯逻辑单测是两类东西
 //（tests/README.md §1）。
 // ---------------------------------------------------------------------------
 
-#include <pls/io/gltf.h>
+#include <asg/io/gltf.h>
 
-#include <pls/app/camera.h>    // 相机节点（`cameras[]` 用例）
-#include <pls/core/asset.h>    // 稳定身份 `uuid`（`{Native,External}` 用例）
-#include <pls/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/geometry_builder.h>
-#include <pls/nodes/group.h>
-#include <pls/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
-#include <pls/nodes/matrix_transform.h>
-#include <pls/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
-#include <pls/state/material.h>
+#include <asg/app/camera.h>    // 相机节点（`cameras[]` 用例）
+#include <asg/core/asset.h>    // 稳定身份 `uuid`（`{Native,External}` 用例）
+#include <asg/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/geometry_builder.h>
+#include <asg/nodes/group.h>
+#include <asg/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
+#include <asg/state/material.h>
 
 #include <rapidjson/document.h>
 
@@ -46,7 +46,7 @@
 
 #include <cmath> // std::abs / std::sqrt（灯方向往返的容差比较）
 #include <cstdint>
-#include <cstdlib> // std::getenv（PLS_TEST_OUTPUT_DIR）
+#include <cstdlib> // std::getenv（ASG_TEST_OUTPUT_DIR）
 #include <cstring>  // std::memcmp（往返：矩阵逐位比较）
 #include <filesystem>
 #include <fstream>
@@ -59,7 +59,7 @@ namespace
 // 产物保留开关（CTest 的 `gltf_external_validate` 依赖它）
 bool keep_output()
 {
-    const char* dir = std::getenv("PLS_TEST_OUTPUT_DIR");
+    const char* dir = std::getenv("ASG_TEST_OUTPUT_DIR");
     return dir != nullptr && *dir != '\0';
 }
 
@@ -69,7 +69,7 @@ std::filesystem::path temp_path(const char* name)
     {
         return std::filesystem::temp_directory_path() / name;
     }
-    const std::filesystem::path dir = std::getenv("PLS_TEST_OUTPUT_DIR");
+    const std::filesystem::path dir = std::getenv("ASG_TEST_OUTPUT_DIR");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     return dir / name;
@@ -109,16 +109,16 @@ std::uint32_t read_u32(const std::vector<std::uint8_t>& bytes, std::size_t offse
 }
 
 // 场景：`MatrixTransform`（平移 4.0）→ `Group` → `Geometry`(create_box) + `Material`(带元数据)
-pls::ref_ptr<pls::MatrixTransform> make_scene()
+asg::ref_ptr<asg::MatrixTransform> make_scene()
 {
-    auto transform = pls::MatrixTransform::create();
+    auto transform = asg::MatrixTransform::create();
     // 列主序：平移量落在第 13/14/15 个 float（`mat4` 为连续 16 float）。
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
 
-    auto group = pls::Group::create();
-    auto geometry = pls::create_box(); // 单位立方体 [-0.5,0.5]^3 + UV + 36 索引
+    auto group = asg::Group::create();
+    auto geometry = asg::create_box(); // 单位立方体 [-0.5,0.5]^3 + UV + 36 索引
 
-    auto material = pls::Material::create();
+    auto material = asg::Material::create();
     auto* base_color = reinterpret_cast<float*>(&material->base_color_factor);
     base_color[0] = 0.25f;
     base_color[1] = 0.5f;
@@ -156,7 +156,7 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
     std::filesystem::remove(bin_path);
 
     const auto scene = make_scene();
-    REQUIRE(pls::write_gltf(scene, gltf_path.string()));
+    REQUIRE(asg::write_gltf(scene, gltf_path.string()));
 
     // --- 1. 结构 -------------------------------------------------------------
     const rapidjson::Document doc = parse_file(gltf_path);
@@ -224,7 +224,7 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
     //（那是**正确**行为，不是不确定性）。
     const std::vector<std::uint8_t> gltf_bytes = read_bytes(gltf_path);
     const std::vector<std::uint8_t> bin_bytes = read_bytes(bin_path);
-    REQUIRE(pls::write_gltf(scene, gltf_path.string())); // 覆盖写
+    REQUIRE(asg::write_gltf(scene, gltf_path.string())); // 覆盖写
     REQUIRE(read_bytes(gltf_path) == gltf_bytes);
     REQUIRE(read_bytes(bin_path) == bin_bytes);
 
@@ -238,9 +238,9 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
 
     // pretty_json：产出可解析且有缩进
     const auto pretty_path = temp_path("pls_gltf_pretty.gltf");
-    pls::GltfWriteOptions pretty;
+    asg::GltfWriteOptions pretty;
     pretty.pretty_json = true;
-    REQUIRE(pls::write_gltf(scene, pretty_path.string(), pretty));
+    REQUIRE(asg::write_gltf(scene, pretty_path.string(), pretty));
     const std::string pretty_text = read_text(pretty_path);
     REQUIRE(pretty_text.find('\n') != std::string::npos);
     REQUIRE(parse_file(pretty_path).IsObject());
@@ -249,19 +249,19 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     // ⚠️ `{Compat, Binary}`（`.glb`）· `{Compat, Embedded}`（Data URI）· `{Native, External}`
     //    **均已实现** ⇒ 各自的容器布局 / 载荷断言见对应用例（同一事实不两处钉，避免又演变成
     //    "功能落地但旧断言还留着"）。本块只留仍未实现者。
-    pls::GltfWriteOptions packaged;
-    packaged.container = pls::GltfContainer::Packaged; // 2.1 Packaging（`files`）：TF13 未决
-    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), packaged));
+    asg::GltfWriteOptions packaged;
+    packaged.container = asg::GltfContainer::Packaged; // 2.1 Packaging（`files`）：TF13 未决
+    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("pls_gltf_unused.gltf").string(), packaged));
 
-    pls::GltfWriteOptions native_binary;
-    native_binary.profile = pls::GltfProfile::Native;
-    native_binary.container = pls::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3（64 位，未实现）
-    REQUIRE_FALSE(pls::write_gltf(scene, temp_path("pls_gltf_unused.glb").string(), native_binary));
+    asg::GltfWriteOptions native_binary;
+    native_binary.profile = asg::GltfProfile::Native;
+    native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3（64 位，未实现）
+    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("pls_gltf_unused.glb").string(), native_binary));
 
 
     // 根不是场景节点 ⇒ false + warn
-    auto not_a_node = pls::Material::create();
-    REQUIRE_FALSE(pls::write_gltf(not_a_node, temp_path("pls_gltf_unused2.gltf").string()));
+    auto not_a_node = asg::Material::create();
+    REQUIRE_FALSE(asg::write_gltf(not_a_node, temp_path("pls_gltf_unused2.gltf").string()));
 
     cleanup(pretty_path);
     cleanup(temp_path("pls_gltf_pretty.bin"));
@@ -279,10 +279,10 @@ TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确�
     const auto scene = make_scene();
 
     // 同一场景同时导出 External（作载荷对照）与 Binary（GLB）
-    REQUIRE(pls::write_gltf(scene, ref_path.string()));
-    pls::GltfWriteOptions binary;
-    binary.container = pls::GltfContainer::Binary;
-    REQUIRE(pls::write_gltf(scene, glb_path.string(), binary));
+    REQUIRE(asg::write_gltf(scene, ref_path.string()));
+    asg::GltfWriteOptions binary;
+    binary.container = asg::GltfContainer::Binary;
+    REQUIRE(asg::write_gltf(scene, glb_path.string(), binary));
 
     const std::vector<std::uint8_t> glb = read_bytes(glb_path);
 
@@ -321,12 +321,12 @@ TEST_CASE("io/gltf.h {Compat,Binary}：GLB v2 容器布局 / 载荷一致 / 确�
     REQUIRE(doc["buffers"][0]["byteLength"].GetUint64() == payload.size());
 
     // --- 4. 确定性（同路径两次逐字节一致）+ V3 显式拒绝 ---------------------------
-    REQUIRE(pls::write_gltf(scene, glb_path.string(), binary));
+    REQUIRE(asg::write_gltf(scene, glb_path.string(), binary));
     REQUIRE(read_bytes(glb_path) == glb);
 
-    pls::GltfWriteOptions v3 = binary;
-    v3.glb_version = pls::GlbVersion::V3;
-    REQUIRE_FALSE(pls::write_gltf(scene, glb_path.string(), v3)); // v3 属 2.1 形态 ⇒ 拒绝
+    asg::GltfWriteOptions v3 = binary;
+    v3.glb_version = asg::GlbVersion::V3;
+    REQUIRE_FALSE(asg::write_gltf(scene, glb_path.string(), v3)); // v3 属 2.1 形态 ⇒ 拒绝
 
     cleanup(glb_path);
     cleanup(ref_path);
@@ -342,11 +342,11 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
 
     // 场景：MatrixTransform → Group → Geometry(create_box) + Material（**材质设固定 uuid**）。
     // ⚠️ 导出**绝不自动生成** uuid（自动生成 ⇒ 每次产物不同 ⇒ 逐字节对拍失效）⇒ 测试显式给值。
-    auto transform = pls::MatrixTransform::create();
-    auto group = pls::Group::create();
-    auto geometry = pls::create_box();
-    auto material = pls::Material::create();
-    pls::block128 id{};
+    auto transform = asg::MatrixTransform::create();
+    auto group = asg::Group::create();
+    auto geometry = asg::create_box();
+    auto material = asg::Material::create();
+    asg::block128 id{};
     for (int i = 0; i < 16; ++i)
     {
         id.value[i] = static_cast<std::uint8_t>(i + 1);
@@ -357,9 +357,9 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     transform->add_child(group);
 
     // --- 1. Native（2.1）：版本 + 身份 ------------------------------------------
-    pls::GltfWriteOptions native;
-    native.profile = pls::GltfProfile::Native;
-    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    asg::GltfWriteOptions native;
+    native.profile = asg::GltfProfile::Native;
+    REQUIRE(asg::write_gltf(transform, native_path.string(), native));
 
     const rapidjson::Document doc = parse_file(native_path);
     REQUIRE(std::string(doc["asset"]["version"].GetString()) == "2.1");
@@ -400,7 +400,7 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE(doc["shapes"].Size() == 1u); // 三个节点同尺寸 ⇒ **共享同一个 shape**（去重）
 
     // --- 2. Compat（2.0）：同一场景**不写**身份（D95 §7.1：2.0 不需要）------------
-    REQUIRE(pls::write_gltf(transform, compat_path.string())); // 默认 Compat
+    REQUIRE(asg::write_gltf(transform, compat_path.string())); // 默认 Compat
     const rapidjson::Document compat_doc = parse_file(compat_path);
     REQUIRE(std::string(compat_doc["asset"]["version"].GetString()) == "2.0");
     REQUIRE_FALSE(compat_doc["materials"][0].HasMember("extras"));
@@ -409,17 +409,17 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE_FALSE(compat_doc["nodes"][2].HasMember("boundingVolume"));
 
     // --- 3. Native 的其余容器组合：显式 false + warn（不产半成品）---------------
-    pls::GltfWriteOptions native_binary = native;
-    native_binary.container = pls::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3
-    REQUIRE_FALSE(pls::write_gltf(transform, temp_path("pls_gltf_unused_v3.glb").string(), native_binary));
+    asg::GltfWriteOptions native_binary = native;
+    native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3
+    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("pls_gltf_unused_v3.glb").string(), native_binary));
 
-    pls::GltfWriteOptions native_packaged = native;
-    native_packaged.container = pls::GltfContainer::Packaged; // 需 `files` + External Assets（TF13）
-    REQUIRE_FALSE(pls::write_gltf(transform, temp_path("pls_gltf_unused_pkg.gltf").string(), native_packaged));
+    asg::GltfWriteOptions native_packaged = native;
+    native_packaged.container = asg::GltfContainer::Packaged; // 需 `files` + External Assets（TF13）
+    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("pls_gltf_unused_pkg.gltf").string(), native_packaged));
 
     // --- 4. 确定性（同路径两次逐字节一致；uuid 固定 ⇒ 可对拍）--------------------
     const std::vector<std::uint8_t> bytes = read_bytes(native_path);
-    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    REQUIRE(asg::write_gltf(transform, native_path.string(), native));
     REQUIRE(read_bytes(native_path) == bytes);
 
     cleanup(native_path);
@@ -436,16 +436,16 @@ TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translati
     // 组(0) → MatrixTransform(1，平移 (4,0,0)) → 几何(2，单位立方体)
     // ⇒ 在**组**的局部空间里几何被推到 x∈[3.5,4.5] ⇒ 组盒 = 盒心 (4,0,0)、尺寸 (1,1,1)
     //   （= "父包住后代"：`M_子 * 子盒 ⊆ 父盒`，此处恰好相等）
-    auto root = pls::Group::create();
-    auto transform = pls::MatrixTransform::create();
+    auto root = asg::Group::create();
+    auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
-    auto geometry = pls::create_box();
+    auto geometry = asg::create_box();
     transform->add_child(geometry);
     root->add_child(transform);
 
-    pls::GltfWriteOptions native;
-    native.profile = pls::GltfProfile::Native;
-    REQUIRE(pls::write_gltf(root, path.string(), native));
+    asg::GltfWriteOptions native;
+    native.profile = asg::GltfProfile::Native;
+    REQUIRE(asg::write_gltf(root, path.string(), native));
 
     const rapidjson::Document doc = parse_file(path);
 
@@ -478,17 +478,17 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     std::filesystem::remove(bin_path);
 
     // 场景：MatrixTransform(平移 (4,0,0)) → Group → Geometry(create_box) + Material（因子 + 元数据 + 身份）
-    auto transform = pls::MatrixTransform::create();
+    auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
-    auto group = pls::Group::create();
-    auto geometry = pls::create_box();
-    auto material = pls::Material::create();
+    auto group = asg::Group::create();
+    auto geometry = asg::create_box();
+    auto material = asg::Material::create();
     material->metallic_factor = 0.75f;
     material->roughness_factor = 0.125f;
     material->double_sided = true;
     REQUIRE(material->get_or_create_metadata()->add_entry("author", "pls-round-trip"));
     REQUIRE(material->get_or_create_metadata()->add_entry("revision", 7));
-    pls::block128 id{};
+    asg::block128 id{};
     for (int i = 0; i < 16; ++i)
     {
         id.value[i] = static_cast<std::uint8_t>(0x10 + i);
@@ -498,22 +498,22 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     group->add_child(geometry);
     transform->add_child(group);
 
-    pls::GltfWriteOptions options; // 默认 `{Compat, External}`
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    asg::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
     const std::vector<std::uint8_t> json_bytes = read_bytes(path);
     const std::vector<std::uint8_t> payload_bytes = read_bytes(bin_path);
 
     // --- 读回 ---------------------------------------------------------------
-    const auto reread = pls::read_gltf(path.string());
+    const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto root = reread.cast<pls::MatrixTransform>();
+    const auto root = reread.cast<asg::MatrixTransform>();
     REQUIRE(root != nullptr);
-    REQUIRE(std::memcmp(&root->matrix, &transform->matrix, sizeof(pls::mat4)) == 0);
+    REQUIRE(std::memcmp(&root->matrix, &transform->matrix, sizeof(asg::mat4)) == 0);
     REQUIRE(root->children().size() == 1u);
-    const auto read_group = root->children()[0].cast<pls::Group>();
+    const auto read_group = root->children()[0].cast<asg::Group>();
     REQUIRE(read_group != nullptr);
     REQUIRE(read_group->children().size() == 1u);
-    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    const auto read_geometry = read_group->children()[0].cast<asg::Geometry>();
     REQUIRE(read_geometry != nullptr);
 
     // 几何：**真正的结构相等**（`Geometry::compare` 会递归比较四个数组的内容）
@@ -530,28 +530,28 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     REQUIRE_FALSE(read_geometry->material->has_uuid());
 
     // --- 再写一遍（**同路径**）⇒ 逐字节一致（往返稳定性的最强形式）-----------
-    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
     REQUIRE(read_bytes(path) == json_bytes);
     REQUIRE(read_bytes(bin_path) == payload_bytes);
 
     // --- fail-closed：文件不存在 ⇒ nullptr（而非"空场景"）------------------
-    REQUIRE(pls::read_gltf(temp_path("pls_gltf_rt_missing.gltf").string()) == nullptr);
+    REQUIRE(asg::read_gltf(temp_path("pls_gltf_rt_missing.gltf").string()) == nullptr);
 
     // --- `Native`（2.1）档：身份**才**落盘（`extras._pls_uuid`）-----------------
-    pls::GltfWriteOptions native;
-    native.profile = pls::GltfProfile::Native;
+    asg::GltfWriteOptions native;
+    native.profile = asg::GltfProfile::Native;
     const auto native_path = temp_path("pls_gltf_rt_native.gltf");
     std::filesystem::remove(native_path);
-    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
+    REQUIRE(asg::write_gltf(transform, native_path.string(), native));
     const std::vector<std::uint8_t> native_bytes = read_bytes(native_path);
 
-    const auto native_reread = pls::read_gltf(native_path.string());
+    const auto native_reread = asg::read_gltf(native_path.string());
     REQUIRE(native_reread != nullptr);
-    const auto native_root = native_reread.cast<pls::MatrixTransform>();
+    const auto native_root = native_reread.cast<asg::MatrixTransform>();
     REQUIRE(native_root != nullptr);
-    const auto native_group = native_root->children()[0].cast<pls::Group>();
+    const auto native_group = native_root->children()[0].cast<asg::Group>();
     REQUIRE(native_group != nullptr);
-    const auto native_geometry = native_group->children()[0].cast<pls::Geometry>();
+    const auto native_geometry = native_group->children()[0].cast<asg::Geometry>();
     REQUIRE(native_geometry != nullptr);
     REQUIRE(native_geometry->material != nullptr);
     REQUIRE(native_geometry->material->has_uuid());
@@ -560,7 +560,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     REQUIRE(native_geometry->material->metadata() != nullptr);
     REQUIRE(native_geometry->material->metadata()->compare(*material->metadata()) == 0);
 
-    REQUIRE(pls::write_gltf(native_reread, native_path.string(), native));
+    REQUIRE(asg::write_gltf(native_reread, native_path.string(), native));
     REQUIRE(read_bytes(native_path) == native_bytes);
 
     cleanup(native_path);
@@ -580,40 +580,40 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     // 场景：MatrixTransform → Group → [几何 + 平行光 + 点光 + 聚光 + 环境光 + 嵌套变换[第二盏平行光]]
     // ⇒ 节点先序：0=transform 1=group 2=几何 3=平行光 4=点光 5=聚光 6=嵌套 7=第二盏平行光
     //   （环境光**无落点** ⇒ 跳过 ⇒ 不占节点索引、不产资源）
-    auto transform = pls::MatrixTransform::create();
+    auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
-    auto group = pls::Group::create();
+    auto group = asg::Group::create();
 
-    auto sun = pls::DirectionalLight::create();
-    sun->color = pls::vec3(1.0f, 0.9f, 0.8f);
+    auto sun = asg::DirectionalLight::create();
+    sun->color = asg::vec3(1.0f, 0.9f, 0.8f);
     sun->intensity = 2.0f;
-    sun->direction = pls::normalize(pls::vec3(-0.5f, -1.0f, -0.25f));
+    sun->direction = asg::normalize(asg::vec3(-0.5f, -1.0f, -0.25f));
 
-    auto lamp = pls::PointLight::create();
-    lamp->color = pls::vec3(0.2f, 0.4f, 1.0f);
+    auto lamp = asg::PointLight::create();
+    lamp->color = asg::vec3(0.2f, 0.4f, 1.0f);
     lamp->intensity = 3.0f;
-    lamp->position = pls::vec3(1.5f, 2.5f, -3.5f);
+    lamp->position = asg::vec3(1.5f, 2.5f, -3.5f);
 
-    auto spot = pls::SpotLight::create();
+    auto spot = asg::SpotLight::create();
     spot->intensity = 1.25f;
-    spot->position = pls::vec3(0.0f, 4.0f, 0.0f);
-    spot->direction = pls::vec3(0.0f, -1.0f, 0.0f);
+    spot->position = asg::vec3(0.0f, 4.0f, 0.0f);
+    spot->direction = asg::vec3(0.0f, -1.0f, 0.0f);
     spot->inner_angle = 0.3f;
     spot->outer_angle = 0.6f;
 
-    auto ambient = pls::AmbientLight::create(); // `KHR_lights_punctual` 无环境光类型 ⇒ 跳过 + warn
+    auto ambient = asg::AmbientLight::create(); // `KHR_lights_punctual` 无环境光类型 ⇒ 跳过 + warn
 
-    auto nested = pls::MatrixTransform::create();
+    auto nested = asg::MatrixTransform::create();
     // ⚠️ 用**非单位**变换：恒等矩阵写出器不写（`is_identity` 门）⇒ 读回会退化成普通 `Group`
     //    （这是既有约定：契约里 `matrix` 缺省即恒等）。
     reinterpret_cast<float*>(&nested->matrix)[12] = -2.0f;
-    auto sun2 = pls::DirectionalLight::create(); // 与 sun **同参数** ⇒ 灯资源应去重（位置/朝向属节点）
+    auto sun2 = asg::DirectionalLight::create(); // 与 sun **同参数** ⇒ 灯资源应去重（位置/朝向属节点）
     sun2->color = sun->color;
     sun2->intensity = sun->intensity;
     sun2->direction = sun->direction;
     nested->add_child(sun2);
 
-    group->add_child(pls::create_box());
+    group->add_child(asg::create_box());
     group->add_child(sun);
     group->add_child(lamp);
     group->add_child(spot);
@@ -621,8 +621,8 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     group->add_child(nested);
     transform->add_child(group);
 
-    pls::GltfWriteOptions options; // 默认 `{Compat, External}`
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    asg::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
 
     const auto doc = parse_file(path);
 
@@ -702,18 +702,18 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     REQUIRE(doc["nodes"][5]["translation"][1].GetDouble() == 4.0);
 
     // --- 读回（往返）--------------------------------------------------------
-    const auto reread = pls::read_gltf(path.string());
+    const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto root = reread.cast<pls::MatrixTransform>();
+    const auto root = reread.cast<asg::MatrixTransform>();
     REQUIRE(root != nullptr);
     REQUIRE(root->children().size() == 1u);
-    const auto read_group = root->children()[0].cast<pls::Group>();
+    const auto read_group = root->children()[0].cast<asg::Group>();
     REQUIRE(read_group != nullptr);
     // 环境光未写出 ⇒ 读回少一个子节点（几何 + 3 灯 + 嵌套 = 5）
     REQUIRE(read_group->children().size() == 5u);
-    REQUIRE(read_group->children()[0].cast<pls::Geometry>() != nullptr);
+    REQUIRE(read_group->children()[0].cast<asg::Geometry>() != nullptr);
 
-    const auto read_sun = read_group->children()[1].cast<pls::DirectionalLight>();
+    const auto read_sun = read_group->children()[1].cast<asg::DirectionalLight>();
     REQUIRE(read_sun != nullptr);
     REQUIRE(read_sun->color.x == 1.0f);
     REQUIRE(read_sun->color.y == 0.9f);
@@ -725,11 +725,11 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     REQUIRE(std::abs(read_sun->direction.z - sun->direction.z) < 1e-6f);
 
     // 点光：位置只走 `translation`（double 数组）⇒ **精确**往返 ⇒ 可直接用 `compare`
-    const auto read_lamp = read_group->children()[2].cast<pls::PointLight>();
+    const auto read_lamp = read_group->children()[2].cast<asg::PointLight>();
     REQUIRE(read_lamp != nullptr);
     REQUIRE(read_lamp->compare(*lamp) == 0);
 
-    const auto read_spot = read_group->children()[3].cast<pls::SpotLight>();
+    const auto read_spot = read_group->children()[3].cast<asg::SpotLight>();
     REQUIRE(read_spot != nullptr);
     REQUIRE(read_spot->inner_angle == 0.3f);
     REQUIRE(read_spot->outer_angle == 0.6f);
@@ -738,10 +738,10 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     REQUIRE(std::abs(read_spot->direction.x) < 1e-6f);
     REQUIRE(std::abs(read_spot->direction.z) < 1e-6f);
 
-    const auto read_nested = read_group->children()[4].cast<pls::MatrixTransform>();
+    const auto read_nested = read_group->children()[4].cast<asg::MatrixTransform>();
     REQUIRE(read_nested != nullptr);
     REQUIRE(read_nested->children().size() == 1u);
-    const auto read_sun2 = read_nested->children()[0].cast<pls::DirectionalLight>();
+    const auto read_sun2 = read_nested->children()[0].cast<asg::DirectionalLight>();
     REQUIRE(read_sun2 != nullptr);
     REQUIRE(read_sun2->intensity == 2.0f);
 
@@ -755,7 +755,7 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
                R"("extensionsRequired":["KHR_materials_clearcoat"],)"
                R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
     }
-    REQUIRE(pls::read_gltf(required_path.string()) == nullptr);
+    REQUIRE(asg::read_gltf(required_path.string()) == nullptr);
     cleanup(required_path);
 
     // 对照：同文件**只**在 `extensionsUsed` 里出现（非必需）⇒ 可读（几何照读、扩展语义丢失 + warn）
@@ -767,7 +767,7 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
                R"("extensionsUsed":["KHR_materials_clearcoat"],)"
                R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
     }
-    REQUIRE(pls::read_gltf(used_path.string()) != nullptr);
+    REQUIRE(asg::read_gltf(used_path.string()) != nullptr);
     cleanup(used_path);
 
     cleanup(path);
@@ -779,20 +779,20 @@ TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .b
     const auto path = temp_path("pls_gltf_embedded.gltf");
     const auto bin_path = temp_path("pls_gltf_embedded.bin");
 
-    auto transform = pls::MatrixTransform::create();
+    auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
-    auto group = pls::Group::create();
-    auto geometry = pls::create_box();
-    auto material = pls::Material::create();
+    auto group = asg::Group::create();
+    auto geometry = asg::create_box();
+    auto material = asg::Material::create();
     material->metallic_factor = 0.75f;
     material->roughness_factor = 0.125f;
     geometry->material = material;
     group->add_child(geometry);
     transform->add_child(group);
 
-    pls::GltfWriteOptions options;
-    options.container = pls::GltfContainer::Embedded;
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    asg::GltfWriteOptions options;
+    options.container = asg::GltfContainer::Embedded;
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
 
     // **不产旁路 `.bin`** —— 单文件自足正是 Embedded 的意义
     REQUIRE_FALSE(std::filesystem::exists(bin_path));
@@ -815,30 +815,30 @@ TEST_CASE("io/gltf.h {Compat,Embedded}：Data URI 自足单文件（无旁路 .b
 
     // 确定性：同场景两次导出**逐字节一致**
     const std::vector<std::uint8_t> bytes = read_bytes(path);
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
     REQUIRE(read_bytes(path) == bytes);
     REQUIRE_FALSE(std::filesystem::exists(bin_path));
 
     // 往返：读回（Data URI 解码）⇒ 结构一致 + 同路径重写逐字节一致
-    const auto reread = pls::read_gltf(path.string());
+    const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto root = reread.cast<pls::MatrixTransform>();
+    const auto root = reread.cast<asg::MatrixTransform>();
     REQUIRE(root != nullptr);
-    const auto read_group = root->children()[0].cast<pls::Group>();
+    const auto read_group = root->children()[0].cast<asg::Group>();
     REQUIRE(read_group != nullptr);
-    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    const auto read_geometry = read_group->children()[0].cast<asg::Geometry>();
     REQUIRE(read_geometry != nullptr);
     REQUIRE(read_geometry->compare(*geometry) == 0);
-    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
     REQUIRE(read_bytes(path) == bytes);
 
     // 档 × 容器**正交**：`{Native, Embedded}` 同样落盘 + 读回（2.1 无第三方校验器 ⇒ 判据 = 自身往返）
-    pls::GltfWriteOptions native;
-    native.profile = pls::GltfProfile::Native;
-    native.container = pls::GltfContainer::Embedded;
+    asg::GltfWriteOptions native;
+    native.profile = asg::GltfProfile::Native;
+    native.container = asg::GltfContainer::Embedded;
     const auto native_path = temp_path("pls_gltf_native_embedded.gltf");
-    REQUIRE(pls::write_gltf(transform, native_path.string(), native));
-    REQUIRE(pls::read_gltf(native_path.string()) != nullptr);
+    REQUIRE(asg::write_gltf(transform, native_path.string(), native));
+    REQUIRE(asg::read_gltf(native_path.string()) != nullptr);
     cleanup(native_path);
 
     cleanup(path);
@@ -852,20 +852,20 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
     // 场景：MatrixTransform(平移 4) → Group → [几何, 相机]
     // ⚠️ 相机刻意挂在**变换之下**：引擎的视图矩阵是**世界空间**的、而 glTF 节点矩阵要的是**局部**的
     // ⇒ 写出器必须除去祖先变换（否则祖先被施加两次 = 静默错位）。
-    auto transform = pls::MatrixTransform::create();
+    auto transform = asg::MatrixTransform::create();
     reinterpret_cast<float*>(&transform->matrix)[12] = 4.0f;
-    auto group = pls::Group::create();
+    auto group = asg::Group::create();
 
-    auto camera = pls::Camera::create();
+    auto camera = asg::Camera::create();
     camera->set_perspective(0.9f, 1.5f, 0.1f, 100.0f);
-    camera->set_look_at(pls::vec3(2.0f, 3.0f, 4.0f), pls::vec3(0.0f, 1.0f, 0.0f), pls::vec3(0.0f, 1.0f, 0.0f));
+    camera->set_look_at(asg::vec3(2.0f, 3.0f, 4.0f), asg::vec3(0.0f, 1.0f, 0.0f), asg::vec3(0.0f, 1.0f, 0.0f));
 
-    group->add_child(pls::create_box());
+    group->add_child(asg::create_box());
     group->add_child(camera);
     transform->add_child(group);
 
-    pls::GltfWriteOptions options;
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    asg::GltfWriteOptions options;
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
 
     const auto doc = parse_file(path);
     REQUIRE(doc.HasMember("cameras"));
@@ -891,14 +891,14 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
 
     // **语义核对**（这一步才是真判据）：文件里 [祖先变换] × [相机局部矩阵] 必须等于
     // `inverse(视图矩阵)` —— 即"相机在世界里的位姿"（glTF 相机看本地 −Z）
-    pls::mat4 file_local;
+    asg::mat4 file_local;
     for (int i = 0; i < 16; ++i)
     {
         reinterpret_cast<float*>(&file_local)[i] =
             static_cast<float>(doc["nodes"][3]["matrix"][i].GetDouble());
     }
-    const pls::mat4 file_world = transform->matrix * file_local;
-    const pls::mat4 expected_world = inverse(camera->view_transform());
+    const asg::mat4 file_world = transform->matrix * file_local;
+    const asg::mat4 expected_world = inverse(camera->view_transform());
     for (int i = 0; i < 16; ++i)
     {
         INFO("相机世界矩阵元素 " << i);
@@ -907,14 +907,14 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
     }
 
     // --- 读回：投影矩阵与视图矩阵都要回到原值（float 精度内）------------------
-    const auto reread = pls::read_gltf(path.string());
+    const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto root = reread.cast<pls::MatrixTransform>();
+    const auto root = reread.cast<asg::MatrixTransform>();
     REQUIRE(root != nullptr);
-    const auto read_group = root->children()[0].cast<pls::Group>();
+    const auto read_group = root->children()[0].cast<asg::Group>();
     REQUIRE(read_group != nullptr);
     REQUIRE(read_group->children().size() == 2u);
-    const auto read_camera = read_group->children()[1].cast<pls::Camera>();
+    const auto read_camera = read_group->children()[1].cast<asg::Camera>();
     REQUIRE(read_camera != nullptr);
     for (int i = 0; i < 16; ++i)
     {
@@ -922,8 +922,8 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
         REQUIRE(std::abs(reinterpret_cast<const float*>(&read_camera->projection_matrix())[i]
                          - reinterpret_cast<const float*>(&camera->projection_matrix())[i]) < 1e-5f);
     }
-    const pls::mat4 read_view = read_camera->view_transform();
-    const pls::mat4 view = camera->view_transform();
+    const asg::mat4 read_view = read_camera->view_transform();
+    const asg::mat4 view = camera->view_transform();
     for (int i = 0; i < 16; ++i)
     {
         INFO("视图矩阵元素 " << i);
@@ -933,20 +933,20 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
 
     // 确定性：**同一场景**两次导出逐字节一致（相机参数由矩阵反解 ⇒ 只有同源输入才谈得上逐字节）
     const std::vector<std::uint8_t> bytes = read_bytes(path);
-    REQUIRE(pls::write_gltf(transform, path.string(), options));
+    REQUIRE(asg::write_gltf(transform, path.string(), options));
     REQUIRE(read_bytes(path) == bytes);
 
     // 往返**闭环**：把读回的结果再写出、再读一次 ⇒ 投影与视图矩阵仍在容差内。
     // ⚠️ 这里**不**主张逐字节一致：投影参数是**反解**来的（`tan/atan` + 矩阵求逆），末位漂移是
     //    float 的本性、不是往返缺陷 —— 判据只能是"数值等价"；"同一场景重写逐字节一致"已由上行守住。
-    REQUIRE(pls::write_gltf(reread, path.string(), options));
-    const auto reread2 = pls::read_gltf(path.string());
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
+    const auto reread2 = asg::read_gltf(path.string());
     REQUIRE(reread2 != nullptr);
-    const auto root2 = reread2.cast<pls::MatrixTransform>();
+    const auto root2 = reread2.cast<asg::MatrixTransform>();
     REQUIRE(root2 != nullptr);
-    const auto group2 = root2->children()[0].cast<pls::Group>();
+    const auto group2 = root2->children()[0].cast<asg::Group>();
     REQUIRE(group2 != nullptr);
-    const auto camera2 = group2->children()[1].cast<pls::Camera>();
+    const auto camera2 = group2->children()[1].cast<asg::Camera>();
     REQUIRE(camera2 != nullptr);
     for (int i = 0; i < 16; ++i)
     {
@@ -954,7 +954,7 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
         REQUIRE(std::abs(reinterpret_cast<const float*>(&camera2->projection_matrix())[i]
                          - reinterpret_cast<const float*>(&camera->projection_matrix())[i]) < 1e-5f);
     }
-    const pls::mat4 view2 = camera2->view_transform();
+    const asg::mat4 view2 = camera2->view_transform();
     for (int i = 0; i < 16; ++i)
     {
         INFO("视图矩阵（二代）元素 " << i);
@@ -963,11 +963,11 @@ TEST_CASE("io/gltf.h 相机：`cameras[]` 投影反解 + 节点位姿（含祖�
     }
 
     // --- fail-closed：偏心投影（glTF 相机表达不了）⇒ 该相机跳过（不产"看着对"的错相机）--------
-    auto off_center = pls::Camera::create();
-    off_center->set_projection_matrix(pls::perspective(-0.1f, 1.1f, -0.5f, 0.5f, 0.1f, 100.0f));
-    auto scene2 = pls::Group::create();
+    auto off_center = asg::Camera::create();
+    off_center->set_projection_matrix(asg::perspective(-0.1f, 1.1f, -0.5f, 0.5f, 0.1f, 100.0f));
+    auto scene2 = asg::Group::create();
     scene2->add_child(off_center);
-    REQUIRE(pls::write_gltf(scene2, temp_path("pls_gltf_offcenter.gltf").string(), options));
+    REQUIRE(asg::write_gltf(scene2, temp_path("pls_gltf_offcenter.gltf").string(), options));
     const auto off_doc = parse_file(temp_path("pls_gltf_offcenter.gltf"));
     REQUIRE_FALSE(off_doc.HasMember("cameras")); // 相机被跳过 ⇒ 不产 `cameras[]`
     cleanup(temp_path("pls_gltf_offcenter.gltf"));
@@ -982,32 +982,32 @@ TEST_CASE("io/gltf.h 自身往返（GLB）：读回一致 + 同路径重写逐�
     const auto path = temp_path("pls_gltf_rt.glb");
     std::filesystem::remove(path);
 
-    auto group = pls::Group::create();
-    auto geometry = pls::create_box();
-    auto material = pls::Material::create();
+    auto group = asg::Group::create();
+    auto geometry = asg::create_box();
+    auto material = asg::Material::create();
     material->double_sided = true;
     REQUIRE(material->get_or_create_metadata()->add_entry("kind", "glb-round-trip"));
     geometry->material = material;
     group->add_child(geometry);
 
-    pls::GltfWriteOptions options;
-    options.container = pls::GltfContainer::Binary;
-    REQUIRE(pls::write_gltf(group, path.string(), options));
+    asg::GltfWriteOptions options;
+    options.container = asg::GltfContainer::Binary;
+    REQUIRE(asg::write_gltf(group, path.string(), options));
     const std::vector<std::uint8_t> bytes = read_bytes(path);
 
-    const auto reread = pls::read_gltf(path.string());
+    const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto read_group = reread.cast<pls::Group>();
+    const auto read_group = reread.cast<asg::Group>();
     REQUIRE(read_group != nullptr);
     REQUIRE(read_group->children().size() == 1u);
-    const auto read_geometry = read_group->children()[0].cast<pls::Geometry>();
+    const auto read_geometry = read_group->children()[0].cast<asg::Geometry>();
     REQUIRE(read_geometry != nullptr);
     REQUIRE(read_geometry->compare(*geometry) == 0); // GLB 的 BIN chunk 载荷读回一致
     REQUIRE(read_geometry->material != nullptr);
     REQUIRE(read_geometry->material->metadata() != nullptr);
     REQUIRE(read_geometry->material->metadata()->compare(*material->metadata()) == 0);
 
-    REQUIRE(pls::write_gltf(reread, path.string(), options));
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
     REQUIRE(read_bytes(path) == bytes);
 
     cleanup(path);

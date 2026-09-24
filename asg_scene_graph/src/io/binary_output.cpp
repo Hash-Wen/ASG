@@ -1,6 +1,6 @@
-#include <pls/io/binary_output.h>
+#include <asg/io/binary_output.h>
 
-namespace pls
+namespace asg
 {
 
 BinaryOutput::BinaryOutput(std::ostream& output, ref_ptr<const Options> options) :
@@ -78,4 +78,4 @@ void BinaryOutput::write(const Object* object)
     }
 }
 
-} // namespace pls
+} // namespace asg

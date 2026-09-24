@@ -1,8 +1,8 @@
-#include <pls/io/binary_input.h>
+#include <asg/io/binary_input.h>
 
-#include <pls/io/logger.h>
+#include <asg/io/logger.h>
 
-namespace pls
+namespace asg
 {
 
 BinaryInput::BinaryInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const Options> options) :
@@ -100,4 +100,4 @@ ref_ptr<Object> BinaryInput::read()
     return object;
 }
 
-} // namespace pls
+} // namespace asg

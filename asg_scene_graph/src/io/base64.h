@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace detail
 {
@@ -95,4 +95,4 @@ inline bool base64_decode(const char* text, std::size_t size, std::vector<std::u
 }
 
 } // namespace detail
-} // namespace pls
+} // namespace asg

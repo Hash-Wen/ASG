@@ -19,8 +19,8 @@
 #include <string>
 #include <vector>
 
-#include <pls/backend/render_engine.h> // UserShaderState（公共概念，供本接口声明使用）
-#include <pls/maths/mat4.h>
+#include <asg/backend/render_engine.h> // UserShaderState（公共概念，供本接口声明使用）
+#include <asg/maths/mat4.h>
 
 #include "dg_context.h"
 #include "light_array.h"
@@ -31,7 +31,7 @@ namespace Diligent
 struct IDeviceContext;
 } // namespace Diligent
 
-namespace pls
+namespace asg
 {
 
 class View;
@@ -49,7 +49,7 @@ struct FrameInput
     // 绘制项（Geometry + 世界矩阵），由 collect_draw_items 产出，生命周期覆盖本帧调用。
     const std::vector<DrawGeometry>* draw_items = nullptr;
     // 帧粒度 MVP（projection × view，列主序）。
-    pls::mat4 view_proj{};
+    asg::mat4 view_proj{};
     // 帧粒度灯参（见 light_params.h 的布局说明）。⚠️ **ABI 冻结面**（`pls_light()` 与 T1 用户源
     // 按名读那 5 个 float4）——不得追加字段或改偏移（D82 / D86）。
     float light_params[20] = {};
@@ -92,4 +92,4 @@ protected:
 std::unique_ptr<RenderPath> create_render_path(const DgContext& dg_context);
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

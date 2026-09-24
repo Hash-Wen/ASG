@@ -7,8 +7,8 @@
 
 #include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
 
-#include <pls/app/view.h>
-#include <pls/io/logger.h>
+#include <asg/app/view.h>
+#include <asg/io/logger.h>
 
 #include <algorithm>
 #include <chrono>
@@ -25,7 +25,7 @@
 #include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -44,8 +44,8 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     target_desc_(dg_context.target_desc),
     context_(dg_context.context)
 {
-    // [bench] PLS_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
-    bench_ = std::getenv("PLS_BENCH") != nullptr;
+    // [bench] ASG_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
+    bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 
     // E.1c：从 DgContext 数组 addref 复制 worker deferred contexts（持有强引用，录制线程
@@ -76,7 +76,7 @@ void GlCompatPath::report_bench()
         return;
     }
     const double avg_ms = bench_ms_ / static_cast<double>(bench_frames_);
-    pls::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
+    asg::info("[record-bench][{}] cpu_submit avg = {:.3f} ms/frame over {} frames", bench_label_, avg_ms,
               bench_frames_);
     bench_ms_ = 0.0;
     bench_frames_ = 0;
@@ -101,7 +101,7 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
             continue;
         }
         const bool two_sided = double_sided(*item.geometry);
-        const pls::AddressMode address = address_mode(*item.geometry);
+        const asg::AddressMode address = address_mode(*item.geometry);
         // 已解析且 shader 名与**剔除模式 / 寻址模式**都未变 → 直接复用（避免每帧重复加载/建 PSO）
         if (const auto it = t1_psos_.find(item.geometry);
             it != t1_psos_.end() && it->second.shader == name && it->second.pso != nullptr &&
@@ -120,7 +120,7 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
         // 非 T1（T2 a/b，或 T1 但契约被拒）→ **显式拒绝**并回退内置着色，按名各告警一次。
         if (warned_shaders_.insert(name).second)
         {
-            pls::error("[gl] custom shader '{}' is NOT usable on the OpenGL backend "
+            asg::error("[gl] custom shader '{}' is NOT usable on the OpenGL backend "
                        "(T2 a/b covers VK/D3D11/D3D12 only; T1 requires `#include \"pls_abi.hlsli\"`) — "
                        "falling back to the built-in shader for this material",
                        name);
@@ -181,7 +181,7 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
     {
         std::vector<LightInstance> ibl_lights;
         collect_lights(view, ibl_lights);
-        const pls::Image* env = environment_image(ibl_lights);
+        const asg::Image* env = environment_image(ibl_lights);
         const auto ibl_t0 = std::chrono::steady_clock::now();
         switch (ibl_cache_->bake_if_changed(env))
         {
@@ -190,13 +190,13 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
                 const double ibl_ms =
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - ibl_t0)
                         .count();
-                pls::info("[ibl][gl] baked from {} ({} mips) in {:.1f} ms",
+                asg::info("[ibl][gl] baked from {} ({} mips) in {:.1f} ms",
                           env != nullptr ? "HDR environment image" : "procedural sky",
                           ibl_cache_->prefiltered_mip_count(), ibl_ms);
                 break;
             }
             case IblCache::BakeResult::Failed:
-                pls::warn("[ibl][gl] bake failed: {} — environment term is black",
+                asg::warn("[ibl][gl] bake failed: {} — environment term is black",
                           ibl_cache_->last_error());
                 break;
             case IblCache::BakeResult::Unchanged:
@@ -285,7 +285,7 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             {
                 // Map 失败（GL/D3D12 等若 buffer 状态异常可能返回 null）不早退：本帧 MVP
                 // 内容可能未更新但保留主循环，仅记录日志，避免一张坏帧直接退出流程。
-                pls::error("[record] MVP Map failed, MVP not updated this frame");
+                asg::error("[record] MVP Map failed, MVP not updated this frame");
             }
             else
             {
@@ -297,7 +297,7 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             MapHelper<float> light(input.context, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!light)
             {
-                pls::error("[record] LightParams Map failed, lights not updated this frame");
+                asg::error("[record] LightParams Map failed, lights not updated this frame");
             }
             else
             {
@@ -310,7 +310,7 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
                                     MAP_FLAG_DISCARD);
             if (!lights)
             {
-                pls::error("[record] LightArray Map failed, multi-light not updated this frame");
+                asg::error("[record] LightArray Map failed, multi-light not updated this frame");
             }
             else
             {
@@ -322,9 +322,9 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         // 刚 Map 更新。
         // 占位（首个 draw 之前；循环内按各材质立即改）——取值只为确定性。
         input.context->SetPipelineState(
-            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge));
+            pipeline_->pso(/*double_sided=*/true, asg::AddressMode::ClampToEdge));
         Diligent::IPipelineState* current_pso =
-            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge);
+            pipeline_->pso(/*double_sided=*/true, asg::AddressMode::ClampToEdge);
 
         // 单线程提交：immediate context，用路径 0 的 SRB，遍历 draw_items（含世界矩阵）。
         // 材质为 T1 轨时切到其独立 PSO（**同寻址变体**的 SRB 可共用：签名一致），内置材质切回。
@@ -332,8 +332,8 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         {
             // 材质级 PSO 状态：剔除 × 阵列寻址（两者都随材质走，见 material_util.h）。
             const bool two_sided = draw_item.geometry ? double_sided(*draw_item.geometry) : true;
-            const pls::AddressMode address = draw_item.geometry ? address_mode(*draw_item.geometry)
-                                                               : pls::AddressMode::ClampToEdge;
+            const asg::AddressMode address = draw_item.geometry ? address_mode(*draw_item.geometry)
+                                                               : asg::AddressMode::ClampToEdge;
             Diligent::IPipelineState* want = t1_pso_of(draw_item);
             if (want == nullptr)
             {
@@ -479,7 +479,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!mvp)
             {
-                pls::error("[record] worker {} MVP Map on deferred ctx failed", w);
+                asg::error("[record] worker {} MVP Map on deferred ctx failed", w);
             }
             else
             {
@@ -490,7 +490,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             MapHelper<float> light(worker_ctx, pipeline_->light_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
             if (!light)
             {
-                pls::error("[record] worker {} LightParams Map on deferred ctx failed", w);
+                asg::error("[record] worker {} LightParams Map on deferred ctx failed", w);
             }
             else
             {
@@ -503,7 +503,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
                                     MAP_FLAG_DISCARD);
             if (!lights)
             {
-                pls::error("[record] worker {} LightArray Map on deferred ctx failed", w);
+                asg::error("[record] worker {} LightArray Map on deferred ctx failed", w);
             }
             else
             {
@@ -513,18 +513,18 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
         worker_ctx->SetRenderTargets(1, &rt_view, dsv, RESOURCE_STATE_TRANSITION_MODE_VERIFY);
         worker_ctx->SetViewports(1, &viewport, rt_width, rt_height);
         worker_ctx->SetScissorRects(1, &scissor, rt_width, rt_height);
-        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge));
+        worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true, asg::AddressMode::ClampToEdge));
         Diligent::IPipelineState* current_pso =
-            pipeline_->pso(/*double_sided=*/true, pls::AddressMode::ClampToEdge);
+            pipeline_->pso(/*double_sided=*/true, asg::AddressMode::ClampToEdge);
         // E3-s-a：worker w 用第 w 条路径的 SRB（变量状态不与其他录制路径共享）。
         for (size_t i = begin; i < end; ++i)
         {
             // 材质级 PSO 状态：剔除 × 阵列寻址（都随材质走；见 material_util.h）。
             const bool two_sided =
                 draw_items[i].geometry ? double_sided(*draw_items[i].geometry) : true;
-            const pls::AddressMode address = draw_items[i].geometry
+            const asg::AddressMode address = draw_items[i].geometry
                 ? address_mode(*draw_items[i].geometry)
-                : pls::AddressMode::ClampToEdge;
+                : asg::AddressMode::ClampToEdge;
             // T1 材质切其独立 PSO（缓存由主线程预热填充，worker 只读）。
             Diligent::IPipelineState* want = t1_pso_of(draw_items[i]);
             if (want == nullptr)
@@ -572,4 +572,4 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

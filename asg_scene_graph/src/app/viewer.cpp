@@ -1,7 +1,7 @@
 // Viewer 实现：懒创建窗口 + 循环渲染，收口「开窗 → 场景图 → Camera/MVP → 渲染」
 // 的端到端链路。
 
-#include <pls/app/viewer.h>
+#include <asg/app/viewer.h>
 
 #include <chrono>
 #include <cstdio>
@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -122,9 +122,9 @@ void Viewer::run()
 
 const char* Viewer::class_name() const noexcept
 {
-    return "pls::Viewer";
+    return "asg::Viewer";
 }
 
 Viewer::~Viewer() = default;
 
-} // namespace pls
+} // namespace asg

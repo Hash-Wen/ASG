@@ -1,4 +1,4 @@
-#include <pls/core/intrusive_allocator.h>
+#include <asg/core/intrusive_allocator.h>
 
 #include <algorithm>
 #include <cassert>
@@ -8,7 +8,7 @@
 #include <set>
 #include <string>
 
-namespace pls
+namespace asg
 {
 namespace
 {
@@ -965,4 +965,4 @@ void IntrusiveAllocator::set_block_size(AllocatorAffinity allocator_affinity, si
     allocator_memory_blocks_[static_cast<size_t>(allocator_affinity)] = std::make_unique<MemoryBlocks>(this, name, block_size, default_alignment_);
 }
 
-} // namespace pls
+} // namespace asg

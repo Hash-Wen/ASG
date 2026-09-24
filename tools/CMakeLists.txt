@@ -9,11 +9,11 @@
 # vsgExamples 的 examples/ 与 tests/ 两个目录——将来若抽取，本目录 1:1 映射其 tests/。
 #
 # 抽取预留：本文件不引用 ${CMAKE_SOURCE_DIR}（一律 ${CMAKE_CURRENT_SOURCE_DIR} 与
-# ${PLS_SHADER_SOURCE_DIR}），链接一律用 pls::pls 而非 pls。将来迁出为独立工程时，
-# 仅需把 pls::pls 的来源换成 find_package(pls)，路径无需改动。
+# ${ASG_SHADER_SOURCE_DIR}），链接一律用 asg::scenegraph 而非 asg。将来迁出为独立工程时，
+# 仅需把 asg::scenegraph 的来源换成 find_package(asg)，路径无需改动。
 # ---------------------------------------------------------------------------
 
-# 共享前置：gl_minimal 直链 Diligent 四后端（不经 pls 封装），需知道 DG install 布局。
+# 共享前置：gl_minimal 直链 Diligent 四后端（不经 asg 封装），需知道 DG install 布局。
 # DILIGENT_INSTALL_DIR 为 src/CMakeLists.txt 定义的 CACHE 变量，此处直接复用。
 find_package(glfw3 CONFIG REQUIRED) # scene_diff（GL 隐藏窗口）/ gl_minimal 需要
 set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
@@ -24,7 +24,7 @@ set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 add_executable(scene_diff
     scene_diff/main.cpp
 )
-target_link_libraries(scene_diff PRIVATE pls::pls pls_data_bridge)
+target_link_libraries(scene_diff PRIVATE asg::scenegraph asg_data_bridge)
 target_link_libraries(scene_diff PRIVATE glfw)
 pls_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
@@ -35,7 +35,7 @@ add_custom_command(TARGET scene_diff POST_BUILD
 )
 
 # 契约校验负例 fixture（`--expect rejected` 用例用）：**不放进 resources/shaders/**——那是随库
-# 安装的契约资产（share/pls/shaders），不该混入测试用的非法文件。这里只部署到 scene_diff 的运行
+# 安装的契约资产（share/asg/shaders），不该混入测试用的非法文件。这里只部署到 scene_diff 的运行
 # 目录，且落在 `user/`（与既有样例同级同深度，include 解析路径已验证）。
 add_custom_command(TARGET scene_diff POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
@@ -47,20 +47,20 @@ add_custom_command(TARGET scene_diff POST_BUILD
 add_executable(material_diff
     material_diff/main.cpp
 )
-target_link_libraries(material_diff PRIVATE pls::pls)
+target_link_libraries(material_diff PRIVATE asg::scenegraph)
 pls_deploy_shaders(material_diff)
 
 # E.1 压测：程序化大场景（--count 个独立立方体 draw），验证 deferred 并行录制
-# （--threads 0/1/4）的 cpu_submit 加速比。统计需 PLS_BENCH=1。
+# （--threads 0/1/4）的 cpu_submit 加速比。统计需 ASG_BENCH=1。
 add_executable(mt_stress
     mt_stress/main.cpp
 )
-target_link_libraries(mt_stress PRIVATE pls::pls)
+target_link_libraries(mt_stress PRIVATE asg::scenegraph)
 pls_deploy_shaders(mt_stress)
 
 # 多后端最小验证：对照 DG 官方 Tutorial01，独立于 PLS backend 验证 Diligent 在
 # D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
-# 直接链接 DG 四后端库 + glfw，不走 pls 的 DgContext 封装。
+# 直接链接 DG 四后端库 + glfw，不走 asg 的 DgContext 封装。
 # 用法：gl_minimal [-m d3d11|d3d12|gl|vk]，默认 OpenGL。
 add_executable(gl_minimal
     gl_minimal/main.cpp
@@ -104,14 +104,14 @@ target_link_libraries(gl_minimal
 if(WIN32)
     target_compile_definitions(gl_minimal PRIVATE PLATFORM_WIN32=1)
     # Windows 系统库：Diligent 各后端引用的系统符号（d3d11/dxgi/d3d12/d3dcompiler 等）
-    # 由最终链接目标提供（Diligent 静态库自身不携带系统库依赖），与 pls 库一致。
+    # 由最终链接目标提供（Diligent 静态库自身不携带系统库依赖），与 asg 库一致。
     target_link_libraries(gl_minimal PRIVATE opengl32 gdi32 user32 d3d11 dxgi d3d12 dxguid d3dcompiler)
 endif()
 
 # DG 资源数组 / descriptor indexing 支持度**实测探针**：`shader_contract.md` §13.4 把
 # "先实测 Diligent 的 descriptor indexing / 资源数组支持度"定为将来任何「很多纹理」路线的
 # **唯一入口**（`roadmap_v4.md` §3 MD2「bindless 后置」/ `decisions.md` D82）。
-# 与 gl_minimal 同分类：不经 pls 封装、直链 DG 四后端。只测、不改 pls。
+# 与 gl_minimal 同分类：不经 asg 封装、直链 DG 四后端。只测、不改 asg。
 # 用法：dg_array_probe -m d3d11|d3d12|gl|vk [--runtime-arrays] [--expect L0=ok,L1=ok,...]
 add_executable(dg_array_probe
     dg_array_probe/main.cpp
@@ -130,7 +130,7 @@ endif()
 #   ① cube render target（RESOURCE_DIM_TEX_CUBE + RT + SRV）四端能否创建；
 #   ② FX 的 IBL 预计算（BRDF LUT / ComputeIrradianceMap.psh / PrefilterEnvMap.psh）在四端
 #      （尤其 GL）能否实跑、且**输出数值正确**（每级都有像素级断言，不是"没崩就算过"）。
-# 与 dg_array_probe 同分类：不经 pls 封装、直链 DG 四后端 + DiligentFX。只测、不改 pls。
+# 与 dg_array_probe 同分类：不经 asg 封装、直链 DG 四后端 + DiligentFX。只测、不改 asg。
 # 用法：ibl_probe -m d3d11|d3d12|gl|vk [--expect P0-renderer=ok,P1-brdf-lut=ok,...]
 add_executable(ibl_probe
     ibl_probe/main.cpp

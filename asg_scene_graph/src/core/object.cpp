@@ -4,19 +4,19 @@
 // Visitor/ConstVisitor，彻底规避头文件循环包含（VSG 原版在头内联，
 // 依赖 Include 顺序才可编译，这里显式解耦）。
 
-#include <pls/core/object.h>
+#include <asg/core/object.h>
 
 #include <typeindex>
 
-#include <pls/core/observer_hook.h>
-#include <pls/core/const_visitor.h>
-#include <pls/core/copy_op.h>
-#include <pls/core/metadata.h>
-#include <pls/core/ref_ptr.h>
-#include <pls/core/value.h>
-#include <pls/core/visitor.h>
+#include <asg/core/observer_hook.h>
+#include <asg/core/const_visitor.h>
+#include <asg/core/copy_op.h>
+#include <asg/core/metadata.h>
+#include <asg/core/ref_ptr.h>
+#include <asg/core/value.h>
+#include <asg/core/visitor.h>
 
-namespace pls
+namespace asg
 {
 
 ref_ptr<Object> Object::create()
@@ -87,7 +87,7 @@ void Object::accept(ConstVisitor& visitor) const
 
 const char* Object::class_name() const noexcept
 {
-    return "pls::Object";
+    return "asg::Object";
 }
 
 int Object::compare(const Object& rhs) const
@@ -184,4 +184,4 @@ void Object::set_observer_hook(ObserverHook* observer_hook)
     }
 }
 
-} // namespace pls
+} // namespace asg

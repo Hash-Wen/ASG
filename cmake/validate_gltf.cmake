@@ -7,7 +7,7 @@
 #
 # 流程（每步失败即 FATAL_ERROR ⇒ ctest 红）：
 #   ① 清空工作目录 —— **必须**：否则上一轮产物残留，写失败时会用旧文件"假绿"
-#   ② 跑 `<TEST_EXE> "[io][gltf]"`，并把 `PLS_TEST_OUTPUT_DIR` 指到工作目录
+#   ② 跑 `<TEST_EXE> "[io][gltf]"`，并把 `ASG_TEST_OUTPUT_DIR` 指到工作目录
 #      ⇒ 测试**保留**产物（默认是"写后即删"，见 tests/io/gltf_test.cpp）
 #   ③ 断言产物存在（防"测试改了输出路径 / 保留开关失效"让本用例退化成空转）
 #   ③.5 可选 `-DMUTATE=BOGUS_POSITION`：**故意写坏**产物（见下「元用例」）
@@ -37,7 +37,7 @@ file(REMOVE_RECURSE "${WORK_DIR}")
 file(MAKE_DIRECTORY "${WORK_DIR}")
 
 # ② 产样本：测试自身必须先绿（否则在此先红，不把"测试失败"伪装成"校验失败"）
-set(ENV{PLS_TEST_OUTPUT_DIR} "${WORK_DIR}")
+set(ENV{ASG_TEST_OUTPUT_DIR} "${WORK_DIR}")
 execute_process(COMMAND "${TEST_EXE}" "[io][gltf]"
     RESULT_VARIABLE _test_rc
     OUTPUT_VARIABLE _test_out
@@ -51,7 +51,7 @@ endif()
 set(_asset_path "${WORK_DIR}/${ASSET}")
 if(NOT EXISTS "${_asset_path}")
     message(FATAL_ERROR
-        "未产出样本 ${_asset_path}（`PLS_TEST_OUTPUT_DIR` 保留机制失效？见 tests/io/gltf_test.cpp）")
+        "未产出样本 ${_asset_path}（`ASG_TEST_OUTPUT_DIR` 保留机制失效？见 tests/io/gltf_test.cpp）")
 endif()
 
 # ③.5 元用例：故意写坏（只改 POSITION 索引，其余原样 ⇒ 单一变量）

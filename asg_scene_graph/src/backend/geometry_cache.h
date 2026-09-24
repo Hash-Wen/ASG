@@ -21,13 +21,13 @@
 #include <map>
 #include <tuple>
 
-#include <pls/maths/mat4.h>
+#include <asg/maths/mat4.h>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
-namespace pls
+namespace asg
 {
 
 class Data;
@@ -49,7 +49,7 @@ public:
     // 系数、PBR metallic/roughness；ST：world 矩阵烘焙位置/法线，默认单位=不烘焙）。
     // 失败/无顶点返回 nullptr。
     Diligent::IBuffer* ensure_interleaved(Geometry& geometry, float base_slice, float emissive_slice,
-                                          float mr_slice, const pls::mat4& world = {});
+                                          float mr_slice, const asg::mat4& world = {});
 
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);
@@ -95,4 +95,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

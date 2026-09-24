@@ -5,13 +5,13 @@
 #include <cstring>
 #include <vector>
 
-#include <pls/core/data.h>
-#include <pls/nodes/geometry.h>
+#include <asg/core/data.h>
+#include <asg/nodes/geometry.h>
 
 #include "vertex_layout.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -23,7 +23,7 @@ GeometryCacheModern::~GeometryCacheModern() = default;
 bool GeometryCacheModern::ensure_cached_buffer(const char* name, const Data* data, CachedBuffer& cached,
                                                Diligent::BIND_FLAGS bind_flags)
 {
-    pls::ModifiedCount mc_state;
+    asg::ModifiedCount mc_state;
     mc_state.count = cached.modified;
     const bool changed = data->get_modified_count(mc_state);
     if (!cached.buffer || changed)
@@ -70,7 +70,7 @@ Diligent::IBuffer* GeometryCacheModern::ensure_interleaved(Geometry& geometry)
     if (!cached.buffer)
     {
         const auto count = static_cast<size_t>(pos->value_count());
-        std::vector<std::uint8_t> packed(count * pls::k_modern_vertex_stride);
+        std::vector<std::uint8_t> packed(count * asg::k_modern_vertex_stride);
 
         const auto* pos_ptr = static_cast<const std::uint8_t*>(pos->data_pointer());
         const auto pos_esz = pos->value_size(); // 期望 12（vec3）
@@ -94,24 +94,24 @@ Diligent::IBuffer* GeometryCacheModern::ensure_interleaved(Geometry& geometry)
 
         for (size_t i = 0; i < count; ++i)
         {
-            std::uint8_t* dst = packed.data() + i * pls::k_modern_vertex_stride;
+            std::uint8_t* dst = packed.data() + i * asg::k_modern_vertex_stride;
 
             // 位置：原样（世界变换走 uniform 槽的 g_world）。
-            std::memcpy(dst + pls::k_pos_offset, pos_ptr + i * pos_esz, sizeof(float) * 3);
+            std::memcpy(dst + asg::k_pos_offset, pos_ptr + i * pos_esz, sizeof(float) * 3);
 
             // uv：无则 0（贴图坐标为 0 时采样角落像素；无贴图几何走白层，颜色不受影响）。
             if (uv_ptr)
             {
-                std::memcpy(dst + pls::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
+                std::memcpy(dst + asg::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
             }
             else
             {
-                std::memset(dst + pls::k_uv_offset, 0, sizeof(float) * 2);
+                std::memset(dst + asg::k_uv_offset, 0, sizeof(float) * 2);
             }
 
             // 顶点色：原样（无则白）。材质主色系数**不在此相乘**——由 shader 用
             // g_base_color 相乘（对逐几何常量而言与插值可交换，结果与 GL 折入一致）。
-            auto* out_color = reinterpret_cast<float*>(dst + pls::k_color_offset);
+            auto* out_color = reinterpret_cast<float*>(dst + asg::k_color_offset);
             if (col_ptr)
             {
                 std::memcpy(out_color, col_ptr + i * col_esz, sizeof(float) * 3);
@@ -124,7 +124,7 @@ Diligent::IBuffer* GeometryCacheModern::ensure_interleaved(Geometry& geometry)
             }
 
             // 法线：原样（无则兜底 (0,1,0)）。世界变换由 shader 用 g_normal（逆转置）完成。
-            auto* out_normal = reinterpret_cast<float*>(dst + pls::k_normal_offset);
+            auto* out_normal = reinterpret_cast<float*>(dst + asg::k_normal_offset);
             if (nrm_ptr)
             {
                 std::memcpy(out_normal, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
@@ -173,4 +173,4 @@ Diligent::IBuffer* GeometryCacheModern::ensure_index(const Data* indices)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

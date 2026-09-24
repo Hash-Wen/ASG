@@ -4,7 +4,7 @@
 # 功能域划分：core（基础设施）/ maths（数学）/ nodes（场景图）/ state（渲染状态
 # 纯数据）/ io（读写/序列化/文件系统）/ ui（事件数据）/ app（应用控制）/
 # backend（渲染后端，Diligent）。
-# 命名空间统一为 pls::。
+# 命名空间统一为 asg::。
 #
 # 依赖关系：
 #   - core / maths / nodes / state / io / ui 六个功能域零外部依赖
@@ -38,9 +38,9 @@ set(DILIGENT_INSTALL_DIR
     CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
 
 # ---------------------------------------------------------------------------
-# pls 库
+# asg 库
 # ---------------------------------------------------------------------------
-add_library(pls SHARED
+add_library(asg SHARED
     core/allocator.cpp
     core/observer_hook.cpp
     core/data.cpp
@@ -126,13 +126,16 @@ add_library(pls SHARED
     backend/scene_pipeline.h
 )
 
-add_library(pls::pls ALIAS pls)
+add_library(asg::scenegraph ALIAS asg)
+# 导出名：install(EXPORT) 之后外部看到的是 `asg::scenegraph`（**产物名**仍是 `asg` ⇒ asg.dll /
+# libasg.a —— 避免 `scenegraph.dll` 这种过于通用、易与其它库撞名的产物名）。
+set_target_properties(asg PROPERTIES EXPORT_NAME scenegraph)
 
-# 公共头文件目录（使用方通过 #include <pls/...> 访问）。
+# 公共头文件目录（使用方通过 #include <asg/...> 访问）。
 # BUILD_INTERFACE 供源树内使用（examples / tools / tests），INSTALL_INTERFACE 供
-# install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 pls 是顶层
-# 工程，一旦 pls 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
-target_include_directories(pls
+# install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 asg 是顶层
+# 工程，一旦 asg 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
+target_include_directories(asg
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/asg_scene_graph/include>
         $<INSTALL_INTERFACE:include>
@@ -141,7 +144,7 @@ target_include_directories(pls
 # Diligent 头文件（PRIVATE，不泄漏给使用方）。
 # DG 头文件按组件分层（master / v2.5.6 同布局），需指到 DiligentCore 子目录，
 # 其下才是 Graphics/Common/... 。
-target_include_directories(pls
+target_include_directories(asg
     PRIVATE
         ${DILIGENT_INSTALL_DIR}/include/DiligentCore
         # DiligentFX（IBL 预计算，backend/ibl_cache；D89）：头文件在 include/DiligentFX 下，
@@ -152,11 +155,11 @@ target_include_directories(pls
 # ---------------------------------------------------------------------------
 # GLFW（app 域窗口，PRIVATE）
 #
-# GLFW 上移到 pls 库：仅 app/window.cpp 使用，不泄漏给使用方。vcpkg manifest
+# GLFW 上移到 asg 库：仅 app/window.cpp 使用，不泄漏给使用方。vcpkg manifest
 # 已声明 glfw3 依赖，此处 find_package 后链接其导出目标 glfw。
 # ---------------------------------------------------------------------------
 find_package(glfw3 CONFIG REQUIRED)
-target_link_libraries(pls PRIVATE glfw)
+target_link_libraries(asg PRIVATE glfw)
 
 # ---------------------------------------------------------------------------
 # RapidJSON（io 域 glTF `extras` JSON 桥，**PUBLIC**）
@@ -164,13 +167,13 @@ target_link_libraries(pls PRIVATE glfw)
 # D94（2026-09-22，用户拍板）：glTF 写出的 JSON 层用 rapidjson（header-only、MIT），
 # 取代原"自研零依赖"口径（`planning/target_format_mapping.md` TF1）。
 #
-# ⚠️ **PUBLIC** 而非 PRIVATE：`include/pls/io/extras.h` 的签名带 `rapidjson::Value` ⇒
+# ⚠️ **PUBLIC** 而非 PRIVATE：`include/asg/io/extras.h` 的签名带 `rapidjson::Value` ⇒
 # 任何 include 它的使用方（含测试）都需要 rapidjson 的头搜索路径。它**只**经该头可见，
 # core / maths / nodes / state / ui 仍零三方依赖（io 域只多这一条）。
 # ---------------------------------------------------------------------------
 find_package(RapidJSON CONFIG REQUIRED)
 # ⚠️ 目标名以 vcpkg 端口为准（`rapidjson`，**无** `::RapidJSON` 命名空间形式；见 vcpkg usage）。
-target_link_libraries(pls PUBLIC rapidjson)
+target_link_libraries(asg PUBLIC rapidjson)
 
 # Diligent 静态库链接（PRIVATE）。
 # 说明：
@@ -185,7 +188,7 @@ set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 # DiligentFX 独立成目录（lib/DiligentFX/<配置>/），且两配置同名（**无 d 后缀**）。
 set(DILIGENT_FX_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentFX/$<CONFIG>")
 
-target_link_libraries(pls
+target_link_libraries(asg
     PRIVATE
         # 核心引擎（两配置同名）
         "${DILIGENT_LIB_DIR}/DiligentCore.lib"
@@ -235,15 +238,15 @@ target_link_libraries(pls
 if(WIN32)
     # NOMINMAX：阻止 windows.h 定义 min/max 宏污染 std::min/std::max（如
     # maths/box.h）。Unity Build 下多个 TU 合并，宏泄漏影响面更大。
-    target_compile_definitions(pls PRIVATE PLATFORM_WIN32=1 NOMINMAX)
+    target_compile_definitions(asg PRIVATE PLATFORM_WIN32=1 NOMINMAX)
 else()
-    target_compile_definitions(pls PRIVATE PLATFORM_LINUX=1)
+    target_compile_definitions(asg PRIVATE PLATFORM_LINUX=1)
 endif()
 
 # Windows 系统库：Diligent 各后端引用的系统符号（d3d11/dxgi/d3dcompiler/opengl32/gdi32 等）
 # 由最终链接目标提供（Diligent 静态库自身不携带系统库依赖）。
 if(WIN32)
-    target_link_libraries(pls
+    target_link_libraries(asg
         PRIVATE
             d3d11
             dxgi
@@ -256,25 +259,25 @@ if(WIN32)
     )
 endif()
 
-# 动态库导出宏：构建时定义 PLS_BUILD_DLL；使用方定义 PLS_USE_DLL。
-target_compile_definitions(pls PRIVATE PLS_BUILD_DLL)
-target_compile_definitions(pls INTERFACE PLS_USE_DLL)
+# 动态库导出宏：构建时定义 ASG_BUILD_DLL；使用方定义 ASG_USE_DLL。
+target_compile_definitions(asg PRIVATE ASG_BUILD_DLL)
+target_compile_definitions(asg INTERFACE ASG_USE_DLL)
 
 # Debug 产物带 d 后缀（pls_d.dll / pls_d.lib），与 Diligent 静态库的 d 后缀惯例一致。
-set_target_properties(pls PROPERTIES DEBUG_POSTFIX "d")
+set_target_properties(asg PROPERTIES DEBUG_POSTFIX "d")
 
 # Release 也要生成 PDB：MSVC 的 Release 配置默认不带 /Zi、也不产生 PDB，
-# 这里显式补上，使 Release 版 pls.dll 也带调试符号（对应 Diligent 的 RelWithDebInfo 诉求）。
+# 这里显式补上，使 Release 版 asg.dll 也带调试符号（对应 Diligent 的 RelWithDebInfo 诉求）。
 if(MSVC)
-    target_compile_options(pls PRIVATE $<$<CONFIG:Release>:/Zi>)
-    target_link_options(pls PRIVATE $<$<CONFIG:Release>:/DEBUG>)
+    target_compile_options(asg PRIVATE $<$<CONFIG:Release>:/Zi>)
+    target_link_options(asg PRIVATE $<$<CONFIG:Release>:/DEBUG>)
 
     # 多核编译：单个库 40+ 个 .cpp 的编译并行度由 cl 的 /MP 决定——
     # `cmake --build -j` 只是 MSBuild **项目级**并行，本库是单项目，故项目内
     # 仍需 /MP 才能吃满多核。
     # /FS：Debug/Release 两配置共用同一 PDB（plsd.pdb），并行时必须同步写入，
     # 否则并发编译会报 "PDB 无法写入" 类错误。
-    target_compile_options(pls PRIVATE /MP /FS)
+    target_compile_options(asg PRIVATE /MP /FS)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -285,25 +288,25 @@ endif()
 # ---------------------------------------------------------------------------
 # 注意：Windows DLL 目标下不要写 LIBRARY DESTINATION——CMake 3.31 会把它误用于
 # 导入库（.lib 被吸到 bin/）。只写 RUNTIME + ARCHIVE，PDB 用 TARGET_PDB_FILE 单独装。
-install(TARGETS pls
-    EXPORT plsTargets
+install(TARGETS asg
+    EXPORT asgTargets
     RUNTIME DESTINATION bin/$<CONFIG>
     ARCHIVE DESTINATION lib/$<CONFIG>
     INCLUDES DESTINATION include
 )
 
-install(FILES $<TARGET_PDB_FILE:pls>
+install(FILES $<TARGET_PDB_FILE:asg>
     DESTINATION bin/$<CONFIG>
     OPTIONAL
 )
 
-# pls.dll 自身的**运行期依赖**随库安装（Windows），使 install 产物自包含。
+# asg.dll 自身的**运行期依赖**随库安装（Windows），使 install 产物自包含。
 # 背景：vcpkg 的 glfw3 是 **DLL**（非静态），仓内运行时靠 vcpkg toolchain 的
 # VCPKG_APPLOCAL_DEPS 自动把 glfw3.dll 拷到各 exe 旁；一旦消费方不使用 vcpkg
-# toolchain（例如只 find_package(pls) + 拷 pls.dll），pls.dll 会在**加载期**直接
+# toolchain（例如只 find_package(asg) + 拷 asg.dll），asg.dll 会在**加载期**直接
 # 失败（0xC0000135 STATUS_DLL_NOT_FOUND，且**没有任何可读报错**，极难排查）。
 if(WIN32)
-    install(FILES $<TARGET_RUNTIME_DLLS:pls>
+    install(FILES $<TARGET_RUNTIME_DLLS:asg>
         DESTINATION bin/$<CONFIG>
     )
 endif()
@@ -314,40 +317,40 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/asg_scene_graph/include/
 )
 
 # ---------------------------------------------------------------------------
-# 包导出（find_package(pls CONFIG) 支持）
+# 包导出（find_package(asg CONFIG) 支持）
 #
 # 安装前缀下产出的包结构：
-#   include/pls/...                  公共头（上方 install(DIRECTORY)）
-#   lib/cmake/pls/pls-config.cmake   包配置（本段生成）
-#   lib/cmake/pls/plsTargets.cmake   导出目标 pls::pls（含 PLS_USE_DLL 与头文件路径）
-#   share/pls/shaders/               shader 契约资产（顶层 CMakeLists.txt 安装）
+#   include/asg/...                  公共头（上方 install(DIRECTORY)）
+#   lib/cmake/asg/asg-config.cmake   包配置（本段生成）
+#   lib/cmake/asg/asgTargets.cmake   导出目标 asg::scenegraph（含 ASG_USE_DLL 与头文件路径）
+#   share/asg/shaders/               shader 契约资产（顶层 CMakeLists.txt 安装）
 #
 # 目的：让外部工程（将来的独立 examples 工程等）以 **install 产物为唯一依赖** 消费
-# pls，不再依赖源码树布局（find_package(pls CONFIG REQUIRED) + pls::pls）。
+# asg，不再依赖源码树布局（find_package(asg CONFIG REQUIRED) + asg::scenegraph）。
 # ---------------------------------------------------------------------------
-install(EXPORT plsTargets
-    NAMESPACE pls::
-    DESTINATION lib/cmake/pls
+install(EXPORT asgTargets
+    NAMESPACE asg::
+    DESTINATION lib/cmake/asg
 )
 
 include(CMakePackageConfigHelpers)
 
 configure_package_config_file(
-    ${PROJECT_SOURCE_DIR}/cmake/pls-config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/pls-config.cmake
-    INSTALL_DESTINATION lib/cmake/pls
+    ${PROJECT_SOURCE_DIR}/cmake/asg-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+    INSTALL_DESTINATION lib/cmake/asg
 )
 
 write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/pls-config-version.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
     VERSION ${PROJECT_VERSION}
     COMPATIBILITY SameMajorVersion
 )
 
 install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/pls-config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/pls-config-version.cmake
-    DESTINATION lib/cmake/pls
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
+    DESTINATION lib/cmake/asg
 )
 
 # C++20 已在顶层设置。

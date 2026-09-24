@@ -1,9 +1,9 @@
-#include <pls/nodes/group.h>
+#include <asg/nodes/group.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
-namespace pls
+namespace asg
 {
 
 Group::Group(size_t num_children) : children_(num_children)
@@ -47,7 +47,7 @@ void Group::traverse(ConstVisitor& visitor) const
 
 const char* Group::class_name() const noexcept
 {
-    return "pls::Group";
+    return "asg::Group";
 }
 
 void Group::read(Input& input)
@@ -110,4 +110,4 @@ int Group::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

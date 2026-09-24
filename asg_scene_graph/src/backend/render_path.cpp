@@ -5,7 +5,7 @@
 #include "gl_compat_path.h"
 #include "modern_path.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -26,4 +26,4 @@ std::unique_ptr<RenderPath> create_render_path(const DgContext& dg_context)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

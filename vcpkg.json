@@ -1,7 +1,7 @@
 {
-  "name": "pls",
+  "name": "asg",
   "version-string": "0.1.0",
-  "description": "PLS - Please, Let it show. A scene graph backed by Diligent Engine.",
+  "description": "asg — Agnostic Scene Graph（asg_scene_graph）+ data bridge + samples, backed by Diligent Engine.",
   "dependencies": [
     "catch2",
     "glfw3",

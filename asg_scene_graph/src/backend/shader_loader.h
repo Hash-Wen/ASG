@@ -5,26 +5,26 @@
 // 运行期**经 pls io 读文本**再交给 CreateShader（宽字符 fopen，中文路径安全；勿让 DG 按其
 // 窄文件系统自读，否则不进本项目的路径搜索规则且不吃中文路径）。
 // 文件解析顺序（资源位置解耦——搬目录/拆工程只改搜索列表，不惊动代码）：
-//   1) 环境变量 PLS_SHADER_PATH/shaders/<file>（显式覆盖）
+//   1) 环境变量 ASG_SHADER_PATH/shaders/<file>（显式覆盖）
 //   2) exe 同目录 shaders/<file>（examples POST_BUILD copy_directory 产物）
 //   3) 当前工作目录 shaders/<file>
 
 #include <string>
 
-#include <pls/io/path.h>
+#include <asg/io/path.h>
 
 #include "shader_contract.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
 
 // 解析 shader 文件的实际路径（未命中前两项时返回相对路径 "shaders/<file>"）。
-pls::Path resolve_shader_file(const pls::Path& file_name);
+asg::Path resolve_shader_file(const asg::Path& file_name);
 
 // 读取 shader 文件全文（UTF-8 字节原样返回）。失败返回空串。
-std::string load_shader_text(const pls::Path& file_name);
+std::string load_shader_text(const asg::Path& file_name);
 
 // ---------------------------------------------------------------------------
 // 带 include 展开 + 契约校验的加载（v4 F.4：外部 shader 接入的基础设施）
@@ -44,7 +44,7 @@ struct ShaderLoadResult
 //   - 平台重定向：`#include "pls_psinput.hlsli"` 在 GL 平台展开为 pls_psinput_gl.hlsli
 //     （成员名相同、语义索引各端自定，见契约文档 §4.3）；
 //   - 校验按 (platform, stage) 检查必含/禁含的资源名；真源见 shader_contract.h。
-ShaderLoadResult load_shader(const pls::Path& file_name, shader_contract::Platform platform,
+ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platform platform,
                              shader_contract::Stage stage);
 
 // ---------------------------------------------------------------------------
@@ -92,8 +92,8 @@ struct ShaderProgramResult
 // （`k_abi_wrapper_gl_cull`：多收 `SV_IsFrontFace` + 首行 `discard`），双面 → 原包装源。
 // 为什么要有这个参数：DG 的 GL 后端不应用 PSO 的 `CullMode`（`gl_backend.md` §8.10）⇒ 剔除只能在
 // 着色器层做；而"单面/双面"是**材质级常量**，正好用**已有的** `double_sided` PSO 变体维度承担。
-ShaderProgramResult load_shader_program(const pls::Path& file_name, shader_contract::Platform platform,
+ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contract::Platform platform,
                                         bool cull_backface = false);
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

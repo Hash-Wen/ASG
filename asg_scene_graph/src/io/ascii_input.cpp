@@ -1,11 +1,11 @@
-#include <pls/io/ascii_input.h>
+#include <asg/io/ascii_input.h>
 
-#include <pls/io/logger.h>
+#include <asg/io/logger.h>
 
 #include <charconv>
 #include <system_error>
 
-namespace pls
+namespace asg
 {
 
 AsciiInput::AsciiInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const Options> options) :
@@ -188,4 +188,4 @@ ref_ptr<Object> AsciiInput::read()
     return object;
 }
 
-} // namespace pls
+} // namespace asg

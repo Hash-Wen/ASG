@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/allocator.h + intrusive_allocator.h（族 4 内存族补测，
+// 测 include/asg/core/allocator.h + intrusive_allocator.h（族 4 内存族补测，
 // 2026-09-04）。现有 memory_slots_test 覆盖 MemorySlots 槽位不变量。
 //
 // 覆盖：
@@ -13,8 +13,8 @@
 //      关闭 P2 第 6 项（"report() 补 validate()"）。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/allocator.h>
-#include <pls/core/intrusive_allocator.h>
+#include <asg/core/allocator.h>
+#include <asg/core/intrusive_allocator.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -25,8 +25,8 @@
 
 TEST_CASE("core/allocator.h IntrusiveAllocator 块分配基本路径", "[core][allocator][memory]")
 {
-    pls::IntrusiveAllocator alloc;
-    void* p = alloc.allocate(32, pls::AllocatorAffinity::Nodes);
+    asg::IntrusiveAllocator alloc;
+    void* p = alloc.allocate(32, asg::AllocatorAffinity::Nodes);
     REQUIRE(p != nullptr);
     auto* bytes = static_cast<std::uint8_t*>(p);
     bytes[0] = 1;
@@ -36,7 +36,7 @@ TEST_CASE("core/allocator.h IntrusiveAllocator 块分配基本路径", "[core][a
 
     // 归还后可再次分配（复用空闲槽位）。
     REQUIRE(alloc.deallocate(p, 32));
-    void* p2 = alloc.allocate(16, pls::AllocatorAffinity::Nodes);
+    void* p2 = alloc.allocate(16, asg::AllocatorAffinity::Nodes);
     REQUIRE(p2 != nullptr);
     REQUIRE(alloc.deallocate(p2, 16));
 
@@ -49,7 +49,7 @@ TEST_CASE("core/allocator.h IntrusiveAllocator 块分配基本路径", "[core][a
 
 TEST_CASE("core/allocator.h 超大分配退回对齐 new", "[core][allocator][memory]")
 {
-    pls::IntrusiveAllocator alloc;
+    asg::IntrusiveAllocator alloc;
     // 超过块内最大可分配 (2^15-2)*4 字节 → 退回 operator new（**不进块池**）。
     const size_t huge = (std::size_t(1) << 15) * 4u * 2u;
     void* p = alloc.allocate(huge);
@@ -70,18 +70,18 @@ TEST_CASE("core/allocator.h 超大分配退回对齐 new", "[core][allocator][me
 TEST_CASE("core/allocator.h 单例与自由函数 / affinity 适配器", "[core][allocator][memory]")
 {
     // 进程级单例存在，自由 allocate/deallocate 转发到它。
-    void* p = pls::allocate(64, pls::AllocatorAffinity::Objects);
+    void* p = asg::allocate(64, asg::AllocatorAffinity::Objects);
     REQUIRE(p != nullptr);
-    pls::deallocate(p, 64);
+    asg::deallocate(p, 64);
 
-    auto& inst = pls::Allocator::instance();
+    auto& inst = asg::Allocator::instance();
     REQUIRE(inst != nullptr);
     void* q = inst->allocate(16);
     REQUIRE(q != nullptr);
     REQUIRE(inst->deallocate(q, 16));
 
     // affinity 适配器：std::vector 按 Nodes 亲和性分池分配。
-    std::vector<std::int32_t, pls::allocator_affinity_nodes<std::int32_t>> v;
+    std::vector<std::int32_t, asg::allocator_affinity_nodes<std::int32_t>> v;
     v.push_back(1);
     v.push_back(2);
     v.push_back(3);
@@ -96,10 +96,10 @@ TEST_CASE("core/allocator.h 单例与自由函数 / affinity 适配器", "[core]
 
 TEST_CASE("core/allocator.h delete_empty_memory_blocks 记账语义", "[core][allocator][memory][accounting]")
 {
-    pls::IntrusiveAllocator alloc;
+    asg::IntrusiveAllocator alloc;
 
     // 小分配走块池 ⇒ 建出至少一个块（默认块大小 512KB）。
-    void* p = alloc.allocate(64, pls::AllocatorAffinity::Data);
+    void* p = alloc.allocate(64, asg::AllocatorAffinity::Data);
     REQUIRE(p != nullptr);
     const size_t memory_before = alloc.total_memory_size();
     REQUIRE(memory_before > 0);
@@ -122,7 +122,7 @@ TEST_CASE("core/allocator.h delete_empty_memory_blocks 记账语义", "[core][al
     REQUIRE(alloc.total_available_size() == 0);
 
     // 删空块后池可重建（删的是闲置内存，不是把分配器废掉）。
-    void* q = alloc.allocate(64, pls::AllocatorAffinity::Data);
+    void* q = alloc.allocate(64, asg::AllocatorAffinity::Data);
     REQUIRE(q != nullptr);
     REQUIRE(alloc.validate());
     REQUIRE(alloc.deallocate(q, 64));
@@ -130,12 +130,12 @@ TEST_CASE("core/allocator.h delete_empty_memory_blocks 记账语义", "[core][al
 
 TEST_CASE("core/allocator.h 空槽合并路径与亲和性隔离 / report 带校验", "[core][allocator][memory][validate]")
 {
-    pls::IntrusiveAllocator alloc;
+    asg::IntrusiveAllocator alloc;
 
     // 同池连续三块 → **乱序释放**，覆盖 standalone / 合并各分支，每步都要求结构自洽。
-    void* a = alloc.allocate(64, pls::AllocatorAffinity::Nodes);
-    void* b = alloc.allocate(128, pls::AllocatorAffinity::Nodes);
-    void* c = alloc.allocate(64, pls::AllocatorAffinity::Nodes);
+    void* a = alloc.allocate(64, asg::AllocatorAffinity::Nodes);
+    void* b = alloc.allocate(128, asg::AllocatorAffinity::Nodes);
+    void* c = alloc.allocate(64, asg::AllocatorAffinity::Nodes);
     REQUIRE(a != nullptr);
     REQUIRE(b != nullptr);
     REQUIRE(c != nullptr);
@@ -149,8 +149,8 @@ TEST_CASE("core/allocator.h 空槽合并路径与亲和性隔离 / report 带校
     REQUIRE(alloc.validate());
 
     // 亲和性隔离：不同池各自建块，地址互不重叠。
-    void* data_ptr = alloc.allocate(64, pls::AllocatorAffinity::Data);
-    void* physics_ptr = alloc.allocate(64, pls::AllocatorAffinity::Physics);
+    void* data_ptr = alloc.allocate(64, asg::AllocatorAffinity::Data);
+    void* physics_ptr = alloc.allocate(64, asg::AllocatorAffinity::Physics);
     REQUIRE(data_ptr != nullptr);
     REQUIRE(physics_ptr != nullptr);
     REQUIRE(data_ptr != physics_ptr);

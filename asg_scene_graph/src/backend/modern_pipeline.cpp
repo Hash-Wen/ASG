@@ -6,9 +6,9 @@
 
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp" // v5 G3：draw_sky 写 SkyParams
 
-#include <pls/io/logger.h>
-#include <pls/io/path.h>
-#include <pls/state/sampler.h>
+#include <asg/io/logger.h>
+#include <asg/io/path.h>
+#include <asg/state/sampler.h>
 
 #include <algorithm>
 #include <cstring>
@@ -27,7 +27,7 @@
 #include "Graphics/GraphicsEngine/interface/ShaderResourceVariable.h"
 #include "Graphics/GraphicsTools/interface/MapHelper.hpp"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -91,10 +91,10 @@ bool ModernPipeline::create()
     // `#pragma fragment` 标记入口，加载器按 pragma 切分为两份源（各自过契约校验，
     // 使 VS 编译单元不含 PS 的资源声明）。见契约文档 §7 与 load_shader_program。
     const ShaderProgramResult program =
-        load_shader_program(pls::Path("record.hlsl"), shader_contract::Platform::modern);
+        load_shader_program(asg::Path("record.hlsl"), shader_contract::Platform::modern);
     if (!program.ok || !program.has_vertex)
     {
-        pls::error("[modern] load record.hlsl failed: {}",
+        asg::error("[modern] load record.hlsl failed: {}",
                    program.ok ? "内置 record.hlsl 必须提供 `#pragma vertex`" : program.error);
         return false;
     }
@@ -110,7 +110,7 @@ bool ModernPipeline::create()
     device_->CreateShader(vs_ci, &vs);
     if (!vs)
     {
-        pls::error("[modern] CreateShader(VS) failed");
+        asg::error("[modern] CreateShader(VS) failed");
         return false;
     }
 
@@ -125,7 +125,7 @@ bool ModernPipeline::create()
     device_->CreateShader(ps_ci, &ps);
     if (!ps)
     {
-        pls::error("[modern] CreateShader(PS) failed");
+        asg::error("[modern] CreateShader(PS) failed");
         return false;
     }
 
@@ -193,7 +193,7 @@ bool ModernPipeline::create()
         auto block = create_slot_block("ModernDrawItemSlots");
         if (!block)
         {
-            pls::error("[modern] CreateBuffer(DrawItem slot block 0) failed");
+            asg::error("[modern] CreateBuffer(DrawItem slot block 0) failed");
             return false;
         }
         draw_item_blocks_[i].push_back(std::move(block));
@@ -294,7 +294,7 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
     if (!new_pso)
     {
-        pls::error("[modern] CreateGraphicsPipelineState failed ({})", name);
+        asg::error("[modern] CreateGraphicsPipelineState failed ({})", name);
         return {};
     }
     return new_pso;
@@ -325,11 +325,11 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     //   文件给了 `#pragma vertex` → T2b（用户 VS + 用户 PS）；
     //   否则 → T2a（复用内置 vs_shader_，只换 PS；含"无 pragma、整文件即 PS"的最简写法）。
     const ShaderProgramResult program =
-        load_shader_program(pls::Path(shader_file), shader_contract::Platform::modern);
+        load_shader_program(asg::Path(shader_file), shader_contract::Platform::modern);
     if (!program.ok)
     {
         rejected_shaders_.insert(shader_file);
-        pls::error("[modern] user shader '{}' rejected by contract check: {}", shader_file, program.error);
+        asg::error("[modern] user shader '{}' rejected by contract check: {}", shader_file, program.error);
         return nullptr;
     }
 
@@ -346,7 +346,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
         device_->CreateShader(vs_ci, &user_vs);
         if (!user_vs)
         {
-            pls::error("[modern] CreateShader(VS) failed for user shader '{}'", shader_file);
+            asg::error("[modern] CreateShader(VS) failed for user shader '{}'", shader_file);
             return nullptr;
         }
     }
@@ -363,7 +363,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     device_->CreateShader(ps_ci, &user_ps);
     if (!user_ps)
     {
-        pls::error("[modern] CreateShader(PS) failed for user shader '{}'", shader_file);
+        asg::error("[modern] CreateShader(PS) failed for user shader '{}'", shader_file);
         return nullptr;
     }
     // PSO 内部持有 VS/PS 引用 → 局部 shader 对象在此之后可安全释放。
@@ -382,12 +382,12 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
                                                             : "T2a：内置 VS + 用户 PS");
     const std::string vs_entry =
         program.has_vertex ? program.vertex_entry : std::string("<内置 vs_shader_>");
-    pls::info("[modern] user shader '{}' → {} (VS 入口 '{}', PS 入口 '{}', 剔除 '{}')", shader_file, track,
+    asg::info("[modern] user shader '{}' → {} (VS 入口 '{}', PS 入口 '{}', 剔除 '{}')", shader_file, track,
               vs_entry, program.pixel_entry, double_sided ? "双面/不剔除" : "单面/背面剔除");
     return stored;
 }
 
-Diligent::ISampler* ModernPipeline::sampler(const pls::Sampler* sampler_desc)
+Diligent::ISampler* ModernPipeline::sampler(const asg::Sampler* sampler_desc)
 {
     if (sampler_desc == nullptr)
     {
@@ -411,7 +411,7 @@ Diligent::ISampler* ModernPipeline::sampler(const pls::Sampler* sampler_desc)
     return stored;
 }
 
-void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& view_proj,
+void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& view_proj,
                               Diligent::ITextureView* sky_srv)
 {
     if (ctx == nullptr || sky_srv == nullptr || sky_unavailable_)
@@ -424,15 +424,15 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vi
     {
         // shader：**一阶段一文件**（两端同形态，理由见 sky_vs.hlsl 头注释），入口固定 "main"。
         // 走契约校验：天空盒有自己的 required 名单（Stage::sky_vertex / sky_pixel）。
-        const ShaderLoadResult vs_loaded = load_shader(pls::Path("sky_vs.hlsl"),
+        const ShaderLoadResult vs_loaded = load_shader(asg::Path("sky_vs.hlsl"),
                                                        shader_contract::Platform::modern,
                                                        shader_contract::Stage::sky_vertex);
-        const ShaderLoadResult ps_loaded = load_shader(pls::Path("sky_ps.hlsl"),
+        const ShaderLoadResult ps_loaded = load_shader(asg::Path("sky_ps.hlsl"),
                                                        shader_contract::Platform::modern,
                                                        shader_contract::Stage::sky_pixel);
         if (!vs_loaded.ok || !ps_loaded.ok)
         {
-            pls::error("[modern] sky shader rejected: VS={} PS={}",
+            asg::error("[modern] sky shader rejected: VS={} PS={}",
                        vs_loaded.ok ? std::string{"ok"} : vs_loaded.error,
                        ps_loaded.ok ? std::string{"ok"} : ps_loaded.error);
             sky_unavailable_ = true;
@@ -461,7 +461,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vi
 
         if (!vs || !ps)
         {
-            pls::error("[modern] sky CreateShader failed");
+            asg::error("[modern] sky CreateShader failed");
             sky_unavailable_ = true;
             return;
         }
@@ -498,7 +498,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vi
         device_->CreateGraphicsPipelineState(pso_ci, &sky_pso_);
         if (!sky_pso_)
         {
-            pls::error("[modern] sky CreateGraphicsPipelineState failed");
+            asg::error("[modern] sky CreateGraphicsPipelineState failed");
             sky_unavailable_ = true;
             return;
         }
@@ -513,7 +513,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vi
         device_->CreateBuffer(bd, nullptr, &sky_params_buffer_);
         if (!sky_params_buffer_)
         {
-            pls::error("[modern] sky CreateBuffer failed");
+            asg::error("[modern] sky CreateBuffer failed");
             sky_unavailable_ = true;
             return;
         }
@@ -521,7 +521,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const pls::mat4& vi
         sky_pso_->CreateShaderResourceBinding(&sky_srb_, true);
         if (!sky_srb_)
         {
-            pls::error("[modern] sky CreateShaderResourceBinding failed");
+            asg::error("[modern] sky CreateShaderResourceBinding failed");
             sky_unavailable_ = true;
             return;
         }
@@ -585,7 +585,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
     {
         if (!create_if_missing)
         {
-            pls::error("[modern] material SRB not prewarmed (path {}); draw skipped", path_index);
+            asg::error("[modern] material SRB not prewarmed (path {}); draw skipped", path_index);
             return nullptr;
         }
         cached = material_srbs_.emplace(key, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>{}).first;
@@ -633,7 +633,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         // 核心变量必须存在（缺任一项说明 PSO/shader 不匹配，属真错误）。
         if (mvp_var == nullptr || light_var == nullptr || draw_var == nullptr)
         {
-            pls::error("[modern] material SRB core variable lookup failed ({} / {} / {})",
+            asg::error("[modern] material SRB core variable lookup failed ({} / {} / {})",
                        shader_contract::k_scene_attribs, shader_contract::k_light_params,
                        shader_contract::k_draw_item);
             srb.Release();
@@ -736,7 +736,7 @@ bool ModernPipeline::ensure_slot_blocks(size_t blocks)
     }
     if (draw_item_blocks_.size() != num_srbs_)
     {
-        pls::error("[modern] ensure_slot_blocks called before create()");
+        asg::error("[modern] ensure_slot_blocks called before create()");
         return false;
     }
     for (size_t path = 0; path < num_srbs_; ++path)
@@ -747,7 +747,7 @@ bool ModernPipeline::ensure_slot_blocks(size_t blocks)
             auto block = create_slot_block("ModernDrawItemSlots");
             if (!block)
             {
-                pls::error("[modern] CreateBuffer(DrawItem slot block {}) failed (path {})", path_blocks.size(),
+                asg::error("[modern] CreateBuffer(DrawItem slot block {}) failed (path {})", path_blocks.size(),
                            path);
                 return false;
             }
@@ -774,7 +774,7 @@ size_t ModernPipeline::write_slot_block(Diligent::IDeviceContext* ctx, size_t pa
     }
     if (block_index >= draw_item_blocks_[path_index].size())
     {
-        pls::error("[modern] slot block {} not prepared (path {}) — call ensure_slot_blocks first",
+        asg::error("[modern] slot block {} not prepared (path {}) — call ensure_slot_blocks first",
                    block_index, path_index);
         return 0;
     }
@@ -787,7 +787,7 @@ size_t ModernPipeline::write_slot_block(Diligent::IDeviceContext* ctx, size_t pa
                                    MAP_FLAG_DISCARD);
     if (!mapped)
     {
-        pls::error("[modern] DrawItem slot block Map failed (path {} block {})", path_index, block_index);
+        asg::error("[modern] DrawItem slot block Map failed (path {} block {})", path_index, block_index);
         return 0;
     }
     auto* base = static_cast<std::uint8_t*>(mapped);
@@ -844,4 +844,4 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

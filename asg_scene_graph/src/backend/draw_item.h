@@ -12,15 +12,15 @@
 
 #include <cstdint>
 
-#include <pls/maths/mat3.h>
-#include <pls/maths/mat4.h>
-#include <pls/maths/transform.h>
-#include <pls/maths/vec4.h>
+#include <asg/maths/mat3.h>
+#include <asg/maths/mat4.h>
+#include <asg/maths/transform.h>
+#include <asg/maths/vec4.h>
 
 #include "material_util.h"
 #include "scene_collect.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -30,16 +30,16 @@ namespace backend
 // base_color.rgb→color、emissive→属性、slices→属性）。
 struct DrawItemData
 {
-    pls::mat4 world{};                            // 世界矩阵（列主序）
+    asg::mat4 world{};                            // 世界矩阵（列主序）
     // world 的逆转置（法线变换；非均匀缩放下线性部分会歪斜，见 ST 里程碑结论）。
     // 现代端 shader 用 mul((float3x3)g_normal, n)；GL 侧 geometry_cache 目前自算同式。
-    pls::mat4 normal_matrix{};
-    pls::vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f}; // 材质主色系数（× 顶点色 × 贴图）
-    pls::vec4 emissive{0.0f, 0.0f, 0.0f, 1.0f};   // 自发光系数（× emissive 贴图）
+    asg::mat4 normal_matrix{};
+    asg::vec4 base_color{1.0f, 1.0f, 1.0f, 1.0f}; // 材质主色系数（× 顶点色 × 贴图）
+    asg::vec4 emissive{0.0f, 0.0f, 0.0f, 1.0f};   // 自发光系数（× emissive 贴图）
     float base_slice = 0.0f;                      // 主色贴图 slice（GL 折顶点用；现代端随槽传）
     float emissive_slice = 0.0f;                  // 自发光贴图 slice（同上）
     // 用户自定义 shader 参数（v4 F.4 收尾验证实例）：现代端随槽传、GL 端折进顶点。
-    pls::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
+    asg::vec4 shader_params{1.0f, 1.0f, 1.0f, 1.0f};
     // PBR 金属度 / 粗糙度（v5 G2；glTF `metallicFactor` / `roughnessFactor`，缺省 1.0）：
     // 现代端写进槽的 g_pbr.xy；GL 端折进顶点（ATTRIB8，float2）。
     float metallic = 1.0f;
@@ -90,8 +90,8 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     out.world = item.world;
     // 法线矩阵与 GL 侧 geometry_cache 同式（mat3 逆转置）→ 两轨数值一致，避免对拍出现
     // 与实现无关的精度差。存进 mat4 的前 3 列（第 4 列留 0），shader 取 (float3x3) 使用。
-    const pls::mat3 normal_matrix = pls::transpose(pls::inverse_3x3(item.world));
-    out.normal_matrix = pls::mat4{};
+    const asg::mat3 normal_matrix = asg::transpose(asg::inverse_3x3(item.world));
+    out.normal_matrix = asg::mat4{};
     for (int c = 0; c < 3; ++c)
     {
         for (int r = 0; r < 3; ++r)
@@ -109,9 +109,9 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     }
     else
     {
-        out.base_color = pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
-        out.emissive = pls::vec4{0.0f, 0.0f, 0.0f, 1.0f};
-        out.shader_params = pls::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+        out.base_color = asg::vec4{1.0f, 1.0f, 1.0f, 1.0f};
+        out.emissive = asg::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+        out.shader_params = asg::vec4{1.0f, 1.0f, 1.0f, 1.0f};
         // 与 material_util.h 的无材质回退一致（metallic 0.0 = 电介质，见 Material 成员注释；
         // roughness 1.0 = glTF 规范默认）。
         out.metallic = 0.0f;
@@ -120,4 +120,4 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

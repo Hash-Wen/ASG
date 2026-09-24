@@ -8,11 +8,11 @@
 // 这样 stream.h 即使暂时无人 include，也能被持续验证。
 // ---------------------------------------------------------------------------
 
-#include <pls/io/stream.h>
+#include <asg/io/stream.h>
 
-#include <pls/maths/transform.h>
+#include <asg/maths/transform.h>
 
-namespace pls
+namespace asg
 {
 
 namespace detail
@@ -77,4 +77,4 @@ namespace detail
 
 } // namespace detail
 
-} // namespace pls
+} // namespace asg

@@ -1,14 +1,14 @@
-#include <pls/nodes/compute_bounds.h>
+#include <asg/nodes/compute_bounds.h>
 
-#include <pls/core/data.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/matrix_transform.h>
-#include <pls/nodes/node.h>
+#include <asg/core/data.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/node.h>
 
 #include <cstdint>
 #include <cstring>
 
-namespace pls
+namespace asg
 {
 
 void ComputeBounds::apply(const Node& node)
@@ -109,4 +109,4 @@ void ComputeBounds::apply(const Geometry& geometry)
     }
 }
 
-} // namespace pls
+} // namespace asg

@@ -1,15 +1,15 @@
-#include <pls/core/asset.h>
+#include <asg/core/asset.h>
 
-#include <pls/core/copy_op.h>
-#include <pls/core/data.h> // snapshot() 返回 map<string, ref_ptr<Data>> ⇒ 需 Data 完整
-#include <pls/core/metadata.h>
+#include <asg/core/copy_op.h>
+#include <asg/core/data.h> // snapshot() 返回 map<string, ref_ptr<Data>> ⇒ 需 Data 完整
+#include <asg/core/metadata.h>
 
 #include <chrono>
 #include <cstdint>
 #include <random>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 namespace
 {
@@ -220,4 +220,4 @@ Metadata* Asset::get_or_create_metadata()
     return metadata_.get();
 }
 
-} // namespace pls
+} // namespace asg

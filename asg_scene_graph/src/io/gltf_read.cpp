@@ -17,19 +17,19 @@
 //     即灯的位置 / 朝向（规范：灯位置 = 节点原点、灯方向 = 节点本地 **−Z**）
 // ---------------------------------------------------------------------------
 
-#include <pls/io/gltf.h>
+#include <asg/io/gltf.h>
 
-#include <pls/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
-#include <pls/core/array.h>
-#include <pls/core/asset.h>
-#include <pls/io/extras.h>
-#include <pls/io/logger.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/maths/quat.h> // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）
-#include <pls/nodes/matrix_transform.h>
-#include <pls/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
-#include <pls/state/material.h>
+#include <asg/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
+#include <asg/core/array.h>
+#include <asg/core/asset.h>
+#include <asg/io/extras.h>
+#include <asg/io/logger.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/maths/quat.h> // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
+#include <asg/state/material.h>
 
 #include "base64.h" // Data URI（`{Compat, Embedded}`）解码；与 extras 的 BLOB 共用同一实现
 
@@ -44,7 +44,7 @@
 #include <utility>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace
 {
@@ -773,7 +773,7 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
                                     static_cast<float>(r[2].GetDouble()),
                                     static_cast<float>(r[3].GetDouble()));
                 // 先按范数归一：文件里若是非单位四元数，`q * v` 会带缩放 ⇒ 除范数消掉
-                const float norm = pls::length(rotation);
+                const float norm = asg::length(rotation);
                 if (norm > 0.0f)
                 {
                     const vec3 direction = (rotation * vec3(0.0f, 0.0f, -1.0f)) * (1.0f / norm);
@@ -1076,4 +1076,4 @@ ref_ptr<Object> read_gltf(const Path& filename)
     return reader.build();
 }
 
-} // namespace pls
+} // namespace asg

@@ -4,12 +4,12 @@
 // 函数放匿名命名空间；sqrt 改用 std::sqrt。
 // ---------------------------------------------------------------------------
 
-#include <pls/maths/transform.h>
+#include <asg/maths/transform.h>
 
 #include <cmath>
 #include <limits>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -399,4 +399,4 @@ bool transform(CoordinateConvention source, CoordinateConvention destination, dm
     return true;
 }
 
-} // namespace pls
+} // namespace asg

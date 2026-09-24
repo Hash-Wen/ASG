@@ -1,6 +1,6 @@
-#include <pls/core/observer_hook.h>
+#include <asg/core/observer_hook.h>
 
-namespace pls
+namespace asg
 {
 
 ObserverHook::ObserverHook(Object* object) : connected_object_(object) {}
@@ -45,4 +45,4 @@ void ObserverHook::reset_connected_object()
     connected_object_ = nullptr;
 }
 
-} // namespace pls
+} // namespace asg

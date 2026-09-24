@@ -1,12 +1,12 @@
-#include <pls/state/light.h>
+#include <asg/state/light.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <string>
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -76,7 +76,7 @@ ref_ptr<Object> Light::clone(const CopyOp& copyop) const
 
 const char* Light::class_name() const noexcept
 {
-    return "pls::Light";
+    return "asg::Light";
 }
 
 void Light::read(Input& input)
@@ -129,7 +129,7 @@ ref_ptr<Object> AmbientLight::clone(const CopyOp& copyop) const
 
 const char* AmbientLight::class_name() const noexcept
 {
-    return "pls::AmbientLight";
+    return "asg::AmbientLight";
 }
 
 void AmbientLight::read(Input& input)
@@ -175,7 +175,7 @@ ref_ptr<Object> DirectionalLight::clone(const CopyOp& copyop) const
 
 const char* DirectionalLight::class_name() const noexcept
 {
-    return "pls::DirectionalLight";
+    return "asg::DirectionalLight";
 }
 
 void DirectionalLight::read(Input& input)
@@ -228,7 +228,7 @@ ref_ptr<Object> PointLight::clone(const CopyOp& copyop) const
 
 const char* PointLight::class_name() const noexcept
 {
-    return "pls::PointLight";
+    return "asg::PointLight";
 }
 
 void PointLight::read(Input& input)
@@ -282,7 +282,7 @@ ref_ptr<Object> SpotLight::clone(const CopyOp& copyop) const
 
 const char* SpotLight::class_name() const noexcept
 {
-    return "pls::SpotLight";
+    return "asg::SpotLight";
 }
 
 void SpotLight::read(Input& input)
@@ -335,4 +335,4 @@ int SpotLight::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

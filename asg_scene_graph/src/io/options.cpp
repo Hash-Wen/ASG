@@ -1,11 +1,11 @@
-#include <pls/io/options.h>
+#include <asg/io/options.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
-#include <pls/io/path.h>
-#include <pls/io/reader_writer.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
+#include <asg/io/path.h>
+#include <asg/io/reader_writer.h>
 
-namespace pls
+namespace asg
 {
 
 Options::Options()
@@ -46,7 +46,7 @@ Options::~Options() = default;
 
 const char* Options::class_name() const noexcept
 {
-    return "pls::Options";
+    return "asg::Options";
 }
 
 void Options::add(const ref_ptr<ReaderWriter>& reader_writer)
@@ -133,4 +133,4 @@ ref_ptr<const Options> prepend_path_to_options_if_required(const Path& filename,
     return duplicate;
 }
 
-} // namespace pls
+} // namespace asg

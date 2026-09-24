@@ -1,9 +1,9 @@
-#include <pls/state/sampler.h>
+#include <asg/state/sampler.h>
 
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -42,7 +42,7 @@ ref_ptr<Object> Sampler::clone(const CopyOp& copyop) const
 
 const char* Sampler::class_name() const noexcept
 {
-    return "pls::Sampler";
+    return "asg::Sampler";
 }
 
 void Sampler::read(Input& input)
@@ -109,4 +109,4 @@ int Sampler::compare(const Object& rhs) const
     return 0;
 }
 
-} // namespace pls
+} // namespace asg

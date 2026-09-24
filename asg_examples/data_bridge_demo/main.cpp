@@ -1,15 +1,15 @@
-// D3 验证示例：Options 挂 AssimpReaderWriter，用 pls::read 读 .obj 模型，
-// 验证 assimp 导入 + aiScene → pls::Node 转换（position + uv + indices）。
+// D3 验证示例：Options 挂 AssimpReaderWriter，用 asg::read 读 .obj 模型，
+// 验证 assimp 导入 + aiScene → asg::Node 转换（position + uv + indices）。
 // 用法：data_bridge_demo [model.obj]（默认读同目录 box.obj）。
 // 输出：转换出的场景树结构（根节点类型 + 各 Geometry 的顶点/UV/索引数）。
 
-#include <pls_data_bridge/assimp_reader_writer.h>
+#include <asg/db/assimp_reader_writer.h>
 
-#include <pls/io/options.h>
-#include <pls/io/read.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/node.h>
+#include <asg/io/options.h>
+#include <asg/io/read.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/node.h>
 
 #include <cstdio>
 
@@ -17,13 +17,13 @@ namespace
 {
 
 // 递归打印场景树：统计每个 Geometry 的顶点/UV/索引数，验证 D3 转换正确。
-void dump(const pls::Node& node, int depth, int& geometry_count)
+void dump(const asg::Node& node, int depth, int& geometry_count)
 {
     for (int i = 0; i < depth; ++i)
     {
         std::printf("  ");
     }
-    if (const auto* geometry = dynamic_cast<const pls::Geometry*>(&node))
+    if (const auto* geometry = dynamic_cast<const asg::Geometry*>(&node))
     {
         ++geometry_count;
         const auto vertices = geometry->vertex_array ? geometry->vertex_array->value_count() : 0;
@@ -35,7 +35,7 @@ void dump(const pls::Node& node, int depth, int& geometry_count)
                     has_texture ? static_cast<int>(geometry->image->height()) : 0);
         return;
     }
-    if (const auto* group = dynamic_cast<const pls::Group*>(&node))
+    if (const auto* group = dynamic_cast<const asg::Group*>(&node))
     {
         std::printf("Group: %zu children\n", group->children().size());
         for (const auto& child : group->children())
@@ -53,17 +53,17 @@ int main(int argc, char* argv[])
 {
     const char* model = (argc > 1) ? argv[1] : "box.obj";
 
-    // Options 挂 assimp 插件：pls::read 按扩展名分发到 AssimpReaderWriter。
-    auto options = pls::Options::create(pls_data_bridge::AssimpReaderWriter::create());
+    // Options 挂 assimp 插件：asg::read 按扩展名分发到 AssimpReaderWriter。
+    auto options = asg::Options::create(asg::db::AssimpReaderWriter::create());
 
-    auto result = pls::read(model, options);
+    auto result = asg::read(model, options);
     if (!result.is_ok())
     {
         std::printf("read error: %s\n", result.status().to_string().c_str());
         return 1;
     }
 
-    auto* node = dynamic_cast<pls::Node*>(result.value().get());
+    auto* node = dynamic_cast<asg::Node*>(result.value().get());
     if (!node)
     {
         std::printf("read '%s' -> unexpected result (not a Node)\n", model);

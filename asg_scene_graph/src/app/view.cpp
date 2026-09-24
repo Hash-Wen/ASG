@@ -1,8 +1,8 @@
-#include <pls/app/view.h>
+#include <asg/app/view.h>
 
 #include <utility>
 
-namespace pls
+namespace asg
 {
 
 View::View(ref_ptr<Camera> camera, ref_ptr<Node> scene_graph) : camera_(std::move(camera))
@@ -31,7 +31,7 @@ ref_ptr<Object> View::clone(const CopyOp& copyop) const
 
 const char* View::class_name() const noexcept
 {
-    return "pls::View";
+    return "asg::View";
 }
 
-} // namespace pls
+} // namespace asg

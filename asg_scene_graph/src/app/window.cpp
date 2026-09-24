@@ -1,13 +1,13 @@
 // Window 实现：封装 GLFW 窗口与 RenderEngine，打通「开窗 → 清屏呈现」链路。
 
-#include <pls/app/window.h>
+#include <asg/app/window.h>
 
-#include <pls/app/view.h>
-#include <pls/ui/key_event.h>
-#include <pls/ui/pointer_event.h>
-#include <pls/ui/scroll_wheel_event.h>
-#include <pls/ui/window_event.h>
-#include <pls/backend/render_engine.h>
+#include <asg/app/view.h>
+#include <asg/ui/key_event.h>
+#include <asg/ui/pointer_event.h>
+#include <asg/ui/scroll_wheel_event.h>
+#include <asg/ui/window_event.h>
+#include <asg/backend/render_engine.h>
 
 #include <GLFW/glfw3.h>
 
@@ -19,7 +19,7 @@
 #include <algorithm>
 #include <cstdint>
 
-namespace pls
+namespace asg
 {
 
 // ---------------------------------------------------------------------------
@@ -456,7 +456,7 @@ void Window::set_position(int frame_x, int frame_y)
 
 const char* Window::class_name() const noexcept
 {
-    return "pls::Window";
+    return "asg::Window";
 }
 
-} // namespace pls
+} // namespace asg

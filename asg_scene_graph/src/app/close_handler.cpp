@@ -1,12 +1,12 @@
 // CloseHandler 实现：响应 Esc 键 / 关闭请求，关闭产生事件的窗口。
 
-#include <pls/app/close_handler.h>
+#include <asg/app/close_handler.h>
 
-#include <pls/ui/key_event.h>
-#include <pls/app/window.h>
-#include <pls/ui/window_event.h>
+#include <asg/ui/key_event.h>
+#include <asg/app/window.h>
+#include <asg/ui/window_event.h>
 
-namespace pls
+namespace asg
 {
 
 ref_ptr<CloseHandler> CloseHandler::create()
@@ -27,7 +27,7 @@ void CloseHandler::apply(KeyPressEvent& event)
 
 const char* CloseHandler::class_name() const noexcept
 {
-    return "pls::CloseHandler";
+    return "asg::CloseHandler";
 }
 
-} // namespace pls
+} // namespace asg

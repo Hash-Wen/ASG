@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/scratch_memory.h（族 4 内存族补测，2026-09-04）。
+// 测 include/asg/core/scratch_memory.h（族 4 内存族补测，2026-09-04）。
 // 覆盖：num==0 返回 nullptr、基本分配与可写、release 后复用同一起始指针、
 // 超出当前块大小时链式增长（next 块）、返回指针按 sizeof(void*) 对齐。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/scratch_memory.h>
+#include <asg/core/scratch_memory.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -12,7 +12,7 @@
 
 TEST_CASE("core/scratch_memory.h arena 分配与 release 复用", "[core][scratch_memory][memory]")
 {
-    auto sm = pls::ScratchMemory::create(64);
+    auto sm = asg::ScratchMemory::create(64);
 
     // num == 0 → nullptr。
     REQUIRE(sm->allocate<int>(0) == nullptr);
@@ -39,7 +39,7 @@ TEST_CASE("core/scratch_memory.h arena 分配与 release 复用", "[core][scratc
 TEST_CASE("core/scratch_memory.h 链式增长与对齐", "[core][scratch_memory][memory]")
 {
     // 块只有 16 字节，分配 256 字节跨块：自动创建 next。
-    auto sm = pls::ScratchMemory::create(16);
+    auto sm = asg::ScratchMemory::create(16);
     std::uint8_t* p = sm->allocate<std::uint8_t>(256);
     REQUIRE(p != nullptr);
     p[0] = 1;

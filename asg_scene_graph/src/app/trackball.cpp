@@ -1,11 +1,11 @@
-#include <pls/app/trackball.h>
+#include <asg/app/trackball.h>
 
-#include <pls/app/window.h>
-#include <pls/maths/transform.h>
+#include <asg/app/window.h>
+#include <asg/maths/transform.h>
 
 #include <cmath>
 
-namespace pls
+namespace asg
 {
 
 ref_ptr<Trackball> Trackball::create()
@@ -22,7 +22,7 @@ Trackball::~Trackball() = default;
 
 const char* Trackball::class_name() const noexcept
 {
-    return "pls::Trackball";
+    return "asg::Trackball";
 }
 
 ref_ptr<LookAt> Trackball::look_at() const
@@ -255,4 +255,4 @@ void Trackball::apply(FocusOutEvent& event)
     button_mask_ = BUTTON_MASK_OFF;
 }
 
-} // namespace pls
+} // namespace asg

@@ -1,16 +1,16 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/memory_slots.h（内存块内子分配空闲槽位管理）。
+// 测 include/asg/core/memory_slots.h（内存块内子分配空闲槽位管理）。
 // 当前覆盖：对齐切分与前/后空隙、相邻槽双向合并、全部归还后恢复整块、
 // 空间不足失败、非法偏移归还 false、size 不符按记录归还、CheckActions 自检。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/memory_slots.h>
+#include <asg/core/memory_slots.h>
 
 #include <catch2/catch_test_macros.hpp>
 
 TEST_CASE("core/memory_slots.h reserve/release 槽位合并与不变量", "[core][memory_slots]")
 {
-    pls::MemorySlots slots(1000);
+    asg::MemorySlots slots(1000);
     REQUIRE(slots.total_memory_size() == 1000);
     REQUIRE(slots.empty());
     REQUIRE_FALSE(slots.full());
@@ -48,7 +48,7 @@ TEST_CASE("core/memory_slots.h reserve/release 槽位合并与不变量", "[core
     REQUIRE(slots.check());
 
     // CheckActions 路径（每次 reserve/release 后自动自检）。
-    pls::MemorySlots tracked(2048, pls::CheckActions);
+    asg::MemorySlots tracked(2048, asg::CheckActions);
     auto [ok_a, oa] = tracked.reserve(100, 256);
     auto [ok_b, ob] = tracked.reserve(300, 256);
     auto [ok_c, oc] = tracked.reserve(128, 1);

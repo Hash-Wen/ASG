@@ -6,16 +6,16 @@
 #include <cstring>
 #include <vector>
 
-#include <pls/core/array2d.h>
-#include <pls/io/logger.h>
-#include <pls/maths/vec4.h>
-#include <pls/state/image.h>
+#include <asg/core/array2d.h>
+#include <asg/io/logger.h>
+#include <asg/maths/vec4.h>
+#include <asg/state/image.h>
 
 // v5 G3 续（2026-09-15）：box filter 与 mip 链构建抽到 `mipmap_util.h` —— 与 GL 端 texture array
 // **共用同一套实现**（避免"两套 mip 算法悄悄不一致"换成新的跨端差异；见该文件头注释）。
 #include "mipmap_util.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -30,9 +30,9 @@ TextureCache::TextureCache(Diligent::IRenderDevice* device) : device_(device) {}
 
 TextureCache::~TextureCache() = default;
 
-bool TextureCache::create_texture(const pls::Image& image, Cached& out, bool srgb)
+bool TextureCache::create_texture(const asg::Image& image, Cached& out, bool srgb)
 {
-    const auto* pixels = dynamic_cast<const pls::Array2D<pls::ubvec4>*>(image.data.get());
+    const auto* pixels = dynamic_cast<const asg::Array2D<asg::ubvec4>*>(image.data.get());
     if (pixels == nullptr)
     {
         return false;
@@ -123,17 +123,17 @@ Diligent::ITextureView* TextureCache::white_srv_impl(bool linear)
     return slot.srv;
 }
 
-Diligent::ITextureView* TextureCache::ensure_srv(const pls::Image* image)
+Diligent::ITextureView* TextureCache::ensure_srv(const asg::Image* image)
 {
     return ensure_srv_impl(image, /*linear=*/false);
 }
 
-Diligent::ITextureView* TextureCache::ensure_srv_linear(const pls::Image* image)
+Diligent::ITextureView* TextureCache::ensure_srv_linear(const asg::Image* image)
 {
     return ensure_srv_impl(image, /*linear=*/true);
 }
 
-Diligent::ITextureView* TextureCache::ensure_srv_impl(const pls::Image* image, bool linear)
+Diligent::ITextureView* TextureCache::ensure_srv_impl(const asg::Image* image, bool linear)
 {
     if (image == nullptr || !image->data || !image->data->data_available())
     {
@@ -148,7 +148,7 @@ Diligent::ITextureView* TextureCache::ensure_srv_impl(const pls::Image* image, b
     Cached created;
     if (!create_texture(*image, created, /*srgb=*/!linear))
     {
-        pls::warn("[modern] failed to create independent texture ({}x{}); using white fallback",
+        asg::warn("[modern] failed to create independent texture ({}x{}); using white fallback",
                   image->width(), image->height());
         cache[image] = Cached{}; // 记空，避免每帧重试
         return white_srv_impl(linear);
@@ -159,4 +159,4 @@ Diligent::ITextureView* TextureCache::ensure_srv_impl(const pls::Image* image, b
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

@@ -1,9 +1,9 @@
-#include <pls/nodes/geometry_builder.h>
+#include <asg/nodes/geometry_builder.h>
 
-#include <pls/core/array.h>
-#include <pls/nodes/geometry.h>
+#include <asg/core/array.h>
+#include <asg/nodes/geometry.h>
 
-namespace pls
+namespace asg
 {
 
 ref_ptr<Geometry> create_box(const box& bb)
@@ -61,4 +61,4 @@ ref_ptr<Geometry> create_box(const box& bb)
     return geometry;
 }
 
-} // namespace pls
+} // namespace asg

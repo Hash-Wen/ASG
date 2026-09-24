@@ -16,17 +16,17 @@
 #include <algorithm>
 #include <vector>
 
-#include <pls/app/view.h>
-#include <pls/core/visitor.h>
-#include <pls/maths/mat4.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/matrix_transform.h>
-#include <pls/state/light.h>
+#include <asg/app/view.h>
+#include <asg/core/visitor.h>
+#include <asg/maths/mat4.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/light.h>
 
 #include "material_util.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -69,11 +69,11 @@ public:
 struct DrawGeometry
 {
     Geometry* geometry = nullptr;
-    pls::mat4 world{};
+    asg::mat4 world{};
 };
 
 // 递归访问子树的内部实现（矩阵栈：进入 MT 左乘其局部矩阵，Group 透传）。
-inline void collect_draw_children(const Group& group, const pls::mat4& parent_world,
+inline void collect_draw_children(const Group& group, const asg::mat4& parent_world,
                                   std::vector<DrawGeometry>& out)
 {
     for (const auto& child : group.children())
@@ -84,7 +84,7 @@ inline void collect_draw_children(const Group& group, const pls::mat4& parent_wo
         }
         if (const auto* mt = child->cast<const MatrixTransform>())
         {
-            const pls::mat4 child_world = parent_world * mt->matrix;
+            const asg::mat4 child_world = parent_world * mt->matrix;
             collect_draw_children(*mt, child_world, out);
         }
         else if (const auto* inner_group = child->cast<const Group>())
@@ -106,7 +106,7 @@ inline void collect_draw_children(const Group& group, const pls::mat4& parent_wo
 inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out)
 {
     out.clear();
-    collect_draw_children(view, pls::mat4{}, out);
+    collect_draw_children(view, asg::mat4{}, out);
 }
 
 // ---------------------------------------------------------------------------
@@ -118,14 +118,14 @@ inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out)
 struct LightInstance
 {
     const Light* light = nullptr;
-    pls::mat4 world{};
+    asg::mat4 world{};
 };
 
 // 局部位移向量/方向 → 世界方向：只取 world 的 **3×3 线性部分**（忽略平移），与法线变换同式
 // （`geometry_cache.cpp` 的 transform_direction 同一算法）。
-inline pls::vec3 light_world_direction(const pls::vec3& local, const pls::mat4& world)
+inline asg::vec3 light_world_direction(const asg::vec3& local, const asg::mat4& world)
 {
-    return pls::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z,
+    return asg::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z,
                      world.value[0][1] * local.x + world.value[1][1] * local.y + world.value[2][1] * local.z,
                      world.value[0][2] * local.x + world.value[1][2] * local.y + world.value[2][2] * local.z};
 }
@@ -133,9 +133,9 @@ inline pls::vec3 light_world_direction(const pls::vec3& local, const pls::mat4& 
 // 本地位置（点）→ 世界位置：`world × (position, 1)`（含平移）。
 // ⚠️ 单位矩阵时与"直接用局部值"**逐位一致**（1× 与 +0.0 均为精确运算），这是既有场景
 // 画面不变的前提（所有既有灯都挂在 View 下 → 单位变换）。
-inline pls::vec3 light_world_position(const pls::vec3& local, const pls::mat4& world)
+inline asg::vec3 light_world_position(const asg::vec3& local, const asg::mat4& world)
 {
-    return pls::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z +
+    return asg::vec3{world.value[0][0] * local.x + world.value[1][0] * local.y + world.value[2][0] * local.z +
                          world.value[3][0],
                      world.value[0][1] * local.x + world.value[1][1] * local.y + world.value[2][1] * local.z +
                          world.value[3][1],
@@ -145,7 +145,7 @@ inline pls::vec3 light_world_position(const pls::vec3& local, const pls::mat4& w
 
 // 递归收集子树里的灯（矩阵栈语义与 collect_draw_children 一致：进 MatrixTransform 左乘其
 // 局部矩阵，Group 透传）。灯是**叶子**（`Light : Node`，非 Group），故先判灯再判容器。
-inline void collect_light_children(const Group& group, const pls::mat4& parent_world,
+inline void collect_light_children(const Group& group, const asg::mat4& parent_world,
                                    std::vector<LightInstance>& out)
 {
     for (const auto& child : group.children())
@@ -173,14 +173,14 @@ inline void collect_light_children(const Group& group, const pls::mat4& parent_w
 inline void collect_lights(const Group& root, std::vector<LightInstance>& out)
 {
     out.clear();
-    collect_light_children(root, pls::mat4{}, out);
+    collect_light_children(root, asg::mat4{}, out);
 }
 
 // 取**环境图**（v5 G3，IBL 的光源本体）：收集到的灯里首个带环境图的环境光即返回其像素数据。
 // 语义：环境图随 `AmbientLight` 携带（`state/light.h`）⇒ "有没有环境" = "有没有挂带图的环境光"。
 // 返回 nullptr = 无环境图 → backend 回退**程序生成的渐变天空**（零资产也能跑，见 ibl_cache.h）。
 // 只取**首个**（多盏环境光时后者忽略，与 `pack_light_params` 对环境光的处理一致）。
-inline const pls::Image* environment_image(const std::vector<LightInstance>& lights)
+inline const asg::Image* environment_image(const std::vector<LightInstance>& lights)
 {
     for (const auto& instance : lights)
     {
@@ -270,4 +270,4 @@ inline std::vector<const void*> collect_emissive_keys(View& view)
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

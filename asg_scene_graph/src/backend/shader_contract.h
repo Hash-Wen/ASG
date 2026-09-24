@@ -17,7 +17,7 @@
 
 #include <cstddef>
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -178,4 +178,4 @@ enum class Stage
 
 } // namespace shader_contract
 } // namespace backend
-} // namespace pls
+} // namespace asg

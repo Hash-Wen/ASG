@@ -1,6 +1,6 @@
-#include <pls/io/file_system.h>
-#include <pls/io/logger.h>
-#include <pls/io/options.h>
+#include <asg/io/file_system.h>
+#include <asg/io/logger.h>
+#include <asg/io/options.h>
 
 #include <cassert>
 #include <cerrno>
@@ -32,7 +32,7 @@
 
 #include <limits.h>
 
-namespace pls
+namespace asg
 {
 
 // 环境变量列表的分隔符：Windows 用分号，其余平台用冒号。
@@ -213,7 +213,7 @@ bool make_directory(const Path& path)
         {
             // 已存在（EEXIST）不算失败：填充文件缓存时会并发命中同一目录，属正常情况。
             // 其余失败原因（权限/磁盘等）以 debug 级别输出，供排障。
-            pls::debug("make_directory({}) failed, errno={}", directory_to_create, errno);
+            asg::debug("make_directory({}) failed, errno={}", directory_to_create, errno);
             return false;
         }
     }
@@ -316,4 +316,4 @@ Paths directory_contents(const Path& directory_name)
 }
 #endif
 
-} // namespace pls
+} // namespace asg

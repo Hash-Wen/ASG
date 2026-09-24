@@ -1,15 +1,15 @@
-#include <pls/core/external.h>
+#include <asg/core/external.h>
 
-#include <pls/io/input.h>
-#include <pls/io/options.h>
-#include <pls/io/output.h>
-#include <pls/io/read.h>
-#include <pls/io/write.h>
+#include <asg/io/input.h>
+#include <asg/io/options.h>
+#include <asg/io/output.h>
+#include <asg/io/read.h>
+#include <asg/io/write.h>
 
 #include <map>
 #include <unordered_map>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -120,7 +120,7 @@ void External::read(Input& input)
             entries[filename] = nullptr;
             continue;
         }
-        if (auto result = pls::read(filename, load_options); result.is_ok())
+        if (auto result = asg::read(filename, load_options); result.is_ok())
         {
             entries[filename] = *result;
         }
@@ -205,14 +205,14 @@ void External::write(Output& output) const
     {
         if (filename && external_object)
         {
-            pls::write(external_object, filename, output.options);
+            asg::write(external_object, filename, output.options);
         }
     }
 }
 
 const char* External::class_name() const noexcept
 {
-    return "pls::External";
+    return "asg::External";
 }
 
-} // namespace pls
+} // namespace asg

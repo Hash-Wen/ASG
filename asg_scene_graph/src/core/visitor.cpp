@@ -9,34 +9,34 @@
 // 此处 include nodes/app/ui 各域头；visitor.h / const_visitor.h 保持前向声明，
 // 头文件仍不依赖具体节点头（规避 node.h→inherit.h→visitor.h 循环包含）。
 
-#include <pls/core/visitor.h>
-#include <pls/core/const_visitor.h>
-#include <pls/core/asset.h>
-#include <pls/core/data.h>
-#include <pls/core/objects.h>
+#include <asg/core/visitor.h>
+#include <asg/core/const_visitor.h>
+#include <asg/core/asset.h>
+#include <asg/core/data.h>
+#include <asg/core/objects.h>
 
 // external.h 的 options 成员为 ref_ptr<Options>（前向声明），实例化需完整类型，
 // 故先引入 io/options.h（external.cpp 同款处理）。
-#include <pls/io/options.h>
-#include <pls/core/external.h>
+#include <asg/io/options.h>
+#include <asg/core/external.h>
 
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/node.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/node.h>
 
-#include <pls/app/camera.h>
-#include <pls/app/view.h>
-#include <pls/app/view_matrix.h>
-#include <pls/app/viewer.h>
-#include <pls/app/window.h>
+#include <asg/app/camera.h>
+#include <asg/app/view.h>
+#include <asg/app/view_matrix.h>
+#include <asg/app/viewer.h>
+#include <asg/app/window.h>
 
-#include <pls/ui/key_event.h>
-#include <pls/ui/pointer_event.h>
-#include <pls/ui/scroll_wheel_event.h>
-#include <pls/ui/ui_event.h>
-#include <pls/ui/window_event.h>
+#include <asg/ui/key_event.h>
+#include <asg/ui/pointer_event.h>
+#include <asg/ui/scroll_wheel_event.h>
+#include <asg/ui/ui_event.h>
+#include <asg/ui/window_event.h>
 
-namespace pls
+namespace asg
 {
 
 // ---------------------------------------------------------------------------
@@ -130,4 +130,4 @@ void ConstVisitor::apply(const ViewMatrix& view_matrix) { apply(static_cast<cons
 
 void ConstVisitor::apply(const LookAt& look_at) { apply(static_cast<const ViewMatrix&>(look_at)); }
 
-} // namespace pls
+} // namespace asg

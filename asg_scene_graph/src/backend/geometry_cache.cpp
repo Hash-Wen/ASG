@@ -6,15 +6,15 @@
 #include <cstring>
 #include <vector>
 
-#include <pls/core/data.h>
-#include <pls/maths/transform.h>
-#include <pls/nodes/geometry.h>
+#include <asg/core/data.h>
+#include <asg/maths/transform.h>
+#include <asg/nodes/geometry.h>
 
 #include "material_util.h"
 #include "vertex_layout.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -27,7 +27,7 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
                                          Diligent::BIND_FLAGS bind_flags,
                                          Diligent::Uint64 element_size)
 {
-    pls::ModifiedCount mc_state;
+    asg::ModifiedCount mc_state;
     mc_state.count = cached.modified;
     const bool changed = data->get_modified_count(mc_state);
     if (!cached.buffer || changed)
@@ -59,7 +59,7 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
 
 Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
                                                      float emissive_slice, float mr_slice,
-                                                     const pls::mat4& world)
+                                                     const asg::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -88,7 +88,7 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     {
         mr_image_key = mr_img->data.get();
     }
-    const pls::vec4 emissive_value = emissive_factor(geometry);
+    const asg::vec4 emissive_value = emissive_factor(geometry);
     const float emissive_rgb[3] = {emissive_value.x, emissive_value.y, emissive_value.z};
     // v5 G2：PBR metallic/roughness——折入顶点（ATTRIB8）并参与缓存键（值按位模式入键）。
     const float metallic = metallic_factor(geometry);
@@ -110,7 +110,7 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     // E3-b：材质主色系数折进每顶点 color（attribute 路线，per-geometry 常量冗余到顶点）。
     // 缓存键含 material/color/uv/normal/贴图来源 + 世界矩阵值（ST）：同一几何挂不同
     // MT 变换结果不同，须独立缓冲。
-    const pls::vec4 factor = base_color_factor(geometry);
+    const asg::vec4 factor = base_color_factor(geometry);
     const float factor_rgb[3] = {factor.x, factor.y, factor.z};
     // 折入顶点的值一律以**位模式**入键（见 geometry_cache.h 注释：float 的 `<` 在 NaN 下非严格弱序）。
     auto bits_of = [](float value) {
@@ -128,11 +128,11 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     }
     const std::array<std::uint32_t, 3> factor_key{bits_of(factor_rgb[0]), bits_of(factor_rgb[1]),
                                                   bits_of(factor_rgb[2])};
-    const pls::vec4 emissive_val = backend::emissive_factor(geometry);
+    const asg::vec4 emissive_val = backend::emissive_factor(geometry);
     const std::array<std::uint32_t, 3> emissive_key{bits_of(emissive_val.x), bits_of(emissive_val.y),
                                                     bits_of(emissive_val.z)};
     // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7），同一同按值入键。
-    const pls::vec4 params = backend::shader_params(geometry);
+    const asg::vec4 params = backend::shader_params(geometry);
     const std::array<std::uint32_t, 4> params_key{bits_of(params.value[0]), bits_of(params.value[1]),
                                                   bits_of(params.value[2]), bits_of(params.value[3])};
     // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8），同样按值入键——同一几何换材质参数
@@ -156,7 +156,7 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     if (!cached.buffer)
     {
         const auto count = static_cast<size_t>(pos->value_count());
-        std::vector<std::uint8_t> packed(count * pls::k_vertex_stride);
+        std::vector<std::uint8_t> packed(count * asg::k_vertex_stride);
 
         const auto* pos_ptr = static_cast<const std::uint8_t*>(pos->data_pointer());
         const auto pos_esz = pos->value_size(); // 期望 12（vec3）
@@ -173,78 +173,78 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
         // 部分的**逆转置**（inverse transpose）：对纯旋转/均匀缩放其退化为原 3x3
         // 变换（结果一致），对非均匀缩放则保持法线语义。逆矩阵每个几何求一次，
         // 顶点循环只做 3x3 乘向量 + 归一化。
-        const pls::mat3 normal_matrix = pls::transpose(pls::inverse_3x3(world));
-        auto transform_direction = [&normal_matrix](const pls::vec3& n) {
-            const pls::vec3 out = normal_matrix * n;
-            const float len = pls::length(out);
-            return (len > 1e-6f) ? pls::vec3{out.x / len, out.y / len, out.z / len} : out;
+        const asg::mat3 normal_matrix = asg::transpose(asg::inverse_3x3(world));
+        auto transform_direction = [&normal_matrix](const asg::vec3& n) {
+            const asg::vec3 out = normal_matrix * n;
+            const float len = asg::length(out);
+            return (len > 1e-6f) ? asg::vec3{out.x / len, out.y / len, out.z / len} : out;
         };
 
         for (size_t i = 0; i < count; ++i)
         {
-            std::uint8_t* dst = packed.data() + i * pls::k_vertex_stride;
+            std::uint8_t* dst = packed.data() + i * asg::k_vertex_stride;
             // 位置：p_world = world * p（齐次乘，含平移；矩阵库 operator* 处理 w=1）。
-            pls::vec3 p;
+            asg::vec3 p;
             std::memcpy(&p, pos_ptr + i * pos_esz, sizeof(float) * 3);
             p = world * p;
-            auto* out_pos = reinterpret_cast<float*>(dst + pls::k_pos_offset);
+            auto* out_pos = reinterpret_cast<float*>(dst + asg::k_pos_offset);
             out_pos[0] = p.x;
             out_pos[1] = p.y;
             out_pos[2] = p.z;
             if (uv_ptr)
             {
-                std::memcpy(dst + pls::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
+                std::memcpy(dst + asg::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
             }
             else
             {
-                std::memset(dst + pls::k_uv_offset, 0, sizeof(float) * 2);
+                std::memset(dst + asg::k_uv_offset, 0, sizeof(float) * 2);
             }
             // color = 顶点色（无则白）× 材质 base_color_factor.rgb（E3-b）。
             if (col_ptr)
             {
                 const float* src = reinterpret_cast<const float*>(col_ptr + i * col_esz);
-                auto* out = reinterpret_cast<float*>(dst + pls::k_color_offset);
+                auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
                 out[0] = src[0] * factor_rgb[0];
                 out[1] = src[1] * factor_rgb[1];
                 out[2] = src[2] * factor_rgb[2];
             }
             else
             {
-                auto* out = reinterpret_cast<float*>(dst + pls::k_color_offset);
+                auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
                 out[0] = white[0] * factor_rgb[0];
                 out[1] = white[1] * factor_rgb[1];
                 out[2] = white[2] * factor_rgb[2];
             }
             // E.4 normal + ST 世界变换：源法线（无则兜底 (0,1,0)）经 3x3 线性部分变换
             // 并归一化。attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
-            pls::vec3 n{0.0f, 1.0f, 0.0f};
+            asg::vec3 n{0.0f, 1.0f, 0.0f};
             if (nrm_ptr)
             {
                 std::memcpy(&n, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
             }
             n = transform_direction(n);
-            auto* out_normal = reinterpret_cast<float*>(dst + pls::k_normal_offset);
+            auto* out_normal = reinterpret_cast<float*>(dst + asg::k_normal_offset);
             out_normal[0] = n.x;
             out_normal[1] = n.y;
             out_normal[2] = n.z;
             // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
             //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
-            std::memcpy(dst + pls::k_slice_offset, &base_slice, sizeof(float));
+            std::memcpy(dst + asg::k_slice_offset, &base_slice, sizeof(float));
             // v4 F.2b：自发光贴图 slice + 自发光系数（系数为逐几何常量，按顶点冗余表达，
             // 与 GL 的 attribute 折入惯例一致）。
-            std::memcpy(dst + pls::k_emissive_slice_offset, &emissive_slice, sizeof(float));
+            std::memcpy(dst + asg::k_emissive_slice_offset, &emissive_slice, sizeof(float));
             // v5 G2：MR 贴图 array slice（ATTRIB9；无 MR 贴图时为白层 → 采样 (1,1) 零扰动）。
-            std::memcpy(dst + pls::k_mr_slice_offset, &mr_slice, sizeof(float));
-            auto* out_emissive = reinterpret_cast<float*>(dst + pls::k_emissive_offset);
+            std::memcpy(dst + asg::k_mr_slice_offset, &mr_slice, sizeof(float));
+            auto* out_emissive = reinterpret_cast<float*>(dst + asg::k_emissive_offset);
             out_emissive[0] = emissive_rgb[0];
             out_emissive[1] = emissive_rgb[1];
             out_emissive[2] = emissive_rgb[2];
             // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7，float4）——GL 无 per-draw
             // uniform 通道，故与 emissive 同路线（逐几何常量按顶点冗余）。
-            std::memcpy(dst + pls::k_params_offset, params.value, sizeof(params.value));
+            std::memcpy(dst + asg::k_params_offset, params.value, sizeof(params.value));
             // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8，float2）——与 emissive/params 同路线
             //（DG GL 无 per-draw uniform 通道；逐几何常量按顶点冗余表达）。
-            auto* out_pbr = reinterpret_cast<float*>(dst + pls::k_pbr_offset);
+            auto* out_pbr = reinterpret_cast<float*>(dst + asg::k_pbr_offset);
             out_pbr[0] = metallic;
             out_pbr[1] = roughness;
         }
@@ -292,4 +292,4 @@ void GeometryCache::invalidate_vertex_buffers()
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

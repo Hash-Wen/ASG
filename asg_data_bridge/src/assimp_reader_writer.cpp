@@ -1,24 +1,24 @@
 // ---------------------------------------------------------------------------
 // AssimpReaderWriter 实现：assimp 模型加载插件（对齐 vsgXchange::assimp）。
 //
-// D2 骨架建工程/扩展名分派/assimp 导入入口；D3 完善 aiScene → pls::Node 转换：
-//   - aiMesh → pls::Geometry（分离数组 position + uv + indices；vn 法线按 roadmap
+// D2 骨架建工程/扩展名分派/assimp 导入入口；D3 完善 aiScene → asg::Node 转换：
+//   - aiMesh → asg::Geometry（分离数组 position + uv + indices；vn 法线按 roadmap
 //     D3「先丢，光照里程碑再接」，故不生成 normal_array）；
 //   - 顶点去重/索引化由 assimp 的 aiProcess_JoinIdenticalVertices 完成（D2 已加）；
-//   - aiNode 树 → pls::Group（递归，节点自身 mesh 并入其 group）。
+//   - aiNode 树 → asg::Group（递归，节点自身 mesh 并入其 group）。
 // ---------------------------------------------------------------------------
 
-#include <pls_data_bridge/assimp_reader_writer.h>
+#include <asg/db/assimp_reader_writer.h>
 
-#include <pls/core/array.h>
-#include <pls/core/array2d.h>
-#include <pls/io/logger.h>
-#include <pls/nodes/geometry.h>
-#include <pls/nodes/group.h>
-#include <pls/nodes/matrix_transform.h>
-#include <pls/state/image.h>
-#include <pls/state/material.h>
-#include <pls/state/sampler.h>
+#include <asg/core/array.h>
+#include <asg/core/array2d.h>
+#include <asg/io/logger.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/image.h>
+#include <asg/state/material.h>
+#include <asg/state/sampler.h>
 
 #include <assimp/Importer.hpp>
 #include <assimp/material.h>
@@ -31,7 +31,7 @@
 #include <cstdint>
 #include <string>
 
-namespace pls_data_bridge
+namespace asg::db
 {
 
 // PIMPL：内部实现（隐藏 assimp 头与解析逻辑）。
@@ -55,10 +55,10 @@ public:
         ".obj", ".gltf", ".glb", ".fbx", ".dae", ".3ds", ".ply", ".stl", ".x", nullptr,
     };
 
-    // 判断文件名是否为 assimp 支持的格式（用 pls::compatible_extension，尊重 options 的 extension_hint）。
-    bool is_supported(const pls::Path& filename, const pls::Options* options) const
+    // 判断文件名是否为 assimp 支持的格式（用 asg::compatible_extension，尊重 options 的 extension_hint）。
+    bool is_supported(const asg::Path& filename, const asg::Options* options) const
     {
-        return pls::compatible_extension(filename, options, k_extensions[0], k_extensions[1], k_extensions[2],
+        return asg::compatible_extension(filename, options, k_extensions[0], k_extensions[1], k_extensions[2],
                                          k_extensions[3], k_extensions[4], k_extensions[5], k_extensions[6],
                                          k_extensions[7], k_extensions[8]);
     }
@@ -66,7 +66,7 @@ public:
     // RGBA8 纹理格式的 VkFormat 数值（VK_FORMAT_R8G8B8A8_UNORM = 37），backend 据此映射。
     static constexpr uint32_t k_rgba8_unorm = 37;
 
-    // 从 aiMaterial 读指定类型贴图（DIFFUSE/EMISSIVE…），stb 解码成 pls::Image
+    // 从 aiMaterial 读指定类型贴图（DIFFUSE/EMISSIVE…），stb 解码成 asg::Image
     //（RGBA8，Array2D<ubvec4>）。贴图有两种来源（**都要支持**）：
     //   ① **外部文件**（obj + mtl、glTF 外链贴图）→ 相对模型目录解析后 `stbi_load`；
     //   ② **内嵌贴图**（glTF 的 `bufferView` / data URI、GLB 内嵌）→ assimp 以 **`*N`**
@@ -75,7 +75,7 @@ public:
     //    glTF 把贴图放在 `bufferView` 里）→ 路径被当成字面量 `*0` 去 fopen → **贴图全缺 →
     //    主色系数是白的 → 整个模型全白**（用户实测报到）。
     // 无贴图 / 解码失败返回空（backend 兜底白纹理 / 无 emissive）。
-    pls::ref_ptr<pls::Image> load_texture(const aiMaterial* material, const pls::Path& model_dir,
+    asg::ref_ptr<asg::Image> load_texture(const aiMaterial* material, const asg::Path& model_dir,
                                           aiTextureType type, const aiScene* scene) const
     {
         aiString tex_path;
@@ -101,20 +101,20 @@ public:
             if (scene == nullptr || index < 0 ||
                 static_cast<unsigned int>(index) >= scene->mNumTextures)
             {
-                pls::warn("[pls_data_bridge] embedded texture '{}' out of range (textures={})", path_text,
+                asg::warn("[asg_data_bridge] embedded texture '{}' out of range (textures={})", path_text,
                           scene != nullptr ? scene->mNumTextures : 0u);
                 return {};
             }
             const aiTexture* embedded = scene->mTextures[index];
             if (embedded == nullptr || embedded->pcData == nullptr)
             {
-                pls::warn("[pls_data_bridge] embedded texture '{}' has no data", path_text);
+                asg::warn("[asg_data_bridge] embedded texture '{}' has no data", path_text);
                 return {};
             }
             if (embedded->mHeight != 0)
             {
                 // 未压缩内嵌（RGBA8888 原始块）——assimp 已废弃该形态，当前不支持（登记为边界）。
-                pls::warn("[pls_data_bridge] embedded texture '{}' is uncompressed; unsupported",
+                asg::warn("[asg_data_bridge] embedded texture '{}' is uncompressed; unsupported",
                           path_text);
                 return {};
             }
@@ -123,7 +123,7 @@ public:
                                          static_cast<int>(embedded->mWidth), &w, &h, &comp, 4);
             if (!data)
             {
-                pls::warn("[pls_data_bridge] failed to decode embedded texture '{}': {}", path_text,
+                asg::warn("[asg_data_bridge] failed to decode embedded texture '{}': {}", path_text,
                           stbi_failure_reason() ? stbi_failure_reason() : "unknown");
                 return {};
             }
@@ -131,28 +131,28 @@ public:
         else
         {
             // —— ① 外部文件：路径相对模型所在目录解析（assimp 返回相对路径）——
-            const pls::Path texture_file = model_dir / pls::Path(path_text);
+            const asg::Path texture_file = model_dir / asg::Path(path_text);
             data = stbi_load(texture_file.string().c_str(), &w, &h, &comp, 4);
             if (!data)
             {
-                pls::warn("[pls_data_bridge] failed to decode texture '{}': {}", texture_file.string(),
+                asg::warn("[asg_data_bridge] failed to decode texture '{}': {}", texture_file.string(),
                           stbi_failure_reason() ? stbi_failure_reason() : "unknown");
                 return {};
             }
         }
 
         // 拷贝进 Array2D<ubvec4>（自己分配，避免接管 stb 内存的所有权冲突）。
-        auto pixels = pls::Array2D<pls::ubvec4>::create(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+        auto pixels = asg::Array2D<asg::ubvec4>::create(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
         auto* dest = pixels->data();
         const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
         for (size_t i = 0; i < count; ++i)
         {
-            dest[i] = pls::ubvec4{data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]};
+            dest[i] = asg::ubvec4{data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]};
         }
         stbi_image_free(data);
 
         pixels->properties.format = k_rgba8_unorm;
-        return pls::Image::create(pixels);
+        return asg::Image::create(pixels);
     }
 
     // 金属度-粗糙度贴图（glTF `metallicRoughnessTexture`：**G = roughness，B = metallic**）。
@@ -162,8 +162,8 @@ public:
     //   ② 拆成两张 → `METALNESS` + `DIFFUSE_ROUGHNESS`（较新行为）。
     // 按 ①→② 顺序探测，取第一个命中者；两者都取不到即返回空（非 PBR 资产走这里，
     // 因 GetTexture 未命中时直接返回，故**不会刷日志**）。
-    pls::ref_ptr<pls::Image> load_metallic_roughness_texture(const aiMaterial* material,
-                                                            const pls::Path& model_dir,
+    asg::ref_ptr<asg::Image> load_metallic_roughness_texture(const aiMaterial* material,
+                                                            const asg::Path& model_dir,
                                                             const aiScene* scene) const
     {
         const aiTextureType candidates[] = {
@@ -178,32 +178,32 @@ public:
         return {};
     }
 
-    // aiMaterial → pls::Material（E3-b，决策 D3 材质显式挂 Geometry.material）：
+    // aiMaterial → asg::Material（E3-b，决策 D3 材质显式挂 Geometry.material）：
     //   - base_color_image：DIFFUSE 贴图（stb 解码，同原 load_texture 路径）；
     //   - base_color_factor：obj/glTF 均按 aiColor4D(DIFFUSE) 读取（assimp 对 glTF
     //     baseColorFactor 大多落回 $clr.diffuse 语义），再乘 OPACITY 透明度；
     //   - double_sided：AI_MATKEY_TWOSIDED。
     // 无任何可表达差异时仍产出默认 Material（后端与旧隐式 image 路径等价的兜底走位）。
-    pls::ref_ptr<pls::Material> convert_material(const aiMaterial* ai_mat,
-                                                 const pls::Path& model_dir,
+    asg::ref_ptr<asg::Material> convert_material(const aiMaterial* ai_mat,
+                                                 const asg::Path& model_dir,
                                                  const aiScene* scene) const
     {
         if (ai_mat == nullptr)
         {
             return {};
         }
-        auto material = pls::Material::create();
+        auto material = asg::Material::create();
         material->base_color_image = load_texture(ai_mat, model_dir, aiTextureType_DIFFUSE, scene);
         if (material->base_color_image)
         {
-            material->sampler = pls::Sampler::create();
+            material->sampler = asg::Sampler::create();
         }
         // v4 F.2：emissive 贴图 + 系数（glTF emissiveTexture/emissiveFactor；obj 无则为默认 0）。
         material->emissive_image = load_texture(ai_mat, model_dir, aiTextureType_EMISSIVE, scene);
         aiColor4D emissive{0.0f, 0.0f, 0.0f, 1.0f};
         if (aiGetMaterialColor(ai_mat, AI_MATKEY_COLOR_EMISSIVE, &emissive) == AI_SUCCESS)
         {
-            material->emissive_factor = pls::vec4{emissive.r, emissive.g, emissive.b, 1.0f};
+            material->emissive_factor = asg::vec4{emissive.r, emissive.g, emissive.b, 1.0f};
         }
 
         // v5 G2：PBR metallicRoughness（glTF `pbrMetallicRoughness`）。
@@ -231,7 +231,7 @@ public:
         // 满身环境反射）。此告警把这类"材质来源可疑"直接指出来，不必再靠肉眼猜。
         if (material->roughness_factor < 0.1f || material->metallic_factor > 0.5f)
         {
-            pls::warn("[pls_data_bridge] material has extreme PBR values: metallic={} roughness={} "
+            asg::warn("[asg_data_bridge] material has extreme PBR values: metallic={} roughness={} "
                       "— the source may not really provide PBR data; check this asset",
                       material->metallic_factor, material->roughness_factor);
         }
@@ -241,7 +241,7 @@ public:
         float opacity = 1.0f;
         aiGetMaterialFloat(ai_mat, AI_MATKEY_OPACITY, &opacity);
         // factor.a：无 DIFFUSE 色时以 opacity 为 alpha，否则 DIFFUSE.a × opacity。
-        material->base_color_factor = pls::vec4{
+        material->base_color_factor = asg::vec4{
             color.r, color.g, color.b, has_color ? color.a * opacity : opacity};
 
         int twosided = 0;
@@ -250,29 +250,29 @@ public:
         return material;
     }
 
-    // aiMesh → pls::Geometry：分离数组 position + uv + indices（vn 丢弃）+ 材质。
-    pls::ref_ptr<pls::Geometry> convert_mesh(const aiMesh* mesh, const aiScene* scene,
-                                             const pls::Path& model_dir) const
+    // aiMesh → asg::Geometry：分离数组 position + uv + indices（vn 丢弃）+ 材质。
+    asg::ref_ptr<asg::Geometry> convert_mesh(const aiMesh* mesh, const aiScene* scene,
+                                             const asg::Path& model_dir) const
     {
-        auto geometry = pls::Geometry::create();
+        auto geometry = asg::Geometry::create();
 
         // 顶点位置（position）。
-        auto vertices = pls::Vec3Array::create(mesh->mNumVertices);
+        auto vertices = asg::Vec3Array::create(mesh->mNumVertices);
         for (unsigned i = 0; i < mesh->mNumVertices; ++i)
         {
             const auto& v = mesh->mVertices[i];
-            (*vertices)[i] = pls::vec3{v.x, v.y, v.z};
+            (*vertices)[i] = asg::vec3{v.x, v.y, v.z};
         }
         geometry->vertex_array = vertices;
 
         // 纹理坐标（uv，仅取第一套；无 UV 则留空，backend 兜底）。
         if (mesh->HasTextureCoords(0))
         {
-            auto uvs = pls::Vec2Array::create(mesh->mNumVertices);
+            auto uvs = asg::Vec2Array::create(mesh->mNumVertices);
             for (unsigned i = 0; i < mesh->mNumVertices; ++i)
             {
                 const auto& t = mesh->mTextureCoords[0][i];
-                (*uvs)[i] = pls::vec2{t.x, t.y};
+                (*uvs)[i] = asg::vec2{t.x, t.y};
             }
             geometry->tex_coord_array = uvs;
         }
@@ -281,18 +281,18 @@ public:
         // backend 打包兜底 (0,1,0)。
         if (mesh->HasNormals())
         {
-            auto normals = pls::Vec3Array::create(mesh->mNumVertices);
+            auto normals = asg::Vec3Array::create(mesh->mNumVertices);
             for (unsigned i = 0; i < mesh->mNumVertices; ++i)
             {
                 const auto& n = mesh->mNormals[i];
-                (*normals)[i] = pls::vec3{n.x, n.y, n.z};
+                (*normals)[i] = asg::vec3{n.x, n.y, n.z};
             }
             geometry->normal_array = normals;
         }
 
         // 索引（已三角化；obj 每面展开为多个三角，assimp 已处理）。
         // 预分配 mNumFaces×3（Triangulate 保证每面 3 索引），但以实际写入为准。
-        auto indices = pls::UIntArray::create(mesh->mNumFaces * 3u);
+        auto indices = asg::UIntArray::create(mesh->mNumFaces * 3u);
         size_t k = 0;
         for (unsigned j = 0; j < mesh->mNumFaces; ++j)
         {
@@ -304,7 +304,7 @@ public:
         }
         geometry->indices = indices;
 
-        // E3-b 材质：mesh 关联的 aiMaterial → pls::Material 挂 geometry->material
+        // E3-b 材质：mesh 关联的 aiMaterial → asg::Material 挂 geometry->material
         //（贴图/主色系数/双面，见 convert_material）。backend 统一经 material_util 取
         // base_color_image / base_color_factor；旧 geometry->image 字段不再由本插件产出
         //（材质语义 per-mesh，决策 D3；无 material 的旧几何路径保持不变）。
@@ -323,10 +323,10 @@ public:
 
     // aiMatrix4x4（row-major，a1 起连续 16 元素）→ 本项目列主序 mat4。
     // 列主序存储 value[c][r] = 第 c 列第 r 行 = row-major 元素 data[r*4 + c]（即转置）。
-    pls::mat4 convert_matrix(const aiMatrix4x4& m) const
+    asg::mat4 convert_matrix(const aiMatrix4x4& m) const
     {
         const float* data = &m.a1;
-        pls::mat4 out;
+        asg::mat4 out;
         for (int c = 0; c < 4; ++c)
         {
             for (int r = 0; r < 4; ++r)
@@ -337,12 +337,12 @@ public:
         return out;
     }
 
-    // aiNode 递归 → pls::MatrixTransform：节点局部变换入矩阵，mesh 转 Geometry 为子，
+    // aiNode 递归 → asg::MatrixTransform：节点局部变换入矩阵，mesh 转 Geometry 为子，
     // 子节点递归。ST：backend 收集期把局部矩阵累乘为世界矩阵并烘焙进顶点。
-    pls::ref_ptr<pls::Node> convert_node(const aiNode* node, const aiScene* scene,
-                                         const pls::Path& model_dir) const
+    asg::ref_ptr<asg::Node> convert_node(const aiNode* node, const aiScene* scene,
+                                         const asg::Path& model_dir) const
     {
-        auto transform = pls::MatrixTransform::create(convert_matrix(node->mTransformation));
+        auto transform = asg::MatrixTransform::create(convert_matrix(node->mTransformation));
         for (unsigned i = 0; i < node->mNumMeshes; ++i)
         {
             const auto* mesh = scene->mMeshes[node->mMeshes[i]];
@@ -355,8 +355,8 @@ public:
         return transform;
     }
 
-    // aiScene → pls::Node（root Group）：从根节点递归转换。
-    pls::ref_ptr<pls::Node> convert_scene(const aiScene* scene, const pls::Path& model_dir) const
+    // aiScene → asg::Node（root Group）：从根节点递归转换。
+    asg::ref_ptr<asg::Node> convert_scene(const aiScene* scene, const asg::Path& model_dir) const
     {
         return convert_node(scene->mRootNode, scene, model_dir);
     }
@@ -369,34 +369,34 @@ AssimpReaderWriter::~AssimpReaderWriter()
     delete _implementation;
 }
 
-pls::Result<pls::ref_ptr<pls::Object>> AssimpReaderWriter::read(const pls::Path& filename,
-                                                                 pls::ref_ptr<const pls::Options> options) const
+asg::Result<asg::ref_ptr<asg::Object>> AssimpReaderWriter::read(const asg::Path& filename,
+                                                                 asg::ref_ptr<const asg::Options> options) const
 {
     // 扩展名不匹配 → 不支持（NotSupported，让分发层继续尝试下一插件）。
     if (!_implementation->is_supported(filename, options.get()))
     {
-        return pls::StatusCode::NotSupported;
+        return asg::StatusCode::NotSupported;
     }
 
-    // assimp ReadFile 接受 UTF-8 char*；pls::Path 在 Windows 是 wchar_t，需用 string() 转 UTF-8。
+    // assimp ReadFile 接受 UTF-8 char*；asg::Path 在 Windows 是 wchar_t，需用 string() 转 UTF-8。
     Assimp::Importer importer;
     const std::string utf8_filename = filename.string();
     const aiScene* scene = importer.ReadFile(utf8_filename.c_str(), Implementation::k_import_flags);
     if (!scene)
     {
-        return pls::Status(pls::StatusCode::ParseError,
+        return asg::Status(asg::StatusCode::ParseError,
                            "assimp failed to import '" + filename.string() + "': " +
                                std::string(importer.GetErrorString()));
     }
 
-    // aiScene → pls::Node（position + uv + indices + 贴图，vn 丢弃）。
+    // aiScene → asg::Node（position + uv + indices + 贴图，vn 丢弃）。
     // 贴图路径相对模型文件目录，故传 file_path(filename)（所在目录）供材质贴图解析。
-    // pls::Path 是自定义路径类型（非 std::filesystem::path），无 parent_path()，用 file_path()。
-    pls::info("[pls_data_bridge] assimp imported '{}' (meshes={})", filename.string(), scene->mNumMeshes);
+    // asg::Path 是自定义路径类型（非 std::filesystem::path），无 parent_path()，用 file_path()。
+    asg::info("[asg_data_bridge] assimp imported '{}' (meshes={})", filename.string(), scene->mNumMeshes);
 
     // ref_ptr<Node> → ref_ptr<Object>（隐式向上转型）→ Result<ref_ptr<Object>>。
-    pls::ref_ptr<pls::Object> node = _implementation->convert_scene(scene, pls::file_path(filename));
+    asg::ref_ptr<asg::Object> node = _implementation->convert_scene(scene, asg::file_path(filename));
     return node;
 }
 
-} // namespace pls_data_bridge
+} // namespace asg::db

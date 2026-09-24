@@ -1,7 +1,7 @@
-#include <pls/io/extras.h>
+#include <asg/io/extras.h>
 
-#include <pls/core/value.h>
-#include <pls/io/logger.h>
+#include <asg/core/value.h>
+#include <asg/io/logger.h>
 
 #include "base64.h" // 共享 base64（与 glTF 的 Data URI 同一实现）
 
@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 namespace
 {
@@ -383,4 +383,4 @@ bool extras_from_string(Metadata& metadata, const std::string& json)
     return true;
 }
 
-} // namespace pls
+} // namespace asg

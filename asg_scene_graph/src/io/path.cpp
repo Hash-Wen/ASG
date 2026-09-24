@@ -1,13 +1,13 @@
-#include <pls/io/path.h>
+#include <asg/io/path.h>
 
-#include <pls/io/file_system.h>
+#include <asg/io/file_system.h>
 
 #include <cctype>
 #include <cwctype>
 #include <list>
 #include <type_traits>
 
-namespace pls
+namespace asg
 {
 
 // ---------------------------------------------------------------------------
@@ -135,7 +135,7 @@ Path& Path::erase(size_t pos, size_t len)
 
 FileType Path::type() const
 {
-    return pls::file_type(*this);
+    return asg::file_type(*this);
 }
 
 Path Path::lexically_normal() const
@@ -388,4 +388,4 @@ Path remove_extension(const Path& path)
         return {};
 }
 
-} // namespace pls
+} // namespace asg

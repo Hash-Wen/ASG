@@ -17,7 +17,7 @@
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
-namespace pls
+namespace asg
 {
 
 class Data;
@@ -67,4 +67,4 @@ private:
 };
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

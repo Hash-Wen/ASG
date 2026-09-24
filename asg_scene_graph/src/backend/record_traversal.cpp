@@ -5,11 +5,11 @@
 // 「每 draw 可变状态如何送达 shader」的分叉只在 create_render_path（工厂）判定一处；
 // 本文件不含任何 if (backend == GL) 分支（roadmap_v4 §3 MD1）。
 
-#include <pls/backend/record_traversal.h>
+#include <asg/backend/record_traversal.h>
 
-#include <pls/app/camera.h>
-#include <pls/app/view.h>
-#include <pls/maths/mat4.h>
+#include <asg/app/camera.h>
+#include <asg/app/view.h>
+#include <asg/maths/mat4.h>
 
 #include "dg_context.h"
 #include "light_array.h"
@@ -23,7 +23,7 @@
 #include <memory>
 #include <vector>
 
-namespace pls
+namespace asg
 {
 
 namespace
@@ -159,4 +159,4 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     return impl_->path->render_frame(*view, input);
 }
 
-} // namespace pls
+} // namespace asg

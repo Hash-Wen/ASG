@@ -12,15 +12,15 @@
 // 灯参是帧粒度 uniform（整帧恒定）——DG GL 后端对「draw 之间不变」的 uniform 读取正常，
 // 故不参与 F.2 分叉（§8.5 失效的是 per-draw 变化）。
 
-#include <pls/app/camera.h>
-#include <pls/app/view.h>
-#include <pls/maths/transform.h>
-#include <pls/maths/vec3.h>
-#include <pls/state/light.h>
+#include <asg/app/camera.h>
+#include <asg/app/view.h>
+#include <asg/maths/transform.h>
+#include <asg/maths/vec3.h>
+#include <asg/state/light.h>
 
 #include "scene_collect.h"
 
-namespace pls
+namespace asg
 {
 namespace backend
 {
@@ -66,14 +66,14 @@ inline void pack_light_params(const View& view, const std::vector<LightInstance>
             out[5] = irradiance[1];
             out[6] = irradiance[2];
             // 方向随祖先链变换（局部 → 世界）；单位矩阵时该结果与局部值逐位相同。
-            pls::vec3 direction = light_world_direction(directional->direction, instance.world);
-            if (pls::dot(direction, direction) > 1e-6f)
+            asg::vec3 direction = light_world_direction(directional->direction, instance.world);
+            if (asg::dot(direction, direction) > 1e-6f)
             {
-                direction = pls::normalize(direction);
+                direction = asg::normalize(direction);
             }
             else
             {
-                direction = pls::vec3{0.0f, -1.0f, 0.0f}; // 默认自顶向下
+                direction = asg::vec3{0.0f, -1.0f, 0.0f}; // 默认自顶向下
             }
             out[8] = -direction.x; // 表面→光源
             out[9] = -direction.y;
@@ -100,4 +100,4 @@ inline void pack_light_params(const View& view, const std::vector<LightInstance>
 }
 
 } // namespace backend
-} // namespace pls
+} // namespace asg

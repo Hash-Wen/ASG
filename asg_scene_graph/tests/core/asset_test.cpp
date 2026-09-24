@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// 测 include/pls/core/asset.h 的**稳定身份**部分（D95 §7.1，2026-09-23）。
+// 测 include/asg/core/asset.h 的**稳定身份**部分（D95 §7.1，2026-09-23）。
 //
 // ⚠️ 为什么用 `Material` 而不是直接造 `Asset`：`Asset::~Asset` 是 **protected**（生命周期只能
 //    经引用计数归零后的协商删除，与 `Object` 同约定）⇒ **栈上无法实例化**，必须走
@@ -16,11 +16,11 @@
 // 体积台账（`Asset` = `Object` + 指针 + 16 B）由 `tests/core/footprint_test.cpp` 打印与断言。
 // ---------------------------------------------------------------------------
 
-#include <pls/core/asset.h>
+#include <asg/core/asset.h>
 
-#include <pls/core/copy_op.h> // clone(CopyOp{})
-#include <pls/core/ref_ptr.h>
-#include <pls/state/material.h> // 具象 Asset 派生类型（`Asset` 析构 protected ⇒ 不直接实例化）
+#include <asg/core/copy_op.h> // clone(CopyOp{})
+#include <asg/core/ref_ptr.h>
+#include <asg/state/material.h> // 具象 Asset 派生类型（`Asset` 析构 protected ⇒ 不直接实例化）
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -32,14 +32,14 @@
 namespace
 {
 
-bool same(const pls::block128& lhs, const pls::block128& rhs)
+bool same(const asg::block128& lhs, const asg::block128& rhs)
 {
     return std::equal(std::begin(lhs.value), std::end(lhs.value), std::begin(rhs.value));
 }
 
-pls::block128 make_id()
+asg::block128 make_id()
 {
-    pls::block128 id{};
+    asg::block128 id{};
     for (int i = 0; i < 16; ++i)
     {
         id.value[i] = static_cast<std::uint8_t>(i + 1); // 01 02 … 10
@@ -49,7 +49,7 @@ pls::block128 make_id()
 
 // base64url（无补齐）解码器 —— **只在测试侧**做对照（生产侧只编码；读侧 round-trip 属后续步骤，
 // 见 `planning/gltf_export_modes.md` §8）。
-pls::block128 decode_base64url(const std::string& text)
+asg::block128 decode_base64url(const std::string& text)
 {
     static constexpr char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     auto index_of = [](char c) {
@@ -63,7 +63,7 @@ pls::block128 decode_base64url(const std::string& text)
         return -1;
     };
 
-    pls::block128 out{};
+    asg::block128 out{};
     std::uint32_t buffer = 0;
     int bits = 0;
     std::size_t written = 0;
@@ -90,15 +90,15 @@ TEST_CASE("core/asset.h 稳定身份：哨兵 / base64url 往返 / v7 / 克隆�
 {
     SECTION("默认未设置 = 全 0 哨兵")
     {
-        const auto asset = pls::Material::create();
+        const auto asset = asg::Material::create();
         REQUIRE_FALSE(asset->has_uuid());
         REQUIRE(asset->uuid_text() == std::string(22, 'A')); // 全 0 的 base64url
     }
 
     SECTION("set_uuid / uuid_text：22 字符 base64url，往返无损")
     {
-        const pls::block128 id = make_id();
-        const auto asset = pls::Material::create();
+        const asg::block128 id = make_id();
+        const auto asset = asg::Material::create();
         asset->set_uuid(id);
 
         REQUIRE(asset->has_uuid());
@@ -111,7 +111,7 @@ TEST_CASE("core/asset.h 稳定身份：哨兵 / base64url 往返 / v7 / 克隆�
 
     SECTION("clear_uuid 回到哨兵")
     {
-        const auto asset = pls::Material::create();
+        const auto asset = asg::Material::create();
         asset->generate_uuid();
         REQUIRE(asset->has_uuid());
         asset->clear_uuid();
@@ -121,25 +121,25 @@ TEST_CASE("core/asset.h 稳定身份：哨兵 / base64url 往返 / v7 / 克隆�
 
     SECTION("generate_uuid：version 7 / variant 0b10 / 两次不相同")
     {
-        const auto first = pls::Material::create();
+        const auto first = asg::Material::create();
         first->generate_uuid();
         const auto* bytes = first->uuid().value;
         REQUIRE((bytes[6] >> 4) == 7u);    // version 半字节
         REQUIRE((bytes[8] >> 6) == 0b10u); // variant 高两位
         REQUIRE(first->has_uuid());
 
-        const auto second = pls::Material::create();
+        const auto second = asg::Material::create();
         second->generate_uuid();
         REQUIRE_FALSE(same(first->uuid(), second->uuid())); // 随机段 ⇒ 不会相同
     }
 
     SECTION("set_uuid_text 往返（读侧还原）与非法输入 fail-closed")
     {
-        const pls::block128 id = make_id();
-        const auto source = pls::Material::create();
+        const asg::block128 id = make_id();
+        const auto source = asg::Material::create();
         source->set_uuid(id);
 
-        const auto target = pls::Material::create();
+        const auto target = asg::Material::create();
         REQUIRE(target->set_uuid_text(source->uuid_text()));
         REQUIRE(same(target->uuid(), id));
 
@@ -152,11 +152,11 @@ TEST_CASE("core/asset.h 稳定身份：哨兵 / base64url 往返 / v7 / 克隆�
 
     SECTION("克隆保留身份（导出据此去重）")
     {
-        const pls::block128 id = make_id();
-        const auto source = pls::Material::create();
+        const asg::block128 id = make_id();
+        const auto source = asg::Material::create();
         source->set_uuid(id);
 
-        const auto clone = source->clone(pls::CopyOp{}).cast<pls::Material>();
+        const auto clone = source->clone(asg::CopyOp{}).cast<asg::Material>();
         REQUIRE(clone != nullptr);
         REQUIRE(clone.get() != source.get());
         REQUIRE(clone->has_uuid());

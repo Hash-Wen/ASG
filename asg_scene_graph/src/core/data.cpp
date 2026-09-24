@@ -1,11 +1,11 @@
-#include <pls/core/data.h>
-#include <pls/io/input.h>
-#include <pls/io/output.h>
+#include <asg/core/data.h>
+#include <asg/io/input.h>
+#include <asg/io/output.h>
 
 #include <algorithm>
 #include <cstring>
 
-namespace pls
+namespace asg
 {
 
 int Data::Properties::compare(const Properties& rhs) const noexcept
@@ -183,4 +183,4 @@ std::tuple<uint32_t, uint32_t, uint32_t, uint32_t> Data::pixel_extents() const
     return {w, h, d, face_count};
 }
 
-} // namespace pls
+} // namespace asg
