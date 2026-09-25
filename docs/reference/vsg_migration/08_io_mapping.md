@@ -145,7 +145,7 @@ VSG `io` 模块的迁移档案。
 - **key 与 VSG 的差异**：asg 用 `type_name<T>()`（去除 `asg::` 前缀，如 `"Group"`），VSG 是完整 `"vsg::Group"`。序列化端与注册端用同一 `type_name` 生成类名，round-trip 天然一致。
 - **阶段 4 注册内容**：仅 `Object` + `"nullptr"` 占位（VSG 同款，为可选空引用序列化预留）。阶段 9 随各域 `read`/`write` 落地逐个补 `add`，不预注册。
 - **接口形态**：`add<T>()` 模板（`type_name<T>()` + `T::create()` 闭包）、`add(key, function)` 显式注册（扩展方用）、`create(name)`、`create_map()` 只读、`clear()`（测试隔离）。
-- **跨 DLL 扩展**：未来 `pls_data_bridge` 在其初始化路径直接 `instance()->add<T>()`，显式函数调用无初始化顺序与裁剪问题。
+- **跨 DLL 扩展**：未来 `asg_data_bridge` 在其初始化路径直接 `instance()->add<T>()`，显式函数调用无初始化顺序与裁剪问题。
 - **裁剪**：`RegisterWithObjectFactoryProxy`（隐式注册机制，已弃用）不迁移。
 - **测试**：`add<Object>`/`add<Group>`（`create` 后 `cast<T>` 取回具体类型）、未注册返回空、显式 key 注册。注意单例跨测试共享，测试内先 `clear()` 自足。
 

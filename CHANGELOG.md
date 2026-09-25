@@ -1498,3 +1498,17 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 🧭 **过程记录（本项代价最大的一条 —— 文件句柄）**：4 个核心文件被 **`clion64` 内 CodeBuddy 插件文件层**持 deny-write 句柄 ⇒ **改 ✗ / 删 ✗ / 换名 ✗ 全堵**；甚至 **CLion 自己的编辑器也存不进** ✗ —— 这条正是"凶手是插件而非 IDE 本身"的铁证 ✓。已排除：只读属性 ✗、`clangd` ✗（杀掉后 IDE 自启 ✓ 无效）、"写临时文件 + 删除换入" ✗（持有者连 `FILE_SHARE_DELETE` 都不给 ✓）。**三条教训**：① 批量改写前先确认编辑器与插件已退出 ✓；② 遇 `ERROR_SHARING_VIOLATION` 先用 **`resmon` →「关联的句柄」点名持有者** ✓，不要在锁上反复重试 ✗；③ 改写脚本必须**对占用失败自我保护**（本次给 `finish_family5.bat` 加了"占用即自动回退" ✓，避免留下半改红状态 ✗ —— 那一轮 9/13 红就是这么来的 ✓）。
 
 **边界**：历史面保留旧键 ✓（`CHANGELOG.md` / `archive` / `verification` / `decisions` / `audit`）。命名线仅剩 **族③**（仓名 `pls_scenegraph` / `pls_data_bridge` / `pls_examples`、目录名 `pls_project` + roadmap 里 **D80「不改名」**的陈旧叙述 ✓）。
+
+---
+
+## [v5 C14] 族③ 收口：活文档仓名校正 + 推翻 D80「不改名」/ Repo Names in Live Docs
+
+**日期**：2026-09-25 ｜ **依据**：命名线最后一族（③ 仓名 / 目录名）的**文档部分**（目录改名仍待执行 ✓）。
+
+**变更（8 文件，纯文档）**
+- 活文档里的旧仓名统一为现行名：`pls_scenegraph` → `asg_scene_graph`（16 处 ✓）、`pls_data_bridge` → `asg_data_bridge`（35 处 ✓）、`pls_examples` → `asg_examples`（14 处 ✓）。落点：`AGENTS.md`、`docs/README.md`、`docs/planning/{repo_readmes,capability_plan,roadmap_v5}.md`、`docs/reference/vsg_migration/08_io_mapping.md`、`docs/troubleshooting/gl_backend.md`。
+- **两处语义纠错**（改名本身改不出来的 ✗）：① `AGENTS.md`/`repo_readmes.md` 把桥的**命名空间**写成 `pls_data_bridge::` ✗ ⇒ 真名 **`asg::db`** ✓（桥 CMake 实证：`project(asg_data_bridge)` / `NAMESPACE asg_data_bridge::` / 公共头 `namespace asg::db` ✓；CMake 目标为 `asg_data_bridge::asg_data_bridge` ✓ 保持不动 ✓）；② `roadmap_v5` 的 **D80「命名沿用…→ 不改」** 已被现实推翻 ✗ ⇒ 改成"**已被推翻（2026-09-25 口径校正）**"并指向 C2 + C10~C14 ✓，同时把"工作副本目录名 `pls_project` → `asg_engine` **待改**"单列清楚 ✓。
+
+**判据**：活文档三仓名残留 **逐 token 全 0** ✓；`ctest -LE gpu` ⇒ **13/13** ✓（纯文档 ⇒ 无构建语义影响 ✓）；`pls_project`（4 处 ✓）与历史面**刻意保留** ✓。
+
+**边界（命名线正式收口）**：族 ① ② ④ ⑤ 全部 ✅（C10~C13 ✓），族 ③ 的**文档部分** ✅（本项 ✓）；**目录改名**（`pls_project` → `asg_engine`）仍待用户在切换工具时执行 ✓（根 `README.md` 已写明"当前名 / 计划名" ✓，与仓库 URL 无关 ✓）。历史面保留旧名 ✓（`CHANGELOG.md` / `planning/archive/` / `planning/roadmap_v4.md` / `verification/` / `decisions/` / `audit/`）。

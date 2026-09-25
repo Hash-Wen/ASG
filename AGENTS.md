@@ -37,7 +37,7 @@ asg（Please, Let it show）是一个**个人渲染场景图（scene graph）项
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `pls_scenegraph` / `pls_examples` / `pls_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `asg_scene_graph` / `asg_examples` / `asg_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
@@ -81,7 +81,7 @@ pls_project/
 │   └── backend/
 ├── examples/               # 示例程序（面向使用方演示 API 用法；**将来独立成工程**，对齐 VSG 的 vsgExamples）
 ├── tools/                  # 验证 / 基准 / 排障工具（scene_diff / mt_stress / material_diff / gl_minimal）——**随库走**，不随 examples 迁出（归属边界见 tools/CMakeLists.txt）
-├── pls_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → asg 纯数据，assimp + stb）
+├── asg_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → asg 纯数据，assimp + stb）
 └── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
 ```
 
@@ -109,19 +109,19 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
-- **`pls_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 `pls_data_bridge::`，不并入 `asg::`；位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
+- **`asg_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 **`asg::db`**（C2 改名后不再是 `pls_data_bridge::`），不并入顶层 `asg::`；位于 `pls_project/asg_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
 
 ---
 
 ## 5. 依赖管理约定
 
-- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `asg/io/extras.h` 可见）**。
+- **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（asg_data_bridge 模型/图片加载）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `asg/io/extras.h` 可见）**。
 - **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。asg 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
   - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
   - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），asg 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
 - **新增依赖原则**：优先 vcpkg manifest。
-- **pls_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ asg 库纯数据接口；该工程位于 `pls_project/pls_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
+- **asg_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ asg 库纯数据接口；该工程位于 `pls_project/asg_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 

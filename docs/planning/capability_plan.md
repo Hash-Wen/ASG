@@ -126,7 +126,7 @@
 | 平台窗口后端接口：宿主传入原生句柄（HWND 等，Windows + Linux 各自对应物），**不泄漏平台头进公共接口** | G3 | ③ 原生语义；AGENTS §6.1.6 | `→ audit/app/` |
 | 库**不依赖** GLFW：GLFW 仅 `viewer.exe` 使用，依赖下移到示例层 | G3 | `roadmap_v5.md` **MD9** | `→ roadmap_v5` G3 节 |
 | 窗口缩放两项缺陷修复：resize 响应 + 投影按窗口比例自适应（现 `aspect` 为编译期常量） | G3 | ③ 原生语义 | `backlog.md` 2026-09-12 P0 第 1 项 |
-| **ImGui 集成示例**（UI 覆盖层 + 与场景渲染共存） | G3 | ① 无对应（属集成）；② DG | `→ examples/`（将来 `pls_examples`） |
+| **ImGui 集成示例**（UI 覆盖层 + 与场景渲染共存） | G3 | ① 无对应（属集成）；② DG | `→ examples/`（将来 `asg_examples`） |
 | **Qt5 集成示例**（挂载 asg 渲染结果到 Qt 窗口/控件） | G3 | 同上 | 同上 |
 | 应用抽象收口：配置来源/合成/注入 + 主循环样板（与窗口后端同一件事） | G3 | ① VSG `vsg/app` 形态；③ D12/P5 | `decisions.md` **P5**；`backlog.md` 2026-09-08 B 项 |
 

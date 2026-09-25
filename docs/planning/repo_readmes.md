@@ -32,9 +32,9 @@
 
 | 子仓 | 角色 |
 |---|---|
-| `pls_scenegraph` | 库本体（场景图 / 渲染后端 / app） |
-| `pls_data_bridge` | 数据桥（模型 / 图片 → asg 纯数据） |
-| `pls_examples` | 示例 |
+| `asg_scene_graph` | 库本体（场景图 / 渲染后端 / app） |
+| `asg_data_bridge` | 数据桥（模型 / 图片 → asg 纯数据） |
+| `asg_examples` | 示例 |
 
 ## 快速开始（一条命令）
 
@@ -54,13 +54,13 @@
 
 ## 许可证
 
-MIT（见 `LICENSE`）。第三方依赖及其许可证见 `pls_scenegraph` / `pls_data_bridge` 两仓的 README。
+MIT（见 `LICENSE`）。第三方依赖及其许可证见 `asg_scene_graph` / `asg_data_bridge` 两仓的 README。
 ```
 
-## 2. `pls_scenegraph`（库本体）
+## 2. `asg_scene_graph`（库本体）
 
 ```markdown
-# pls_scenegraph
+# asg_scene_graph
 
 asg 的**库本体**：场景图 + 渲染后端 + app。命名空间 `asg::`。
 
@@ -104,12 +104,12 @@ asg 的**库本体**：场景图 + 渲染后端 + app。命名空间 `asg::`。
 MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、Catch2 **BSL-1.0**。
 ```
 
-## 3. `pls_data_bridge`（数据桥）
+## 3. `asg_data_bridge`（数据桥）
 
 ```markdown
-# pls_data_bridge
+# asg_data_bridge
 
-外部数据 → asg 纯数据（对齐 `vsgXchange`）。**静态库**，命名空间 `pls_data_bridge::`
+外部数据 → asg 纯数据（对齐 `vsgXchange`）。**静态库**，命名空间 `asg::db`（CMake 目标为 `asg_data_bridge::asg_data_bridge`）
 （**不并入** `asg::`）。
 
 ## 职责
@@ -127,8 +127,8 @@ MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、
 
 ## 消费方式
 
-    find_package(pls_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(asg, assimp)
-    target_link_libraries(app PRIVATE pls_data_bridge::pls_data_bridge)
+    find_package(asg_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(asg, assimp)
+    target_link_libraries(app PRIVATE asg_data_bridge::asg_data_bridge)
 
 ## 资产策略
 
@@ -140,10 +140,10 @@ MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、
 MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 ```
 
-## 4. `pls_examples`（示例）
+## 4. `asg_examples`（示例）
 
 ```markdown
-# pls_examples
+# asg_examples
 
 面向使用方的**演示**（对齐 `vsgExamples`）。项目自身的质量保障工具**不在这里**
 （它们在总集的 `tools/`）。
@@ -164,7 +164,7 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 
 ## 依赖
 
-`asg`（MIT）、`pls_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
+`asg`（MIT）、`asg_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
 
 ## 许可证
 

@@ -145,7 +145,7 @@ model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被�
 DG v2.5.6 GL 后端在同一 PSO 下按 draw 切换纹理（不同 SRB）时，texture unit 绑定不生效**：
 所有 draw 实际采样同一张贴图。
 
-#### 最小复现（原保留在 `pls_data_bridge/resource/model/obj/test_2quad/`，2026-09-07 已随
+#### 最小复现（原保留在 `asg_data_bridge/resource/model/obj/test_2quad/`，2026-09-07 已随
 §8.4 解决而清理删除）
 2 个 quad + 2 张不同 JPG（texA=01 头发、texB=02 五官）。VK 显示左右各不同贴图；GL 两个
 quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理（内容为头发竖条纹）在 GL 下
@@ -686,7 +686,7 @@ T1 / builtin** 时出现（round 0 正常 ⇒ **累积型状态**，不是每轮
 
 **根因（一条链，每环可查）**：
 1. 数据桥 `convert_material`：**只要材质有 base color 贴图就挂一个默认 `asg::Sampler`**
-   （`pls_data_bridge/src/assimp_reader_writer.cpp`）—— glTF 的 `wrapMode` 缺省 = REPEAT，故这是**对的**；
+   （`asg_data_bridge/src/assimp_reader_writer.cpp`）—— glTF 的 `wrapMode` 缺省 = REPEAT，故这是**对的**；
 2. `asg::Sampler` 默认寻址 = **Repeat**（`include/asg/state/sampler.h`，枚举值对齐 Vk）；
 3. 现代端**按 draw 绑材质采样器**（`modern_path.cpp` → `make_sampler_desc`），如实执行 WRAP；
 4. **GL 的 combined 模式只能把采样器烤进 PSO**（DG GL 不按 draw 重放绑定状态，§8.3/§8.5），而
