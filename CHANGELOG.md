@@ -1476,3 +1476,25 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 - 产物换名：`bin/Debug` 由 `pls_tests.exe` 换成 **`asg_tests.exe`** ✓（旧名已删 —— 清理**限定到目录** ✓，不再全树 glob ✓）。
 
 **边界**：历史面保留旧名 ✓（`CHANGELOG.md` / `archive` / `verification` / `decisions` / `audit`）。仍单列：**族⑤** 数据键（`pls_uuid` / `pls_kinds` ⇒ 需**兼容策略**拍板）；**族③** 仓名与目录名（`pls_scenegraph` / `pls_data_bridge` / `pls_examples` / `pls_project`，含 roadmap 里 **D80「不改名」**的陈旧叙述 ✓）。
+
+---
+
+## [v5 C13] glTF extras 保留键改名：`_pls_uuid`/`_pls_kinds` → `_asg_uuid`/`_asg_kinds` / glTF extras Keys
+
+**日期**：2026-09-25 ｜ **依据**：族⑤ 收口（命名线最后一族"代码内"的名字）。
+
+**先评估、后动手 —— 结论：直接改，不需要兼容层** ✓（我原先"改即破坏既有 `.gltf`"的判断被实测推翻 ✗）：
+| 核查项 | 实测 |
+|---|---|
+| 全仓提到旧键的文件 | **12 个，全是自家** code / tests / docs ✓ |
+| 资产文件（`.gltf`/`.glb`/`.bin`/`.obj`/`.png`，`git grep -a`） | **0 命中** ✓ ⇒ ToyCar 等外部资产**不含旧键** ✓ |
+| 读侧对"缺键"文件 | 这条路径**本就存在**（第三方 glTF 都缺键 ✓，`gpu_rg_toycar_*` 一直在跑 ✓）⇒ 旧 asg 导出退化为同一路径（丢 extras 侧身份/类型保真 ✓，**不报错** ✓） |
+| 读写实现 | 全走常量（`kExtrasUuidKey` / `kExtrasKindsKey` ✓）⇒ 改名 = 2 个常量 + 注释/告警文案 ✓，**零逻辑改动** ✓ |
+
+**变更（10 文件）**：`_pls_uuid` → `_asg_uuid`、`_pls_kinds` → `_asg_kinds`（`core/asset.h` · `io/extras.h`〔`kExtrasKindsKey`〕· `io/gltf.h`〔`kExtrasUuidKey`〕· `io/gltf.cpp` · `io/gltf_read.cpp` · `tests/io/{extras_test,gltf_test}.cpp` + 3 篇文档）；`shader_contract.md §14` 的"族⑤ 仍单列"更正为**已收口** ✓。
+
+**判据**：旧键代码面 **0 残留** ✓；`ctest -LE gpu` ⇒ **13/13** ✓（`asg_all`/`asg_io` 的 extras 往返 + 7 条 external = "写新键 / 认新键"的端到端判据 ✓）。**不需 GPU** ✓（只影响读写侧；`gpu_rg_toycar_*` 读的资产不含这些键 ✓）。
+
+🧭 **过程记录（本项代价最大的一条 —— 文件句柄）**：4 个核心文件被 **`clion64` 内 CodeBuddy 插件文件层**持 deny-write 句柄 ⇒ **改 ✗ / 删 ✗ / 换名 ✗ 全堵**；甚至 **CLion 自己的编辑器也存不进** ✗ —— 这条正是"凶手是插件而非 IDE 本身"的铁证 ✓。已排除：只读属性 ✗、`clangd` ✗（杀掉后 IDE 自启 ✓ 无效）、"写临时文件 + 删除换入" ✗（持有者连 `FILE_SHARE_DELETE` 都不给 ✓）。**三条教训**：① 批量改写前先确认编辑器与插件已退出 ✓；② 遇 `ERROR_SHARING_VIOLATION` 先用 **`resmon` →「关联的句柄」点名持有者** ✓，不要在锁上反复重试 ✗；③ 改写脚本必须**对占用失败自我保护**（本次给 `finish_family5.bat` 加了"占用即自动回退" ✓，避免留下半改红状态 ✗ —— 那一轮 9/13 红就是这么来的 ✓）。
+
+**边界**：历史面保留旧键 ✓（`CHANGELOG.md` / `archive` / `verification` / `decisions` / `audit`）。命名线仅剩 **族③**（仓名 `pls_scenegraph` / `pls_data_bridge` / `pls_examples`、目录名 `pls_project` + roadmap 里 **D80「不改名」**的陈旧叙述 ✓）。

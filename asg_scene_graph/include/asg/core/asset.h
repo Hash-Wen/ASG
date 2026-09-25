@@ -82,7 +82,7 @@ public:
     // ⚠️ **绝不自动生成**（D95 §7.1）：导出时自动生成 ⇒ 每次产物不同 ⇒ 破坏逐字节对拍；
     //    生成必须由上层显式调用（编辑器 / 导入器）。
     // ⚠️ 落盘形态：2.1 draft **没有 `uid` 字段**（已核七处 schema + 对象模型全文）⇒ 只能进
-    //    `extras` 的**保留键**（`_pls_uuid`，base64url 无补齐 = 22 字符）；`Compat`（2.0）档不写。
+    //    `extras` 的**保留键**（`_asg_uuid`，base64url 无补齐 = 22 字符）；`Compat`（2.0）档不写。
     bool has_uuid() const noexcept; // 全 0 = 未设置（v7 的版本半字节非 0 ⇒ 不会与真实 uuid 撞车）
     const block128& uuid() const noexcept; // 未设置时返回全 0
     void set_uuid(const block128& id) noexcept;

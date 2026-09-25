@@ -9,7 +9,7 @@
 //   - `buffers[0]`：`uri` 以 `data:` 开头 ⇒ **Data URI**（`{Compat, Embedded}`，base64 内联）；
 //     其它 `uri` ⇒ 外部 `.bin`（相对产物目录）；无 `uri` ⇒ GLB 的 BIN chunk
 //   - `extras`：几何的 extras 挂在 **mesh** 上、节点的挂在 **node** 上（写出器如此）
-//   - 保留键：`_pls_kinds`（由 `io/extras.h` 处理）+ `_pls_uuid`（本文件取出后**必须移除**，
+//   - 保留键：`_asg_kinds`（由 `io/extras.h` 处理）+ `_asg_uuid`（本文件取出后**必须移除**，
 //     否则它会变成一条元数据、破坏往返）
 //   - ⚠️ **派生字段不读**：`shapes` / `boundingVolume` 由场景图算出，不是输入
 //   - 灯：根级 `extensions.KHR_lights_punctual.lights[]` 是**共享资源** ⇒ 每个引用节点
@@ -349,12 +349,12 @@ void Reader::apply_extras(Asset& asset, const rapidjson::Value& object)
             const std::string text(id.GetString(), id.GetStringLength());
             if (!asset.set_uuid_text(text))
             {
-                warn("read_gltf: `_pls_uuid` 不是合法 base64url（长度 / 字符表 / 填充位）⇒ 该身份已忽略");
+                warn("read_gltf: `_asg_uuid` 不是合法 base64url（长度 / 字符表 / 填充位）⇒ 该身份已忽略");
             }
         }
         else
         {
-            warn("read_gltf: `_pls_uuid` 不是字符串 ⇒ 该身份已忽略");
+            warn("read_gltf: `_asg_uuid` 不是字符串 ⇒ 该身份已忽略");
         }
         extras.RemoveMember(kExtrasUuidKey);
     }

@@ -376,7 +376,7 @@
 | **TF4** | LOD 语义 | 建议照 VSG（`Node` 基类 / 屏幕高度占比 / 首个命中 / `bound` 兼剔除）（未落） |
 | **TF5** | PagedLOD 何时做 | 2.1 后**可提前**（基础已有） |
 | **TF6** | 3D Tiles 何时做 | 触发式；**优先级可下调**（2.1 互补） |
-| **TF7** | `extras` 契约 | **大幅简化**（由提案 1/3 进一步收窄）；✅ **追加口径（2026-09-22，D94）**：extras 内**保留键 `_pls_kinds`**（`<键 → kind>` 表）作**类型保真载体** —— 自身往返保真；读到无该键的外部 extras 则退化为形状推断（canonical） |
+| **TF7** | `extras` 契约 | **大幅简化**（由提案 1/3 进一步收窄）；✅ **追加口径（2026-09-22，D94）**：extras 内**保留键 `_asg_kinds`**（`<键 → kind>` 表）作**类型保真载体** —— 自身往返保真；读到无该键的外部 extras 则退化为形状推断（canonical） |
 | **TF8** | **`Metadata::compare`** 语义（原写 `Auxiliary::compare`） | M2 **已实现**（key 序 + **指针值比较**）；**内容比较**待 M4/M5 → 归入 `planning/auxiliary_split.md` **A6** |
 | **TF9** | **`Metadata`** 枚举/快照接口 | ✅ M2 **已落** `snapshot()` / `assign()`（持锁整表）；**公开枚举面**（A8）待 M5 → 归入 `planning/auxiliary_split.md` **A7** |
 | **TF10** | Animation 排期 | 独立排期 |

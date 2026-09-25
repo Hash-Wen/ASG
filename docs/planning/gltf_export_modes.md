@@ -152,7 +152,7 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
 > + 需要时自研检查。⇒ 原"2.1 校验选型核实"（`sourcemeta/jsonschema` / `microsoft/glTF-SDK` / `cgltf_validate`）**全部作废**。
 >
 > **2.1 写侧首步（2026-09-23 落地）**：`{Native, External}` = `asset.version = "2.1"` + 身份落
-> `extras._pls_uuid`（保留键，base64url 22 字符；`Asset` 新增 16 B `block128` 载体 —— **绝不自动生成**、
+> `extras._asg_uuid`（保留键，base64url 22 字符；`Asset` 新增 16 B `block128` 载体 —— **绝不自动生成**、
 > **拷贝保留** ⇒ 导出可据此把多份拷贝映射到同一实体）。`{Native, Binary}`（需 GLB v3）与
 > `{Native, Packaged}`（需 `files` + External Assets）仍**显式拒绝**。
 > ✅ **`boundingVolume` 已落（2026-09-23）**，且**原文实核**推翻了"内联盒"的预期：2.1 的

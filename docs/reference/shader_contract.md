@@ -688,8 +688,10 @@ asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hls
 > **已在 C11 一并收口（2026-09-25）**：环境变量与 CMake 开关（`ASG_SHADER_PATH` / `ASG_DG_INFO` /
 > `ASG_BENCH` / `ASG_API` / `ASG_BUILD_DLL` / `ASG_USE_DLL` / `ASG_GLTF_VALIDATOR` …）已统一为 `ASG_*`，
 > **且不兼容旧名**（`PLS_*` 不再被读取）；迁移表见 `docs/reference/env_variables.md`。
-> **仍单列**：glTF extras 数据键（`pls_uuid` / `pls_kinds`）属**序列化契约**，改名会破坏既有 `.gltf`，
-> 需专门拍板（本次刻意未动 ✓）。
+> **已在 C13 一并收口（2026-09-25）**：glTF extras 保留键 `_pls_uuid` / `_pls_kinds` →
+> **`_asg_uuid` / `_asg_kinds`** ✓。实测**无需兼容层**：全仓仅 12 个**自家**文件提到旧键、
+> **资产文件（含 ToyCar）0 命中** ✓，且读侧本就处理"缺键"的第三方文件 ⇒ 旧导出文件退化为同一路径
+> （丢 extras 侧身份/类型保真，**不报错** ✓）。
 
 ---
 

@@ -7,7 +7,7 @@
 //         2. **确定性**：元数据键按字典序、同表两次输出逐字节一致、保留键固定最后；
 //         3. 空表 ⇒ `{}`（"要不要写 extras"的判据）；
 //         4. 扩展槽（`kind == "JSON"`）跳过 + warn；保留键名被用户占用 ⇒ 该条跳过 + warn。
-//   读侧  5. **(a) 保真路径**：带保留键 `_pls_kinds` ⇒ 19 类**逐位往返**（`compare() == 0`）；
+//   读侧  5. **(a) 保真路径**：带保留键 `_asg_kinds` ⇒ 19 类**逐位往返**（`compare() == 0`）；
 //         6. **(b) 回退路径**：无保留键（= 别的工具写的 extras）⇒ 形状推断（canonical，**非保真**）
 //            + 无法唯一确定的形状跳过；
 //         7. 保留键语义：kind 表**优先**于形状推断；保留键自身**不入表**。
@@ -160,7 +160,7 @@ TEST_CASE("io/extras.h 确定性：元数据键按字典序、保留键最后、
     REQUIRE(first == asg::extras_to_string(md)); // 可重复（无遍历歧义）
 
     // 元数据键逐字节确定（只用整数 ⇒ 不涉浮点格式）；保留键固定追加在**最后**。
-    REQUIRE(first == R"({"alpha":2,"mid":3,"zeta":1,"_pls_kinds":{"alpha":"SCALAR/INT32","mid":"SCALAR/INT32","zeta":"SCALAR/INT32"}})");
+    REQUIRE(first == R"({"alpha":2,"mid":3,"zeta":1,"_asg_kinds":{"alpha":"SCALAR/INT32","mid":"SCALAR/INT32","zeta":"SCALAR/INT32"}})");
 
     // 显式再确认首成员 = 最小元数据键（不依赖上面的字符串比较）。
     const rapidjson::Document doc = parse(first);
@@ -181,7 +181,7 @@ TEST_CASE("io/extras.h 跳过的条目：扩展槽 `JSON` 与保留键同名冲�
     REQUIRE(md.add_entry(asg::kExtrasKindsKey, 9)); // 用户占用保留键名 ⇒ 写侧跳过该条
 
     // 自定义 kind 无 JSON 映射 ⇒ 只出 `count`；保留键只含 count（`custom`/同名条都不在其内）。
-    REQUIRE(asg::extras_to_string(md) == R"({"count":1,"_pls_kinds":{"count":"SCALAR/INT32"}})");
+    REQUIRE(asg::extras_to_string(md) == R"({"count":1,"_asg_kinds":{"count":"SCALAR/INT32"}})");
 }
 
 TEST_CASE("io/extras.h 读侧 (a) 保真：带保留键 ⇒ 19 类值域逐位往返（compare == 0）", "[io][extras]")
@@ -254,20 +254,20 @@ TEST_CASE("io/extras.h 保留键优先于形状推断；保留键自身不入表
 {
     // 形状像 int32，但 kind 表指明 INT64 ⇒ 必须取 INT64（保真优先）。
     asg::Metadata md;
-    REQUIRE(asg::extras_from_string(md, R"({"n":1,"_pls_kinds":{"n":"SCALAR/INT64"}})"));
+    REQUIRE(asg::extras_from_string(md, R"({"n":1,"_asg_kinds":{"n":"SCALAR/INT64"}})"));
     REQUIRE(std::string(md.kind("n")) == "SCALAR/INT64");
     REQUIRE_FALSE(md.has_key(asg::kExtrasKindsKey));
     REQUIRE(md.size() == 1u);
 
     // 保留键存在但**不是对象**（坏数据）⇒ 忽略该表、退回形状推断（不因此整表失败）。
     asg::Metadata fallback;
-    REQUIRE(asg::extras_from_string(fallback, R"({"n":1,"_pls_kinds":"oops"})"));
+    REQUIRE(asg::extras_from_string(fallback, R"({"n":1,"_asg_kinds":"oops"})"));
     REQUIRE(std::string(fallback.kind("n")) == "SCALAR/INT32");
     REQUIRE(fallback.size() == 1u);
 
     // kind 与值形状不符（`kind` 说 INT32、值是字符串）⇒ 跳过该条 + warn，其余照常。
     asg::Metadata mismatch;
-    REQUIRE(asg::extras_from_string(mismatch, R"({"bad":"x","ok":2,"_pls_kinds":{"bad":"SCALAR/INT32"}})"));
+    REQUIRE(asg::extras_from_string(mismatch, R"({"bad":"x","ok":2,"_asg_kinds":{"bad":"SCALAR/INT32"}})"));
     REQUIRE_FALSE(mismatch.has_key("bad"));
     REQUIRE(mismatch.has_key("ok"));
     REQUIRE(mismatch.size() == 1u);

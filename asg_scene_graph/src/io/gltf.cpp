@@ -2,7 +2,7 @@
 
 #include <asg/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
 #include <asg/core/array.h>
-#include <asg/core/asset.h> // `Asset`：extras 里稳定身份 `_pls_uuid` 的来源
+#include <asg/core/asset.h> // `Asset`：extras 里稳定身份 `_asg_uuid` 的来源
 #include <asg/io/extras.h>
 #include <asg/io/logger.h>
 #include <asg/maths/mat4.h>
@@ -353,7 +353,7 @@ private:
     int build_light(const Light& light);
     // 顶层 `cameras[]` 索引（按**投影参数**去重 —— 位姿属节点）；-1 = 投影无法表达（已 warn）。
     int build_camera(const Camera& camera);
-    // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_pls_uuid`。
+    // `extras` 写入：D94 元数据通道（空表不写键）+ Native 档的稳定身份保留键 `_asg_uuid`。
     // 参数取 `const Asset&`（编译期保证调用方传的确实是"会被写出的资产对象"）。
     void add_extras(rapidjson::Value& object, const Asset& source);
     // 追加字节（4 字节对齐），返回起始偏移。
@@ -848,11 +848,11 @@ void Builder::add_extras(rapidjson::Value& object, const Asset& source)
     const Metadata* metadata = source.metadata();
     if (metadata != nullptr && !metadata->empty())
     {
-        write_extras(*metadata, extras, alloc()); // D94 通道（含保留键 `_pls_kinds` ⇒ 往返保真）
+        write_extras(*metadata, extras, alloc()); // D94 通道（含保留键 `_asg_kinds` ⇒ 往返保真）
         has_extras = true;
     }
 
-    // `Native`（2.1）档：稳定身份落 `extras` —— **保留键 `_pls_uuid`**（base64url 无补齐 = 22 字符）。
+    // `Native`（2.1）档：稳定身份落 `extras` —— **保留键 `_asg_uuid`**（base64url 无补齐 = 22 字符）。
     // ⚠️ 2.1 draft **没有 `uid` 字段**（已核七处 schema + 对象模型全文）⇒ 只能走 extras；
     //    `Compat`（2.0）档**不写**（D95 §7.1：2.0 不需要身份）；对象未设 uuid 时也不写
     //    （导出**绝不自动生成** —— 自动生成会让每次产物不同、破坏逐字节对拍）。

@@ -5,7 +5,7 @@
 //   1. 结构：`asset.version = "2.0"` / `scene`+`scenes` / `nodes`（`matrix` 列主序 16 数）
 //      / `meshes`（POSITION/NORMAL?/TEXCOORD_0 + `indices` + `material`）/ `materials`
 //      （`pbrMetallicRoughness` 因子 + `emissiveFactor` + `doubleSided`）；
-//   2. **`extras`**：元数据经 D94 通道落到 `materials[0].extras`（含保留键 `_pls_kinds`）；
+//   2. **`extras`**：元数据经 D94 通道落到 `materials[0].extras`（含保留键 `_asg_kinds`）；
 //   3. **几何**：POSITION accessor 的 `min`/`max` = 单位立方体边界；`bufferView` 4 字节对齐；
 //      `.bin` 的 `byteLength` 与实际文件大小一致；
 //   4. **确定性**：同一场景两次导出**逐字节一致**（`.gltf` 与 `.bin` 都比）；
@@ -16,7 +16,7 @@
 //      JSON chunk（**空格**补齐、`buffers[0]` **无 `uri`**）+ BIN chunk（0 补齐；载荷与
 //      `External` 侧的 `.bin` **逐字节一致**）；确定性；`GlbVersion::V3` 显式拒绝。
 //   8. **`{Native,External}`（2.1 写侧首步）**：`asset.version == "2.1"`；稳定身份落
-//      `extras._pls_uuid`（**22 字符 base64url**，只挂在**设了 uuid 的**实体上；无元数据也
+//      `extras._asg_uuid`（**22 字符 base64url**，只挂在**设了 uuid 的**实体上；无元数据也
 //      会为该键建 `extras`）；`Compat` 档**不写**身份；`{Native,Binary}`（需 GLB v3）与
 //      `{Native,Packaged}`（需 `files`/External Assets）显式拒绝；确定性（uuid 固定 ⇒ 可对拍）。
 //
@@ -202,11 +202,11 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
     REQUIRE(pbr["roughnessFactor"].GetDouble() == 0.125);
     REQUIRE(doc["materials"][0]["doubleSided"].GetBool());
 
-    // --- 2. extras（D94 通道：值 + 保留键 `_pls_kinds`）------------------------
+    // --- 2. extras（D94 通道：值 + 保留键 `_asg_kinds`）------------------------
     const auto& material_extras = doc["materials"][0]["extras"];
     REQUIRE(std::string(material_extras["author"].GetString()) == "asg-test");
     REQUIRE(material_extras["revision"].GetInt() == 3);
-    REQUIRE(std::string(material_extras["_pls_kinds"]["author"].GetString()) == "STRING");
+    REQUIRE(std::string(material_extras["_asg_kinds"]["author"].GetString()) == "STRING");
     REQUIRE(std::string(doc["meshes"][0]["extras"]["source"].GetString()) == "create_box");
 
     // --- 3. buffer / .bin ----------------------------------------------------
@@ -364,10 +364,10 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
 
     const rapidjson::Document doc = parse_file(native_path);
     REQUIRE(std::string(doc["asset"]["version"].GetString()) == "2.1");
-    // 身份只挂在**设了的**实体上：`materials[0].extras._pls_uuid`（保留键 = 22 字符 base64url）
+    // 身份只挂在**设了的**实体上：`materials[0].extras._asg_uuid`（保留键 = 22 字符 base64url）
     const auto& extras = doc["materials"][0]["extras"];
     REQUIRE(extras.IsObject());
-    REQUIRE(std::string(extras["_pls_uuid"].GetString()) == material->uuid_text());
+    REQUIRE(std::string(extras["_asg_uuid"].GetString()) == material->uuid_text());
     REQUIRE(material->uuid_text().size() == 22u);
     // 未设 uuid 且无元数据的实体 ⇒ **连 `extras` 键都不出现**
     REQUIRE_FALSE(doc["meshes"][0].HasMember("extras"));
@@ -520,7 +520,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     // 几何：**真正的结构相等**（`Geometry::compare` 会递归比较四个数组的内容）
     REQUIRE(read_geometry->compare(*geometry) == 0);
 
-    // 材质：因子 + 元数据（`extras` 往返）+ **稳定身份**（`_pls_uuid` 往返）
+    // 材质：因子 + 元数据（`extras` 往返）+ **稳定身份**（`_asg_uuid` 往返）
     REQUIRE(read_geometry->material != nullptr);
     REQUIRE(read_geometry->material->double_sided);
     REQUIRE(read_geometry->material->metallic_factor == 0.75f);
@@ -538,7 +538,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     // --- fail-closed：文件不存在 ⇒ nullptr（而非"空场景"）------------------
     REQUIRE(asg::read_gltf(temp_path("asg_gltf_rt_missing.gltf").string()) == nullptr);
 
-    // --- `Native`（2.1）档：身份**才**落盘（`extras._pls_uuid`）-----------------
+    // --- `Native`（2.1）档：身份**才**落盘（`extras._asg_uuid`）-----------------
     asg::GltfWriteOptions native;
     native.profile = asg::GltfProfile::Native;
     const auto native_path = temp_path("asg_gltf_rt_native.gltf");
@@ -557,7 +557,7 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     REQUIRE(native_geometry->material != nullptr);
     REQUIRE(native_geometry->material->has_uuid());
     REQUIRE(native_geometry->material->uuid_text() == material->uuid_text());
-    // ⚠️ 保留键**不混进元数据**：读侧取出 `_pls_uuid` 后必须移除，否则这里会多一个键、比较失败
+    // ⚠️ 保留键**不混进元数据**：读侧取出 `_asg_uuid` 后必须移除，否则这里会多一个键、比较失败
     REQUIRE(native_geometry->material->metadata() != nullptr);
     REQUIRE(native_geometry->material->metadata()->compare(*material->metadata()) == 0);
 

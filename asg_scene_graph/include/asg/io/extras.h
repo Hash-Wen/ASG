@@ -22,7 +22,7 @@
 //      固定追加在**最后**，不算入该序）；数值由 rapidjson 的 dtoa 输出
 //      （最短且往返无损）⇒ 输出可直接进对拍/字节级断言。
 //
-// **格式契约：保留键 `kExtrasKindsKey`（= `"_pls_kinds"`）—— 读侧类型保真的载体**
+// **格式契约：保留键 `kExtrasKindsKey`（= `"_asg_kinds"`）—— 读侧类型保真的载体**
 //   `extras` 是纯 JSON 对象、规范里**没有** `kind` 字段，而我们的保真依赖它 ⇒ 用户拍板
 //   「**(a) 写 + (b) 作回退**」：
 //     (a) **写侧**在同一 extras 对象里附一张保留表 `<元数据键 → kind>`（本常量）；
@@ -69,7 +69,7 @@ namespace asg
 
 // glTF `extras` 里的**保留键**：写侧在此键下附 `<元数据键 → kind>` 表，读侧据此保真还原。
 // ⚠️ 该键名**保留给本桥**（不是元数据条目；同名元数据键在写侧被跳过 + warn）。
-inline constexpr char kExtrasKindsKey[] = "_pls_kinds";
+inline constexpr char kExtrasKindsKey[] = "_asg_kinds";
 
 // --- 写侧：元数据表 → JSON -------------------------------------------------
 // 把元数据表发射成 JSON **对象**写进 `out`（glTF `extras` 的值）：

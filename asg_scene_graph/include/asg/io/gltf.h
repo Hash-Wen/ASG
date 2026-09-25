@@ -14,7 +14,7 @@
 // ⚠️ **已实现**：`{Compat, External}`（`.gltf` + `.bin`）· `{Compat, Binary}`（GLB v2）·
 //   `{Compat, Embedded}`（`.gltf` 自足：`buffers[0].uri` = **Data URI**，**不产旁路 `.bin`**）·
 //   `{Native, External}` / `{Native, Embedded}`（2.1 写侧：`asset.version = "2.1"` + 稳定身份
-//   `extras._pls_uuid`）。
+//   `extras._asg_uuid`）。
 //   其余组合 **显式 warn + 返回 false**（不静默产出半成品）：`{Native, Binary}`（需 **GLB v3** /
 //   64 位容器）· `Packaged` 两档（需 `files` + External Assets 机制，**TF13** 未决）。
 //   容器形态：`{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐），
@@ -72,13 +72,13 @@ namespace asg
 // `Native` 档写进 `extras` 的**稳定身份**保留键（值 = `Asset::uuid_text()`，base64url 22 字符）。
 // ⚠️ 与 `io/extras.h` 的 `kExtrasKindsKey` 同性质：**它不是元数据条目** ⇒ 读侧取出身份后必须
 //    把它从 extras 里移除，否则它会变成一条元数据、破坏往返（`Metadata::compare` 多一个键）。
-inline constexpr char kExtrasUuidKey[] = "_pls_uuid";
+inline constexpr char kExtrasUuidKey[] = "_asg_uuid";
 
 // 语义档（= `planning/gltf_export_modes.md` 的档 A / 档 B）
 enum class GltfProfile
 {
     Compat, // 2.0 降级档：今天工具链能读（`asset.version = "2.0"`）
-    Native  // 2.1 完整档（`asset.version = "2.1"`）+ `extras._pls_uuid` + `shapes[]`
+    Native  // 2.1 完整档（`asset.version = "2.1"`）+ `extras._asg_uuid` + `shapes[]`
             // + 几何叶子的 `node.boundingVolume`
             // ⚠️ **Packaging / 读侧 round-trip / 组节点 boundingVolume 待续**
 };
@@ -141,8 +141,8 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
 // 读回（**"自身往返"判据的另一半**，`planning/gltf_export_modes.md` §8）：把产物重建为场景图。
 // 覆盖 = 写出器的覆盖面：`scenes` / `nodes`（`matrix` / `children` / `mesh`）· `meshes`（取首个
 // primitive）· `accessors` + `bufferViews`（FLOAT vec2/vec3、USHORT/UINT 索引）· `materials`
-// （PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_pls_kinds`）· **稳定身份**
-// （`extras._pls_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
+// （PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_asg_kinds`）· **稳定身份**
+// （`extras._asg_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
 // 容器：`.gltf`（按 `buffers[0].uri` 解析：外部 `.bin` 相对**产物目录**；**Data URI**
 // （`data:...;base64,`）就地解码 ⇒ `{Compat, Embedded}` 的自足形态）与 `.glb`（**GLB v2** 的 BIN chunk）。
 // ⚠️ **派生字段不读回**：`shapes` / `boundingVolume` 由场景图**算出**、不是输入（往返判据里由重算覆盖）。
