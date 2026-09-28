@@ -316,7 +316,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.4.1 | 总集 CMake | FetchContent 三仓：发布态 `GIT_TAG <tag>`（**不用分支**）/ 开发态 `FETCHCONTENT_SOURCE_DIR_*`（MD2） | V5.1~V5.3 | 一条命令 configure / build 拉起三仓 |
-| V5.4.2 | `docs/` 留总集 + 链接修订 | MD6 归属；搬迁后全量查 docs 链接（**可加"零悬空"断言**，同 `doc_changelog_length` 的做法） | V5.4.1 | 无悬空链接 |
+| V5.4.2 | `docs/` 留总集 + 链接修订 | MD6 归属；搬迁后全量查 docs 链接（**可加"零悬空"断言**，同 `doc_changelog_length` 的做法） | V5.4.1 | ✅ **2026-09-28（C15）**：做成 `doc_links` 用例（`cmake/check_doc_links.cmake`）；45 活文档 / 21 相对链接 / **悬空 0** ✓（排除历史面：`archive/`、`roadmap_v4.md`、`CHANGELOG.md`） |
 | V5.4.3 | 门禁归位 | `tools/` 放置（**MD1 拍板后**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | MD1 | `ctest`（含 `gpu`）在本机全绿 |
 | V5.4.4 | CI（MD3） | GitHub Actions：Win + Linux 托管 runner → 配置 + 构建 + **单元测试** + 文档断言；**GPU 组不上托管 CI**（无 GPU） | V5.4.3 | 远端 Actions 绿 |
 | V5.4.5 | 验证口径公示 | `verification/README.md` 写明"哪类门禁在什么环境跑、谁跑"（**不假装已覆盖**） | V5.4.4 | 与 CI 实际一致 |

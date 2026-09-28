@@ -98,6 +98,14 @@ if(BUILD_TESTING)
                      -DMAX_STEP_LINES=30
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_changelog.cmake)
     set_tests_properties(doc_changelog_length PROPERTIES LABELS doc TIMEOUT 60)
+
+    # docs 链接「零悬空」（roadmap_v5 V5.4.2）：活文档里的相对 markdown 链接必须指向真实存在的
+    # 文件/目录。历史面（archive/、roadmap_v4、CHANGELOG）排除在外 —— 它们记的是当时的结构。
+    add_test(NAME doc_links
+             COMMAND ${CMAKE_COMMAND}
+                     -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_doc_links.cmake)
+    set_tests_properties(doc_links PROPERTIES LABELS doc TIMEOUT 60)
 endif()
 
 # ---------------------------------------------------------------------------
