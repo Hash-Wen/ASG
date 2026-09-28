@@ -40,7 +40,7 @@
 // 跨端判定在**同一次运行内互比**（VK 为基准）；跨端 golden 图不入库（受驱动/硬件影响）。
 //
 // `--scene t1` 额外启用**阶段③ T1 复刻对照**：同一次运行内每后端各渲「T1 复刻材质」与「内置材质」
-// 两版（同几何/相机/灯光），逐后端按 `exact` 档互比 —— 用于判定 T1 的 `pls_*()` ABI 语义零偏差
+// 两版（同几何/相机/灯光），逐后端按 `exact` 档互比 —— 用于判定 T1 的 `asg_*()` ABI 语义零偏差
 // （见 docs/planning/t1_contract_abi.md §6 T1-P1 的比较对象②）。
 //
 // `--repeat N`：重复渲染同一帧（只保留最后一帧对拍），配合 ASG_BENCH=1 量测每帧 CPU 提交耗时。
@@ -916,7 +916,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     }
     if (opts.scene == "t1")
     {
-        // T1 契约轨（pls_*() ABI，F.4b-4）：材质挂 t1_replica.hlsl —— 逐式复刻内置效果，
+        // T1 契约轨（asg_*() ABI，F.4b-4）：材质挂 t1_replica.hlsl —— 逐式复刻内置效果，
         // 故可与内置材质**逐位对拍**（验收见 docs/planning/t1_contract_abi.md §6 T1-P1）。
         // 该样例另乘 `f.params.rgb`（v4 F.4 收尾验证实例）：默认恒等 → 仍逐位一致；
         // 配 `--params`/`--expect-replica differ` 即可断言参数真的送达了 shader。

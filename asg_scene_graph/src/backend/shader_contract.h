@@ -116,7 +116,7 @@ inline constexpr const char* k_psinput_gl_include = "asg_psinput_gl.hlsli"; // G
 inline constexpr const char* k_psinput_struct = "AsgPSInput";
 
 // ---------------------------------------------------------------------------
-// T1 契约轨（`pls_*()` ABI）：设计见 docs/planning/t1_contract_abi.md
+// T1 契约轨（`asg_*()` ABI）：设计见 docs/planning/t1_contract_abi.md
 // ---------------------------------------------------------------------------
 // T1 与 T2 的区别：用户**不声明**资源、**不写入口**，只实现一个材质函数并调用 ABI 函数；
 // 入口与资源声明由 asg 的**包装源**（下面的 wrapper）提供，两端各一份实现头吸收差异。
@@ -141,7 +141,7 @@ inline constexpr const char* k_material_entry = "asg_material";
 // ABI 内部成员名——**禁用项**（不是可调用符号，故不在下面的白名单里）：用户源出现即拒绝。
 inline constexpr const char* k_abi_internal_slices = "asg_slices";
 
-// T1 允许出现在用户源里的 `pls_*` 符号白名单（**只列可调用/可实现的符号**）。
+// T1 允许出现在用户源里的 `asg_*` 符号白名单（**只列可调用/可实现的符号**）。
 // 作用：拼错一个字符（如 asg_sample_bass）在此被拦下，而不是等到编译期才发现。
 inline constexpr const char* k_t1_symbols[] = {
     "asg_material",        // 用户实现（包装入口调用）

@@ -1,6 +1,6 @@
-// asg_abi.hlsli —— T1 契约轨（`pls_*()` ABI）的**现代化端**实现（VK / D3D11 / D3D12）。
+// asg_abi.hlsli —— T1 契约轨（`asg_*()` ABI）的**现代化端**实现（VK / D3D11 / D3D12）。
 //
-// T1 的含义：用户**只写一个材质函数** `asg_material(AsgFragmentIn)`，调用 `pls_*()` 取数据/采样/光照；
+// T1 的含义：用户**只写一个材质函数** `asg_material(AsgFragmentIn)`，调用 `asg_*()` 取数据/采样/光照；
 // 资源声明与 PS 入口由 asg 提供（本头 + `asg_ps_modern.hlsl`），**同一份用户源四端通用**。
 // 设计权威：docs/planning/t1_contract_abi.md（状态：设计已定，实现中）。
 //
@@ -11,7 +11,7 @@
 //   - 必须实现 `float4 asg_material(AsgFragmentIn f)`；
 //   - **不得**声明任何契约资源名（SceneAttribs / LightParams / 纹理与采样器）——本头已声明；
 //   - **不得**引用 `asg_slices`（GL 端专有的 ABI 内部成员）；
-//   - 只允许调用白名单内的 `pls_*` 函数（asg_sample_base / asg_sample_emissive / asg_sample_mr /
+//   - 只允许调用白名单内的 `asg_*` 函数（asg_sample_base / asg_sample_emissive / asg_sample_mr /
 //     asg_pbr / asg_light；权威名单见 backend/shader_contract.h 的 k_t1_symbols）；
 //   - SM ≤ 5.1（D3D11 无 DXC）。
 // 违反任一条会被加载期校验器拒绝（backend/shader_loader.cpp，名单真源 backend/shader_contract.h）。

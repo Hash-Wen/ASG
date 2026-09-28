@@ -60,7 +60,7 @@ ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platfo
 // 同时两份源各自过契约校验（§2），共用同一套校验规则。
 //
 // 四种形态（**由同一入口统一处理 T1 / T2a / T2b**）：
-//   ① 用户源 include 了 `asg_abi.hlsli` → **T1（`pls_*()` 契约轨，四端通用）**：
+//   ① 用户源 include 了 `asg_abi.hlsli` → **T1（`asg_*()` 契约轨，四端通用）**：
 //         用户只实现 `asg_material()`；PS 入口与资源声明由 **asg 包装源**提供
 //         （`asg_ps_modern.hlsl` / `asg_ps_gl.hlsl`，按平台），最终 `pixel_source` = 用户源 + 包装源；
 //         VS 复用内置（现代：`record.hlsl` 的 VS 区；GL：`record_vs_gl.hlsl`）→ `has_vertex = false`；

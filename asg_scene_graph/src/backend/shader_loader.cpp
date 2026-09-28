@@ -355,7 +355,7 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
 }
 
 // ---------------------------------------------------------------------------
-// T1 契约轨（`pls_*()` ABI）的加载与校验
+// T1 契约轨（`asg_*()` ABI）的加载与校验
 // 口径见 docs/planning/t1_contract_abi.md §5：**按「展开前用户源 / 展开后包装源」分工**
 // （展开后 ABI 头的内容会混入，无法区分"用户写的"与"ABI 提供的"，故禁用项必须在展开前查）。
 // ---------------------------------------------------------------------------
@@ -390,7 +390,7 @@ std::string strip_include_directives(const std::string& text)
 // T1 用户源校验（**输入必须是 include 展开前、且已剥离注释与 include 行的文本**）：
 //   ① 必须实现 `asg_material`（T1 下唯一要求用户提供的东西）；
 //   ② 不得出现 §2.1 原始资源名 + `SceneAttribs` + ABI 内部成员名（两端名字取并集）；
-//   ③ 出现的一切 `pls_*` 符号必须在函数白名单内（拼错即拦下，而非等到编译期）。
+//   ③ 出现的一切 `asg_*` 符号必须在函数白名单内（拼错即拦下，而非等到编译期）。
 std::string validate_t1_user_source(const std::string& scan_text)
 {
     using namespace shader_contract;
@@ -411,7 +411,10 @@ std::string validate_t1_user_source(const std::string& scan_text)
         }
     }
 
-    const std::string prefix = "pls_";
+    // ⚠️ 前缀必须与 shader_contract.h 的白名单同源（`asg_`）。C10 改名时这一处**漏改**（仍是旧前缀 ✗）：
+    //    扫描器永远匹配不到 ⇒「拼错的 ABI 符号」不再被拦 ⇒ 只能等 DG 编译期报错，而
+    //    scene_diff 期望的是**加载期 rejected** ⇒ `gpu_neg_typo` 假红（实测 2026-09-28，30/31）✗。
+    const std::string prefix = "asg_";
     std::size_t pos = scan_text.find(prefix);
     while (pos != std::string::npos)
     {
