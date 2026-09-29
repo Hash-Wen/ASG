@@ -1369,17 +1369,14 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
              container_name(options.container));
         return false;
     }
-    if (options.profile == GltfProfile::Native && binary)
-    {
-        // 2.1 的 `.glb` = **GLB v3**（64 位容器）：规范 GLB 章未核 + 未实现 ⇒ 显式拒绝
-        warn("write_gltf: Native 档的 Binary 容器需 GLB v3（未实现），请用 External");
-        return false;
-    }
+    // ⚠️ 2026-09-28（C19）：**不再拒绝 `{Native, Binary}`** —— 原守卫的前提"2.1 的 `.glb` = GLB v3"
+    // 是错的 ✗：GLB 头的版本号只表示【容器版本】，与 `asset.version`（JSON 版本）**无关**
+    //（`docs/planning/gltf_export_modes.md` 文首的规范核对原文 ⭐）⇒「**GLB v2 容器 + 2.1 JSON**」
+    // 合法 ⇒ 直接复用已验证的 v2 码路即可（零新容器代码）。
+    // `GlbVersion::V3`（64 位容器）仍显式拒绝：只在 >4 GiB 才需要，且规范 GLB 章**至今未核** ✗。
     if (binary && options.glb_version == GlbVersion::V3)
     {
-        // GLB v3 = 64 位容器（glTF 2.1 形态）⇒ Compat 档显式拒绝，不产"容器版本与
-        // JSON 版本自相矛盾"的文件（fail-closed；`{Native, Binary}` 落地时再开）。
-        warn("write_gltf: GLB v3 属 glTF 2.1 形态，Compat 档拒绝（请用 Auto / V2）");
+        warn("write_gltf: GLB v3（64 位容器）未实现（请用 Auto / V2）");
         return false;
     }
 

@@ -52,7 +52,7 @@ External Assets→内联或复制 · `boundingVolume`→`extras` · **UID→`nam
 | `{Compat, Embedded}` | `.gltf` 自包含（Data URI） | ✅ | 单文件但纯文本（**+33%**）⇒ 低优先（被 `Binary` 覆盖） |
 | `{Compat, Binary}` | `.glb` **v2** | ✅ **已落地（2026-09-22）** | **分发默认**（今天工具链唯一能读的单文件）；已并入外部校验门禁 |
 | `{Native, External}` | `.gltf` + `.bin`（2.1 语义） | ✅ **写侧 + 读侧均落地（2026-09-23）** | **自身往返调试**（UID ✅ / `shapes`+`boundingVolume` ✅ / `read_gltf` 往返 ✅ / Packaging 待做） |
-| `{Native, Binary}` | `.glb` **v3** | 🟡 差 UID 载体 + ⚠️ GLB 章未核 | 大场景 / 点云分发 |
+| `{Native, Binary}` | `.glb` **v2**（容器）+ 2.1 JSON | ✅ **已落地（2026-09-28）**：容器版本与 JSON 版本**无关**（文首 ⭐）⇒ 直接复用 v2 码路；`V3`（64 位）仍拒 | 自身往返 / 单文件分发（2.1 语义） |
 | `{Native, Packaged}` | `.gltf` + `files` 虚拟文件系统 | ⛔ 阻塞（§7 #2） | 有"真正共享的整棵子树"时的单文件分发 |
 
 ## 4. 正交开关（**不**单列模式）

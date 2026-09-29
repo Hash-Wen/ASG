@@ -254,11 +254,8 @@ TEST_CASE("io/gltf.h pretty_json / 未实现组合 / 非节点根", "[io][gltf]"
     packaged.container = asg::GltfContainer::Packaged; // 2.1 Packaging（`files`）：TF13 未决
     REQUIRE_FALSE(asg::write_gltf(scene, temp_path("asg_gltf_unused.gltf").string(), packaged));
 
-    asg::GltfWriteOptions native_binary;
-    native_binary.profile = asg::GltfProfile::Native;
-    native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3（64 位，未实现）
-    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("asg_gltf_unused.glb").string(), native_binary));
-
+    // `{Native, Binary}` 已于 2026-09-28（C19）落地（GLB **v2** 容器 + 2.1 JSON：容器版本与 JSON
+    // 版本无关）⇒ 相关断言移到专用用例（"同一事实不两处钉"）。此处只剩 `Packaged`。
 
     // 根不是场景节点 ⇒ false + warn
     auto not_a_node = asg::Material::create();
@@ -409,11 +406,8 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     REQUIRE_FALSE(compat_doc.HasMember("shapes"));
     REQUIRE_FALSE(compat_doc["nodes"][2].HasMember("boundingVolume"));
 
-    // --- 3. Native 的其余容器组合：显式 false + warn（不产半成品）---------------
-    asg::GltfWriteOptions native_binary = native;
-    native_binary.container = asg::GltfContainer::Binary; // 2.1 的 `.glb` = GLB v3
-    REQUIRE_FALSE(asg::write_gltf(transform, temp_path("asg_gltf_unused_v3.glb").string(), native_binary));
-
+    // --- 3. Native 的其余容器组合：`Packaged` 仍显式 false + warn（不产半成品）----
+    //（`{Native, Binary}` 已于 C19 落地 ⇒ 断言在专用用例里，见 {Native,Binary} 用例 ✓）
     asg::GltfWriteOptions native_packaged = native;
     native_packaged.container = asg::GltfContainer::Packaged; // 需 `files` + External Assets（TF13）
     REQUIRE_FALSE(asg::write_gltf(transform, temp_path("asg_gltf_unused_pkg.gltf").string(), native_packaged));
@@ -427,6 +421,65 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     cleanup(temp_path("asg_gltf_native.bin"));
     cleanup(compat_path);
     cleanup(temp_path("asg_gltf_native_compat.bin"));
+}
+
+TEST_CASE("io/gltf.h {Native,Binary}：GLB v2 容器 + 2.1 JSON / 往返 / 确定性", "[io][gltf]")
+{
+    // 为什么 v2 容器能装 2.1 JSON：**GLB 头的版本号只表示"容器版本"**，与 `asset.version`（JSON 版本）
+    // **无关**（`docs/planning/gltf_export_modes.md` 文首的规范核对原文 ⭐）⇒ `{Native, Binary}` 无需
+    // GLB v3（v3 = 64 位容器，只在 >4 GiB 才有意义，且规范 GLB 章至今未核 ✗）。
+    // 本用例只钉"容器层与 JSON 版本可组合"这一事实；2.1 的字段级断言（shapes / boundingVolume / uuid）
+    // 留在各自的专用用例里（"同一事实不两处钉"）。
+    const auto path = temp_path("asg_gltf_native_binary.glb");
+    std::filesystem::remove(path);
+
+    const auto scene = make_scene();
+
+    asg::GltfWriteOptions options;
+    options.profile = asg::GltfProfile::Native;
+    options.container = asg::GltfContainer::Binary;
+
+    REQUIRE(asg::write_gltf(scene, path.string(), options));
+
+    // --- 1. 容器头：magic 'glTF' / **容器版本 = 2**（不是 3）/ 总长 == 文件大小 --------
+    const std::vector<std::uint8_t> glb = read_bytes(path);
+    REQUIRE(glb.size() > 20u);
+    REQUIRE(glb[0] == 'g');
+    REQUIRE(glb[1] == 'l');
+    REQUIRE(glb[2] == 'T');
+    REQUIRE(glb[3] == 'F');
+    REQUIRE(read_u32(glb, 4) == 2u); // ← 关键：容器版本仍是 v2
+    REQUIRE(read_u32(glb, 8) == glb.size());
+
+    // --- 2. JSON chunk：`asset.version == "2.1"`（容器版本与 JSON 版本互不影响）-------
+    const std::uint32_t json_length = read_u32(glb, 12);
+    REQUIRE(read_u32(glb, 16) == 0x4E4F534Au); // 'JSON'
+    REQUIRE(json_length % 4u == 0u);
+    const std::string json_text(reinterpret_cast<const char*>(glb.data()) + 20, json_length);
+    rapidjson::Document doc;
+    doc.Parse(json_text.c_str());
+    REQUIRE_FALSE(doc.HasParseError());
+    REQUIRE(std::string(doc["asset"]["version"].GetString()) == "2.1");
+
+    // --- 3. BIN chunk：类型 / 4 字节对齐 / 尾部对齐到文件末 ------------------------
+    const std::uint32_t bin_off = 20u + json_length;
+    const std::uint32_t bin_length = read_u32(glb, bin_off);
+    REQUIRE(read_u32(glb, bin_off + 4u) == 0x004E4942u); // 'BIN\0'
+    REQUIRE(bin_length % 4u == 0u);
+    REQUIRE(bin_off + 8u + bin_length == glb.size());
+
+    // --- 4. 往返：读回再写（同路径）⇒ 逐字节一致（2.1 的判据 = 自身往返）-----------
+    const auto reread = asg::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
+    REQUIRE(read_bytes(path) == glb);
+
+    // --- 5. GLB v3（64 位容器）仍显式拒绝（未实现；规范 GLB 章未核）----------------
+    asg::GltfWriteOptions v3 = options;
+    v3.glb_version = asg::GlbVersion::V3;
+    REQUIRE_FALSE(asg::write_gltf(scene, temp_path("asg_gltf_unused_v3_native.glb").string(), v3));
+
+    cleanup(path);
 }
 
 TEST_CASE("io/gltf.h {Native,External}：组节点盒 = 子盒并集（translation 即盒心）", "[io][gltf]")

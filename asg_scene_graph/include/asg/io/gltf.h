@@ -17,6 +17,10 @@
 //   `extras._asg_uuid`）。
 //   其余组合 **显式 warn + 返回 false**（不静默产出半成品）：`{Native, Binary}`（需 **GLB v3** /
 //   64 位容器）· `Packaged` 两档（需 `files` + External Assets 机制，**TF13** 未决）。
+//   ⚠️ **2026-09-28（C19）更正**：上面那句里 `{Native, Binary}` 的部分**已被推翻** ✗ —— GLB 头的版本号
+//   只表示**容器版本**，与 `asset.version`（JSON 版本）**无关** ⇒ 2.1 JSON 装进 **GLB v2** 容器合法 ✓
+//   ⇒ 该组合**已落地**（复用 v2 码路，零新容器代码）。仍拒绝的只剩：`Packaged` 两档（TF13 未决）·
+//   `glb_version = V3`（64 位容器未实现，且规范 GLB 章至今未核 ✗）。
 //   容器形态：`{Compat, Binary}` = 12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐），
 //   且 `buffers[0]` **无 `uri`**（规范：无 uri ⇒ GLB MUST 含 BIN chunk）；`Embedded` 的 `uri` =
 //   `data:application/octet-stream;base64,<载荷>`（载荷 4 字节补齐 ⇒ `byteLength` **等于**
@@ -93,8 +97,9 @@ enum class GltfContainer
 };
 
 // GLB 容器版本（**真版本号**，故此处出现数字是应当的）。
-// 首期：`Auto` → **V2**；`V3`（64 位容器）属 glTF 2.1 形态 ⇒ `Compat` 档**显式拒绝**
-//（不产"容器版本与 JSON 版本自相矛盾"的文件；`{Native, Binary}` 落地时再开）。
+// 首期：`Auto` → **V2**；`V3`（64 位容器）**尚未实现** ⇒ **任何档都显式拒绝**（fail-closed）。
+// ⚠️ 2026-09-28（C19）更正：原先"v3 属 2.1 形态、只有 Compat 档拒"的说法**是错的** ✗ —— 容器版本与
+// `asset.version` **无关**（GLB 头只表容器版本）⇒ `{Native, Binary}` 用 **v2** 即已落地 ✓。
 enum class GlbVersion
 {
     Auto,
