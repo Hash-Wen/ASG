@@ -1630,3 +1630,17 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：`cmake --preset default --fresh` → 构建 **EXIT=0**；`ctest -LE gpu` ⇒ **14/14 Passed**（含 `repo_coupling_audit`）✓；审计单跑 ⇒「扫描 **7** 个 CMake 文件（原 **6**），命中 3 处**全部在允许清单内**」✓ —— 原 `tools/` 不在扫描面，改名后**自动进入**。
 
 **边界（明确未做）**：**第二段 = 独立化**（顶层 `project(asg_verification)` 双形态 + `CMakePresets.json` + `vcpkg.json` + 独立 configure/build 验收）**未做** ⇒ 排入 `roadmap_v5` **V5.6.1~V5.6.5**，依赖 **V5.0.3**（shader 部署对外形态）与 **V5.2.4**（资产归属）。⚠️ **历史面保留旧名**：`CHANGELOG.md` / `archive/` / `roadmap_v4.md` / `audit/` / `decisions` 的历史条目仍写 `tools/`（记的是当时的名字）；`.tools/gltf_validator` 是**另一个**隐藏工具位，**未动**。
+
+---
+
+## [v5 C22] 仓规补第 11 条：一次性脚本的编码与「报错 ≠ 失败」/ Script Encoding & Failure Judgement
+
+**日期**：2026-09-29 ｜ **依据**：本次分步提交（C19 / C20 / C21）过程中写一次性脚本时的实测事故。
+
+**现象**：`write_to_file` 产出的**无 BOM** UTF-8 `.ps1`（内含中文 `Write-Output`），用 `powershell -NoProfile -ExecutionPolicy Bypass -File` 执行时在**收尾格式化处**报 `Error formatting a string: Input string was not in a correct format`，错误信息里的中文显示为 `淇濈暀`（= UTF-8 字节被按 GBK 解读）；而**动作本身已完成且正确**（截断结果与备份行数 **1598 / 1632** 可核，段落标题齐全）。
+
+**根因**：Windows PowerShell 5.1 的 `-File` 对**无 BOM** 文件按**当前 ANSI 代码页**（本机 936）解析 ⇒ 脚本内中文字面量乱码；与 CMake 的 `/utf-8`、MSVC 的 C4819 **同源**，只是另一个面。
+
+**规矩（已写进 `AGENTS.md` §7-11）**：① AI 一次性脚本**输出一律 ASCII**，中文只放数据文件；② 必须写中文则给脚本**加 BOM** 并在头注释写明；③ **逻辑锚点只用 ASCII**（乱码也不影响动作确定性）；④ **报错 ≠ 失败** —— 必须另查实际产物（**只信产物，不信退出码与日志**），与 §7-10「占用失败 vs 内容未变」同源。
+
+**判据**：`ctest -R doc_` ⇒ **2/2 Passed**（`doc_links` 会扫 `AGENTS.md`，本次未新增悬空链接）；纯文档改动 ⇒ 无构建语义影响。
