@@ -1,21 +1,102 @@
-# ---------------------------------------------------------------------------
-# 验证 / 基准 / 排障工具（与 examples 平级）
-#
-# 归属说明：本目录**不是"示例"**，而是项目自身的**质量保障资产**——四端对拍回归
-# （scene_diff）、材质参数区分（material_diff）、并行录制基准（mt_stress）、
-# 后端最小验证/排障（gl_minimal）。放此而非 examples/ 的原因：examples/ 面向使用方
-# 演示 API 用法、将来会独立成工程；工具随库走，须留在库仓。
-# 目录划分对齐 VSG：库仓（VulkanSceneGraph）只含 include/src，示例与验证程序在独立仓
-# vsgExamples 的 examples/ 与 tests/ 两个目录——将来若抽取，本目录 1:1 映射其 tests/。
-#
-# 抽取预留：本文件不引用 ${CMAKE_SOURCE_DIR}（一律 ${CMAKE_CURRENT_SOURCE_DIR} 与
-# ${ASG_SHADER_SOURCE_DIR}），链接一律用 asg::scenegraph 而非 asg。将来迁出为独立工程时，
-# 仅需把 asg::scenegraph 的来源换成 find_package(asg)，路径无需改动。
-# ---------------------------------------------------------------------------
+cmake_minimum_required(VERSION 3.24)
 
-# 共享前置：gl_minimal 直链 Diligent 四后端（不经 asg 封装），需知道 DG install 布局。
-# DILIGENT_INSTALL_DIR 为 src/CMakeLists.txt 定义的 CACHE 变量，此处直接复用。
-find_package(glfw3 CONFIG REQUIRED) # scene_diff（GL 隐藏窗口）/ gl_minimal 需要
+# ---------------------------------------------------------------------------
+# asg_verification —— 质量保障资产（**第 5 仓**，`decisions.md` **D96**）
+#
+# 本目录**不是"示例"**，而是项目自身的质量保障资产：四端对拍回归（scene_diff）、材质参数
+# 区分（material_diff）、并行录制基准（mt_stress）、后端最小验证/排障（gl_minimal）、
+# DG 能力探针（dg_array_probe / ibl_probe）；`gpu` 门禁的注册地。目录划分对齐 VSG：
+# 库仓只含 include/src，示例与集成程序在独立仓 `vsgExamples` 的 examples/ 与 tests/。
+#
+# ⚠️ 本文件**既是独立仓的顶层**，也可被总集以 `add_subdirectory(asg_verification)` 纳入：
+#   · 独立：`cmake -S asg_verification -B build`（自带 vcpkg.json / CMakePresets.json）。
+#     `asg` / `asg_data_bridge` 经 **find_package** 从安装产物取（先构建+安装那两个仓，
+#     或用 `CMAKE_PREFIX_PATH` 指过去）；DG 路径由 **DILIGENT_INSTALL_DIR** 提供。
+#   · 总集：`asg::scenegraph` / `asg_data_bridge` 已由各自 `add_subdirectory` 定义 ⇒ 直接复用，
+#     **不做** find_package。
+#   两条路径共用同一份定义；本文件路径一律锚 `CMAKE_CURRENT_SOURCE_DIR`（= 本目录）。
+# ---------------------------------------------------------------------------
+project(asg_verification
+        VERSION 0.1.0
+        DESCRIPTION "ASG 质量保障资产：四端对拍 / 基准 / 排障 / 探针（注册 gpu 门禁）"
+        LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(MSVC)
+    add_compile_options(/utf-8) # 与各仓同一理由：源文件与库头均含中文注释
+endif()
+
+# 运行期产物落 `bin/<配置>`（与各仓同一约定）
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
+
+# CTest：独立构建时本目录即构建根 ⇒ 由本文件负责 enable_testing()；总集内重复 include 是幂等的，
+# 且 `BUILD_TESTING` 由伞仓根定义（`option()` 对已存在的 CACHE 变量是 no-op）。
+include(CTest)
+
+# ---------------------------------------------------------------------------
+# 依赖解析（双形态）
+# ---------------------------------------------------------------------------
+if(NOT TARGET asg::scenegraph)
+    find_package(asg CONFIG REQUIRED)
+endif()
+# 数据桥（仅 scene_diff 用：对拍取 ToyCar / female02 资产）。总集内是裸目标名，包侧是带命名空间的目标。
+if(NOT TARGET asg_data_bridge AND NOT TARGET asg_data_bridge::asg_data_bridge)
+    find_package(asg_data_bridge CONFIG REQUIRED)
+endif()
+if(TARGET asg_data_bridge)
+    set(_asg_db_target asg_data_bridge)
+else()
+    set(_asg_db_target asg_data_bridge::asg_data_bridge)
+endif()
+
+# ---------------------------------------------------------------------------
+# shader 契约资产部署：`asg_verification_deploy_shaders()` 的**等价物**（伞仓那个函数本目录拿不到）。
+# 目录来源优先级：源码树（总集 / 五仓并列检出）→ 包暴露（独立构建，V5.0.3 形态）。
+# ---------------------------------------------------------------------------
+if(DEFINED ASG_SHADER_SOURCE_DIR AND EXISTS "${ASG_SHADER_SOURCE_DIR}")
+    set(_asg_shader_dir "${ASG_SHADER_SOURCE_DIR}")
+elseif(DEFINED asg_SHADER_DIR AND EXISTS "${asg_SHADER_DIR}")
+    set(_asg_shader_dir "${asg_SHADER_DIR}")
+else()
+    message(FATAL_ERROR
+        "shader 契约资产目录不可得：需要 ASG_SHADER_SOURCE_DIR（总集 / 源码树）"
+        "或 asg_SHADER_DIR（asg 包暴露，见 asg_scene_graph/cmake/asg-config.cmake.in）。")
+endif()
+
+function(asg_verification_deploy_shaders target)
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${_asg_shader_dir}"
+            "$<TARGET_FILE_DIR:${target}>/shaders"
+    )
+endfunction()
+
+# ---------------------------------------------------------------------------
+# 验证资产根（ToyCar / female02）：**过渡形态** —— 默认指向桥仓源码树的 `resource/`
+# （总集与"五仓并列检出"两种布局都适用）。**资产归属定案（V5.2.4）后**改由消费侧提供，
+# 届时只改本变量或 presets（V5.6.3）。
+# ---------------------------------------------------------------------------
+set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource"
+    CACHE PATH "验证资产根（含 model/gltf/ToyCar、model/obj/female02）；缺失则跳过依赖它的用例")
+
+# ---------------------------------------------------------------------------
+# Diligent install 产物：`gl_minimal` / `dg_array_probe` / `ibl_probe` **不经 asg 封装、
+# 直链 DG 四后端**，故需知道 DG 布局。总集内由伞仓根设定（CACHE）；独立构建必须显式提供
+# —— 与库仓同一口径（**显式必填，不猜相对布局**）。
+# ---------------------------------------------------------------------------
+if(NOT DILIGENT_INSTALL_DIR)
+    message(FATAL_ERROR
+        "asg_verification 需要 DILIGENT_INSTALL_DIR（Diligent 的 install 产物，含 include/DiligentCore 与 lib/DiligentCore/<配置>）。\n"
+        "  例：cmake -S asg_verification -B build -DDILIGENT_INSTALL_DIR=<...>/DiligentEngine/INSTALL")
+endif()
+if(NOT EXISTS "${DILIGENT_INSTALL_DIR}")
+    message(FATAL_ERROR "DILIGENT_INSTALL_DIR 不存在：${DILIGENT_INSTALL_DIR}")
+endif()
+
+find_package(glfw3 CONFIG REQUIRED) # scene_diff（GL 离屏需隐藏窗口）/ gl_minimal / 探针 需要
 set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 
 # F.1 对拍基建：四端离屏渲染同一场景 → 出 PNG → 两步像素对拍（以 VK 为基准）。
@@ -24,15 +105,20 @@ set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 add_executable(scene_diff
     scene_diff/main.cpp
 )
-target_link_libraries(scene_diff PRIVATE asg::scenegraph asg_data_bridge)
+target_link_libraries(scene_diff PRIVATE asg::scenegraph ${_asg_db_target})
 target_link_libraries(scene_diff PRIVATE glfw)
-asg_deploy_shaders(scene_diff)
+asg_verification_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
-add_custom_command(TARGET scene_diff POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/gltf/ToyCar
-        $<TARGET_FILE_DIR:scene_diff>/ToyCar
-)
+# 资产根见 ASG_VERIFICATION_ASSET_DIR（V5.2.4 定案前 = 桥仓源码树；缺失则跳过并提示，不静默）。
+if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar")
+    add_custom_command(TARGET scene_diff POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar"
+            $<TARGET_FILE_DIR:scene_diff>/ToyCar
+    )
+else()
+    message(STATUS "验证资产缺失 ⇒ 跳过 ToyCar 部署（ASG_VERIFICATION_ASSET_DIR=${ASG_VERIFICATION_ASSET_DIR}）")
+endif()
 
 # 契约校验负例 fixture（`--expect rejected` 用例用）：**不放进 resources/shaders/**——那是随库
 # 安装的契约资产（share/asg/shaders），不该混入测试用的非法文件。这里只部署到 scene_diff 的运行
@@ -48,7 +134,7 @@ add_executable(material_diff
     material_diff/main.cpp
 )
 target_link_libraries(material_diff PRIVATE asg::scenegraph)
-asg_deploy_shaders(material_diff)
+asg_verification_deploy_shaders(material_diff)
 
 # E.1 压测：程序化大场景（--count 个独立立方体 draw），验证 deferred 并行录制
 # （--threads 0/1/4）的 cpu_submit 加速比。统计需 ASG_BENCH=1。
@@ -56,7 +142,7 @@ add_executable(mt_stress
     mt_stress/main.cpp
 )
 target_link_libraries(mt_stress PRIVATE asg::scenegraph)
-asg_deploy_shaders(mt_stress)
+asg_verification_deploy_shaders(mt_stress)
 
 # 多后端最小验证：对照 DG 官方 Tutorial01，独立于 asg backend 验证 Diligent 在
 # D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
@@ -234,9 +320,15 @@ if(BUILD_TESTING)
     # **在门禁里不可见**。实测代价：female02（入库资产，**头发 UV 达 110** = 平铺头发贴图）在 GL 端整片发黑，
     # 六视角 `vk vs gl` 全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
     # ⇒ 判据：**资产必须带超出 [0,1] 的 UV**；换资产时要重新确认这一点，否则本用例退化成恒真的摆设。
-    gpu_case(gpu_uv_tiled --scene toycar
-             --model ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/obj/female02/female02.obj
-             --out ${_scene_diff_out}/uv-tiled)
+    # 资产缺失（独立构建且未提供 ASG_VERIFICATION_ASSET_DIR）⇒ 跳过并**打印原因**，不静默变绿。
+    set(_asg_uv_asset "${ASG_VERIFICATION_ASSET_DIR}/model/obj/female02/female02.obj")
+    if(EXISTS "${_asg_uv_asset}")
+        gpu_case(gpu_uv_tiled --scene toycar
+                 --model "${_asg_uv_asset}"
+                 --out ${_scene_diff_out}/uv-tiled)
+    else()
+        message(STATUS "验证资产缺失 ⇒ 跳过 gpu_uv_tiled（${_asg_uv_asset}）")
+    endif()
 
     # 元断言（**成片度判据的正例**，2026-09-15）：往 `gl` 的读回图中央注入一块 48×48（= 2304 px =
     # 0.25% 全图）的**确定性**差异（每通道 +128，与画面内容无关）⇒ `vk vs gl` **必须判 FAIL**，

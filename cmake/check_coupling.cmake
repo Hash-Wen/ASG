@@ -26,10 +26,10 @@ endif()
 # <相对路径>|<规则>|<理由>（每条对应**一处**命中）
 set(_baseline
     "asg_examples/CMakeLists.txt|R2|V5.2.4 资产归属定案前，示例仍按相对路径取桥仓的 female02"
-    # 2026-09-29（D96）：`tools/` → `asg_verification/` 后**自动进入扫描面**（glob = `asg_*/`）；
-    # 两处命中同源，收口步骤 = V5.6.3（资产归属 V5.2.4 定案后改路径变量 / 消费侧提供）。
-    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：对拍工具仍按相对路径取桥仓的 ToyCar（assets 部署）"
-    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：`gpu_uv_tiled` 用例仍按相对路径取桥仓的 female02"
+    # 2026-09-29（D96）：`tools/` → `asg_verification/` 后**自动进入扫描面**（glob = `asg_*/`）。
+    # 现只剩**一处**：资产根的默认值（`ASG_VERIFICATION_ASSET_DIR`）仍指桥仓源码树 —— 因为 V5.6
+    # 已把 ToyCar / female02 的两处拷贝改为经该变量（V5.6.3 收口 = V5.2.4 资产归属定案后改由消费侧提供）。
+    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：验证资产根默认指桥仓源码树（ASG_VERIFICATION_ASSET_DIR）"
 )
 
 # 比对键 = 前两段（`file|tag`）；第三段是给人看的理由，**不参与**比对

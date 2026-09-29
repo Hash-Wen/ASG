@@ -6,9 +6,11 @@ DG 能力探针。6 个目标**全部服务于 CTest 的 `gpu` 组**（其中 31
 > **归属**：**第 5 个仓**（`docs/decisions/decisions.md` **D96**，2026-09-29 由 `roadmap_v5` **MD1** 定论；
 > 同时把 D80 的"四库"修订为"**五仓 + 总集**"，P8 收口）。前身是 `tools/`（D79 时期"随库留在本仓"）。
 >
-> **当前阶段 = 第一段**：目录改名 + 本文件 + `LICENSE` + 五仓文档同步 + 跨仓耦合审计纳入。
-> **第二段（独立化）**：顶层 `project(asg_verification)` 双形态 + `CMakePresets.json` + `vcpkg.json` +
-> 独立 configure/build 验收 → 见 `docs/planning/roadmap_v5.md` §4.3 **V5.6**。
+> **状态（2026-09-29）**：**「独立可构建」已落地** —— 本仓自带顶层 `project()` + `CMakePresets.json` +
+> `vcpkg.json`，与总集的 `add_subdirectory` **双形态共用同一份定义**（实测：独立 configure 10.6s →
+> build **EXIT=0**，6 个目标全产出；`ctest -N` 注册 **31** 条 `gpu` 用例）。
+> **遗留** = 资产归属（**V5.6.3**，依赖 `roadmap_v5` **V5.2.4**）——ToyCar / female02 现默认取桥仓源码树的
+> `resource/`，见下「独立构建」。
 
 ## 目标
 
@@ -40,6 +42,29 @@ material_diff
 > ⚠️ **门禁强度不随默认值降低**：`scene_diff` 的默认是"给人看"的简单模式（`--views 1`），门禁在
 > `CMakeLists.txt` 里**写死** `--views 6`（**只此一处**）—— 单张正面会让"只在特定角度可见"的缺陷假绿
 > （实测代价：GL 侧头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
+
+## 独立构建（第 5 仓形态）
+
+```bash
+# 前置：先构建 + 安装 asg 与 asg_data_bridge（本仓按 find_package 消费它们的安装产物）。
+# 机器相关路径走环境变量（不入库）：
+$env:VCPKG_ROOT           = "<vcpkg 根>"                  # 需含 scripts/buildsystems/vcpkg.cmake
+$env:ASG_PREFIX_PATH      = "<asg / asg_data_bridge 的 install 前缀>"
+$env:DILIGENT_INSTALL_DIR = "<DiligentEngine/INSTALL>"    # 直链 DG 的那几个目标需要
+
+cd asg_verification
+cmake --preset default
+cmake --build --preset default --config Debug
+ctest  --preset default -C Debug -L gpu          # 31 条（需 GPU）
+```
+
+- **双形态**：总集内 `add_subdirectory(asg_verification)` ⇒ `asg::scenegraph` / `asg_data_bridge` 已由各自仓
+  定义，**直接复用**；独立构建时才走 `find_package(asg)` / `find_package(asg_data_bridge)`。
+- **shader 部署**：用 `ASG_SHADER_SOURCE_DIR`（总集 / 源码树）或 `asg_SHADER_DIR`（asg 包暴露）的**等价物**
+  —— 本仓自带 `asg_verification_deploy_shaders()`（见 `CMakeLists.txt`），**不依赖**伞仓的 `asg_deploy_shaders()`。
+- **资产（V5.6.3 遗留）**：默认取 `../asg_data_bridge/resource`，可用 `ASG_VERIFICATION_ASSET_DIR` 覆盖；
+  **缺失时跳过并打印原因**（ToyCar 部署 / `gpu_uv_tiled` 用例），不静默变绿。
+- **`gpu` 组不进托管 CI**（`roadmap_v5` **MD3**）⇒ 该组在**本机 / 自托管**跑。
 
 ## 依赖
 

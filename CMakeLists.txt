@@ -40,7 +40,7 @@ endif()
 # 选项
 # ---------------------------------------------------------------------------
 option(ASG_BUILD_EXAMPLES "Build example applications" ON)
-option(ASG_BUILD_TOOLS "Build verification/benchmark tools (scene_diff/mt_stress/...)" ON)
+option(ASG_BUILD_VERIFICATION "Build asg_verification（第 5 仓：对拍 / 基准 / 排障 / 探针）" ON)
 option(ASG_BUILD_TESTS "Build unit tests" ON)
 option(ASG_BUILD_DATA_BRIDGE "Build asg_data_bridge (external data bridge, depends on assimp)" ON)
 
@@ -161,9 +161,11 @@ if(ASG_BUILD_EXAMPLES)
 endif()
 
 # ---------------------------------------------------------------------------
-# 验证 / 基准 / 排障工具（项目自身的质量保障资产；归属边界见 asg_verification/CMakeLists.txt）
+# 质量保障资产（**第 5 仓 `asg_verification`**，D96：对拍 / 基准 / 排障 / 探针 + gpu 门禁注册；
+# 归属与跑法见 asg_verification/README.md）。该仓自带顶层 project + presets + vcpkg.json，
+# 亦可独立构建（见 roadmap_v5 §4.3 V5.6）。
 # ---------------------------------------------------------------------------
-if(ASG_BUILD_TOOLS)
+if(ASG_BUILD_VERIFICATION)
     add_subdirectory(asg_verification)
 endif()
 

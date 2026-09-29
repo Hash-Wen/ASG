@@ -1644,3 +1644,15 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **规矩（已写进 `AGENTS.md` §7-11）**：① AI 一次性脚本**输出一律 ASCII**，中文只放数据文件；② 必须写中文则给脚本**加 BOM** 并在头注释写明；③ **逻辑锚点只用 ASCII**（乱码也不影响动作确定性）；④ **报错 ≠ 失败** —— 必须另查实际产物（**只信产物，不信退出码与日志**），与 §7-10「占用失败 vs 内容未变」同源。
 
 **判据**：`ctest -R doc_` ⇒ **2/2 Passed**（`doc_links` 会扫 `AGENTS.md`，本次未新增悬空链接）；纯文档改动 ⇒ 无构建语义影响。
+
+---
+
+## [v5 C23] `asg_verification` **独立可构建**落地（V5.6.1/2/4/5）/ Fifth Repo Standalone Build
+
+**日期**：2026-09-29 ｜ **依据**：`roadmap_v5` §4.3 **V5.6**（MD1 定论 = 独立第 5 仓，`decisions.md` **D96**）第二段。
+
+**变更**：`asg_verification/CMakeLists.txt` 改为**双形态**（`project(asg_verification 0.1.0)` + C++20 + `/utf-8` + 运行期产物目录 + `include(CTest)`；`asg` / `asg_data_bridge` 总集内复用、独立时 `find_package`；自带 `asg_verification_deploy_shaders()` 取代伞仓的 `asg_deploy_shaders()`；`DILIGENT_INSTALL_DIR` **显式必填** FATAL）；新增自带 `CMakePresets.json`（`VCPKG_ROOT` / `ASG_PREFIX_PATH` / `DILIGENT_INSTALL_DIR` 走环境变量）与 `vcpkg.json`（`glfw3` + `assimp` —— 后者因桥仓包配置 `find_dependency` 它）；资产改走 `ASG_VERIFICATION_ASSET_DIR` 且**缺失即跳过并打印原因**；伞仓开关 `ASG_BUILD_TOOLS` → **`ASG_BUILD_VERIFICATION`**（不兼容旧名，同 C11 口径）。
+
+**判据（实测）**：**独立** configure **10.6s** → build **EXIT=0**（6 目标全产出）→ `ctest -N` 注册 **31** 条 `gpu` 用例；运行目录含 `shaders/`（20 = 契约 18 + fixtures 2）与 `ToyCar/`；**总集回归** configure ✓ / build **EXIT=0** / 非 GPU **14/14** / GPU 组 **31** 条不变。
+
+**边界**：**V5.6.3 资产归属未收口**（依赖 **V5.2.4**）—— 现默认仍取桥仓源码树的 `resource/`（耦合审计允许清单已由 2 条收敛为 1 条）；`gpu` 组不进托管 CI（MD3）。

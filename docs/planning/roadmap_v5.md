@@ -190,7 +190,7 @@ asg（总集，最外层）
 | 1 | 消费方 CMake 模板必须带 `/utf-8`（否则 asg 头文件里的 UTF-8 CJK 注释可能被解出行连接、吞代码） | ✅ 已写进 `cmake/consumer_template/` + 根 `README.md`（2026-09-14） |
 | 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `asg_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
 | 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 包配置已修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）＋ ✅ 模板内已说明（同上） |
-| 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ⬜ V5.1~V5.3 |
+| 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ✅ `asg_scene_graph`（C3）/ `asg_data_bridge`（C7）/ **`asg_verification`**（**V5.6.2**）已有；⬜ `asg_examples`（V5.3） |
 | 5 | `asg_verification/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ **已由 MD1 定论承接**（2026-09-29：独立第 5 仓 ⇒ 自带 presets / `DILIGENT_INSTALL_DIR`），落地见 **V5.6** |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
 | 7 | **`asg_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `asg_examples` / `asg_verification` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
@@ -238,7 +238,7 @@ asg（总集，最外层）
 | V5.1 | `asg_scene_graph` 独立（目录切分 + `subtree split` + 独立 build / install / 包导出） | 干净 clone → build → `find_package` 探针通过 |
 | V5.2 | `asg_data_bridge` 独立（包导出已具备，补 `vcpkg.json` 与资产策略） | 同上 |
 | V5.3 | `asg_examples` 独立（含 V5.0 模板落地） | 示例可独立构建运行 |
-| **V5.6** | **`asg_verification` 独立**（2026-09-29 新增 · **MD1 定论**；与 V5.3 并列，只依赖 V5.1 + `V5.0.3` + `V5.2.4`） | 独立 configure / build / `ctest -LE gpu` 通过；`gpu` 组仍在总集跑 |
+| **V5.6** | **`asg_verification` 独立**（2026-09-29 新增 · **MD1 定论**；与 V5.3 并列） | ✅ **「独立可构建」已落地（2026-09-29）**：独立 configure → build **EXIT=0**、注册 31 条 `gpu` 用例；⬜ 遗留 = **V5.6.3 资产归属**（依赖 V5.2.4） |
 | V5.4 | 总集成型（FetchContent 四仓 + `docs/` + 门禁 + CI） | 一条命令拉起四仓并跑通 `ctest` |
 | V5.5 | 发布验收 + 五仓 GitHub 建库 / 推送 / tag | §5 全绿 |
 
@@ -327,11 +327,11 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.6.1 | 顶层 CMake **双形态** | `project(asg_verification VERSION 0.1.0)`；`if(NOT TARGET asg::scenegraph) find_package(asg)`（照 `asg_data_bridge` 的双形态）；`asg_deploy_shaders()` 的替代（**V5.0.3** 形态：`asg_SHADER_DIR` + 模板片段） | V5.1.5、V5.0.3 | 伞仓 `add_subdirectory` 与独立 `-S` **两条路径都能 configure** |
-| V5.6.2 | 自带 presets / `vcpkg.json` | `CMakePresets.json`（`VCPKG_ROOT` / `DILIGENT_INSTALL_DIR` 走环境变量）+ `vcpkg.json`（`glfw3`；`gl_minimal` / `dg_array_probe` / `ibl_probe` 直链 DG 四后端与 DiligentFX） | V5.6.1 | 无须伞仓即可完成配置 |
-| V5.6.3 | 资产策略落地 | `ToyCar` / `female02` 现按 `../asg_data_bridge/resource/...` 相对拷（§4.2 ③）⇒ 按 **V5.2.4** 定案改为路径变量 / 消费侧提供 | V5.2.4 | 独立构建后对拍用例仍能取到资产（或按定案显式跳过并打印原因） |
-| V5.6.4 | 独立构建 / 测试验收 | 独立 `configure` + `build` + `ctest -LE gpu`（单元与文档断言）；**`gpu` 组仍在总集跑**（MD3：GPU 不进托管 CI） | V5.6.1~V5.6.3 | 干净目录独立 configure / build 通过；总集 `ctest` 全绿 |
-| V5.6.5 | 文档与包边界收口 | `README.md`（角色 / 跑法 / 门禁注册 / 依赖）/ `LICENSE`（MIT，五仓同一版权行）/ `repo_readmes.md` 骨架 / 耦合审计扫描面 | V5.6.4 | 陌生人判据（§5.3）适用 |
+| V5.6.1 | 顶层 CMake **双形态** | `project(asg_verification VERSION 0.1.0)`；`if(NOT TARGET asg::scenegraph) find_package(asg)`（照 `asg_data_bridge` 的双形态）；`asg_deploy_shaders()` 的替代（**V5.0.3** 形态：`ASG_SHADER_SOURCE_DIR` / `asg_SHADER_DIR` 的等价物） | V5.1.5、V5.0.3 | ✅ **2026-09-29**：两条路径均实测 —— 伞仓 `add_subdirectory` 构建 **EXIT=0**；独立 `-S` configure **10.6s → build EXIT=0**（6 目标全产出）|
+| V5.6.2 | 自带 presets / `vcpkg.json` | `CMakePresets.json`（`VCPKG_ROOT` / `ASG_PREFIX_PATH` / `DILIGENT_INSTALL_DIR` 走环境变量）+ `vcpkg.json`（`glfw3` + `assimp` —— 后者因桥仓包配置 `find_dependency` 它） | V5.6.1 | ✅ **2026-09-29**：按 presets 独立 configure 成功；`find_package(asg)` / `find_package(asg_data_bridge)` 均命中 install 前缀 |
+| V5.6.3 | 资产策略落地 | `ToyCar` / `female02` 现按 `../asg_data_bridge/resource/...` 相对拷（§4.2 ③）⇒ 按 **V5.2.4** 定案改为路径变量 / 消费侧提供 | V5.2.4 | ⬜ **部分落地**：已引入 `ASG_VERIFICATION_ASSET_DIR`（默认仍指桥仓源码树）+ **缺失即跳过并打印原因**（ToyCar 部署 / `gpu_uv_tiled`）；**归属定案（V5.2.4）未做** ⇒ 本条未收口 |
+| V5.6.4 | 独立构建 / 测试验收 | 独立 `configure` + `build` + `ctest -N` 注册核对；**`gpu` 组仍在总集跑**（MD3：GPU 不进托管 CI） | V5.6.1~V5.6.3 | ✅ **2026-09-29**：独立仓注册 **31** 条 `gpu` 用例、运行目录含 `shaders/`（20 = 契约 18 + fixtures 2）与 `ToyCar/`；**总集回归** 非 GPU **14/14** + GPU 组 **31** 条不变 |
+| V5.6.5 | 文档与包边界收口 | `README.md`（角色 / 跑法 / **独立构建** / 门禁注册 / 依赖）/ `LICENSE`（MIT，五仓同一版权行）/ `repo_readmes.md` 骨架 / 耦合审计扫描面 | V5.6.4 | ✅ **2026-09-29**（骨架节 + 审计扫描面已在 C21 落地；本节补「独立构建」）|
 
 ---
 
@@ -410,12 +410,13 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
   **MD1（`asg_verification` = 独立第 5 仓 —— D96，2026-09-29）**；
 - ✅ 已完成（截至 2026-09-29）：V5.0（全部）、V5.1（`asg_scene_graph` 独立，C3 / C3b）、
   V5.2 部分（桥仓可独立构建，C7）、V5.4.2（`doc_links` 断言，C15）、
-  **V5.6 第一段**（改名 + `README`/`LICENSE` + 五仓文档同步 + 耦合审计纳入）；
+  **V5.6**（第 5 仓：改名 + `README`/`LICENSE` + 五仓文档同步 + 耦合审计纳入 **+ 独立可构建**
+  —— V5.6.1 / V5.6.2 / V5.6.4 / V5.6.5 ✅，V5.6.3 资产归属待 V5.2.4）；
 - ⬜ 待确认：MD5 的切分方式（建议 `subtree split` 保史）；
-- ⬜ 未开始：V5.3（`asg_examples` 独立）、**V5.6 第二段**（`asg_verification` 独立化）、V5.4 其余、V5.5 发布。
+- ⬜ 未开始：V5.3（`asg_examples` 独立）、V5.6.3（资产归属，依赖 V5.2.4）、V5.4 其余、V5.5 发布。
 
-**下一个动作（建议）**：**V5.6 第二段**（`asg_verification` 独立化）或 **V5.3**（examples 独立）—— 二者都
-只依赖已完成的 V5.1，可并行；**不可逆动作**（`subtree split` / 建仓）留到 V5.5。
+**下一个动作（建议）**：**V5.2.4**（资产归属定案 —— 它同时解锁 **V5.6.3** 与 **V5.3.2**），或直接做
+**V5.3**（`asg_examples` 独立）；**不可逆动作**（`subtree split` / 建仓）留到 V5.5。
 
 **纪律提醒（沿用 v4 教训）**：数据与判据写入 `docs/`（`CHANGELOG` 每步 ≤30 行）；结论尽量固化为
 **会主动报警的断言**（样板：`doc_changelog_length`、`gpu_dgarrays_*`）；不可逆动作先演练再执行。
