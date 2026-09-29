@@ -1,4 +1,4 @@
-# asg Shader 契约（外部 shader 接入规范）
+# ASG Shader 契约（外部 shader 接入规范）
 
 > **状态（2026-09-11）**：契约**已定义**且**全部轨道已落地** —— F.4a（单一真源 `backend/shader_contract.h`
 > + `load_shader` 加载期校验 + `AsgPSInput` 走甲）、F.4b-1（单文件双入口 P1 自动拆分）、F.4b-2（T2a 开放）、
@@ -654,7 +654,7 @@ GL stride 增量），**不是**因为有需求。若将来要把它作为正式
 （`roadmap_v4.md` §3 **MD2**「bindless 后置（DG 支持度再评估）」）。在该事实到手之前，
 任何「额外纹理」方案都只是猜测。
 
-> ✅ **已实测（2026-09-11）**：`docs/verification/dg_resource_arrays.md`（工具 `tools/dg_array_probe/`）。
+> ✅ **已实测（2026-09-11）**：`docs/verification/dg_resource_arrays.md`（工具 `asg_verification/dg_array_probe/`）。
 > 结论：**bindless / 资源数组路线四端均不成立**——「运行时尺寸数组」四端全灭（D3D11/GL 无能力，
 > D3D12/VK 有能力但 SRB 建不出来）；**D3D12 是唯一支持 `NonUniformResourceIndex` 的后端**；
 > **VK 需显式 opt-in** 且其 `NonUniformResourceIndex` 被 glslang 挡住；**GL 仅支持静态定长数组

@@ -1,8 +1,11 @@
-# 四仓 README 骨架（V5.0 产出 · 暂存位）
+# 五仓 README 骨架（V5.0 产出 · 暂存位；**2026-09-29 由四仓扩为五仓**）
 
-> **用途**：四仓拆分（**G5 / 三期、尚未动工**）之前，先把四个仓的 README **初稿**立起来，
+> **用途**：五仓拆分（**G5 / 三期、尚未动工**）之前，先把各仓的 README **初稿**立起来，
 > **不搬迁任何目录**。各节即该仓将来的 `README.md`；拆仓时把对应节拷成该仓根的 `README.md`，
-> 并复制同一份根 `LICENSE`（**MIT，四仓统一 → `decisions.md` D85**）。
+> 并复制同一份根 `LICENSE`（**MIT，五仓统一 → `decisions.md` D85**）。
+>
+> **⚠️ 变更（2026-09-29）**：`tools/` 已按 `roadmap_v5` **MD1 定论**升格为**第 5 仓 `asg_verification`**
+> （`decisions.md` **D96**）。它的 README **已是真实文件**（`asg_verification/README.md`）⇒ 本节不另立骨架，见 §5。
 >
 > **⚠️ 本文件是暂存位**：拆仓完成后，各节内容应删除（或改为指向实际 README 的指针），
 > 本文件本身归档/删除——见 §6。
@@ -25,7 +28,7 @@
 ## 1. `asg`（总集，最外层）
 
 ```markdown
-# asg — Please, Let it show（总集）
+# ASG — Agnostic Scene Graph（总集）
 
 本仓是 **总集（assembly）**：自身**不含库代码**，以 **FetchContent** 组装三个子仓并提供
 项目文档与验证工具。
@@ -50,7 +53,7 @@
 ## 文档与工具
 
 - `docs/` —— 决策（`decisions/`）、规划（`planning/`）、验证（`verification/`）、规范（`standards/`）；
-- `tools/` —— 质量保障工具（对拍 / 基准 / 排障）。⚠️ 归属**待定**（`decisions.md` P8）。
+- `asg_verification/` —— 质量保障资产（对拍 / 基准 / 排障 / 探针）。**归属已定 = 第 5 仓**（`decisions.md` **D96**；本文 §5）。
 
 ## 许可证
 
@@ -146,7 +149,7 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 # asg_examples
 
 面向使用方的**演示**（对齐 `vsgExamples`）。项目自身的质量保障工具**不在这里**
-（它们在总集的 `tools/`）。
+（它们在总集的 `asg_verification/`）。
 
 ## 示例
 
@@ -171,9 +174,19 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 MIT。
 ```
 
-## 5. 版本策略（MD4，四仓共用）
+## 5. `asg_verification`（第 5 仓）
 
-- 三个子仓 + 总集**各自 semver**，起步 `0.1.0`；
+**不另立骨架**：该仓 README **已就位为真实文件** —— `asg_verification/README.md`（2026-09-29，
+`decisions.md` **D96** 第一段产出）。拆仓时直接使用该文件（含「角色 / 跑法 / 门禁注册 / 依赖 /
+与 `docs/verification/` 的分工」），并复制根 `LICENSE`。
+
+> 与 §2~§4 的区别：那三节是**尚不存在**的仓 README 初稿（暂存位）；本仓的 README 已在本仓目录内**真实存在**。
+
+---
+
+## 6. 版本策略（MD4，五仓共用）
+
+- 四个子仓 + 总集**各自 semver**，起步 `0.1.0`；
 - 总集以 **tag pin** 子仓版本（**不用分支**）；
 - **契约变更**（`shader_contract` / per-draw 布局等）须**同步 bump 库 minor** 并**更新总集 pin**。
 

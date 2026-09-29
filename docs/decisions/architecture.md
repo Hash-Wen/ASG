@@ -1,4 +1,4 @@
-# asg 架构设计
+# ASG 架构设计
 
 > 本文档描述 asg 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
 > 目录结构、编码规范、构建约定详见 `AGENTS.md`；实现规划见 `docs/planning/roadmap_v4.md`
@@ -8,7 +8,7 @@
 
 ## 1. 概述
 
-asg（Please, Let it show）是一个个人渲染场景图项目，设计上借鉴 VulkanSceneGraph（VSG），但将底层渲染交给 Diligent Engine 以简化跨平台支持。
+ASG（Agnostic Scene Graph）是一个个人渲染场景图项目，设计上借鉴 VulkanSceneGraph（VSG），但将底层渲染交给 Diligent Engine 以简化跨平台支持。
 
 核心设计目标：
 
@@ -142,7 +142,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**：一个 CMake target `asg:
 
 ### ADR-004：vcpkg manifest 模式管理第三方依赖
 
-- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（pls_data_bridge 模型/图片加载）。
+- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（asg_data_bridge 模型/图片加载）。
 - **理由**：跨平台一致、依赖声明即文档。
 - **状态**：已采纳。
 

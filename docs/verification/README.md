@@ -46,9 +46,9 @@
 | **T1 复刻内置 = 逐位一致**——ABI 路径零偏差的判定锚点（阶段③ `[replica] builtin vs t1: max=0` × 4 端；跨运行 MD5 亦逐位相同） | v4 F.4b-4（2026-09-11） | 同上。**复现（自证，一条命令）**：`scene_diff --scene t1`（四端）→ 看 `[replica]` 行 | 现行 |
 | T1 契约校验负例：拼错 ABI 符号（`pls_sample_bass`）/ 用户源声明契约资源名（`g_base_tex`）均被加载期精确拒绝 | v4 F.4b-4（2026-09-11） | 同上；可用 `scene_diff --scene custom --shader <file>` 复现 | 现行 |
 | **用户 shader 落地判据**：`UserShaderState` 三态（not-requested / active / rejected）+ `scene_diff --expect active\|rejected`——把"真生效"与"被拒回退内置"变为**机器可判定**；堵掉"`--shader` 被静默拒绝仍报 PASS（exit 0）"的假绿通道 | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节。**一条命令复现**：`scene_diff --scene t1`（四端 4× `state=active -> OK`）；负例：`--scene custom --shader user/_bad_typo.hlsl --backends vk --expect rejected` → exit 0；**反证**：去掉 `--expect rejected` → exit 1 | 现行 |
-| **CTest `gpu` 集成组（15 条，全量 18/18）**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `tools/scene_diff/fixtures/` | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节（含用例清单）。**一条命令**：`ctest -C Debug -L gpu`（≈34s）；用例定义见 `tools/CMakeLists.txt` | 现行 |
+| **CTest `gpu` 集成组（15 条，全量 18/18）**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/` | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节（含用例清单）。**一条命令**：`ctest -C Debug -L gpu`（≈34s）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
 | **T1-P4 扩展成本试算 + 收敛结论**（额外纹理**不做**／ABI core **冻结**／扩展走 T2 自声明轨；仅落地自定义 uniform 作**验证实例**） | v4 F.4 收尾（2026-09-11） | `decisions.md` **D82**；`planning/t1_contract_abi.md` §6/§8；结论摘要见 `uniform_cost.md` | 现行 |
-| **自定义 uniform 验证实例（R4 实测）**：19 个文件 / GL stride 64→80（**+25% 顶点带宽**）/ 现代端槽 176→192B；**默认恒等零扰动**（`gpu` 17/17、全量 20/20）；A/B 双向断言 | v4 F.4 收尾（2026-09-11） | `uniform_cost.md`；用例 `gpu_t1_params_set` / `gpu_t1_params_identity`（`tools/CMakeLists.txt`）；契约 `reference/shader_contract.md` §13 | 现行 |
+| **自定义 uniform 验证实例（R4 实测）**：19 个文件 / GL stride 64→80（**+25% 顶点带宽**）/ 现代端槽 176→192B；**默认恒等零扰动**（`gpu` 17/17、全量 20/20）；A/B 双向断言 | v4 F.4 收尾（2026-09-11） | `uniform_cost.md`；用例 `gpu_t1_params_set` / `gpu_t1_params_identity`（`asg_verification/CMakeLists.txt`）；契约 `reference/shader_contract.md` §13 | 现行 |
 | **DG 资源数组支持度**（L0~L3 × 四端；bindless 路线不成立） | 2026-09-11 调研 | `dg_resource_arrays.md`；能力断言 `ctest -R dgarrays`（5 条，全量 25/25） | 现行 |
 | **消费方接入三关**（模板 `cmake/consumer_template/`，**不接 vcpkg、仅 install 产物**）：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件） | v5 V5.0（2026-09-14） | 本表；`CHANGELOG.md`「v5 V5.0」节。**复现**：`cmake --install .build --config Debug` → 套用模板 → `-DCMAKE_PREFIX_PATH=<prefix>` 配置并构建 | 现行 |
 | **反证：缺 `plsd.dll` 的运行行为**（删掉后 → **静默无输出**，退出码 **`-1073741515` = 0xC0000135 `STATUS_DLL_NOT_FOUND`**，**无可读报错**） | v5 V5.0（2026-09-14） | 本表。**意义**：证明「DLL 整目录拷贝 `pls_RUNTIME_DIR`」不是装饰（`$<TARGET_RUNTIME_DLLS:>` 不递归故不足） | 现行 |
@@ -57,14 +57,14 @@
 | **DiligentFX IBL 四端实跑（D89 地基）**：cube RT 创建（`P2`）+ FX 预计算实跑（`P3`）+ BRDF LUT 物理区间（`P1`）+ 白环境**各向同性**断言（`P4`/`P5`）—— **四端 6/6 全绿**，且 BRDF LUT（`0.8330/0.0217`）与两个 cube（`1.0000`）**四端数值逐位一致** ⇒ D89 那两条"未核"（cube RT 支持度 / GL 能否跑 FX 预计算）已变成测定事实 | v5 G2 收尾（2026-09-14） | **`verification/diligentfx_ibl.md`**（完整表 + 方法 + 判读）。**复现**：`ibl_probe -m vk\|d3d12\|d3d11\|gl`；`ctest -L gpu -R gpu_ibl` | 现行 |
 | **IBL 环境光照落地（v5 G3）**：`pls_pbr` 的环境项由常量近似 `g_ambient × albedo` 换成 **split-sum IBL**（FX 烘焙三张图 / **自研 shader 采样**）。证据：① 四端 `t1/t1mr` 复刻 **`max=0`**（`pls_ibl.hlsli` 单点实现 ⇒ 内置与 T1 逐位一致）；② 四端烘焙成功（VK 436ms / D3D12 185ms / D3D11 191ms / **GL 234ms**，首帧一次性）；③ **A/B 对拍证明确实进画面**（改前 vs 改后同场景 PNG `max=115 / mean=3.65`，排除"静默 no-op"）；④ 顺带证明 GL 端 `TextureCube` + **mip 链** + `SampleLevel` 可用（`backlog.md`「GL 端贴图无 mip 链」的可行性不确定性消除） | v5 G3（2026-09-14） | `CHANGELOG.md` v5 G3 + `decisions.md` **D89**（含"已落地"行）+ 契约 `reference/shader_contract.md` §2.1/§6.2 | 现行 |
 | **灯改场景图节点（D88）**：① **既有画面逐位不变**（`--scene t1` / `t1mr` 四端 `[replica] max=0`）；② **新增 `gpu_lights_ab`** 断言"**灯随变换生效**"（灯挂 `MatrixTransform` vs 灯挂 View 必须**不同**；相同即世界矩阵被丢）；③ 量化 `--scene lights` mean rgb `(95.31,109.32,144.98)` → `(94.47,109.13,145.17)`；④ 全量 **29/29** | v5 G2 收尾（2026-09-14） | 本表；`CHANGELOG.md`「灯改为场景图节点」节。**复现**：`scene_diff --scene lights`（四端一致）与 `scene_diff --scene lights --expect-replica differ`（A/B 断言） | 现行 |
-| **GL `TextureBank` 的单视图语义**（工具侧暴露）：T1 基线视图原先只渲 1 帧 → 带贴图的基线第 1 帧退化为白层（`resolve_slice` 未命中 → 置 dirty → 第 2 帧才重建）。修法 = 基线固定 **≥2 帧**。**意义**：GL 端"两个带贴图的视图交替录制"不是免费操作——`--scene t1` 因无贴图一直掩盖此点 | v5 G2 收尾（2026-09-14） | 本表；`tools/scene_diff/main.cpp`（基线渲染段）。**复现**：`scene_diff --scene t1mr --backends vk,gl`（修复前后对比 `[replica]` 的 GL 行） | 现行 |
+| **GL `TextureBank` 的单视图语义**（工具侧暴露）：T1 基线视图原先只渲 1 帧 → 带贴图的基线第 1 帧退化为白层（`resolve_slice` 未命中 → 置 dirty → 第 2 帧才重建）。修法 = 基线固定 **≥2 帧**。**意义**：GL 端"两个带贴图的视图交替录制"不是免费操作——`--scene t1` 因无贴图一直掩盖此点 | v5 G2 收尾（2026-09-14） | 本表；`asg_verification/scene_diff/main.cpp`（基线渲染段）。**复现**：`scene_diff --scene t1mr --backends vk,gl`（修复前后对比 `[replica]` 的 GL 行） | 现行 |
 | **metallic 无材质回退 = 0.0**：改前/改后同场景出图 `transform` / `grid` mean rgb **逐位一致** —— 因 `scene_diff` 所有程序化几何都建了 `Material`，**该回退路径未被任何场景走到**（= 门禁盲点，见 `CHANGELOG.md`「v5 G2」边界） | v5 G2 收尾（2026-09-14） | 本表。**复现**：`scene_diff --scene transform` / `--scene grid --grid 12` 看 `mean rgb` | 现行 |
 
 ---
 
 ## 4. 自动对拍基建（v4 F.1，2026-09-11 建成）
 
-- 工具：`tools/scene_diff`——四端离屏渲染同一场景（固定相机/光照/分辨率）→ 落盘 PNG →
+- 工具：`asg_verification/scene_diff`——四端离屏渲染同一场景（固定相机/光照/分辨率）→ 落盘 PNG →
   **同一次运行内互比**（以 VK 为基准）；
 - **容差分档**（取代最初"三级"提法，权威定义见 `docs/planning/roadmap_v4.md` §3 MD6）：
   - 同源档：VK / D3D11 / D3D12（共享同一提交路径）→ **逐像素严格**（超限像素占比为 0，

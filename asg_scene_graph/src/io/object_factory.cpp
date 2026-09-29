@@ -64,7 +64,7 @@ void ObjectFactory::add(const std::string& class_name, CreateFunction function)
 {
     // 防 mangled key（旧档 P0 候选，2026-09-04 实施）：GCC/Clang 下
     // __cxa_demangle 失败时 type_name<T>() 会回退返回 mangled 名（Itanium
-    // ABI 以 "_Z" 开头，如 "_ZN3pls5GroupE"；MSVC mangled 以 "?" 开头）。
+    // ABI 以 "_Z" 开头，如 "_ZN3asg5GroupE"；MSVC mangled 以 "?" 开头）。
     // mangled key 会使同类型在各平台的注册 key 不一致，破坏跨平台序列化
     // round-trip，故在此统一入口拒绝（宁可 create 未命中 warn，也不污染注册表）。
     const bool is_mangled =

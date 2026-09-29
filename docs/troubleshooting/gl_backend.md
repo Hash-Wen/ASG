@@ -235,7 +235,7 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
 - E3-s-b（slice 上移 per-draw uniform）**整体回退**（2026-09-09，未提交，保留 E3-s-a
   多 SRB）；slice 继续走顶点属性；
 - E.3 材质参数（`base_color_factor`）按 attribute 路线折进每顶点 color 打包
-  （`geometry_cache` / `material_util`），`tools/material_diff` 四后端一致验收。
+  （`geometry_cache` / `material_util`），`asg_verification/material_diff` 四后端一致验收。
 
 ---
 
@@ -581,7 +581,7 @@ g_ibl_prefiltered.SampleLevel(g_ibl_prefiltered_sampler, refl, roughness * max_m
 ### 8.14 多视角对拍把「引擎生命周期」夹成了唯一解（2026-09-15 实测）
 
 **背景**：`scene_diff` 新增多视角扫描（`--views N`，默认 6：绕焦点水平环绕 N 个方位，每方位各跑
-一轮"四端渲染 + 全部对拍"）。加这一维的**理由**见 `tools/scene_diff/main.cpp` 的长注释 ——
+一轮"四端渲染 + 全部对拍"）。加这一维的**理由**见 `asg_verification/scene_diff/main.cpp` 的长注释 ——
 单张正面视图会让「只在特定角度看得到」的缺陷**假绿**（实测代价：GL 不剔除背面导致人物头发发黑，
 正脸看不到、侧面一眼可见，而当时门禁全绿）。
 

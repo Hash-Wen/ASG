@@ -3,9 +3,9 @@
 #
 # 定位：**教学 / 演示**——每个示例展示 asg 的一类用法，将来会独立成工程（对齐 VSG
 # 把示例放在独立仓 vsgExamples）。项目自身的**质量保障资产**（对拍回归 / 基准 /
-# 排障工具）不在此列，见 ../tools/（其 CMakeLists.txt 说明了两者的归属边界）。
+# 排障工具）不在此列，见 ../asg_verification/（其 CMakeLists.txt 说明了两者的归属边界）。
 #
-# shader 部署：asg_deploy_shaders() 定义在顶层 CMakeLists.txt（与 tools/ 共用），
+# shader 部署：asg_deploy_shaders() 定义在顶层 CMakeLists.txt（与 asg_verification/ 共用），
 # shader 源目录由 ASG_SHADER_SOURCE_DIR 指定（默认 resources/shaders）。
 # ---------------------------------------------------------------------------
 

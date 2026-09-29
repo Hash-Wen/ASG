@@ -1,4 +1,4 @@
-# asg 路线图 v5：（总纲）五大目标 —— 能力 / 迁移 / 集成 / 远期 / 建仓
+# ASG 路线图 v5：（总纲）五大目标 —— 能力 / 迁移 / 集成 / 远期 / 建仓
 
 > **状态（2026-09-16）：总纲已立、V5.0 零搬迁部分已落地并验收；G2 的材质/PBR 侧与 G3 的 IBL 已落地；仍未搬迁任何目录**。
 > - **已落地**：五目标总纲（`A`~`C`）+ 能力计划（`planning/capability_plan.md`）+ **V5.0**
@@ -19,12 +19,14 @@
 >   含 MD1~MD6 决策表与 28 项任务清单 + 6 条跨仓断裂点。
 >
 > **决策状态**：许可 **MIT**（D85）；CI 范围（MD3）；连接方式 / 版本策略 / 文档归属（MD2 / MD4 / MD6）
-> 已定；**MD1（`tools/` 归属）搁置**（→ P8）；**MD5 切分方式待拍板**。
+> 已定；**MD1（验证 / 工具目录归属）= ✅ 已定（2026-09-29）**：选「**独立第 5 仓**」⇒ `tools/` → **`asg_verification/`**
+> （`decisions.md` **D96**；同时把 D80 的「四库」修订为「**五仓 + 总集**」，P8 收口）；**MD5 切分方式待拍板**。
 > **本阶段新增口径 = A.3（MD7~MD10）**。
 >
 > **先验决策与事实引用（不再重复论证，V5 级）**：
-> - `decisions.md` **D80**：四库 + FetchContent 总集（**取代**早期"examples 单独迁出"设想）；
-> - `decisions.md` **D79**：验证/工具独立为 `tools/`，门禁资产不随示例出走；
+> - `decisions.md` **D80**：四库 + FetchContent 总集（**取代**早期"examples 单独迁出"设想）——**已由 D96 修订为「五仓 + 总集」**；
+> - `decisions.md` **D79**：验证/工具独立为 `tools/`（今 **`asg_verification/`**），门禁资产不随示例出走；
+> - `decisions.md` **D96**（本次新登记）：`tools/` → **第 5 仓 `asg_verification/`**（五仓定型；命名判据 = 名字必须与身份一致）；
 > - `decisions.md` **D82**：T1 ABI core 冻结 → 迁出摩擦不会被高频契约改动放大；
 > - `decisions.md` **D85**（本次新登记）：许可证 = **MIT**，四仓统一；
 > - `decisions/backlog.md` 2026-09-11「`examples/` 独立成工程（前置清单，已"试抽"探明）」；
@@ -84,7 +86,7 @@
 
 | # | 探针 | 为什么必须先做 | 服务于 | 成本 |
 |---|---|---|---|---|
-| **P-a** | **DG 外部窗口 / 上下文探针**：不经 asg 封装、直链 DG + 外部 HWND / 上下文，四端各验一次（照 `tools/dg_array_probe` 的模式） | **G3 的头号风险**：DG 的 GL 后端需窗口 + 现成 WGL 上下文才能建 GL 设备；宿主为 Qt5（`QOpenGLWidget` / `QWindow` 自带上下文）或 ImGui 时，DG 能否复用**未经实测**。若不成立 → Qt / ImGui 集成**仅现代三端可用**，与"四端可见"口径**直接冲突** | G3（并决定其实现顺序） | 小（1 个工具） |
+| **P-a** | **DG 外部窗口 / 上下文探针**：不经 asg 封装、直链 DG + 外部 HWND / 上下文，四端各验一次（照 `asg_verification/dg_array_probe` 的模式） | **G3 的头号风险**：DG 的 GL 后端需窗口 + 现成 WGL 上下文才能建 GL 设备；宿主为 Qt5（`QOpenGLWidget` / `QWindow` 自带上下文）或 ImGui 时，DG 能否复用**未经实测**。若不成立 → Qt / ImGui 集成**仅现代三端可用**，与"四端可见"口径**直接冲突** | G3（并决定其实现顺序） | 小（1 个工具） |
 | **P-b** | **`io` / `nodes` 迁移分类清单**：逐文件定 A（可直接搬）/ B（须重写语义）/ C（不进库） | MD7 的"逐族判定必搬 / 可缓"要有**落盘的分类依据**；同一份清单同时是 **G1 能力矩阵**的输入 | G1 + G2 | 中（只读 + 文档） |
 | **P-c** | **迁移许可合规动作**：保留 VSG 版权声明（**MIT**，Copyright © 2018 Robert Osfield，已核实 `LICENSE.md`）+ 逐文件标注来源 | VSG 许可与 D85（MIT）**兼容**，故真迁移可行；**但 MIT 要求保留版权声明**，漏了即违规 | G2 / G5（`LICENSE` 与 README 声明） | 小 |
 
@@ -120,7 +122,7 @@
 | 项 | 内容 |
 |---|---|
 | **窗口模型（已定 MD9）** | GLFW 仅 `viewer.exe`；库内抽**平台窗口后端接口**，宿主传入原生句柄 |
-| **开工前须定的设计点** | ① **原生句柄不得把平台头泄漏进公共接口**（AGENTS §6.1.6）→ 建议 `NativeWindowHandle`（platform 枚举 + 不透明句柄），并覆盖 Linux（`xcb_window_t` / `wl_surface`），否则接口变 Windows-only；② 与 backlog **P5 `asg::Application`** 抽象是同一件事，**建议合并考虑**；③ `tools/scene_diff`（GL 离屏借**隐藏 GLFW 窗口**取 context）与 `gl_minimal` / `dg_array_probe` 的 GLFW 使用者身份须另行安置——建议 GLFW 后端实现保留为**可选独立 target**，库本体不依赖 |
+| **开工前须定的设计点** | ① **原生句柄不得把平台头泄漏进公共接口**（AGENTS §6.1.6）→ 建议 `NativeWindowHandle`（platform 枚举 + 不透明句柄），并覆盖 Linux（`xcb_window_t` / `wl_surface`），否则接口变 Windows-only；② 与 backlog **P5 `asg::Application`** 抽象是同一件事，**建议合并考虑**；③ `asg_verification/scene_diff`（GL 离屏借**隐藏 GLFW 窗口**取 context）与 `gl_minimal` / `dg_array_probe` 的 GLFW 使用者身份须另行安置——建议 GLFW 后端实现保留为**可选独立 target**，库本体不依赖 |
 | **顺带修（backlog P0 真 bug）** | **无 resize 回调**（拖拽时"拖着不动、松手才跳"）+ **`aspect` 是编译期常量**（窗口拉伸）→ 抽接口处**一并修** |
 | **现成资产** | `ui/` 域 13 个事件类**已平台无关**，只需"后端 → asg 事件"适配层，**零改动** |
 | **依赖** | **P-a 探针结论**（决定 Qt5 / GL 是否可行及其排序） |
@@ -176,7 +178,7 @@ asg（总集，最外层）
 | `asg_data_bridge` 包导出（含 `find_dependency(asg, assimp)` + `MAP_IMPORTED_CONFIG` 修法） | 试抽探针 2（走 vcpkg）；「data_bridge 包导出」节 |
 | shader 契约资产随库安装到 `share/asg/shaders` | `asg_SHADER_DIR` 暴露 |
 | `install` 产物**自包含**（`asg.dll` 运行期依赖随库装） | 同上 |
-| `tools/` 已与 `examples/` 分家，且不引用 `${CMAKE_SOURCE_DIR}`（抽取预留） | **D79**；`tools/CMakeLists.txt` |
+| `asg_verification/` 已与 `examples/` 分家，且不引用 `${CMAKE_SOURCE_DIR}`（抽取预留） | **D79**；`asg_verification/CMakeLists.txt` |
 | 契约已冻结 → 不会天天"改库→装库→编示例" | **D82** |
 
 ---
@@ -189,37 +191,40 @@ asg（总集，最外层）
 | 2 | DLL 拷贝策略：`$<TARGET_RUNTIME_DLLS:>` **不递归** → 整目录拷 `asg_RUNTIME_DIR` 或自带 vcpkg（否则加载期 `0xC0000135`，无可读报错） | ✅ 已写进模板（同上） |
 | 3 | 多配置生成器的未安装配置 → 生成期 `IMPORTED_IMPLIB not set` | ✅ 包配置已修（`MAP_IMPORTED_CONFIG_<配置>` 目标属性）＋ ✅ 模板内已说明（同上） |
 | 4 | 各仓自己的 `vcpkg.json`（glfw3 / catch2 / assimp / stb） | ⬜ V5.1~V5.3 |
-| 5 | `tools/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ 随 MD1 定论 |
+| 5 | `asg_verification/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ **已由 MD1 定论承接**（2026-09-29：独立第 5 仓 ⇒ 自带 presets / `DILIGENT_INSTALL_DIR`），落地见 **V5.6** |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
-| 7 | **`asg_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `asg_examples` / `tools` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
-| 8 | **运行期资产跨目录相对复制**——`tools/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../asg_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
+| 7 | **`asg_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `asg_examples` / `asg_verification` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
+| 8 | **运行期资产跨目录相对复制**——`asg_verification/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../asg_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
 | 9 | **`DILIGENT_INSTALL_DIR` 相对默认值**（`src/CMakeLists.txt:32`）脱离现布局即失效 | ⬜ V5.1.4（§4.2 ②） |
 
 ---
 
-## 3. 里程碑内决策（MD1~MD6；状态截至 2026-09-12）
+## 3. 里程碑内决策（MD1~MD6；状态截至 2026-09-29）
 
-> 编号为**里程碑内局部编号**（`MD`），与 `decisions.md` 的项目级编号（D1~D85）独立，引用时须注明来源
-> （与 `roadmap_v4.md` §3 同规矩）。**拍板前不动工**——当前 MD1 已按"搁置"处理，其余已可执行。
+> 编号为**里程碑内局部编号**（`MD`），与 `decisions.md` 的项目级编号（D1~D96）独立，引用时须注明来源
+> （与 `roadmap_v4.md` §3 同规矩）。**拍板前不动工**——**MD1 已于 2026-09-29 拍板**（独立第 5 仓），其余早已可执行。
 
 | # | 决策 | 结论 | 状态 |
 |---|---|---|---|
-| MD1 | **`tools/` 归属** | — | ⏸ **搁置**（2026-09-12 决议："暂不考虑"）。**不阻塞 V5.0~V5.2**；仅影响 V5.3/V5.4 的放置与 `gl_minimal` 的 DG 路径配置（§2 前置 5） |
+| MD1 | **验证 / 工具目录归属** | ✅ **独立第 5 仓**：`tools/` → **`asg_verification/`**（`decisions.md` **D96**，修订 D80 的「四库」为「五仓」） | ✅ **已拍板（2026-09-29）**。落地两段：**① 本轮** = 决策 + 改名 + `README`/`LICENSE` + 五仓文档同步 + 耦合审计纳入；**② 独立化** = 顶层 `project(asg_verification)` 双形态 + `CMakePresets.json` + `vcpkg.json` + 独立 configure/build 验收（**V5.6**，见 §4.3）。原"影响 V5.3/V5.4 放置与 `gl_minimal` DG 路径配置（§2 前置 5）"的顾虑**随之消解** |
 | MD2 | **总集与三仓的连接方式** | 发布态：`FetchContent` + `GIT_TAG <tag>`（不用分支）；开发态：保留 `FETCHCONTENT_SOURCE_DIR_<NAME>` 指向本地源码树 —— 免"改库→装库→编示例"摩擦，须写进总集 CMake 与 README | ✅ 按建议采纳 |
 | MD3 | **CI 范围** | Windows + Linux 托管 runner：配置 + 构建 + **单元测试** + **文档断言**（`doc_changelog_length`）；**GPU 门禁（`gpu` 组 / 四端对拍）不上托管 CI**（无 GPU）→ 本地 / 自托管跑，并把"谁在什么环境跑"写进 `docs/verification/README.md` | ✅ **已拍板（2026-09-12）** |
 | MD4 | **版本策略** | 三仓各自 semver（`0.1.0` 起）；总集以 **tag pin**；契约变更须同步 bump 库 minor + 更新总集 pin | ✅ 按建议采纳 |
 | MD5 | **历史与许可证** | 许可：**MIT，四仓统一**（→ `decisions.md` **D85**）。历史：`git subtree split --prefix=<dir>` **保留提交史**（便于 blame） | 许可 ✅ **已拍板**；切分方式 ⬜ 待确认（建议保史） |
 | MD6 | **文档归属** | 随库：`shader_contract.md`、`env_variables.md`、`troubleshooting/gl_backend.md`（后端能力边界属库知识）、`resources/shaders/`；留总集：`decisions/`、`planning/`、`verification/`、`standards/`；`AGENTS.md` 的编码/文档规范部分**复制**到各仓 | ✅ 按建议采纳 |
 
-**各仓边界（MD1 定论前，以下为拟定基线）**：
+**各仓边界（MD1 已定 ⇒ 五仓 + 总集）**：
 
 - `asg_scene_graph`：现 `include/` + `src/` + `resources/shaders` + `cmake/` 包模板 + `tests/`；
 - `asg_data_bridge`：现 `asg_data_bridge/`（大资产如 ToyCar **不带**）；
 - `asg_examples`：现 `examples/`；
-- `asg`（总集）：组装用 CMake + `docs/` +（`tools/` **待 MD1**）。
+- **`asg_verification`**：现 `asg_verification/`（6 个验证 / 基准 / 排障目标 + `gpu` 门禁注册）；大资产同样**不带**（ToyCar / female02 按 **V5.2.4** 定案）；
+- `asg`（总集）：组装用 CMake + `docs/` + 五仓 FetchContent。
 - 命名：**D80「不改名」已被推翻**（2026-09-25 口径校正）—— 现行名 = `asg_scene_graph` / `asg_data_bridge` / `asg_examples`，
   见 `CHANGELOG.md` 的 C2 与 C10~C14（`asg` 包名 / 目标 / 契约 / 配置面 / 数据键全部统一 ✓；**不保留 `pls_*` 兼容** ✓）。
-  总集**工作副本目录名** `pls_project` → `asg_engine` **待改**（见根 `README.md` 的"目录名待改"注 ✓，与仓库 URL 无关）。
+  总集**工作副本目录名** = `asg_project/`（CMake **工程名** `project(asg_engine)` 与目录名无关）；
+  **命名口径**（2026-09-29 拍板）见根 `README.md`：**品牌写 `ASG`**（展开 = Agnostic Scene Graph）、
+  **代码标识符保持小写 `asg`**、**旧名 `pls` 全局弃用**。
 
 ---
 
@@ -229,24 +234,27 @@ asg（总集，最外层）
 
 | # | 步骤 | 验收 |
 |---|---|---|
-| V5.0 | 消费方模板与文档：CMake 模板（`/utf-8` + DLL 策略 + `MAP_IMPORTED_CONFIG` 说明）+ `LICENSE`(MIT) + 四仓 README 骨架 | 模板可被探针工程直接套用；LICENSE 就位 |
+| V5.0 | 消费方模板与文档：CMake 模板（`/utf-8` + DLL 策略 + `MAP_IMPORTED_CONFIG` 说明）+ `LICENSE`(MIT) + 各仓 README 骨架 | 模板可被探针工程直接套用；LICENSE 就位 |
 | V5.1 | `asg_scene_graph` 独立（目录切分 + `subtree split` + 独立 build / install / 包导出） | 干净 clone → build → `find_package` 探针通过 |
 | V5.2 | `asg_data_bridge` 独立（包导出已具备，补 `vcpkg.json` 与资产策略） | 同上 |
 | V5.3 | `asg_examples` 独立（含 V5.0 模板落地） | 示例可独立构建运行 |
-| V5.4 | 总集成型（FetchContent 三仓 + `docs/` + 门禁 + CI） | 一条命令拉起三仓并跑通 `ctest` |
-| V5.5 | 发布验收 + 四仓 GitHub 建库 / 推送 / tag | §5 全绿 |
+| **V5.6** | **`asg_verification` 独立**（2026-09-29 新增 · **MD1 定论**；与 V5.3 并列，只依赖 V5.1 + `V5.0.3` + `V5.2.4`） | 独立 configure / build / `ctest -LE gpu` 通过；`gpu` 组仍在总集跑 |
+| V5.4 | 总集成型（FetchContent 四仓 + `docs/` + 门禁 + CI） | 一条命令拉起四仓并跑通 `ctest` |
+| V5.5 | 发布验收 + 五仓 GitHub 建库 / 推送 / tag | §5 全绿 |
 
 ```
 V5.0（零搬迁，风险最低）
   ↓
 V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
-                      └──> V5.3 asg_examples ────┴──> V5.4 总集 ──> V5.5 发布
+                      ├──> V5.3 asg_examples ─────┤
+                      └──> V5.6 asg_verification ──┤   （2026-09-29 新增：MD1 定论）
+                                                  └──> V5.4 总集 ──> V5.5 发布
 ```
 
-> **顺序建议**：V5.0 不依赖任何未决项（MD1 搁置也不影响）→ **首个动作从 V5.0 开始**，风险最低。
+> **顺序建议**：V5.0 不依赖任何未决项 → **首个动作从 V5.0 开始**，风险最低。
 > **不可逆动作**（`subtree split` / 仓库搬迁）集中在 V5.1 之后：必须**先在临时目录演练**并核对文件树与
 > 构建结果，再触碰正式仓。
-> **V5.2 / V5.3 彼此无依赖**（都只依赖 V5.1），可并行推进。
+> **V5.2 / V5.3 / V5.6 彼此无依赖**（都只依赖 V5.1），可并行推进。
 
 ---
 
@@ -257,9 +265,9 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 
 | # | 断裂点 | 位置（现状） | 拆仓后后果 | 处置（落到哪一步） |
 |---|---|---|---|---|
-| ① | **`asg_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`ASG_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `asg_examples` / `tools` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
-| ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`tools/gl_minimal` 同因（§2 前置 5） |
-| ③ | **运行期资产按相对路径跨目录拷** | `tools/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../asg_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
+| ① | **`asg_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`ASG_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `asg_examples` / `asg_verification` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
+| ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`asg_verification/gl_minimal` 同因（§2 前置 5） |
+| ③ | **运行期资产按相对路径跨目录拷** | `asg_verification/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../asg_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
 | ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`asg_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/asg-config.cmake.in` 要进 `asg_scene_graph`） |
 | ⑤ | **门禁与文档断言无仓根聚合点** | `CMakeLists.txt:61-68`（`doc_changelog_length`）+ `CHANGELOG.md` + `cmake/check_changelog.cmake` + `include(CTest)`（`:54`） | 拆仓后断言无处注册、CHANGELOG 归属不明 | V5.4：留总集（MD6）；各仓自建 `enable_testing()` |
 | ⑥ | **单一 manifest 装了四类依赖** | `vcpkg.json`（catch2 / glfw3 / assimp / stb） | 各仓拉无关依赖 | V5.1~V5.3：各仓自己的 `vcpkg.json`（§2 前置 4） |
@@ -311,13 +319,29 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（`female02` 按 V5.2.4 定案取） | V5.2.4 | 四个示例默认参数即可运行 |
 | V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
 
+#### V5.6 `asg_verification` 独立（2026-09-29 新增 · MD1 定论）
+
+> **前身 = `tools/`**（D79 时期"随库留在本仓"）；**MD1 定论 = 独立第 5 仓**（`decisions.md` **D96**）。
+> **第一段已完成（2026-09-29）**：目录改名 + `README`/`LICENSE` + 五仓文档同步 + 耦合审计纳入；
+> 下表是**第二段：独立化**。
+
+| # | 任务 | 内容 / 产出 | 依赖 | 验收 |
+|---|---|---|---|---|
+| V5.6.1 | 顶层 CMake **双形态** | `project(asg_verification VERSION 0.1.0)`；`if(NOT TARGET asg::scenegraph) find_package(asg)`（照 `asg_data_bridge` 的双形态）；`asg_deploy_shaders()` 的替代（**V5.0.3** 形态：`asg_SHADER_DIR` + 模板片段） | V5.1.5、V5.0.3 | 伞仓 `add_subdirectory` 与独立 `-S` **两条路径都能 configure** |
+| V5.6.2 | 自带 presets / `vcpkg.json` | `CMakePresets.json`（`VCPKG_ROOT` / `DILIGENT_INSTALL_DIR` 走环境变量）+ `vcpkg.json`（`glfw3`；`gl_minimal` / `dg_array_probe` / `ibl_probe` 直链 DG 四后端与 DiligentFX） | V5.6.1 | 无须伞仓即可完成配置 |
+| V5.6.3 | 资产策略落地 | `ToyCar` / `female02` 现按 `../asg_data_bridge/resource/...` 相对拷（§4.2 ③）⇒ 按 **V5.2.4** 定案改为路径变量 / 消费侧提供 | V5.2.4 | 独立构建后对拍用例仍能取到资产（或按定案显式跳过并打印原因） |
+| V5.6.4 | 独立构建 / 测试验收 | 独立 `configure` + `build` + `ctest -LE gpu`（单元与文档断言）；**`gpu` 组仍在总集跑**（MD3：GPU 不进托管 CI） | V5.6.1~V5.6.3 | 干净目录独立 configure / build 通过；总集 `ctest` 全绿 |
+| V5.6.5 | 文档与包边界收口 | `README.md`（角色 / 跑法 / 门禁注册 / 依赖）/ `LICENSE`（MIT，五仓同一版权行）/ `repo_readmes.md` 骨架 / 耦合审计扫描面 | V5.6.4 | 陌生人判据（§5.3）适用 |
+
+---
+
 #### V5.4 总集成型
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.4.1 | 总集 CMake | FetchContent 三仓：发布态 `GIT_TAG <tag>`（**不用分支**）/ 开发态 `FETCHCONTENT_SOURCE_DIR_*`（MD2） | V5.1~V5.3 | 一条命令 configure / build 拉起三仓 |
+| V5.4.1 | 总集 CMake | FetchContent **四仓**（`asg_scene_graph` / `asg_data_bridge` / `asg_examples` / `asg_verification`）：发布态 `GIT_TAG <tag>`（**不用分支**）/ 开发态 `FETCHCONTENT_SOURCE_DIR_*`（MD2） | V5.1~V5.3、V5.6 | 一条命令 configure / build 拉起四仓 |
 | V5.4.2 | `docs/` 留总集 + 链接修订 | MD6 归属；搬迁后全量查 docs 链接（**可加"零悬空"断言**，同 `doc_changelog_length` 的做法） | V5.4.1 | ✅ **2026-09-28（C15）**：做成 `doc_links` 用例（`cmake/check_doc_links.cmake`）；45 活文档 / 21 相对链接 / **悬空 0** ✓（排除历史面：`archive/`、`roadmap_v4.md`、`CHANGELOG.md`） |
-| V5.4.3 | 门禁归位 | `tools/` 放置（**MD1 拍板后**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | MD1 | `ctest`（含 `gpu`）在本机全绿 |
+| V5.4.3 | 门禁归位 | `asg_verification/` 门禁注册（**MD1 已定**，详见 **V5.6**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | V5.6 | `ctest`（含 `gpu`）在本机全绿 |
 | V5.4.4 | CI（MD3） | GitHub Actions：Win + Linux 托管 runner → 配置 + 构建 + **单元测试** + 文档断言；**GPU 组不上托管 CI**（无 GPU） | V5.4.3 | 远端 Actions 绿 |
 | V5.4.5 | 验证口径公示 | `verification/README.md` 写明"哪类门禁在什么环境跑、谁跑"（**不假装已覆盖**） | V5.4.4 | 与 CI 实际一致 |
 
@@ -326,7 +350,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.5.1 | §5 五条逐条复核 | — | V5.4 | 五条全绿（含"行为不变"：四端对拍与 v4 一致） |
-| V5.5.2 | 四仓建库 / 推送 / tag | GitHub 建 `asg` / `asg_scene_graph` / `asg_examples` / `asg_data_bridge`；`v0.1.0` tag | V5.5.1 | 四仓可 clone、tag 可取 |
+| V5.5.2 | 五仓建库 / 推送 / tag | GitHub 建 `asg` / `asg_scene_graph` / `asg_examples` / `asg_data_bridge` / **`asg_verification`**；`v0.1.0` tag | V5.5.1 | 五仓可 clone、tag 可取 |
 | V5.5.3 | **陌生人判据实测** | 全新目录、仅凭 README 从零 clone → 跑起示例 | V5.5.2 | 成功（= 把"试抽探针"变成对外承诺） |
 | V5.5.4 | 回写收口 | `CHANGELOG.md`（每步 ≤30 行，D84）+ 本文状态列 + `docs/README.md` 地图 | V5.5.3 | `ctest` 全绿、文档零悬空 |
 
@@ -342,8 +366,8 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 
 ## 5. 验收口径（拟）
 
-1. 四仓各自 `configure && build` 通过（Windows + Linux）；
-2. 总集一条命令拉起三仓，`ctest` 通过（含 `doc_changelog_length`；`gpu` 组按环境可用性跳过并**打印跳过原因**）；
+1. 五仓各自 `configure && build` 通过（Windows + Linux）；
+2. 总集一条命令拉起四仓，`ctest` 通过（含 `doc_changelog_length`；`gpu` 组按环境可用性跳过并**打印跳过原因**）；
 3. **陌生人判据**：不看不问，仅凭 README 从零 clone 到跑起示例成功（= 把 v4 的"试抽探针"变成对外承诺）；
 4. **行为不变**：四端对拍结果与 v4 一致（本地跑 `scene_diff`）；文档链接零悬空；
 5. 无新增 lint / 构建无 `error`。
@@ -357,36 +381,41 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | 跨仓改动摩擦（改契约动两仓） | 契约已冻结（D82）＋ MD2 的开发态 `FETCHCONTENT_SOURCE_DIR_*` |
 | 托管 CI 无 GPU → GPU 门禁无自动化 | MD3 已明确"本地 / 自托管跑"，并写入 `verification/README.md`（**不假装已覆盖**） |
 | 历史切分**一次性不可逆** | 先在临时目录演练切分 → 核对文件树与构建 → 再推远端（§4 注） |
-| 资产体积（ToyCar 6.27 MB） | 大资产随 examples / 侧仓，不进库仓 |
+| 资产体积（ToyCar 6.27 MB） | 大资产随 examples / 侧仓，**不进库仓与 `asg_verification`**（**V5.2.4** 定案） |
 | 拆分后文档出现悬空链接 | 每次搬迁后全量检查 docs 链接（**可加断言**，同 `doc_changelog_length` 的做法） |
 
 ---
 
 ## 7. 引用
 
-`decisions.md` **D79** / **D80** / **D82** / **D85**；`decisions/backlog.md` 2026-09-11 条；
+`decisions.md` **D79** / **D80** / **D82** / **D85** / **D96**（第 5 仓）；`decisions/backlog.md` 2026-09-11 条；
 `planning/roadmap_v4.md`（已收官）；`CHANGELOG.md` 两条包导出节；`verification/README.md`。
 
 ---
 
 ## 8. 交接说明（供下一次会话直接开工）
 
-**开工前必读**：本文件 §1~§5 ｜ `decisions/backlog.md` 2026-09-11「试抽探明」条（6 条剩余前置的
-由来与三条实测坑）｜ `decisions.md` **D79 / D80 / D82 / D85** ｜ `docs/verification/README.md` §4
+**开工前必读**：本文件 §1~§5 ｜ `decisions/backlog.md` 2026-09-11「试抽探明」条（剩余前置的
+由来与三条实测坑）｜ `decisions.md` **D79 / D80 / D82 / D85 / D96** ｜ `docs/verification/README.md` §4
 （对拍怎么跑）。
 
-**当前仓库状态（2026-09-12）**：仍是**单仓，未做任何搬迁**；v4 已收官；`CHANGELOG.md` 已按 D84 精简
-（每步 ≤30 行，**`doc_changelog_length` 断言已入库**，改动 CHANGELOG 时每次 `ctest` 会拦）；
-`tools/` 与 `examples/` 已分家（D79）。
+**当前仓库状态（2026-09-29）**：仍是**单仓，未做任何搬迁**（五仓以**目录**形态共存）；v4 已收官；
+`CHANGELOG.md` 已按 D84 精简（每步 ≤30 行，**`doc_changelog_length` 断言已入库**，改动 CHANGELOG 时每次
+`ctest` 会拦）；**验证 / 工具目录已由 `tools/` 改名为 `asg_verification/`**（MD1 定论 = 独立第 5 仓，
+`decisions.md` **D96**），与 `examples/` 早已分家（D79）。
 
 **决策状态一眼清单**
 
-- ✅ 已定：MD3（CI 范围）、MD5 的许可（**MIT**，D85）、MD2 / MD4 / MD6（按建议采纳）；
-- ⏸ 搁置：MD1（`tools/` 归属）——不影响开工，V5.0~V5.2 均可推进；
-- ⬜ 待确认：MD5 的切分方式（建议 `subtree split` 保史）、**首个动作**（建议 **V5.0**）。
+- ✅ 已定：MD3（CI 范围）、MD5 的许可（**MIT**，D85）、MD2 / MD4 / MD6（按建议采纳）、
+  **MD1（`asg_verification` = 独立第 5 仓 —— D96，2026-09-29）**；
+- ✅ 已完成（截至 2026-09-29）：V5.0（全部）、V5.1（`asg_scene_graph` 独立，C3 / C3b）、
+  V5.2 部分（桥仓可独立构建，C7）、V5.4.2（`doc_links` 断言，C15）、
+  **V5.6 第一段**（改名 + `README`/`LICENSE` + 五仓文档同步 + 耦合审计纳入）；
+- ⬜ 待确认：MD5 的切分方式（建议 `subtree split` 保史）；
+- ⬜ 未开始：V5.3（`asg_examples` 独立）、**V5.6 第二段**（`asg_verification` 独立化）、V5.4 其余、V5.5 发布。
 
-**首个动作（建议）**：V5.0 —— 产出消费方 CMake 模板 + `LICENSE`(MIT) + 四仓 README 骨架；**不动目录**，
-风险最低，且能把 §2 的三条实测坑一次固化（`/utf-8`、DLL 不递归、`MAP_IMPORTED_CONFIG`）。
+**下一个动作（建议）**：**V5.6 第二段**（`asg_verification` 独立化）或 **V5.3**（examples 独立）—— 二者都
+只依赖已完成的 V5.1，可并行；**不可逆动作**（`subtree split` / 建仓）留到 V5.5。
 
 **纪律提醒（沿用 v4 教训）**：数据与判据写入 `docs/`（`CHANGELOG` 每步 ≤30 行）；结论尽量固化为
 **会主动报警的断言**（样板：`doc_changelog_length`、`gpu_dgarrays_*`）；不可逆动作先演练再执行。

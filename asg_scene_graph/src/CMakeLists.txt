@@ -146,7 +146,7 @@ target_compile_features(asg PUBLIC cxx_std_20)
 target_sources(asg PRIVATE io/image_codec.cpp)
 
 # 公共头文件目录（使用方通过 #include <asg/...> 访问）。
-# BUILD_INTERFACE 供源树内使用（examples / tools / tests），INSTALL_INTERFACE 供
+# BUILD_INTERFACE 供源树内使用（examples / asg_verification / tests），INSTALL_INTERFACE 供
 # install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 asg 是顶层
 # 工程，一旦 asg 被外部工程消费（find_package 或 add_subdirectory）即指向错目录。
 target_include_directories(asg
@@ -289,7 +289,7 @@ if(MSVC)
     # 多核编译：单个库 40+ 个 .cpp 的编译并行度由 cl 的 /MP 决定——
     # `cmake --build -j` 只是 MSBuild **项目级**并行，本库是单项目，故项目内
     # 仍需 /MP 才能吃满多核。
-    # /FS：Debug/Release 两配置共用同一 PDB（plsd.pdb），并行时必须同步写入，
+    # /FS：Debug/Release 两配置共用同一 PDB（asgd.pdb），并行时必须同步写入，
     # 否则并发编译会报 "PDB 无法写入" 类错误。
     target_compile_options(asg PRIVATE /MP /FS)
 endif()

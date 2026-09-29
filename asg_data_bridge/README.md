@@ -30,7 +30,7 @@
 ## 资产策略
 
 ⚠️ **待定**（`roadmap_v5` V5.2.4）：大资产**不进库仓**；示例/测试资产放哪、由谁携带，拆仓前须定案。
-现状遗留：`asg_examples` 与 `tools/` 仍按相对路径 `../asg_data_bridge/resource/...` 取资产 —— 该跨仓耦合
+现状遗留：`asg_examples` 与 `asg_verification/` 仍按相对路径 `../asg_data_bridge/resource/...` 取资产 —— 该跨仓耦合
 已由 `repo_coupling_audit` 登记进**允许清单**（新增即失败），待 V5.2.4 收口。
 
 ## 许可证

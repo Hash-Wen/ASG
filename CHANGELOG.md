@@ -1596,3 +1596,37 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：`ctest -R asg_io` ⇒ **Passed** ✓（新用例在其内 ✓）。本步只影响 glTF 读写 ⇒ **不需要 GPU 组** ✓（外部校验器只校 **2.0 / GLB v2** 的 Compat 两档 ✓ 不受影响 ✓）。
 
 **边界**：v3（64 位容器）仍**未实现** ✓（等规范 GLB 章原文 ✓）；`{Native, Packaged}` 仍**阻塞** ✓（TF13：`files` + External Assets ✓）；`glb_version` 的 `Auto` 仍等价于 `V2` ✓。
+
+---
+
+## [v5 C20] 修复 `repo_coupling_audit` 冷配置漏注册：`add_test` 必须在 `include(CTest)` 之后 / Gate Registration Order
+
+**日期**：2026-09-29 ｜ **依据**：本次根 README 审计中的实测发现（此前无任何文档记载）。
+
+**现象（实测，非推理）**：干净配置（`cmake --preset default --fresh`）后 `ctest -N -LE gpu` ⇒ **13** 条，**缺** `repo_coupling_audit`；在同一构建目录**原地再配置一次** ⇒ **14** 条 ⇒ **首次配置静默少一条门禁且不报警** —— 而"首配"恰恰是托管 CI（MD3）的环境形态。
+
+**根因**：顶层 `CMakeLists.txt` 中 V5.1.1 的审计注册块位于 `include(CTest)` **之前** ⇒ 该处 `if(BUILD_TESTING)` 在缓存尚未建立时判**假**（`BUILD_TESTING` 由 `include(CTest)` 定义），且此时 `enable_testing()`（源码根注册点）也尚未被调用。
+
+**变更**：审计注册块移到 `include(CTest)` **之后**（与 `doc_changelog_length` / `doc_links` 同段）；并在「CTest 开关」注释里补上硬约束 —— **本行之后才允许 `add_test`**，附现象与后果。
+
+**判据**：`cmake --preset default --fresh` + `ctest -N -LE gpu` ⇒ **14/14** ✓（修复前同条件为 **13** ⇒ 反证成立 ✓）；`ctest -R "repo_coupling_audit|doc_" -C Debug` ⇒ **3/3 Passed** ✓；审计脚本单跑 ⇒「扫描 6 个 CMake 文件，命中 1 处（全部在允许清单内）」✓（**判据非空转** ✓）。
+
+**边界**：只改注册顺序 —— 审计脚本（`cmake/check_coupling.cmake`）与允许清单**未动** ✓；不涉渲染行为 ✓；`BUILD_TESTING=OFF` 时依旧不注册 ✓（与其余门禁一致）。
+
+---
+
+## [v5 C21] MD1 定论：`tools/` 升格为**第 5 仓 `asg_verification`** / Fifth Repository
+
+**日期**：2026-09-29 ｜ **依据**：用户拍板（原话：「**MD1, 独立第 5 仓, 把这个事儿彻底定下来**」）⇒ `decisions.md` **D96**（**修订 D80 的「四库」为「五仓 + 总集」**、**取代 D79** 的"工具随库留在本仓"、**收口 P8** / `roadmap_v5` **MD1**）。
+
+**为什么不是 `asg_probes`**：命名判据 = **名字必须与身份一致** —— 目录内 6 个目标**只有 2 个是 probe**（其余为对拍回归 / 材质区分 / 并行基准 / 后端排障）⇒ 取 **`verification`**（与仓内既有分工"**代码侧跑出数据 ↔ `docs/verification/` 登记结论**"正好对称）；而**归属未定时不该用仓名前缀**（`asg_*` 在本仓专指"可独立发布单元"）⇒ 先定归属、再定仓名。
+
+**变更（第一段：决策 + 改名 + 仓形态入门）**：
+- `tools/` → **`asg_verification/`**（`git mv` 保史）；新增 `README.md`（角色 / 跑法 / 门禁注册 / 依赖 / 与 `docs/verification/` 的分工）与 `LICENSE`（MIT，**五仓同一版权行**，D85）；
+- **引用同步 ~40 处**：根 `CMakeLists.txt`（`add_subdirectory` + 注释）、`AGENTS.md`（目录树 / §4 新增本仓条目）、根 `README.md`（仓库构成改**五仓** / 目录树）、`docs/README.md`、`docs/planning/*`、`docs/reference/shader_contract.md`、`docs/troubleshooting/gl_backend.md`、`docs/verification/*` 及各仓 CMake/README 注释；
+- **耦合审计自动纳入**（`check_coupling.cmake` 的 glob = `asg_*/`）⇒ 新增 2 处 R2 命中，按**棘轮**规矩登记进允许清单（含理由 + 收口步骤 **V5.6.3**）；
+- 文档落档：`decisions.md` **D96** + **P8 收口**；`roadmap_v5` **MD1 由"搁置"改"已定"**、各仓边界改五仓、**新增 §4.3 V5.6（独立化 5 项）**、§4.1 总览与依赖图、§5 验收口径、§8 交接说明与决策状态清单。
+
+**判据**：`cmake --preset default --fresh` → 构建 **EXIT=0**；`ctest -LE gpu` ⇒ **14/14 Passed**（含 `repo_coupling_audit`）✓；审计单跑 ⇒「扫描 **7** 个 CMake 文件（原 **6**），命中 3 处**全部在允许清单内**」✓ —— 原 `tools/` 不在扫描面，改名后**自动进入**。
+
+**边界（明确未做）**：**第二段 = 独立化**（顶层 `project(asg_verification)` 双形态 + `CMakePresets.json` + `vcpkg.json` + 独立 configure/build 验收）**未做** ⇒ 排入 `roadmap_v5` **V5.6.1~V5.6.5**，依赖 **V5.0.3**（shader 部署对外形态）与 **V5.2.4**（资产归属）。⚠️ **历史面保留旧名**：`CHANGELOG.md` / `archive/` / `roadmap_v4.md` / `audit/` / `decisions` 的历史条目仍写 `tools/`（记的是当时的名字）；`.tools/gltf_validator` 是**另一个**隐藏工具位，**未动**。

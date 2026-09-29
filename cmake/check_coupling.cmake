@@ -3,12 +3,12 @@
 #
 # 用法：cmake -DREPO_ROOT=<仓根> -P cmake/check_coupling.cmake
 #
-# 为什么要有它：三个待拆仓（asg_scene_graph / asg_data_bridge / asg_examples）独立后，任何
-# "锚在伞仓根"或"向上跳出自身仓"的路径都会当场失效 —— 而**在同一构建树里完全看不出来**
+# 为什么要有它：待拆仓（`asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**）
+# 独立后，任何"锚在伞仓根"或"向上跳出自身仓"的路径都会当场失效 —— 而**在同一构建树里完全看不出来**
 # （与 C3 三个导出缺陷同源的失败模式：构建树把问题掩盖了）。故把它断言化：判据是脚本，
 # 不是"人眼过一遍"。
 #
-# 规则（只扫三个仓；**跳过注释行** —— 解释规则的注释本身就会含这些字形）：
+# 规则（只扫 `asg_*` 各仓；**跳过注释行** —— 解释规则的注释本身就会含这些字形）：
 #   R1 越权用 ${CMAKE_SOURCE_DIR}（= 构建根；独立仓里 = 库自己）⇒ 应锚定
 #      ${PROJECT_SOURCE_DIR} / ${CMAKE_CURRENT_SOURCE_DIR}（跟随自身仓）。
 #   R2 向上跳出自身仓的相对路径（${PROJECT_SOURCE_DIR}/.. 或 ${CMAKE_CURRENT_SOURCE_DIR}/..）
@@ -26,6 +26,10 @@ endif()
 # <相对路径>|<规则>|<理由>（每条对应**一处**命中）
 set(_baseline
     "asg_examples/CMakeLists.txt|R2|V5.2.4 资产归属定案前，示例仍按相对路径取桥仓的 female02"
+    # 2026-09-29（D96）：`tools/` → `asg_verification/` 后**自动进入扫描面**（glob = `asg_*/`）；
+    # 两处命中同源，收口步骤 = V5.6.3（资产归属 V5.2.4 定案后改路径变量 / 消费侧提供）。
+    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：对拍工具仍按相对路径取桥仓的 ToyCar（assets 部署）"
+    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：`gpu_uv_tiled` 用例仍按相对路径取桥仓的 female02"
 )
 
 # 比对键 = 前两段（`file|tag`）；第三段是给人看的理由，**不参与**比对

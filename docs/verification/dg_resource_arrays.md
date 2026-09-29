@@ -1,6 +1,6 @@
 # DG 资源数组 / descriptor indexing 支持度（实测）
 
-> **性质**：一次性**实测**数据（非设计文档）。工具：`tools/dg_array_probe/`。
+> **性质**：一次性**实测**数据（非设计文档）。工具：`asg_verification/dg_array_probe/`。
 > **为什么测**：`reference/shader_contract.md` §13.4 / `planning/roadmap_v4.md` §3 **MD2** /
 > `decisions.md` **D82** 把"先实测 Diligent 的 descriptor indexing / 资源数组支持度"定为将来
 > 任何「很多纹理」路线的**唯一入口**——在事实到手之前所有方案都只是猜测。本文件即该事实。
@@ -9,7 +9,7 @@
 > - 环境：NVIDIA GeForce RTX 4070 Laptop / 驱动 48.376.0；Windows
 > - Diligent：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine`（master 基线，含 v2.5.6 之后特性）
 > - 复现：`dg_array_probe -m d3d11|d3d12|gl|vk [--runtime-arrays]`
-> - **本表已固化为回归断言**：`ctest -C Debug -L gpu -R dgarrays`（5 条，见 `tools/CMakeLists.txt`）。
+> - **本表已固化为回归断言**：`ctest -C Debug -L gpu -R dgarrays`（5 条，见 `asg_verification/CMakeLists.txt`）。
 >   若将来 DG 升级或后端行为变化（如 VK 的 glslang 补上 `NonUniformResourceIndex`），
 >   这些用例会主动报警 → 回来复核本文件与 `roadmap_v4.md` MD2。
 

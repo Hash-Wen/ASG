@@ -1,11 +1,11 @@
-# asg 消费方工程模板 / asg Consumer Project Template
+# ASG 消费方工程模板 / ASG Consumer Project Template
 
 用**最小的可运行工程**演示如何以 **install 产物**消费 asg（`find_package(asg CONFIG)`），
 并把 2026-09-11「试抽探针」踩过的**三条坑**一次固化。
 
 > ✅ **状态（2026-09-14）：已落地并通过三关复跑**（**不接 vcpkg、仅用 install 产物**）——
-> configure ✅ / build ✅ / run ✅（输出见 §2），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件）。
-> **反证已做**：删掉 `plsd.dll` → **静默无输出**、退出码 **`0xC0000135`**（`STATUS_DLL_NOT_FOUND`，**无可读报错**）
+> configure ✅ / build ✅ / run ✅（输出见 §2），运行目录含 `asgd.dll` + `glfw3.dll` + `shaders/`（13 文件）。
+> **反证已做**：删掉 `asgd.dll` → **静默无输出**、退出码 **`0xC0000135`**（`STATUS_DLL_NOT_FOUND`，**无可读报错**）
 > ⇒ §「坑 ②」的整目录拷贝块**不是装饰**。证据登记：`docs/verification/README.md`。
 
 ## 1. 文件

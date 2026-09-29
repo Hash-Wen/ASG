@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 
 project(asg_engine
         VERSION 0.1.0
-        DESCRIPTION "asg — Agnostic Scene Graph（asg_scene_graph）+ data bridge + samples，backed by Diligent Engine."
+        DESCRIPTION "ASG — Agnostic Scene Graph（asg_scene_graph）+ data bridge + samples，backed by Diligent Engine."
         LANGUAGES CXX)
 
 # ---------------------------------------------------------------------------
@@ -66,30 +66,22 @@ if(NOT ASG_GLTF_VALIDATOR)
 endif()
 
 # ---------------------------------------------------------------------------
-# V5.1.1 跨仓耦合审计（只读断言）：三个待拆仓的 CMake 文件里不得出现"锚伞仓根"或
-# "向上跳出自身仓"的路径 —— 这类耦合在**同一构建树内完全看不出**，只有拆仓/独立构建才炸。
-# ---------------------------------------------------------------------------
-if(BUILD_TESTING)
-    add_test(NAME repo_coupling_audit
-             COMMAND ${CMAKE_COMMAND}
-                     -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_coupling.cmake)
-    set_tests_properties(repo_coupling_audit PROPERTIES LABELS audit TIMEOUT 60)
-endif()
-
-# ---------------------------------------------------------------------------
 # CTest 开关（必须在**源码根**启用）
 # ---------------------------------------------------------------------------
 # include(CTest) 定义 BUILD_TESTING 选项，并在其为 ON 时于**本目录**调用 enable_testing()。
 # CMake 官方要求 enable_testing() 位于源码根（ctest 期望在构建根找到测试文件）；此前只有
-# tests/CMakeLists.txt 调用它，因该目录恰好是最后一个子目录才碰巧可用——而 tools/ 也要注册
+# tests/CMakeLists.txt 调用它，因该目录恰好是最后一个子目录才碰巧可用——而 asg_verification/ 也要注册
 # 集成用例（scene_diff），故上提到此处。
+#
+# ⚠️ **本行之后才允许 add_test**：`BUILD_TESTING` 由 include(CTest) 定义 ⇒ 写在它之前的
+# `if(BUILD_TESTING)` 在**首次/干净配置**（缓存里还没有该变量）时判假，用例会**静默不注册**
+# 且不报警（V5.1.1 的 `repo_coupling_audit` 就曾如此：冷配置 13 条、再配置 14 条）。
 include(CTest)
 
 # ---------------------------------------------------------------------------
 # 文档断言：CHANGELOG 篇幅上限（AGENTS.md §9 / decisions.md D84：每步 <= 30 行）
 # ---------------------------------------------------------------------------
-# 纯文本检查（不依赖任何构建产物）→ 注册在此处，而不是 tests/（Catch2 单测）或 tools/（GPU 集成）。
+# 纯文本检查（不依赖任何构建产物）→ 注册在此处，而不是 tests/（Catch2 单测）或 asg_verification/（GPU 集成）。
 # 对应 D84 第 3 条「断言优先于叙述」：篇幅上限不再只是文档约定，超标会让 ctest 失败。
 if(BUILD_TESTING)
     add_test(NAME doc_changelog_length
@@ -106,6 +98,19 @@ if(BUILD_TESTING)
                      -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_doc_links.cmake)
     set_tests_properties(doc_links PROPERTIES LABELS doc TIMEOUT 60)
+endif()
+
+# ---------------------------------------------------------------------------
+# V5.1.1 跨仓耦合审计（只读断言）：三个待拆仓的 CMake 文件里不得出现"锚伞仓根"或
+# "向上跳出自身仓"的路径 —— 这类耦合在**同一构建树内完全看不出**，只有拆仓/独立构建才炸。
+# 注册位置必须在 `include(CTest)` **之后**（理由见上「CTest 开关」的 ⚠️）。
+# ---------------------------------------------------------------------------
+if(BUILD_TESTING)
+    add_test(NAME repo_coupling_audit
+             COMMAND ${CMAKE_COMMAND}
+                     -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_coupling.cmake)
+    set_tests_properties(repo_coupling_audit PROPERTIES LABELS audit TIMEOUT 60)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -132,13 +137,13 @@ if(ASG_BUILD_DATA_BRIDGE)
 endif()
 
 # ---------------------------------------------------------------------------
-# 共享 CMake 函数（examples/ 与 tools/ 共用；**伞仓级胶水**，不是库的产物）
+# 共享 CMake 函数（examples/ 与 asg_verification/ 共用；**伞仓级胶水**，不是库的产物）
 # ---------------------------------------------------------------------------
 # shader 部署：把 ASG_SHADER_SOURCE_DIR（**由库仓设定**，见 asg_scene_graph/CMakeLists.txt）
 # 拷到 target 运行目录 shaders/。运行期从 **exe 同目录** shaders/ 读取（见
 # src/backend/scene_pipeline.cpp resolve_shader_file），也可用环境变量 ASG_SHADER_PATH 覆盖：
 # 改 shader 文件无需重编 C++，重跑 exe 即生效。
-# ⚠️ 拆仓后 examples/ 与 tools/ 属**伞仓**，拿不到本函数 ⇒ 走包配置暴露的 `asg_SHADER_DIR`
+# ⚠️ 拆仓后 examples/ 与 asg_verification/ 属**伞仓**，拿不到本函数 ⇒ 走包配置暴露的 `asg_SHADER_DIR`
 #    （V5.0.3 定形态：模板内给等价 add_custom_command 片段，见 cmake/consumer_template/）。
 function(asg_deploy_shaders target)
     add_custom_command(TARGET ${target} POST_BUILD
@@ -156,10 +161,10 @@ if(ASG_BUILD_EXAMPLES)
 endif()
 
 # ---------------------------------------------------------------------------
-# 验证 / 基准 / 排障工具（项目自身的质量保障资产；归属边界见 tools/CMakeLists.txt）
+# 验证 / 基准 / 排障工具（项目自身的质量保障资产；归属边界见 asg_verification/CMakeLists.txt）
 # ---------------------------------------------------------------------------
 if(ASG_BUILD_TOOLS)
-    add_subdirectory(tools)
+    add_subdirectory(asg_verification)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 # DiligentFX IBL 四端实跑实测 / DiligentFX IBL Probe
 
-> **数据日期**：2026-09-14 ｜ **工具**：`tools/ibl_probe`（`ibl_probe -m <backend>`）
+> **数据日期**：2026-09-14 ｜ **工具**：`asg_verification/ibl_probe`（`ibl_probe -m <backend>`）
 > **决策背景**：`decisions.md` **D89**（接入 DiligentFX 用其 IBL，**修订 D5**）
 > **用例**：`ctest -L gpu -R gpu_ibl`（4 条，各带 `--expect` → 漂移即报警）
 

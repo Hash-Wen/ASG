@@ -30,11 +30,11 @@ TEST_CASE("io/object_factory.h mangled key 拒绝", "[io][object_factory][serial
     asg::ObjectFactory& factory = *asg::ObjectFactory::instance();
 
     // Itanium（GCC/Clang demangle 失败回退形态）与 MSVC mangled 形态均拒绝。
-    factory.add("_ZN3pls5GroupE", []() -> asg::ref_ptr<asg::Object> { return asg::Group::create(); });
+    factory.add("_ZN3asg5GroupE", []() -> asg::ref_ptr<asg::Object> { return asg::Group::create(); });
     factory.add("?asg::Group@@", []() -> asg::ref_ptr<asg::Object> { return asg::Group::create(); });
-    REQUIRE(factory.create_map().count("_ZN3pls5GroupE") == 0);
+    REQUIRE(factory.create_map().count("_ZN3asg5GroupE") == 0);
     REQUIRE(factory.create_map().count("?asg::Group@@") == 0);
-    REQUIRE(factory.create("_ZN3pls5GroupE") == nullptr);
+    REQUIRE(factory.create("_ZN3asg5GroupE") == nullptr);
 
     // 正常 key 仍可注册与创建（注册表未被防御逻辑误伤）。
     factory.add("MyTestNode", []() -> asg::ref_ptr<asg::Object> { return asg::Group::create(); });

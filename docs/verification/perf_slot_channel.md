@@ -1,7 +1,7 @@
 # 性能数据：并行录制与槽位通道 / Deferred Recording & Slot Channel Performance
 
 > **来源**：自 `CHANGELOG.md`（里程碑 E、v4 F.3）搬出（2026-09-12），数字逐字保留。
-> 工具：`tools/mt_stress`（并行录制基准）、`tools/scene_diff --repeat N` + `PLS_BENCH=1`（吞吐）。
+> 工具：`asg_verification/mt_stress`（并行录制基准）、`asg_verification/scene_diff --repeat N` + `PLS_BENCH=1`（吞吐）。
 > ⚠️ 绝对值受机器/环境浮动影响（同一配置 `~10%` 波动属正常），**看趋势与量级，不要当硬指标**。
 
 ## 里程碑 E：deferred 并行录制（2026-09-08）

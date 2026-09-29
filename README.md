@@ -1,40 +1,45 @@
-# asg — Agnostic Scene Graph
+# ASG — Agnostic Scene Graph
 
-`asg` 是一个个人渲染**场景图**（scene graph）项目，C++20 编写。设计上借鉴
+**ASG** 是一个个人渲染**场景图**（scene graph）项目，C++20 编写。设计上借鉴
 [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）的架构思想——侵入式引用计数、
 `Object`/`ref_ptr`、节点树与状态集——但底层渲染交给
 [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨平台（D3D11/D3D12/OpenGL/Vulkan）。
 
-> 历史：本仓与库/命名空间原名 `asg`（Please, Let it show）；2026-09-24 统一改名为 `asg` ——
-> 命名空间 `asg::`（桥 `asg::db::`）、头路径 `<asg/...>`、导出宏 `ASG_API`、包/目标
+> **命名口径**：品牌写 **`ASG`**（展开 = **Agnostic Scene Graph**）；**代码标识符一律小写 `asg`** ——
+> 命名空间 `asg::`（桥 `asg::db::`）、头路径 `<asg/...>`、导出宏 `ASG_API`、包 / 目标
 > `asg` / `asg::scenegraph`、选项与环境变量 `ASG_*`。
+>
+> 历史：本仓原名 `pls`（Please, Let it show），2026-09-24 统一改名为 `asg`；**旧名 `pls` 全局弃用**
+>（不保留任何兼容，旧名不再有效果），过程见 [CHANGELOG.md](CHANGELOG.md) 的 C10~C14。
 
-## 仓库构成（四仓形态）
+## 仓库构成（五仓形态）
 
-本仓是**总集（assembly）**：自身不含库代码，负责组装三个子仓并提供项目文档、质量保障工具与门禁。
-拆仓（`roadmap_v5` 的 **G5**）尚未执行 —— 四个仓当前以**目录**形态共存于同一工作副本；其中库仓已完成
-"可独立构建 / 可安装 / 可被 `find_package` 消费"。
+本仓是**总集（assembly）**：自身不含库代码，负责组装四个子仓并提供项目文档与门禁。
+拆仓（`roadmap_v5` 的 **G5**）尚未执行 —— 五个仓当前以**目录**形态共存于同一工作副本；其中库仓与数据桥
+已完成"可独立构建 / 可安装 / 可被 `find_package` 消费"。
 
-| 目录 | 角色 | 状态（2026-09-24） |
+| 目录 | 角色 | 状态（2026-09-29） |
 |---|---|---|
-| `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（独立门禁 10/10；干净探针 `EXIT=0`） |
-| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`） | ⬜ 仍由总集构建（V5.2 待做） |
-| `asg_examples/` | 面向使用方的演示（四例，需 GPU） | ⬜ 仍由总集构建（V5.3 待做） |
-| `tools/` · `cmake/` · `docs/` | 质量保障工具 / 构建胶片 / 文档 | 随总集（归属部分待定，见 `roadmap_v5` MD1） |
+| `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（干净探针 `EXIT=0`；门禁见其 `README.md`） |
+| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`） | ✅ **可独立构建**（自带 `CMakeLists.txt` / presets / `vcpkg.json` / 包配置）；资产策略与总集接入待 V5.2.4 / V5.2.5 |
+| `asg_examples/` | 面向使用方的演示（四例，需 GPU） | ⬜ 仍由总集构建（V5.3 待做；已有 `CMakeLists.txt` / `README.md` / `LICENSE`，尚缺 `vcpkg.json` / presets） |
+| `asg_verification/` | **质量保障资产**（对拍 / 基准 / 排障 / 探针；注册全部 `gpu` 门禁） | ⬜ 第一段已完成（改名 + README/LICENSE + 文档同步）；**独立化**待 V5.6（`roadmap_v5` §4.3） |
+| `cmake/` · `docs/` | 构建胶片 / 文档 | 随总集 |
 
 ## 进展
 
 - **已收官**：里程碑 A~F（最小 Viewer + 多后端 → 相机交互 → 纹理 → 模型加载 → 渲染演进 →
   **GL 与现代化的分离**，v4 于 2026-09-12 收官）。
-- **glTF 现状**（D90：目标格式 = glTF 2.1，双档输出）：写侧 `{Compat, External/Binary/Embedded}`
-  与 `Native`(2.1) 首步（`shapes` / 节点 `boundingVolume` / 稳定身份）；读侧自身往返；**灯**
-  `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；外部判据 = **官方 Khronos
-  校验器**（6 条 external 用例）。逐条对应表见
+- **glTF 现状**（D90：目标格式 = glTF 2.1，双档输出）：写侧 `{Compat, External/Binary/Embedded}`、
+  `{Native, External}`（2.1：`shapes` / 节点 `boundingVolume` / 稳定身份）与 `{Native, Binary}`
+  （2.1 JSON 装进 **GLB v2** 容器）；**纹理**（`images` / `samplers` / `textures` + 旁路 PNG）；
+  读侧自身往返；**灯** `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；
+  外部判据 = **官方 Khronos 校验器**（**7 条** external 用例）。逐条对应表见
   [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
-- **未做**：纹理（`images`/`textures`）· `Packaged`（2.1 `files` / TF13）· GLB v3 · shader 资产改名
-  （C2.5，属 D82 冻结契约，验收须含 GPU 四端对拍）。
-- **门禁**：`ctest --preset default -LE gpu` ⇒ **12/12**（单元组 + 6 条官校 external + 跨仓耦合审计 +
-  文档断言）；GPU 组（`-L gpu`）需本机 GPU 环境。
+- **未做**：`Packaged`（2.1 `files` + External Assets / TF13）· GLB v3（64 位容器；规范 GLB 章未核）。
+- **门禁**：`ctest --preset default -LE gpu` ⇒ **14/14**（单测 4 组 + 7 条官校 external + 跨仓耦合审计 +
+  文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册**）；GPU 组（`-L gpu`）需
+  本机 GPU 环境。
 - 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
   [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -49,16 +54,19 @@
 > **v5 进行中（2026-09-12 立项）**：五大目标按序推进 ——
 > **G1 能力清单** → **G2 glTF + PBR + 域真迁移** → **G3 View 挂载 / ImGui / Qt5** →
 > **G4 远期拆解（GIS / 模型查看器 / LLM Agent）** → **G5 建仓拆仓（排在最后）**。
-> - **已落地（截至 2026-09-15）**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，D86）、
->   多光源 `LightArray`（D87）、灯改为场景图节点（D88）、**split-sum IBL + 天空盒 + HDR 环境图**
->   （D89）；全量门禁 **33/33**（含多视角扫描与成片度判据）。
-> - **未开始**：**glTF 文件读写**（G2 的 "glTF" 目前只指**材质语义**；文件级实现仍未排期）、
->   `io` / `nodes` 域真迁移、`View` 挂载 / ImGui / Qt5 集成。
+> - **G2 能力侧已落地**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，D86）、多光源
+>   `LightArray`（D87）、灯改为场景图节点（D88）、**split-sum IBL + 天空盒 + HDR 环境图**（D89）；
+>   **glTF 文件级读写已实现**（`{Compat, *}` 三容器 + `{Native, External/Binary}`，含读侧往返与
+>   官方校验器门禁，详见上「进展」）。
+> - **未做**：`Packaged`（TF13）· GLB v3 · `io` / `nodes` 域**真迁移**（MD7，逐族审计）·
+>   `G3` 的 `View` 挂载 / ImGui / Qt5（前置探针 **P-a** 未做）· **G5 的全部搬迁**。
 >
 > **目标模型格式 = glTF 2.1（D90，2026-09-16 拍板）**：放弃自造模型格式（D12），**率先以 glTF 2.1
 > （Complex Scenes）为目标**；落地形态 = **2.1 优先的内部模型 + 双档输出** ——
 > 档 A（2.1 完整：External Assets / Packaging / UID / `boundingVolume` / Shapes / GLB v3）供自身往返，
-> 档 B（2.0 + GLB v2 兼容降级）供 Blender / Cesium 等现有工具链读。
+> 档 B（2.0 + GLB v2 兼容降级）供 Blender / Cesium 等现有工具链读。**现状**：档 A 的 UID /
+> `boundingVolume` / Shapes / `{Native, External}` / `{Native, Binary}` 已落地；External Assets
+> （Packaging）与 GLB v3 未做。
 > 计划项逐条对应表见 [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
 > 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
 > [docs/planning/capability_plan.md](docs/planning/capability_plan.md)（能力项 × 1/2/3 期）。
@@ -66,7 +74,7 @@
 ## 目录结构
 
 ```
-asg_engine/                     # 总集（⚠️ 当前工作副本目录名仍为 pls_project/ —— 待改，见下方注）
+asg_project/                    # 总集（工作副本目录名；四仓以目录形态共存于此）
 ├── CMakeLists.txt              # 顶层 CMake（C++20）：选项 / Diligent 默认值 / 校验器发现 / 子目录 / 门禁
 ├── CMakePresets.json           # 总集 presets（vcpkg toolchain）
 ├── vcpkg.json                  # 总集 manifest（assimp / catch2 / glfw3 / rapidjson / stb）
@@ -74,24 +82,26 @@ asg_engine/                     # 总集（⚠️ 当前工作副本目录名仍
 ├── asg_scene_graph/            # ★ 库本体 —— **自带**顶层 CMake / presets / vcpkg.json / cmake/ / tests/ / README
 │   ├── CMakeLists.txt          #   独立仓顶层：DILIGENT_INSTALL_DIR 显式必填 + 校验器发现 + shader 安装 + tests 自注册
 │   ├── CMakePresets.json       #   库仓 presets（VCPKG_ROOT / DILIGENT_INSTALL_DIR 走环境变量，不入库）
-│   ├── vcpkg.json              #   库仓依赖（glfw3 / rapidjson / catch2）
+│   ├── vcpkg.json              #   库仓依赖（catch2 / glfw3 / rapidjson / stb）
 │   ├── include/asg/            #   公共头（core / maths / nodes / state / io / ui / app / backend）
 │   ├── src/                    #   实现（单库 asg，SHARED；target 在此定义）
 │   ├── resources/shaders/      #   shader 契约资产（随库安装到 share/asg/shaders）
 │   ├── cmake/                  #   包配置模板 + 外部校验脚本
-│   └── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
-├── asg_data_bridge/            # 数据桥（静态库；自带 cmake/ 包配置；待 V5.2 独立化）
-├── asg_examples/               # 示例（四例；待 V5.3 独立化）
-├── tools/                      # 质量保障工具：对拍 / 基准 / 排障（归属待定，MD1）
-├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / consumer_template）
+│   ├── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
+│   └── LICENSE · README.md     #   仓许可（MIT）+ 仓内最短构建 / 消费路径
+├── asg_data_bridge/            # 数据桥（静态库；自带 CMake / presets / vcpkg.json / cmake 包配置 / README）
+├── asg_examples/               # 示例（四例；自带 CMake / README / LICENSE，待 V5.3 补 vcpkg.json / presets）
+├── asg_verification/           # ★ **第 5 仓**：质量保障资产（6 个目标 + gpu 门禁注册）；独立化待 V5.6
+├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / check_doc_links / consumer_template）
 ├── docs/                       # 文档（standards / decisions / planning / reference /
 │                               #   troubleshooting / verification / audit；总入口 docs/README.md）
-└── .build/ · .install/ · .ai_scratch/   # 构建产物与本地临时目录（已忽略，不入库）
+└── .build/ · .install/ · vcpkg_installed/ · .ai_scratch/ · .codebuddy/
+                                # 构建产物 / 依赖与本地目录（均已忽略，不入库）
 ```
 
-> ⚠️ **目录名待改**：总集工作副本目录当前仍为 `pls_project/`（改名前的遗留），计划改为 `asg_engine/`。
-> 改名前请先关 IDE，并清掉 `.build/` 与 `vcpkg_installed/` —— 缓存里存的是**旧绝对路径**，改名后必须
-> `cmake --preset default --fresh` 或直接删除重建。
+> ⚠️ **仓库目录移动 / 改名后必须重配置**：CMake 缓存里存的是**绝对路径**，路径一变就会直接报
+> `CMakeCache.txt ... is different than the directory ...`（甚至指向已不存在的旧目录，构建无法继续）。
+> 处置：关掉 IDE，删 `.build/` 与 `vcpkg_installed/`，或执行 `cmake --preset default --fresh`。
 
 ### 库结构
 
@@ -114,12 +124,13 @@ asg::  （单库 asg，动态库；导出名 asg::scenegraph）
 使用 vcpkg manifest 模式 + CMakePresets：
 
 ```bash
-cmake --preset default
-cmake --build --preset default
+cmake --preset default                          # 配置（VS 2022 x64 + vcpkg manifest）
+cmake --build --preset default --config Debug    # 构建 → .build/bin/Debug/
 ```
 
-`CMakePresets.json` 已配置好 `VCPKG_TOOLCHAIN_FILE`（本机 vcpkg 位于
-`F:\03_WORKSPACE\Clion\.vcpkg`）。
+`CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain
+（`CMAKE_TOOLCHAIN_FILE` → 本机 vcpkg `F:\03_WORKSPACE\Clion\.vcpkg`）。**仓库目录移动 / 改名过**
+时先跑一次 `cmake --preset default --fresh`（原因见上「目录结构」末注）。
 
 ### Diligent Engine 集成
 
@@ -141,7 +152,7 @@ asg 通过**库仓顶层**（`asg_scene_graph/CMakeLists.txt`）的 `DILIGENT_IN
 [`asg_scene_graph/README.md`](asg_scene_graph/README.md)；在总集内亦可：
 
 ```powershell
-cmake --build .build --config Debug --target INSTALL   # → <prefix>（默认 .install）
+cmake --install .build --config Debug                  # → <prefix>（默认 .install）
 ```
 
 消费方侧：

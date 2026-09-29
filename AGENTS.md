@@ -30,21 +30,21 @@
 
 ## 2. 项目定位
 
-asg（Please, Let it show）是一个**个人渲染场景图（scene graph）项目**。
+ASG（Agnostic Scene Graph）是一个**个人渲染场景图（scene graph）项目**。
 
 - **语言**：C++20
 - **架构参考**：[VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）——侵入式引用计数、`Object`/`ref_ptr`、节点树、状态集、访问者（visitor）等设计
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`tools/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `asg_scene_graph` / `asg_examples` / `asg_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `asg_scene_graph` / `asg_examples` / `asg_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
 ## 3. 目录结构
 
 ```
-pls_project/
+asg_project/
 ├── CMakeLists.txt          # 顶层 CMake（C++20）
 ├── CMakePresets.json       # 构建预设（VS 2022 x64 + vcpkg toolchain）
 ├── vcpkg.json              # vcpkg manifest 依赖清单
@@ -80,7 +80,7 @@ pls_project/
 │   ├── app/
 │   └── backend/
 ├── examples/               # 示例程序（面向使用方演示 API 用法；**将来独立成工程**，对齐 VSG 的 vsgExamples）
-├── tools/                  # 验证 / 基准 / 排障工具（scene_diff / mt_stress / material_diff / gl_minimal）——**随库走**，不随 examples 迁出（归属边界见 tools/CMakeLists.txt）
+├── asg_verification/       # ★ **第 5 仓**：质量保障资产（对拍 / 基准 / 排障 / 探针；6 个目标，注册全部 gpu 门禁）—— MD1 已定「独立成仓」（**D96**），见其 README.md
 ├── asg_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → asg 纯数据，assimp + stb）
 └── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
 ```
@@ -109,7 +109,8 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
-- **`asg_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 **`asg::db`**（C2 改名后不再是 `pls_data_bridge::`），不并入顶层 `asg::`；位于 `pls_project/asg_data_bridge/`（与 examples/tools 平级，当前同仓库不分离）。
+- **`asg_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 **`asg::db`**，不并入顶层 `asg::`；位于 `asg_project/asg_data_bridge/`（与 examples/asg_verification 平级，当前同仓库不分离）。
+- **`asg_verification` 工程**（**第 5 仓**，`decisions.md` **D96**）：质量保障资产 —— 四端对拍（`scene_diff`）/ 材质区分（`material_diff`）/ 并行基准（`mt_stress`）/ 后端最小验证与排障（`gl_minimal`）/ DG 能力探针（`dg_array_probe` / `ibl_probe`）；**`gpu` 门禁的注册地**（31 条）。**不经 asg 封装、直链 DG 四后端**的那几个目标由 `DILIGENT_INSTALL_DIR` 提供路径。与示例的边界见 `asg_verification/CMakeLists.txt` 头部注释。
 
 ---
 
@@ -121,7 +122,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
   - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），asg 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
 - **新增依赖原则**：优先 vcpkg manifest。
-- **asg_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ asg 库纯数据接口；该工程位于 `pls_project/asg_data_bridge/`（与 examples/tools 平级），`assimp`/`stb` 直接并入 pls_project 的 vcpkg.json manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
+- **asg_data_bridge 工程**（对齐 vsgXchange）：依赖 `assimp`（obj/多格式解析）+ `stb`（图片解码）+ asg 库纯数据接口；该工程位于 `asg_project/asg_data_bridge/`（与 examples/asg_verification 平级），`assimp`/`stb` 直接并入总集 `vcpkg.json` manifest 统一管理（同仓库最简方案，后续迁出再拆分）。
 
 ---
 
