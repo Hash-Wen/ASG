@@ -1656,3 +1656,17 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据（实测）**：**独立** configure **10.6s** → build **EXIT=0**（6 目标全产出）→ `ctest -N` 注册 **31** 条 `gpu` 用例；运行目录含 `shaders/`（20 = 契约 18 + fixtures 2）与 `ToyCar/`；**总集回归** configure ✓ / build **EXIT=0** / 非 GPU **14/14** / GPU 组 **31** 条不变。
 
 **边界**：**V5.6.3 资产归属未收口**（依赖 **V5.2.4**）—— 现默认仍取桥仓源码树的 `resource/`（耦合审计允许清单已由 2 条收敛为 1 条）；`gpu` 组不进托管 CI（MD3）。
+
+---
+
+## [v5 C24] 资产口径定案（D97）：默认资产 = `ToyCar`；高细节走外部档；缺失即跳过 / Asset Policy
+
+**日期**：2026-09-29 ｜ **依据**：用户拍板（原话「**那就用 ToyCar 作为默认资产**」）⇒ `decisions.md` **D97**（收口 `roadmap_v5` **V5.2.4** 的口径部分与 **V5.6.3** 的大半）。
+
+**为什么不是 DamagedHelmet**（实测推翻两个前提）：① **它不小** —— 内嵌态 **4.8 MB** / 分离态 **3.6 MB**，与 ToyCar **5.56 MB** 同级；② **它许可更脏** —— 随附 `LICENSE.md` 把"模型文件"组列成 **CC-BY-4.0 与 CC-BY-NC-4.0 并列**（**含非商业**），而同生成器产出的 ToyCar / FlightHelmet 都是**单条 CC0**。**更关键**：本引擎**只消费 3 个贴图通道**（baseColor / MR / emissive）+ 顶点法线 ⇒ **换资产凸显不出更多 PBR**（FlightHelmet **14.58 MB** 却**缺 emissive**，且其 normal/AO 我们不消费；DamagedHelmet 的 AO 同）。
+
+**变更**：`asg_verification/CMakeLists.txt` 新增 `ASG_VERIFICATION_HIFI_MODEL`（可选外部档，默认空）+ `_have_toycar` 判定，把**全部 5 条**依赖资产的用例改为**条件注册**（原先只 guard 了 2 处 ⇒ `gpu_t1mr` / `gpu_rg_toycar_t0,t4` / `gpu_blob_criterion` 在资产缺席时会**假红**）；`WILL_FAIL` 元断言清单随之条件化；本仓 `README.md` 补资产节；`roadmap_v5` 的 V5.2.4 / V5.6.3 状态更新。
+
+**判据（实测三档 A/B/C）**：资产在位 ⇒ `gpu` 组 **31** 条；`-DASG_VERIFICATION_ASSET_DIR=<不存在>` ⇒ **26** 条（−5），且三条跳过原因各打印一次 ✓；再设 `-DASG_VERIFICATION_HIFI_MODEL=<DamagedHelmet.gltf>` ⇒ **27** 条（`gpu_hifi` 在列）✓。
+
+**边界**：资产**物理位置**（现随桥仓 `resource/`）与 **female02 许可声明**（来源 three.js / MIT，仓内无声明）**仍未收口** ⇒ 归 **V5.2.4 剩余项**；DamagedHelmet 上游 `metadata.json`（用于定案 NC 语义）因**网络不可达**待核。

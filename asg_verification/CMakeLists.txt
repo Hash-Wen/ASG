@@ -75,12 +75,30 @@ function(asg_verification_deploy_shaders target)
 endfunction()
 
 # ---------------------------------------------------------------------------
-# 验证资产根（ToyCar / female02）：**过渡形态** —— 默认指向桥仓源码树的 `resource/`
-# （总集与"五仓并列检出"两种布局都适用）。**资产归属定案（V5.2.4）后**改由消费侧提供，
-# 届时只改本变量或 presets（V5.6.3）。
+# 验证资产根 —— **默认资产 = ToyCar**（`decisions.md` **D97**，2026-09-29 定案）
+#
+# 为什么是 ToyCar（实测对照见 D97）：**CC0**（许可最干净）＋ 我们引擎消费的三通道**全齐**
+# （baseColor / MR / emissive）＋ **3 种材质**（车漆 / 织物 / 玻璃）＋ 4 个 glTF 扩展储备
+# （clearcoat / sheen / transmission / texture_transform，供将来接能力时用）。
+# 对照：DamagedHelmet 只强在 2048² 分辨率且许可含 NC 条款；FlightHelmet 14.58MB 但**缺 emissive**
+# 且其 normal/AO 我们当前不消费。
+#
+# 过渡形态：默认指向桥仓源码树的 `resource/`；**缺失即跳过依赖它的用例并打印原因**（不静默）。
 # ---------------------------------------------------------------------------
 set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource"
     CACHE PATH "验证资产根（含 model/gltf/ToyCar、model/obj/female02）；缺失则跳过依赖它的用例")
+
+# 可选：**高细节外部资产**（**不进仓**）—— 例如 Khronos DamagedHelmet（2048²、全通道；因许可含
+# CC-BY-NC 条款故不提交进仓）。设了就多注册一条 `gpu_hifi` 作为**高分辨率压力档**。
+set(ASG_VERIFICATION_HIFI_MODEL "" CACHE FILEPATH
+    "可选：高细节外部模型路径（注册 gpu_hifi 压力用例；默认空 = 不注册）")
+
+if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar")
+    set(_have_toycar TRUE)
+else()
+    set(_have_toycar FALSE)
+    message(STATUS "默认验证资产 ToyCar 缺失 ⇒ 跳过依赖它的 gpu 用例（ASG_VERIFICATION_ASSET_DIR=${ASG_VERIFICATION_ASSET_DIR}）")
+endif()
 
 # ---------------------------------------------------------------------------
 # Diligent install 产物：`gl_minimal` / `dg_array_probe` / `ibl_probe` **不经 asg 封装、
@@ -275,7 +293,9 @@ if(BUILD_TESTING)
     # T1 × **真实 MR 贴图**（2026-09-14，D86）：ToyCar（glTF 带 metallicRoughnessTexture）+ T1 材质
     # → 覆盖 `asg_sample_mr` 的**真贴图路径**（`gpu_t1` 的程序化几何无 MR 贴图，只覆盖白层兜底分支）。
     # 含 GL 端：第三张 array 与 ATTRIB9 折入路径一并纳入四端逐位对拍。
-    gpu_case(gpu_t1mr  --scene t1mr --out ${_scene_diff_out}/t1mr)
+    if(_have_toycar)
+        gpu_case(gpu_t1mr --scene t1mr --out ${_scene_diff_out}/t1mr)
+    endif()
     gpu_case(gpu_t2a   --scene custom   --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2a)
     gpu_case(gpu_t2b   --scene customvs --backends vk,d3d12,d3d11 --out ${_scene_diff_out}/t2b)
 
@@ -307,8 +327,13 @@ if(BUILD_TESTING)
     # 丢了（灯不再跟随变换）——那种回归只会让四端一致性测试**照过**，必须靠本用例钉住。
     gpu_case(gpu_lights_ab --scene lights --expect-replica differ --out ${_scene_diff_out}/lights-ab)
 
-    # 标准回归：四场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
-    foreach(_scene materials transform toycar grid)
+    # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
+    # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
+    set(_rg_scenes materials transform grid)
+    if(_have_toycar)
+        list(APPEND _rg_scenes toycar)
+    endif()
+    foreach(_scene IN LISTS _rg_scenes)
         foreach(_threads 0 4)
             gpu_case(gpu_rg_${_scene}_t${_threads} --scene ${_scene} --threads ${_threads}
                      --out ${_scene_diff_out}/rg-${_scene}-t${_threads})
@@ -337,12 +362,30 @@ if(BUILD_TESTING)
     # 同一次运行里 `vk vs d3d12/d3d11` 仍 PASS ⇒ 反向证明"失败确实由注入引起"，不是整体崩坏。
     # ⚠️ 本用例的**特异性**依赖"同一场景在无注入时全绿"（`gpu_rg_toycar_*`）—— 若那边也红了，
     #    这里的"失败"可能来自别的原因，须先修那边再看本用例。
-    gpu_case(gpu_blob_criterion --scene toycar --inject-blob gl:48x48
-             --out ${_scene_diff_out}/blob-positive)
+    if(_have_toycar)
+        gpu_case(gpu_blob_criterion --scene toycar --inject-blob gl:48x48
+                 --out ${_scene_diff_out}/blob-positive)
+    endif()
+
+    # **高细节压力档（可选，不进仓）**：外部资产路径（如 Khronos DamagedHelmet，2048² 全通道）。
+    # 默认不注册；`-DASG_VERIFICATION_HIFI_MODEL=<path>` 后多跑一条（toycar 场景 + 该模型，四端 6 视角）。
+    if(ASG_VERIFICATION_HIFI_MODEL)
+        if(EXISTS "${ASG_VERIFICATION_HIFI_MODEL}")
+            gpu_case(gpu_hifi --scene toycar --model "${ASG_VERIFICATION_HIFI_MODEL}"
+                     --out ${_scene_diff_out}/hifi)
+        else()
+            message(STATUS "ASG_VERIFICATION_HIFI_MODEL 指向的文件不存在 ⇒ 跳过 gpu_hifi：${ASG_VERIFICATION_HIFI_MODEL}")
+        endif()
+    endif()
 
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
-    set_tests_properties(gpu_gl_rejects_t2 gpu_t1_params_identity gpu_blob_criterion
-                         PROPERTIES WILL_FAIL TRUE)
+    # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
+    #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
+    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity)
+    if(_have_toycar)
+        list(APPEND _asg_will_fail gpu_blob_criterion)
+    endif()
+    set_tests_properties(${_asg_will_fail} PROPERTIES WILL_FAIL TRUE)
 
     # --- DG 资源数组 / descriptor indexing 支持度：把**实测能力表**固化成断言 ---------
     # 数据来源与判读见 docs/verification/dg_resource_arrays.md（2026-09-11，四后端 × 5 量级）。

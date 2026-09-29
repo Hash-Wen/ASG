@@ -62,8 +62,13 @@ ctest  --preset default -C Debug -L gpu          # 31 条（需 GPU）
   定义，**直接复用**；独立构建时才走 `find_package(asg)` / `find_package(asg_data_bridge)`。
 - **shader 部署**：用 `ASG_SHADER_SOURCE_DIR`（总集 / 源码树）或 `asg_SHADER_DIR`（asg 包暴露）的**等价物**
   —— 本仓自带 `asg_verification_deploy_shaders()`（见 `CMakeLists.txt`），**不依赖**伞仓的 `asg_deploy_shaders()`。
-- **资产（V5.6.3 遗留）**：默认取 `../asg_data_bridge/resource`，可用 `ASG_VERIFICATION_ASSET_DIR` 覆盖；
-  **缺失时跳过并打印原因**（ToyCar 部署 / `gpu_uv_tiled` 用例），不静默变绿。
+- **资产（D97 口径）**：**默认资产 = `ToyCar`**（Khronos 样本，**CC0**；baseColor+MR+emissive **三通道全齐**
+  + 3 种材质 + 4 个 glTF 扩展储备）。默认路径 `../asg_data_bridge/resource`，可用 `ASG_VERIFICATION_ASSET_DIR`
+  覆盖；**缺失即跳过依赖它的 5 条用例并打印原因**（ToyCar 部署 / `gpu_t1mr` / `gpu_rg_toycar_t0,t4` /
+  `gpu_blob_criterion` / `gpu_uv_tiled`）—— 不静默变绿。
+- **高细节压力档（可选）**：`-DASG_VERIFICATION_HIFI_MODEL=<path to .gltf/.glb/.obj>` ⇒ 多注册一条 **`gpu_hifi`**
+  （toycar 场景 + 该模型，四端 6 视角对拍）。**不进仓**的高细节模型（如 Khronos `DamagedHelmet`，2048²、许可含
+  NC 条款）走这条路：本地指过去即可，仓体积零增长。
 - **`gpu` 组不进托管 CI**（`roadmap_v5` **MD3**）⇒ 该组在**本机 / 自托管**跑。
 
 ## 依赖
