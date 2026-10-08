@@ -20,9 +20,10 @@ namespace asg
 // 最小可用查看器，参考 vsg::app::Viewer 设计：持有单个 View（相机 + 场景）与
 // Window，run() 懒创建窗口并循环渲染，直到窗口关闭。
 //
-// 事件链路（对齐 VSG Viewer）：run() 每帧 poll_events 从窗口收集本帧事件到
-// events_，再 handle_events 分发给所有注册的事件处理器（CloseHandler /
-// Trackball 等）。处理器是 Visitor 子类，经事件类的 accept 双重派发接收。
+// 事件链路（对齐 VSG Viewer）：run() 每帧先放入一个 **FrameEvent**（每帧事件，
+// 供惯性 / 缓动等"按帧推进"的逻辑使用），再 poll_events 收集窗口的离散输入事件
+// 到 events_，最后 handle_events 分发给所有注册的处理器（CloseHandler / Trackball
+// 等）。处理器是 Visitor 子类，经事件类的 accept 双重派发接收。
 //
 // VSG 原版 Viewer 含多视图、command graph、线程化、动画等完整能力，asg 最小化
 // 仅保留「开窗 + 事件分发 + 循环渲染」链路（B1 事件接入，见 docs/planning/archive/roadmap_v2.md）。

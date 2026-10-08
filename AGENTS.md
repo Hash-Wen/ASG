@@ -81,7 +81,7 @@ asg_scene_graph/
 │   ├── nodes/                  #   场景图（Node/Group/Geometry）
 │   ├── state/                  #   渲染状态纯数据（Image/Sampler）
 │   ├── io/                     #   日志 + 序列化（Logger、Input/Output、ascii/binary 格式、ObjectFactory）
-│   ├── ui/                     #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent）
+│   ├── ui/                     #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent/FrameEvent）+ Keyboard 按键状态机
 │   ├── app/                    #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
 │   └── backend/                #   Diligent 渲染后端（render_engine/record_traversal）
 ├── src/                        # 源文件（与 include/asg 的域一一对应）
@@ -106,7 +106,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 | `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
 | `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
 | `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary 格式类（**io 域 1~9 阶段已完成**，见 `docs/reference/vsg_migration/08_io_mapping.md`） | 零 |
-| `ui` | 事件数据：`UIEvent`/`WindowEvent`/`PointerEvent`/`KeyEvent`/`ScrollWheelEvent`（对齐 VSG `vsg/ui`） | 零（纯数据，header-only） |
+| `ui` | 事件数据：`UIEvent`/`WindowEvent`/`PointerEvent`/`KeyEvent`/`ScrollWheelEvent`/**`FrameEvent`** + **`Keyboard` 按键状态机**（对齐 VSG `vsg/ui`） | 零（`Keyboard` 是 ui 域唯一 .cpp；其余为纯数据 header-only） |
 | `app` | 应用控制：`Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`（对齐 VSG `vsg/app`） | 通过 backend 接口间接使用 Diligent |
 | `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制 | Diligent（PRIVATE） |
 

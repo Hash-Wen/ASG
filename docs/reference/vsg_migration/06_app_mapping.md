@@ -50,47 +50,48 @@ VSG `app` 模块的迁移档案。
 
 - `ProjectionMatrix`（**砍掉**）：VSG 用 state 域类包装 `mat4`，asg 直接内联到 `Camera::projection_matrix_` 成员，避免为单一矩阵引入包装层。
 
-- `Trackball`（**已实现，B3**，`trackball.h/cpp`）：
-  轨迹球相机操纵器（`Inherit<Visitor, Trackball>`），响应鼠标（左键轨迹球旋转 / 中键平移 / 滚轮缩放）+ 键盘漫游（WASD+QE 平移、JKILUO 旋转）+ 视点预设（`add_key_viewpoint` + 空格 home），通过 `camera()->view_matrix().cast<LookAt>()` 实时读写 eye/center/up（**不缓存 LookAt 副本**，与 VSG 构造时缓存 `_lookAt` 成员不同）。
+- `Trackball`（**已实现，B3；2026-10-08 按 VSG 原版完整重写**，`trackball.h/cpp`）：
+  轨迹球相机操纵器（`Inherit<Visitor, Trackball>`）。**重写后**响应鼠标（左键轨迹球旋转 / 中键平移 / **右键拖拽缩放** / 滚轮缩放）+ 键盘漫游（`Keyboard` + `FrameEvent` **按帧积分**，键位 = **VSG 原版**：a/d/w/s/q/e 旋转、o/i 与方向键平移）+ 视点预设（`add_key_viewpoint`；空格 = **构造时的启动视角**，`smoothstep` 缓动）+ **惯性 throw**；构造时**缓存 `ref_ptr<LookAt>`**（与 VSG 的 `_lookAt` 一致）。落地见 `CHANGELOG.md` **C37** —— 该次重写同时兑现 `decisions.md` **D58**（键位）与 **D59**（`Keyboard` + `FrameEvent`）。
 
   与 VSG 原版 `vsg::Trackball` 的差异（裁剪项对齐 roadmap_v2 §3.3）：
 
-  | 差异项 | VSG 原版 | asg 实现 |
+  | 差异项 | VSG 原版 | asg（**2026-10-08 重写后**） |
   |--------|---------|---------|
-  | 触摸事件 | `TouchDown/Up/MoveEvent` + 双指捏合缩放 | ❌ 不实现 |
-  | 惯性 throw | `supportsThrow` + `_thrown` + FrameEvent 持续运动 | ❌ 不实现 |
-  | 视点动画 | `setViewpoint(lookAt, duration)` + smoothstep 插值 | ❌ 即时切换（`apply_viewpoint` 无 duration） |
-  | 椭球模型 | `EllipsoidModel`（clampToGlobe / 经纬度视点 / 椭球 pan） | ❌ 不实现 |
-  | 持续按键 | `Keyboard` 类跟踪 + FrameEvent `times()` 平滑加减速 | ❌ 按键即时步进（依赖 GLFW auto-repeat） |
-  | LookAt 持有 | 构造时缓存 `ref_ptr<LookAt> _lookAt` | 每次实时 `cast<LookAt>()` 获取，不缓存 |
-  | 按键映射 | a/d=左右转、w/s=俯仰、q/e=滚转、o/i=前进后退、方向键=平移（**公开成员变量可改键**） | a/d=平移左右、w/s=前后、e/q=上下、j/l=左右转、i/k=俯仰、u/o=滚转（**硬编码 switch，经典 WASD+JKILUO 方案**） |
-  | 缩放算法 | 线性 `eye += lookVector * ratio`（滚轮 `delta.y*0.1`） | 指数 `dist * exp(-delta * zoom_scale_)`（`zoom_scale_=0.001`） |
-  | 平移算法 | NDC 归一化 + `distance *= 0.25` 固定系数 | 按窗口高度像素归一化 `pan_scale_ * 2*dist/height` |
-  | 旋转算法 | `lookAt` 构视图矩阵，eye-space 绕 center 变换 | 直接 `rotate(angle*scale, axis)` 绕 center 旋转 eye+up |
-  | 轨迹球投影 | `tbc()`：`h = 0.5 + cos(l*PI)*0.5` | `tball()`：Holroyd 球面 + 双曲面投影（圆外落到双曲面） |
-  | 数值精度 | `double`/`dvec3`/`dmat4` | `float`/`vec3`/`mat4` |
-  | 多窗口 | `windowOffsets` + `addWindow` 坐标偏移 | ❌ 单窗（B 先挂单窗，multi_backend 延后） |
-  | 渲染区域判定 | `withinRenderArea` / `eventRelevant` | ❌ 不判定，直接响应 |
-  | handled 置位 | 置 `event.handled = true` 短路分发 | 不置位（asg 分发链尚未严格用 handled 短路） |
-  | 缩放拖拽 | 右键 `zoomButtonMask` 拖拽缩放 | ❌ 仅滚轮缩放 |
-  | Viewpoint 类型 | `{ ref_ptr<LookAt> lookAt; double duration; }` + public `keyViewpointMap` | `{ vec3 eye/center/up; }` + private `key_viewpoints_` + `add_key_viewpoint` |
-  | home 视点 | 构造时自动把当前 lookAt 注册为空格键 | 需手动 `set_home_viewpoint`（默认原点看向 -Z） |
+  | 触摸事件 | `TouchDown/Up/MoveEvent` + 双指捏合缩放 | ❌ 不实现（**裁剪**） |
+  | 惯性 throw | `supportsThrow` + `_thrown` + FrameEvent 持续运动 | ✅ **已对齐**（`supports_throw`，FrameEvent 驱动） |
+  | 视点动画 | `setViewpoint(lookAt, duration)` + smoothstep 插值 | ✅ **已对齐**（`set_viewpoint`，默认 1 秒） |
+  | 椭球模型 | `EllipsoidModel`（clampToGlobe / 经纬度视点 / 椭球 pan） | ❌ 不实现（**裁剪**） |
+  | 持续按键 | `Keyboard` 类跟踪 + FrameEvent `times()` 平滑加减速 | ✅ **已对齐**（`ui/keyboard.h` + Viewer 每帧 `FrameEvent`） |
+  | LookAt 持有 | 构造时缓存 `ref_ptr<LookAt> _lookAt` | ✅ **已对齐**（构造时缓存 `look_at_`；顺带还债③） |
+  | 按键映射 | a/d=左右转、w/s=俯仰、q/e=滚转、o/i=前进后退、方向键=平移（**公开成员变量可改键**） | ✅ **已对齐**（`turn_left_key`… `move_down_key` 公开可改；兑现 **D58**） |
+  | 缩放算法 | 线性 `eye += lookVector * ratio`（滚轮 `delta.y*0.1`） | ✅ **已对齐**（同式；旧的指数方案废止） |
+  | 平移算法 | NDC 归一化 + `distance *= 0.25` 固定系数 | ✅ **已对齐**（同式；旧版 `2*dist/height×像素` ≈ 其 4 倍） |
+  | 旋转算法 | `lookAt` 构视图矩阵，eye-space 绕 center 变换 | ✅ **已对齐**（同构） |
+  | 轨迹球投影 | `tbc()`：`h = 0.5 + cos(l*PI)*0.5` | ✅ **已对齐**（cos 模型；旧版 Holroyd 废止） |
+  | 数值精度 | `double`/`dvec3`/`dmat4` | ⚠️ `float`/`vec3`/`mat4`（**既定裁剪**） |
+  | 多窗口 | `windowOffsets` + `addWindow` 坐标偏移 | ⚠️ 多窗口**共享同一相机**（`model_viewer --quad`，有意设计），无坐标偏移机制 |
+  | 渲染区域判定 | `withinRenderArea` / `eventRelevant` | ✅ **已对齐**（`within_render_area`；渲染区 = 相机 viewport 优先，否则**窗口客户区**） |
+  | handled 置位 | 置 `event.handled = true` 短路分发 | ✅ **已对齐** |
+  | 缩放拖拽 | 右键 `zoomButtonMask` 拖拽缩放 | ✅ **已对齐**（`zoom_button_mask`） |
+  | Viewpoint 类型 | `{ ref_ptr<LookAt> lookAt; double duration; }` + public `keyViewpointMap` | ✅ **已对齐**（同结构 + `add_key_viewpoint`） |
+  | home 视点 | 构造时自动把当前 lookAt 注册为空格键 | ✅ **已对齐**（构造时注册**启动视角**，1 秒缓动） |
+  | （**asg 侧 +1**） | — | `ndc` 含 **aspect 校正**（与 VSG 同款）⇒ 轨迹球在**像素空间是正圆**；渲染区尺寸取**客户区**（非帧缓冲）⇒ 修掉旧版"手感随系统缩放漂移"（本机 125% 实测） |
 
-  > **性质分类**（对上面 18 项差异逐一定性，避免误读为「都是既定决策」）：
-  > - **裁剪**（无此需求，将来补也不堵演进）：触摸事件、椭球模型、数值精度 float、右键缩放拖拽；
-  > - **简化**（等价或更优）：按键映射 WASD+JKILUO、缩放指数、平移按窗口高度归一化、旋转直接 rotate、轨迹球 Holroyd、Viewpoint 用 vec3 三元组、home 手动注册（其中缩放/平移/Holroyd 比 VSG 更合理）；
-  > - **技术债**（为快速跑通选的更脆/更差替代，须显式还，见下表）：惯性 throw、视点动画、持续按键 auto-repeat、LookAt 实时 cast、多窗口、渲染区域判定、handled 不置位。
+  > **性质分类（2026-10-08 重写后的现状）**：
+  > - **已全面对齐上游（13 项）**：惯性 throw、视点缓动、持续按键、LookAt 缓存、按键映射、缩放 / 平移 / 旋转算法、轨迹球投影、渲染区域判定、handled 置位、右键缩放、Viewpoint 类型、home 视点 —— 见上表 ✅ 行（落地 = `CHANGELOG.md` **C37**）；
+  > - **裁剪**（无此需求，将来补也不堵演进）：触摸事件、`EllipsoidModel` 大地坐标、`double` 精度、`windowOffsets` 多点拼屏；
+  > - **技术债**：**① ~ ⑥ 全部已还**（见下表）。
 
   **Trackball 技术债清单（债①~⑥）**：
 
-  | 债 | 隐患 | 还债时机 / 里程碑 |
-  |----|------|------------------|
-  | ① 惯性 throw + 视点动画 | 无缓动，视点硬切体验差 | C/D 动画系统建成后（`FrameStamp`/`FrameEvent`）补 |
-  | ② 持续按键用 GLFW auto-repeat | 系统级 ~500ms 连发延迟 + 跨平台速率不一致 | C/D 动画系统时用 `Keyboard`+`FrameEvent` 替换 |
-  | ③ LookAt 实时 `cast<LookAt>()` 不缓存 | 隐式前提「view_matrix 恒为 LookAt」，引入第二个 `ViewMatrix` 子类时 cast 静默失败 | 引入第二个 `ViewMatrix` 子类前，改为构造时缓存 `ref_ptr<LookAt>` |
-  | ④ 多窗口 | 事件结构无窗口 id/offset | 做 `multi_backend` 多窗前，先给事件结构加窗口标识 |
-  | ⑤ 渲染区域判定 | 多 viewport 下事件误响应非本 view 区域 | 引入多 view / viewport 时补 `withinRenderArea` |
-  | ⑥ handled 不置位 | 多处理器共存时事件被重复处理 | 事件分发链严格化（handled 短路）时补 |
+  | 债 | 隐患 | 状态 |
+  |----|------|------|
+  | ① 惯性 throw + 视点动画 | 无缓动，视点硬切体验差 | ✅ **2026-10-08 已还**（`FrameEvent` + `smoothstep` 缓动，C37） |
+  | ② 持续按键用 GLFW auto-repeat | 系统级 ~500ms 连发延迟 + 跨平台速率不一致 | ✅ **2026-10-08 已还**（`ui/keyboard.h`，C37） |
+  | ③ LookAt 实时 `cast<LookAt>()` 不缓存 | 引入第二个 `ViewMatrix` 子类时 cast 静默失败 | ✅ **2026-10-08 已还**（构造时缓存，C37） |
+  | ④ 多窗口 | 事件结构无窗口 id/offset | ✅ **2026-09 已还**（事件带 `window_` 弱引用）；多窗共享同一相机为有意设计 |
+  | ⑤ 渲染区域判定 | 多 viewport 下事件误响应非本 view 区域 | ✅ **2026-10-08 已还**（`within_render_area`，C37） |
+  | ⑥ handled 不置位 | 多处理器共存时事件被重复处理 | ✅ **2026-10-08 已还**（消费即置位，C37） |
 
 ## 踩坑记录
 

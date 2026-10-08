@@ -143,14 +143,19 @@ KeyModifier glfw_mods_to_key_modifier(int glfw_mods)
     return result;
 }
 
-// GLFW 鼠标按钮（0/1/2）→ ButtonMask 位（BUTTON_MASK_1/2/3）。
+// GLFW 鼠标按钮 → ButtonMask 位。
+// ⚠️ **两套编号约定不同 ⇒ 必须交换"右"与"中"**：
+//   GLFW：0=左、1=右、2=中；ButtonMask 用 VSG / X11 惯例（1=左、2=中、3=右）。
+//   历史缺陷（2026-10-08 修）：旧映射按 0/1/2 → MASK_1/2/3 直译，于是"中键"拿到
+//   MASK_3 —— 而 Trackball 只认 MASK_1（旋转）/MASK_2（平移）⇒ **中键平移完全无
+//   响应**、右键却变成平移；同时右键缩放（VSG 的 zoomButtonMask = MASK_3）永不触发。
 ButtonMask button_mask_for_glfw_button(int button)
 {
     switch (button)
     {
-        case 0: return BUTTON_MASK_1;
-        case 1: return BUTTON_MASK_2;
-        case 2: return BUTTON_MASK_3;
+        case GLFW_MOUSE_BUTTON_LEFT: return BUTTON_MASK_1;
+        case GLFW_MOUSE_BUTTON_MIDDLE: return BUTTON_MASK_2;
+        case GLFW_MOUSE_BUTTON_RIGHT: return BUTTON_MASK_3;
         case 3: return BUTTON_MASK_4;
         case 4: return BUTTON_MASK_5;
         default: return BUTTON_MASK_OFF;
@@ -252,7 +257,9 @@ void mouse_button_callback(GLFWwindow* window, int button, int action, int /*glf
     glfwGetCursorPos(window, &x, &y);
     const auto time = clock::now();
     const auto mask_for_button = button_mask_for_glfw_button(button);
-    // 按钮索引 1-based（GLFW 0/1/2 → 1/2/3），与 ButtonMask 位一一对应（VSG 惯例）。
+    // button_ 字段 = GLFW 原始按钮索引 + 1（**平台编号**，仅供调试 / 扩展参考）。
+    // 语义判定一律走 mask（对齐 VSG），此处**不做**编号换算 —— 两套编号不可混用
+    // （GLFW 0=左/1=右/2=中 与 ButtonMask 1=左/2=中/3=右 的顺序不同）。
     const auto button_index = static_cast<uint32_t>(button) + 1u;
     if (action == GLFW_PRESS)
     {
@@ -495,6 +502,25 @@ int Window::width() const noexcept
 int Window::height() const noexcept
 {
     return impl_->fb_height;
+}
+
+// 客户区尺寸（**窗口坐标**，非物理像素）：与指针事件 x_/y_ 同一坐标系。
+// 高 DPI 下 glfwGetWindowSize 给逻辑尺寸、glfwGetFramebufferSize 给物理尺寸，
+// 二者相差系统缩放比例（本机 125%）—— 把"像素位移"换算成比例时必须用本组。
+int Window::client_width() const noexcept
+{
+    int width = 0;
+    int height = 0;
+    glfwGetWindowSize(impl_->glfw_window, &width, &height);
+    return width;
+}
+
+int Window::client_height() const noexcept
+{
+    int width = 0;
+    int height = 0;
+    glfwGetWindowSize(impl_->glfw_window, &width, &height);
+    return height;
 }
 
 void Window::set_title(const std::string& title)

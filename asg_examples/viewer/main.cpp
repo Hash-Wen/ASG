@@ -106,8 +106,11 @@ int main(int argc, char* argv[])
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->set_view(camera, build_scene());
 
-    // B3：注册事件处理器——CloseHandler 接管 Esc 关闭，Trackball 接管相机交互
-    // （左键旋转、中键平移、滚轮缩放、WASD/QE 平移、JKIL/UO 旋转、空格回视点）。
+    // B3：注册事件处理器——CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。
+    // 控制（2026-10-08 按 VSG 对齐，见 CHANGELOG C37 / decisions.md D58、D59）：
+    //   鼠标：左键拖拽旋转 / 中键拖拽平移 / 右键拖拽缩放 / 滚轮缩放（指针需在窗内）；
+    //   键盘：a d 左右转、w s 俯仰、q e 滚转、o i 前后、←→↑↓ 平移（**需先在窗内单击一次**）；
+    //   空格：缓动回启动视角（其他视点键可用 add_key_viewpoint 注册）。
     viewer->add_event_handler(asg::CloseHandler::create());
     viewer->add_event_handler(asg::Trackball::create(camera));
 

@@ -160,8 +160,8 @@
 | D55 | 矩阵运算用 **`mul(g_mvp, pos)`** 矩阵×列向量，禁止行向量乘 | 09-01 | 里程碑 B 核心 bug 根因 |
 | D56 | 投影矩阵用 **`+f`**（不手动 Y 翻转），DG 各后端统一 DirectX 约定 | 09-01 | — |
 | D57 | maths 域**不依赖任何图形 API**，删除 VkClearColorValue / VkBorderColor / VkSamplerAddressMode 等 Vulkan 重载 | 08-29 | 分层约定 → `architecture.md` ADR-001 |
-| D58 | Trackball 键位**严格对齐 VSG 原版**（a/d/w/s/q/e 旋转，方向键+o/i 平移，空格回视点） | 08-30 | 修正 roadmap 笔误 |
-| D59 | 键盘漫游采用**完整对齐 VSG**：新增 `Keyboard` 类 + `FrameEvent` 每帧驱动 | 08-30 | 支持按住越久越快 |
+| D58 | Trackball 键位**严格对齐 VSG 原版**（a/d/w/s/q/e 旋转，方向键+o/i 平移，空格回视点） | 08-30 | 修正 roadmap 笔误。**现状（2026-10-08）**：⚠️ 长期**未落地** —— B3 当初实现成 WASD+JKILUO 方案（见 `planning/archive/roadmap_v2.md` §4.4 与 `reference/vsg_migration/06_app_mapping.md`）；**已随 Trackball 全量重写落地**（CHANGELOG **C37**） |
+| D59 | 键盘漫游采用**完整对齐 VSG**：新增 `Keyboard` 类 + `FrameEvent` 每帧驱动 | 08-30 | 支持按住越久越快。**现状（2026-10-08）**：⚠️ 同上，长期**未落地**（旧版按键即时步进、依赖 GLFW auto-repeat）；**已落地** = `ui/keyboard.h` + `ui/frame_event.h` + Viewer 每帧派发（CHANGELOG **C37**） |
 | D60 | 摄像机近远平面**按世界 AABB 自适应**，不用固定小/大值 | 09-09 | GIS 场景需 double 精度的讨论 → 已落地（CHANGELOG「ST 收尾」） |
 | D61 | `state` 域 Image 用 **RGBA8（uint8）** 格式，引入 `Array2D<u8>` | 09-01 | C5 棋盘格决策 |
 | D62 | HLSL 资源**外置**，不写死在代码中 | 09-07 | → 已落地（`resources/shaders/`，里程碑 E.2） |

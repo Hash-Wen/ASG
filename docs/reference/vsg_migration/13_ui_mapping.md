@@ -11,11 +11,11 @@ VSG `ui` 模块的迁移档案（对齐 VSG 1.1.16，本地基准 `F:\03_WORKSPA
 | KeyEvent.h/.cpp | 按键事件 | `KeySymbol`、`KeyModifier`、`KeyEvent`、`KeyPressEvent`、`KeyReleaseEvent` | ✅已实现（`key_event.h`，全量） |
 | PointerEvent.h/.cpp | 指针事件 | `ButtonMask`、`PointerEvent`、`ButtonPressEvent`、`ButtonReleaseEvent`、`MoveEvent` | ✅已实现（`pointer_event.h`，全量） |
 | ScrollWheelEvent.h/.cpp | 滚轮事件 | `ScrollWheelEvent` | ✅已实现（`scroll_wheel_event.h`） |
-| ApplicationEvent.h/.cpp | 应用事件 | `TerminateEvent`、`FrameEvent` | 未实现 |
+| ApplicationEvent.h/.cpp | 应用事件 | `TerminateEvent`、`FrameEvent` | ⚠️ 部分：**`FrameEvent` ✅ 已实现**（`frame_event.h`，2026-10-08 **C37**）；`TerminateEvent` 未实现（asg 用窗口关闭语义） |
 | CollectEvents.h/.cpp | 收集事件 | `CollectEvents` | 未实现 |
 | DropEvent.h/.cpp | 拖放事件 | `DropEvent`、`DropHoverEvent`、`DropLeaveEvent`、`DropFilesEvent` | 未实现 |
-| FrameStamp.h/.cpp | 帧时间戳 | `FrameStamp` | 未实现 |
-| Keyboard.h/.cpp | 键盘（按键状态跟踪） | `Keyboard` | 未实现 |
+| FrameStamp.h/.cpp | 帧时间戳 | `FrameStamp` | ❌ **不迁移（裁剪）**：asg 的 `FrameEvent` 自带时间戳 + 帧序号，无需独立类 |
+| Keyboard.h/.cpp | 键盘（按键状态跟踪） | `Keyboard` | ✅ **已实现**（`ui/keyboard.h/.cpp`，2026-10-08 **C37**）—— ui 域**唯一** .cpp |
 | PlayEvents.h/.cpp | 播放事件 | `PlayEvents` | 未实现 |
 | PrintEvents.h/.cpp | 打印事件 | `PrintEvents` | 未实现（example 的简化版已随 B3 移除，被 Trackball 替换） |
 | RecordEvents.h/.cpp | 记录事件 | `RecordEvents` | 未实现 |
@@ -83,13 +83,13 @@ VSG 的 `VSG_DECLSPEC` 不是「每个类都加」，而是**严格区分两类*
 | `ExposeWindowEvent` / `ConfigureWindowEvent` | `Inherit<WindowEvent>` | `observer_ptr<Window>`（已有） | ★★★★☆ 高（纯数据） | GLFW 无 expose/configure 事件源，暂缓 |
 | `TouchEvent` 族（4 类） | `Inherit<WindowEvent>` | 无 | ★★★★☆ 高（纯数据） | GLFW 桌面触屏弱，低优先级 |
 | `FrameStamp` | `Inherit<Object>` | `CopyOp`（asg 已有） | ★★★☆☆ 中 | 动画/帧事件时间基准，milestone C/D 需要 |
-| `FrameEvent` | `Inherit<UIEvent>` | `ref_ptr<FrameStamp>` | ★★★☆☆ 中 | 依赖 `FrameStamp` 先迁移，驱动动画 |
-| `Keyboard` | `Inherit<Visitor>` | `KeyEvent`/`TerminateEvent` | ★★★☆☆ 中 | 持续按键状态跟踪；B3 Trackball 已裁剪（改用按键即时步进 + GLFW auto-repeat），暂不需要 |
+| `FrameEvent` | `Inherit<UIEvent>` | ~~`ref_ptr<FrameStamp>`~~（asg 无需 FrameStamp） | ✅ **已迁移** | **2026-10-08（C37）**：`frame_event.h` 自带时间戳 + 帧序号，驱动 Trackball 的 throw / 视点缓动 |
+| `Keyboard` | `Inherit<Visitor>` | `KeyEvent`/`TerminateEvent` | ✅ **已迁移** | **2026-10-08（C37）**：`ui/keyboard.h/.cpp` 持续按键状态跟踪 —— Trackball 键盘漫游已改用它，**不再依赖 GLFW auto-repeat** |
 | `DropEvent` 族（4 类） | `Inherit<WindowEvent>` | `vsg::Path`（io 域） | ★★☆☆☆ 中低 | 需先迁移 `io` 的 `Path`；milestone D 拖放加载 |
 | `RecordEvents` | `Inherit<Visitor>` | `vsg::Objects`（asg core 无） | ★★☆☆☆ 中低 | 需先补 `Objects` 容器（或用 asg 容器替代） |
 | `PlayEvents` | `Inherit<Visitor>` | `RecordEvents` 记录格式 | ★★☆☆☆ 中低 | 依赖 `RecordEvents` 先迁移 |
 
-**结论**：milestone B 已用 13 个已实现类完成（Trackball 未用 `Keyboard`，改用按键即时步进）；`FrameStamp`/`FrameEvent` 留给 milestone C/D 动画；`DropEvent`/`RecordEvents`/`PlayEvents` 等低频调试/拖放能力按需迁移。
+**结论（2026-10-08 更新）**：milestone B 用 13 个事件类完成；**C37 补上 `FrameEvent` + `Keyboard`（共 15 类）** ⇒ Trackball 已按 VSG 完整对齐，`decisions.md` **D58** / **D59** 兑现。未迁移的只剩：`FrameStamp`（**明确裁剪**：不需要独立类）、`DropEvent` 族 / `RecordEvents` / `PlayEvents`（低频调试 / 拖放，按需）。
 
 ## 关联文件
 
@@ -97,7 +97,7 @@ VSG 的 `VSG_DECLSPEC` 不是「每个类都加」，而是**严格区分两类*
 
 | 文件 | 关联方式 |
 |------|---------|
-| `include/asg/core/visitor.h` | 前向声明 13 个事件类 + 注册 13 个 `apply` 虚函数（派发入口，**新增事件类必须在此补 `apply`**） |
+| `include/asg/core/visitor.h` | 前向声明 **14 个**事件类 + 注册 **14 个** `apply` 虚函数（派发入口，**新增事件类必须在此补 `apply`**）；C37 新增 `FrameEvent`（降级到 `UIEvent`） |
 | `include/asg/app/window.h` | `#include <asg/ui/ui_event.h>`（`poll_events(UIEvents&)` 参数） |
 | `include/asg/app/viewer.h` | `#include <asg/ui/ui_event.h>`（`event_handlers_`/`events_` 成员） |
 | `include/asg/app/close_handler.h` | 经 `visitor.h` 前向声明 `KeyPressEvent`（不直接 include ui） |

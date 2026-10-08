@@ -3,6 +3,8 @@
 
 #include <asg/app/viewer.h>
 
+#include <asg/ui/frame_event.h>
+
 #include <chrono>
 #include <cstdio>
 #include <format>
@@ -81,11 +83,17 @@ void Viewer::run()
         // 帧率统计（每 0.5 秒在标题栏刷新一次）。
         auto last_report = std::chrono::steady_clock::now();
         std::uint32_t frame_count = 0;
+        std::uint64_t frame_index = 0;
 
         while (!window_->should_close())
         {
-            // 收集并分发本帧事件：清空上一帧残留，从窗口取新事件，喂给处理器。
+            // 收集并分发本帧事件（对齐 VSG Viewer::eventTraversal 的三步）：
+            //   ① 放入**本帧事件** FrameEvent —— 惯性 throw / 视点缓动等"必须按帧推进"
+            //      的逻辑以它为唯一驱动源（没有输入时也要继续动）；
+            //   ② poll 窗口的离散输入事件；
+            //   ③ 统一分发给处理器。
             events_.clear();
+            events_.push_back(FrameEvent::create(clock::now(), ++frame_index));
             window_->poll_events(events_);
             handle_events();
 

@@ -44,6 +44,7 @@ class KeyEvent;
 class KeyPressEvent;
 class KeyReleaseEvent;
 class ScrollWheelEvent;
+class FrameEvent;
 
 // ---------------------------------------------------------------------------
 // Visitor
@@ -105,6 +106,9 @@ public:
     virtual void apply(KeyPressEvent&);
     virtual void apply(KeyReleaseEvent&);
     virtual void apply(ScrollWheelEvent&);
+    // 每帧事件（Viewer 每帧生成）：供需要"按帧推进"的处理器使用（Trackball 的
+    // 惯性 throw / 视点缓动）。降级链：FrameEvent → UIEvent（它**不是**窗口事件）。
+    virtual void apply(FrameEvent&);
 };
 
 } // namespace asg

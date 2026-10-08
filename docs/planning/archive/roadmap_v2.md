@@ -165,6 +165,13 @@
 > `WindowEvent::window_` 弱引用标识来源窗口，等价于窗口 id）；⑥ 部分偿还（分发已实现
 > handled 短路，但 handler 普遍未主动置位）；① 惯性 throw/视点动画、② 键盘 auto-repeat、
 > ③ LookAt cast 缓存、⑤ 渲染区域判定 **未还**，随动画系统/多 viewport 需求排期（→ v3）。
+>
+> **偿还状态（2026-10-08 更新）：① ② ③ ⑤ ⑥ 全部已还** —— Trackball 按 VSG 原版**完整重写**：
+> 新增 `ui/keyboard.h` + `ui/frame_event.h` 并由 Viewer 每帧派发 ⇒ ① 惯性 throw 与视点
+> `smoothstep` 缓动、② 持续按键（不再依赖 GLFW auto-repeat）；构造时缓存 `ref_ptr<LookAt>`
+> ⇒ ③；`withinRenderArea` / `eventRelevant` ⇒ ⑤；事件被消费即置位 `handled_` ⇒ ⑥。
+> ④ 的"每窗口独立 Trackball"仍未做（多窗共享同一相机是有意设计，见 `model_viewer --quad`）。
+> 落地见 `CHANGELOG.md` **C37**，逐项对照见 `reference/vsg_migration/06_app_mapping.md`。
 
 | 债 | 隐患 | 还债时机 / 里程碑 |
 |----|------|------------------|

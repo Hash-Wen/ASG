@@ -52,9 +52,16 @@ public:
     // MVP 由后端内部从 view 的 Camera 提取，调用方无需手动计算。view 可为空（仅清屏）。
     void render_frame(const ref_ptr<View>& view);
 
-    // 当前帧缓冲尺寸（像素）。
+    // 当前帧缓冲尺寸（**物理像素**）。渲染 / 交换链 / viewport 用这个。
     int width() const noexcept;
     int height() const noexcept;
+
+    // 当前客户区尺寸（**窗口坐标**，与指针事件 x_/y_ 同一坐标系）。
+    // ⚠️ 两者在高 DPI 下**不相等**（帧缓冲 = 客户区 × 系统缩放比例）。凡是把
+    // 「像素位移」换算成「比例」的逻辑（如 Trackball 的轨迹球归一化）必须用本组；
+    // 用帧缓冲会让灵敏度随系统缩放漂移（历史缺陷，见 CHANGELOG C37）。
+    int client_width() const noexcept;
+    int client_height() const noexcept;
 
     // 设置窗口标题（运行时更新，如实时显示 FPS/后端名）。
     void set_title(const std::string& title);

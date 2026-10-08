@@ -51,7 +51,7 @@ per-draw uniform 三种机制、inline constants）均不按 draw 重放，官�
 | v3 §6 | 中文路径 a/b/c（argv 转宽 / assimp `aiFileIO` / stb UTF8） | 移交 `docs/decisions/backlog.md` 随手项，按需补 | ⬜ 未排期 |
 | v3 D2 | CommandGraph | 已结案：**不恢复** | — |
 | v3 E.1 | 大场景线程扩展性 / 运行期动态数据多线程接入 | 随 F 系列后评估 | ⬜ 待触发 |
-| v2 §4.4 | Trackball 债 ① ②（未排期）、③ ⑤（待触发） | 同 v3，随触发条件 | ⬜ 待触发 |
+| v2 §4.4 | Trackball 债 ① ②（未排期）、③ ⑤（待触发） | 同 v3，随触发条件 | ✅ **2026-10-08 全部偿还**（Trackball 按 VSG 原版完整重写，⑥ 亦一并还）⇒ `CHANGELOG.md` **C37** |
 | backlog | 动态场景分级（A/B/C）、glTF2 资产格式、配置化 JSON | 与 v4 正交，按需穿插 | ⬜ 未排期 |
 
 ---

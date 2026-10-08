@@ -24,6 +24,7 @@
 #include <asg/app/viewer.h>
 #include <asg/app/window.h>
 #include <asg/backend/render_engine.h>
+#include <asg/ui/frame_event.h>
 #include <asg/io/logger.h>
 #include <asg/io/options.h>
 #include <asg/io/read.h>
@@ -306,11 +307,14 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
     handlers.push_back(close_handler);
     handlers.push_back(trackball);
 
-    // 多窗口循环（对齐 Viewer::run 单窗语义）：每帧各窗 poll_events 把各自缓冲事件
-    // 并入统一列表 → 分发给所有处理器；渲染所有窗口；任一窗口关闭则全部退出。
+    // 多窗口循环（对齐 Viewer::run 单窗语义）：每帧先放入 **FrameEvent**（惯性 throw /
+    // 视点缓动的驱动源），再各窗 poll_events 把各自缓冲事件并入统一列表 → 分发给所有
+    // 处理器；渲染所有窗口；任一窗口关闭则全部退出。
+    std::uint64_t frame_index = 0;
     while (true)
     {
         asg::UIEvents events;
+        events.push_back(asg::FrameEvent::create(asg::clock::now(), ++frame_index));
         for (auto& qw : windows)
         {
             qw.window->poll_events(events);

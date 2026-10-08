@@ -1920,3 +1920,17 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 **判据**：① `git grep` 本机盘符（排除历史面）⇒ **0 命中** ✓；② `cmake --preset default --fresh`（仅设 `VCPKG_ROOT`）⇒ Configuring / Generating done，`DILIGENT_INSTALL_DIR` 走仓根默认值 ✓；③ 门禁注册 **16 / 31** 不变、非 GPU 组 **16/16 Passed** ✓。
 
 **边界**：未改任何渲染 / 导入行为；子仓化成果（各自 CMake / presets / `vcpkg.json` / 包配置 / README / LICENSE + 独立可构建）**保留**，只把「仅拆仓才需要」的项（子仓根配置、`.gitignore` 规则按仓重写、门禁随仓、随库文档指针）**登记为重启待办**。
+
+---
+
+## [v5 C37] Trackball 按 VSG 原版完整重写（throw / 缓动 / 持续按键）/ Trackball Rewritten to VSG
+
+**日期**：2026-10-08 ｜ **依据**：用户要求「**按照 VSG 的实现完全重写**」；同时归还 `roadmap_v2` §4.4 **债①②③⑤⑥**，并落地 `decisions.md` **D58**（键位严格对齐 VSG）/ **D59**（`Keyboard` + `FrameEvent` 驱动）—— 这两条 08-30 拍板的决策**此前从未实现**（B3 当年实现成 WASD+JKILUO、按键即时步进）。
+
+**诊断（先定位"为什么难受"，五条均有代码 / 实测证据）**：① **ButtonMask 映射错位** —— GLFW 0/1/2（左/右/中）被直译为 MASK_1/2/3，而 Trackball 只认 MASK_1（旋转）/MASK_2（平移）⇒ **中键平移完全无响应、右键被当成平移**，右键缩放永不触发；② **归一化用帧缓冲尺寸**（`Window::width()`），指针事件却是窗口坐标 —— 本机实测 `AppliedDPI=120`（125% 缩放）⇒ 灵敏度随系统缩放漂移、球面分界跟着漂；③ **空格视点默认 `eye=原点`** 且示例从不注册 ⇒ 按空格相机瞬移钻进居中模型；④ **平移量 = 2·dist/高度×像素 ≈ VSG 的 4 倍**（"一拖就飞"）；⑤ 无惯性 throw、视点硬切、键盘靠 auto-repeat（起手 ~500ms）。
+
+**变更**：① 新增 `ui/frame_event.h`（VSG `FrameEvent` 等价物）+ `ui/keyboard.h/.cpp`（VSG `Keyboard` 移植）+ `Visitor::apply(FrameEvent&)`（降级到 UIEvent）；② `Viewer::run` 与 `model_viewer --quad` 循环每帧派发 `FrameEvent`；③ **`Trackball` 全量重写**：`ndc` 含 **aspect 校正**、`tbc` 用 VSG 的 **cos 球面** + Y 翻转、`rotate` 相机空间数学、`zoom` 线性、`pan` **0.25×dist**、**三键语义**（含右键拖拽缩放）、**惯性 throw**、**`smoothstep` 视点缓动**、**`withinRenderArea`**、**`handled_` 置位**、构造时**缓存 `LookAt`** 并把**启动视角注册为空格键**、键位回归 **D58**；④ `Window`：**修按钮映射**（左/中/右 = MASK_1/2/3）+ 新增 `client_width()/client_height()`（客户区，与指针坐标同系）；⑤ 新增 `tests/app/trackball_test.cpp`（**非 GPU 组**，5 用例 **44 断言**）。
+
+**判据**：① 非 GPU 门禁 **16/16 Passed**（新增 `asg_app` 用例：三键语义 / handled 与渲染区 / ndc-tbc 归一化 / 空格视点收敛 / Keyboard 与帧驱动）；② 全量编译（库 + 测试 + 示例 + 6 个验证工具）**零 error**；③ `asset_tracking_audit` 当场抓到新增头文件**未入库**（**门禁按设计生效**）⇒ `git add` 后 **16/16** ✓。
+
+**边界**：**未做**触摸事件、`EllipsoidModel`（clampToGlobe）、`windowOffsets`（多窗口拼屏）、double 精度 —— 均属既定裁剪（见 `06_app_mapping.md` 性质分类）。**行为变更（用户可感知）**：键位改为 VSG 原版（ad / ws / qe 旋转、oi 与 ←→↑↓ 平移）；**键盘漫游需先在窗口内单击一次取得焦点**；滚轮仅在指针位于渲染区内时生效。

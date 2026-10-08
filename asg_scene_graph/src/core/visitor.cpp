@@ -30,6 +30,7 @@
 #include <asg/app/viewer.h>
 #include <asg/app/window.h>
 
+#include <asg/ui/frame_event.h>
 #include <asg/ui/key_event.h>
 #include <asg/ui/pointer_event.h>
 #include <asg/ui/scroll_wheel_event.h>
@@ -98,6 +99,9 @@ void Visitor::apply(KeyPressEvent& event) { apply(static_cast<KeyEvent&>(event))
 void Visitor::apply(KeyReleaseEvent& event) { apply(static_cast<KeyEvent&>(event)); }
 
 void Visitor::apply(ScrollWheelEvent& event) { apply(static_cast<WindowEvent&>(event)); }
+
+// FrameEvent 不属窗口事件（对齐 VSG：vsg::FrameEvent : vsg::UIEvent），故降级到 UIEvent。
+void Visitor::apply(FrameEvent& event) { apply(static_cast<UIEvent&>(event)); }
 
 // ---------------------------------------------------------------------------
 // ConstVisitor：const 降级转调链（仅 core 节点/数据/视图类型，无 ui 事件集）
