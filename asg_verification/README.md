@@ -9,8 +9,8 @@ DG 能力探针。6 个目标**全部服务于 CTest 的 `gpu` 组**（其中 31
 > **状态（2026-09-29）**：**「独立可构建」已落地** —— 本仓自带顶层 `project()` + `CMakePresets.json` +
 > `vcpkg.json`，与总集的 `add_subdirectory` **双形态共用同一份定义**（实测：独立 configure 10.6s →
 > build **EXIT=0**，6 个目标全产出；`ctest -N` 注册 **31** 条 `gpu` 用例）。
-> **遗留** = 资产归属（**V5.6.3**，依赖 `roadmap_v5` **V5.2.4**）——ToyCar / female02 现默认取桥仓源码树的
-> `resource/`，见下「独立构建」。
+> **资产**：**本仓自带** `assets/{ToyCar,female02}`（**V5.2.4 定案，2026-10-08**）—— 零跨仓路径，
+> `repo_coupling_audit` 豁免**已清零**；见下「独立构建」的资产段。
 
 ## 目标
 
@@ -62,10 +62,11 @@ ctest  --preset default -C Debug -L gpu          # 31 条（需 GPU）
   定义，**直接复用**；独立构建时才走 `find_package(asg)` / `find_package(asg_data_bridge)`。
 - **shader 部署**：用 `ASG_SHADER_SOURCE_DIR`（总集 / 源码树）或 `asg_SHADER_DIR`（asg 包暴露）的**等价物**
   —— 本仓自带 `asg_verification_deploy_shaders()`（见 `CMakeLists.txt`），**不依赖**伞仓的 `asg_deploy_shaders()`。
-- **资产（D97 口径）**：**默认资产 = `ToyCar`**（Khronos 样本，**CC0**；baseColor+MR+emissive **三通道全齐**
-  + 3 种材质 + 4 个 glTF 扩展储备）。默认路径 `../asg_data_bridge/resource`，可用 `ASG_VERIFICATION_ASSET_DIR`
-  覆盖；**缺失即跳过依赖它的 5 条用例并打印原因**（ToyCar 部署 / `gpu_t1mr` / `gpu_rg_toycar_t0,t4` /
-  `gpu_blob_criterion` / `gpu_uv_tiled`）—— 不静默变绿。
+- **资产（D97 + V5.2.4 口径）**：**默认资产 = `ToyCar`**（Khronos 样本，**CC0**；baseColor+MR+emissive
+  **三通道全齐** + 3 种材质 + 4 个 glTF 扩展储备）；另带 **`female02`**（three.js / MIT）供 `gpu_uv_tiled`
+  的"UV 超出 [0,1]"判据用。**两者随本仓** `assets/`（默认路径 = `${CMAKE_CURRENT_SOURCE_DIR}/assets`，
+  可用 `ASG_VERIFICATION_ASSET_DIR` 覆盖）；**缺失即跳过依赖它的 5 条用例并打印原因**（ToyCar 部署 /
+  `gpu_t1mr` / `gpu_rg_toycar_t0,t4` / `gpu_blob_criterion` / `gpu_uv_tiled`）—— 不静默变绿。
 - **高细节压力档（可选）**：`-DASG_VERIFICATION_HIFI_MODEL=<path to .gltf/.glb/.obj>` ⇒ 多注册一条 **`gpu_hifi`**
   （toycar 场景 + 该模型，四端 6 视角对拍）。**不进仓**的高细节模型（如 Khronos `DamagedHelmet`，2048²、许可含
   NC 条款）走这条路：本地指过去即可，仓体积零增长。
@@ -73,7 +74,7 @@ ctest  --preset default -C Debug -L gpu          # 31 条（需 GPU）
 
 ## 依赖
 
-`asg`（`asg_scene_graph`，MIT）· `asg_data_bridge`（MIT；对拍取 ToyCar / female02 资产）·
+`asg`（`asg_scene_graph`，MIT）· `asg_data_bridge`（MIT；`scene_diff` 用它加载模型）·
 `glfw3`（zlib/libpng；`scene_diff` 的 GL 离屏需隐藏窗口提供 context）·
 **DG 四后端 + DiligentFX**（`gl_minimal` / `dg_array_probe` / `ibl_probe` **不经 asg 封装、直链 DG**，
 路径由 `DILIGENT_INSTALL_DIR` 提供）。

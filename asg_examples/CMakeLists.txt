@@ -45,9 +45,15 @@ add_executable(model_viewer
 )
 target_link_libraries(model_viewer PRIVATE asg::scenegraph asg_data_bridge)
 asg_deploy_shaders(model_viewer)
-# 拷贝 female02 模型资源（obj + mtl + 贴图）到运行目录，示例用相对路径读取。
+# 拷贝示例模型到运行目录的**子目录**，示例用相对路径读取。
+# **V5.2.4 定案（2026-10-08）**：示例侧**弃用 female02**、不再按相对路径向桥仓取资产
+# （旧写法 `../asg_data_bridge/resource/model/obj/female02` ⇒ 拆仓即断，也是耦合审计里唯一的豁免项）。
+# 默认模型改用**同仓自带**的 `data_bridge_demo/box.obj` ⇒ 示例仓**零跨仓资产依赖**；
+# 想看复杂模型：`model_viewer <你的.obj>`（路径由命令行给，见 main.cpp 用法）。
 add_custom_command(TARGET model_viewer POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory
-        ${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource/model/obj/female02
-        $<TARGET_FILE_DIR:model_viewer>/female02
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        $<TARGET_FILE_DIR:model_viewer>/model_viewer_demo
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_CURRENT_SOURCE_DIR}/data_bridge_demo/box.obj
+        $<TARGET_FILE_DIR:model_viewer>/model_viewer_demo/box.obj
 )

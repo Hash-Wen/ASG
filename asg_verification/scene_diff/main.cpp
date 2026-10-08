@@ -882,7 +882,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "toycar")
     {
-        // 资产默认由 CMake POST_BUILD 拷到运行目录（`asg_data_bridge/resource/model/gltf/ToyCar`）；
+        // 资产默认由 CMake POST_BUILD 拷到运行目录（源 = **本仓** `assets/ToyCar/glTF/`，V5.2.4 定案）；
         // `--model <path>` 可换成任意 assimp 可读资产（路径解析见 build_toycar：先试 exe 目录，
         // 再按原样交给 asg::read，故绝对路径最稳）。
         return build_toycar(opts.model_path, aspect, out);

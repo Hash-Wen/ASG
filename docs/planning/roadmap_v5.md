@@ -194,7 +194,7 @@ asg（总集，最外层）
 | 5 | `asg_verification/gl_minimal` 直链 DG 四后端 → 需自带 `DILIGENT_INSTALL_DIR` 一类配置 | ⬜ **已由 MD1 定论承接**（2026-09-29：独立第 5 仓 ⇒ 自带 presets / `DILIGENT_INSTALL_DIR`），落地见 **V5.6** |
 | 6 | 搬迁本身（`git subtree split` 或 `git mv`） | ⬜ V5.1~V5.4 |
 | 7 | **`asg_deploy_shaders()` 随包导出**——现定义在仓根 `CMakeLists.txt:96`，仅仓内可见，拆仓后 `asg_examples` / `asg_verification` 拿不到 | ✅ **V5.0 已定形态（2026-09-14）**：采纳「**模板内给等价 `add_custom_command` 片段**」——`asg_SHADER_DIR` 已由包配置暴露，**无需改库**；另两案（随包安装 `cmake/asg-deploy.cmake` / 库侧 target 级函数）**记为将来可选**（**§4.2 ①**、V5.0.3） |
-| 8 | **运行期资产跨目录相对复制**——`asg_verification/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../asg_data_bridge/resource/...` 拷 ToyCar / female02 | ⬜ 资产归属定案（**V5.2.4**，§4.2 ③） |
+| 8 | **运行期资产跨目录相对复制**——`asg_verification/CMakeLists.txt:31` / `examples/CMakeLists.txt:49` 按 `../asg_data_bridge/resource/...` 拷 ToyCar / female02 | ✅ **已收口（2026-10-08，V5.2.4）**：各归消费仓（验证仓自带 `assets/`；示例改用同仓 `box.obj`）⇒ 耦合审计**豁免清零** |
 | 9 | **`DILIGENT_INSTALL_DIR` 相对默认值**（`src/CMakeLists.txt:32`）脱离现布局即失效 | ⬜ V5.1.4（§4.2 ②） |
 
 ---
@@ -216,9 +216,9 @@ asg（总集，最外层）
 **各仓边界（MD1 已定 ⇒ 五仓 + 总集）**：
 
 - `asg_scene_graph`：现 `include/` + `src/` + `resources/shaders` + `cmake/` 包模板 + `tests/`；
-- `asg_data_bridge`：现 `asg_data_bridge/`（大资产如 ToyCar **不带**）；
+- `asg_data_bridge`：现 `asg_data_bridge/`（**纯代码**；大资产**不带** —— `resource/` 已于 2026-10-08 迁出，见 V5.2.4）；
 - `asg_examples`：现 `examples/`；
-- **`asg_verification`**：现 `asg_verification/`（6 个验证 / 基准 / 排障目标 + `gpu` 门禁注册）；大资产同样**不带**（ToyCar / female02 按 **V5.2.4** 定案）；
+- **`asg_verification`**：现 `asg_verification/`（6 个验证 / 基准 / 排障目标 + `gpu` 门禁注册）；**自带 `assets/{ToyCar,female02}`**（**V5.2.4 定案，2026-10-08**：消费仓自带、零跨仓）；
 - `asg`（总集）：组装用 CMake + `docs/` + 五仓 FetchContent。
 - 命名：**D80「不改名」已被推翻**（2026-09-25 口径校正）—— 现行名 = `asg_scene_graph` / `asg_data_bridge` / `asg_examples`，
   见 `CHANGELOG.md` 的 C2 与 C10~C14（`asg` 包名 / 目标 / 契约 / 配置面 / 数据键全部统一 ✓；**不保留 `pls_*` 兼容** ✓）。
@@ -267,7 +267,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 |---|---|---|---|---|
 | ① | **`asg_deploy_shaders()` 只活在仓根 CMake** | `CMakeLists.txt:96-102`（`ASG_SHADER_SOURCE_DIR` 默认值 `:91-94`） | `asg_examples` / `asg_verification` 拆出后**没有这个函数**，shader 部署断（运行期找不到 `shaders/`） | V5.0 定形态（三选一：随包安装 `cmake/asg-deploy.cmake` 并由 `asg-config.cmake` include ／ 模板里给等价 `add_custom_command` 片段 ／ 库侧暴露 target 级函数）→ V5.1 实现 |
 | ② | **DG install 路径是"相对本仓"的默认值** | `src/CMakeLists.txt:32-34` = `${CMAKE_CURRENT_LIST_DIR}/../../.github_codes/DiligentEngine/INSTALL` | 独立仓布局不同 → configure 期找不到 DG 头/库 | V5.1：改为**显式必填** + README 文档化；`asg_verification/gl_minimal` 同因（§2 前置 5） |
-| ③ | **运行期资产按相对路径跨目录拷** | `asg_verification/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../asg_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | V5.2：**资产归属定案**（库仓不带大资产）；V5.3 消费侧改路径变量 |
+| ③ | **运行期资产按相对路径跨目录拷** | `asg_verification/CMakeLists.txt:31-35`（ToyCar）／`examples/CMakeLists.txt:49-53`（female02，另 `:36-39` box.obj） | `../asg_data_bridge/resource/...` 不存在 → 对拍场景 / 示例资产缺失 | ✅ **已收口（2026-10-08，V5.2.4）**：资产**各归消费仓**（验证仓 `assets/{ToyCar,female02}`；示例用同仓 `box.obj`）⇒ 零跨仓路径 |
 | ④ | **`${PROJECT_SOURCE_DIR}` 语义变了** | `src/CMakeLists.txt:125/273/298`、`asg_data_bridge/CMakeLists.txt:65` | 现写法假定"顶层工程 = 仓根"；独立后 `PROJECT_SOURCE_DIR` 变成各仓根 → 包模板 / 头目录指向错位 | V5.1 / V5.2：包配置模板与 `include/` 必须**随各自仓走**（`src/CMakeLists.txt:298` 引的 `cmake/asg-config.cmake.in` 要进 `asg_scene_graph`） |
 | ⑤ | **门禁与文档断言无仓根聚合点** | `CMakeLists.txt:61-68`（`doc_changelog_length`）+ `CHANGELOG.md` + `cmake/check_changelog.cmake` + `include(CTest)`（`:54`） | 拆仓后断言无处注册、CHANGELOG 归属不明 | V5.4：留总集（MD6）；各仓自建 `enable_testing()` |
 | ⑥ | **单一 manifest 装了四类依赖** | `vcpkg.json`（catch2 / glfw3 / assimp / stb） | 各仓拉无关依赖 | V5.1~V5.3：各仓自己的 `vcpkg.json`（§2 前置 4） |
@@ -308,7 +308,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | V5.2.1 | 包配置模板**随仓** | `cmake/asg_data_bridge-config.cmake.in` 搬进本仓（现经 `${PROJECT_SOURCE_DIR}` 指仓根，§4.2 ④） | V5.1.5 | 独立 configure 无路径错位 |
 | V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | ✅ **2026-09-25（C7）**：manifest 安装通过（`vcpkg install - done`）；并补顶层 `project()` / C++20 / `/utf-8` 与 `if(NOT TARGET asg::scenegraph) find_package(asg)` **双形态**⇒ 独立 build 产出 `asg_data_bridge.lib` ✓ |
 | V5.2.3 | 与 `asg_scene_graph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(asg)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
-| V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 5.56 MB、`obj/female02` 0.7 MB；`test_2quad` **已不存在**）去留：大资产**不进库仓**；拆仓后 `../asg_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | ✅ **口径已定（2026-09-29，`decisions.md` D97）**：默认资产 = **ToyCar**（CC0、三通道全齐、4 扩展储备）；高细节（DamagedHelmet 2048²）**不进仓**、走**可选外部档**；资产缺失 ⇒ **跳过 + 打印原因**（实测 31 ↔ 26）。⬜ **剩余** = 资产**物理位置**（现随桥仓 `resource/`）+ **female02 许可声明**（three.js / MIT） |
+| V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 5.56 MB、`obj/female02` 0.7 MB；`test_2quad` **已不存在**）去留：大资产**不进库仓**；拆仓后 `../asg_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | ✅ **口径已定（2026-09-29，`decisions.md` D97）**：默认资产 = **ToyCar**（CC0、三通道全齐、4 扩展储备）；高细节（DamagedHelmet 2048²）**不进仓**、走**可选外部档**；资产缺失 ⇒ **跳过 + 打印原因**（实测 31 ↔ 26）。✅ **已收口（2026-10-08）**：**物理位置 = 消费仓自带** —— `asg_verification/assets/{ToyCar,female02}`；**female02 许可声明已补**（`assets/female02/LICENSE.md`）；示例侧弃用 female02、改用同仓 `box.obj` ⇒ 耦合审计**豁免清零（命中 0）** |
 | V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | 三关全通、`write_png` 落盘 |
 
 #### V5.3 `asg_examples` 独立
@@ -316,7 +316,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / asg_data_bridge；`/utf-8` + DLL 整目录拷 + `asg_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
-| V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（`female02` 按 V5.2.4 定案取） | V5.2.4 | 四个示例默认参数即可运行 |
+| V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（**默认改用同仓 `box.obj`** —— V5.2.4 定案已弃用 female02；复杂模型走命令行） | V5.2.4 | 四个示例默认参数即可运行 |
 | V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
 
 #### V5.6 `asg_verification` 独立（2026-09-29 新增 · MD1 定论）
@@ -329,7 +329,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 |---|---|---|---|---|
 | V5.6.1 | 顶层 CMake **双形态** | `project(asg_verification VERSION 0.1.0)`；`if(NOT TARGET asg::scenegraph) find_package(asg)`（照 `asg_data_bridge` 的双形态）；`asg_deploy_shaders()` 的替代（**V5.0.3** 形态：`ASG_SHADER_SOURCE_DIR` / `asg_SHADER_DIR` 的等价物） | V5.1.5、V5.0.3 | ✅ **2026-09-29**：两条路径均实测 —— 伞仓 `add_subdirectory` 构建 **EXIT=0**；独立 `-S` configure **10.6s → build EXIT=0**（6 目标全产出）|
 | V5.6.2 | 自带 presets / `vcpkg.json` | `CMakePresets.json`（`VCPKG_ROOT` / `ASG_PREFIX_PATH` / `DILIGENT_INSTALL_DIR` 走环境变量）+ `vcpkg.json`（`glfw3` + `assimp` —— 后者因桥仓包配置 `find_dependency` 它） | V5.6.1 | ✅ **2026-09-29**：按 presets 独立 configure 成功；`find_package(asg)` / `find_package(asg_data_bridge)` 均命中 install 前缀 |
-| V5.6.3 | 资产策略落地 | `ToyCar` / `female02` 现按 `../asg_data_bridge/resource/...` 相对拷（§4.2 ③）⇒ 按 **V5.2.4** 定案改为路径变量 / 消费侧提供 | V5.2.4 | ✅ **大体落地（2026-09-29，D97）**：`ASG_VERIFICATION_ASSET_DIR`（可覆盖）+ **缺失即跳过并打印原因**（覆盖**全部 5 条**依赖资产的用例：ToyCar 部署 / `gpu_t1mr` / `gpu_rg_toycar_t0,t4` / `gpu_blob_criterion` / `gpu_uv_tiled`；实测 31 ↔ **26**）+ **高细节外部档** `ASG_VERIFICATION_HIFI_MODEL`（实测 +1 ⇒ **27**）。⬜ 仅剩**物理位置**（现仍指桥仓源码树）随 V5.2.4 剩余项收口 |
+| V5.6.3 | 资产策略落地 | `ToyCar` / `female02` 现按 `../asg_data_bridge/resource/...` 相对拷（§4.2 ③）⇒ 按 **V5.2.4** 定案改为路径变量 / 消费侧提供 | V5.2.4 | ✅ **大体落地（2026-09-29，D97）**：`ASG_VERIFICATION_ASSET_DIR`（可覆盖）+ **缺失即跳过并打印原因**（覆盖**全部 5 条**依赖资产的用例：ToyCar 部署 / `gpu_t1mr` / `gpu_rg_toycar_t0,t4` / `gpu_blob_criterion` / `gpu_uv_tiled`；实测 31 ↔ **26**）+ **高细节外部档** `ASG_VERIFICATION_HIFI_MODEL`（实测 +1 ⇒ **27**）。✅ **已收口（2026-10-08，V5.2.4）**：物理位置 = **本仓 `assets/`**（`ToyCar` + `female02`，含许可声明）；默认值 = `${CMAKE_CURRENT_SOURCE_DIR}/assets`；实跑 5 条依赖资产用例 **5/5 Passed** |
 | V5.6.4 | 独立构建 / 测试验收 | 独立 `configure` + `build` + `ctest -N` 注册核对；**`gpu` 组仍在总集跑**（MD3：GPU 不进托管 CI） | V5.6.1~V5.6.3 | ✅ **2026-09-29**：独立仓注册 **31** 条 `gpu` 用例、运行目录含 `shaders/`（20 = 契约 18 + fixtures 2）与 `ToyCar/`；**总集回归** 非 GPU **14/14** + GPU 组 **31** 条不变 |
 | V5.6.5 | 文档与包边界收口 | `README.md`（角色 / 跑法 / **独立构建** / 门禁注册 / 依赖）/ `LICENSE`（MIT，五仓同一版权行）/ `repo_readmes.md` 骨架 / 耦合审计扫描面 | V5.6.4 | ✅ **2026-09-29**（骨架节 + 审计扫描面已在 C21 落地；本节补「独立构建」）|
 

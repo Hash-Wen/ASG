@@ -3,15 +3,16 @@
 外部数据 → `asg` 纯数据（对齐 `vsgXchange`）：模型（obj / glTF / glb / fbx… 经 assimp）与图片（stb 读写）。
 **静态库**，命名空间 `asg::db`（C++17 嵌套命名空间，**不并入** `asg::`）。
 
-> ⚠️ **状态（2026-09-24）**：本仓**尚未**"独立可构建" —— 当前由总集 `add_subdirectory(asg_data_bridge)`
-> 构建，且不自带 `vcpkg.json` / presets（`roadmap_v5` V5.2.2 / V5.2.5 待做）。库仓 `asg_scene_graph` 已
-> 先行完成这套（自带顶层 CMake + presets + manifest + 包配置 + 干净探针三关），本仓将同型复制。
+> ✅ **状态（2026-10-08 校正）**：本仓**已可独立构建 / 安装 / 被 `find_package` 消费** —— 自带顶层
+> CMake（`project()` + C++20 + `/utf-8`）、`CMakePresets.json`、`vcpkg.json`（V5.2.2，2026-09-25 **C7**：
+> manifest 安装 + 独立 build 产出 `asg_data_bridge.lib`）与包配置模板；总集内走 `add_subdirectory`、
+> 独立时走 `find_package(asg)`，**同一份定义双形态**。**剩余**：V5.2.3（两种连接模式各跑通一次）/
+> V5.2.5（包导出探针复跑），见 `roadmap_v5` §4.1。
 
 ## 内容
 
     include/asg/db/…                        # 公共头（#include <asg/db/...>）
     src/…                                   # 实现（静态库）
-    resource/…                              # ⚠️ 大资产（ToyCar 6.27 MB / female02 / test_2quad）—— 归属待定
     cmake/asg_data_bridge-config.cmake.in   # 包配置模板（**已随仓** ✓，见 CHANGELOG C3）
 
 ## 依赖
@@ -29,9 +30,12 @@
 
 ## 资产策略
 
-⚠️ **待定**（`roadmap_v5` V5.2.4）：大资产**不进库仓**；示例/测试资产放哪、由谁携带，拆仓前须定案。
-现状遗留：`asg_examples` 与 `asg_verification/` 仍按相对路径 `../asg_data_bridge/resource/...` 取资产 —— 该跨仓耦合
-已由 `repo_coupling_audit` 登记进**允许清单**（新增即失败），待 V5.2.4 收口。
+✅ **已定案（2026-10-08，`roadmap_v5` V5.2.4）**：**本仓不持资产**（回归纯代码）。
+
+- **默认资产 `ToyCar`**（CC0，5.56 MB / 11 文件）→ 随**验证仓**：`asg_verification/assets/ToyCar/`（含上游 `LICENSE.md`）；
+- **`female02`**（three.js / MIT，0.71 MB / 6 文件）→ 同随验证仓：`asg_verification/assets/female02/`（**许可声明已补齐**）；
+- **示例侧**弃用 `female02`，默认改用**同仓自带**的 `asg_examples/data_bridge_demo/box.obj`；
+- ⇒ **零跨仓路径**：`repo_coupling_audit` 的两条历史豁免**已清零（命中 0 处）**，见 `cmake/check_coupling.cmake`。
 
 ## 许可证
 

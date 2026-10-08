@@ -42,7 +42,7 @@ include(CTest)
 if(NOT TARGET asg::scenegraph)
     find_package(asg CONFIG REQUIRED)
 endif()
-# 数据桥（仅 scene_diff 用：对拍取 ToyCar / female02 资产）。总集内是裸目标名，包侧是带命名空间的目标。
+# 数据桥（scene_diff 用它加载模型；`ToyCar` / `female02` 现随本仓 `assets/`，不再向桥仓取）。总集内是裸目标名，包侧是带命名空间的目标。
 if(NOT TARGET asg_data_bridge AND NOT TARGET asg_data_bridge::asg_data_bridge)
     find_package(asg_data_bridge CONFIG REQUIRED)
 endif()
@@ -83,17 +83,18 @@ endfunction()
 # 对照：DamagedHelmet 只强在 2048² 分辨率且许可含 NC 条款；FlightHelmet 14.58MB 但**缺 emissive**
 # 且其 normal/AO 我们当前不消费。
 #
-# 过渡形态：默认指向桥仓源码树的 `resource/`；**缺失即跳过依赖它的用例并打印原因**（不静默）。
+# **V5.2.4 定案（2026-10-08）**：资产**随本仓** `assets/`（`ToyCar` + `female02`）—— 消费仓自带、
+# 零跨仓路径；桥仓不再持资产（回归纯代码）。**缺失即跳过依赖它的用例并打印原因**（不静默）。
 # ---------------------------------------------------------------------------
-set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../asg_data_bridge/resource"
-    CACHE PATH "验证资产根（含 model/gltf/ToyCar、model/obj/female02）；缺失则跳过依赖它的用例")
+set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets"
+    CACHE PATH "验证资产根（含 ToyCar、female02）；缺失则跳过依赖它的用例")
 
 # 可选：**高细节外部资产**（**不进仓**）—— 例如 Khronos DamagedHelmet（2048²、全通道；因许可含
 # CC-BY-NC 条款故不提交进仓）。设了就多注册一条 `gpu_hifi` 作为**高分辨率压力档**。
 set(ASG_VERIFICATION_HIFI_MODEL "" CACHE FILEPATH
     "可选：高细节外部模型路径（注册 gpu_hifi 压力用例；默认空 = 不注册）")
 
-if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar")
+if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/ToyCar")
     set(_have_toycar TRUE)
 else()
     set(_have_toycar FALSE)
@@ -127,11 +128,11 @@ target_link_libraries(scene_diff PRIVATE asg::scenegraph ${_asg_db_target})
 target_link_libraries(scene_diff PRIVATE glfw)
 asg_verification_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
-# 资产根见 ASG_VERIFICATION_ASSET_DIR（V5.2.4 定案前 = 桥仓源码树；缺失则跳过并提示，不静默）。
-if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar")
+# 资产根见 ASG_VERIFICATION_ASSET_DIR（**V5.2.4 定案 = 本仓 `assets/`**；缺失则跳过并提示，不静默）。
+if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/ToyCar")
     add_custom_command(TARGET scene_diff POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_directory
-            "${ASG_VERIFICATION_ASSET_DIR}/model/gltf/ToyCar"
+            "${ASG_VERIFICATION_ASSET_DIR}/ToyCar"
             $<TARGET_FILE_DIR:scene_diff>/ToyCar
     )
 else()
@@ -345,8 +346,8 @@ if(BUILD_TESTING)
     # **在门禁里不可见**。实测代价：female02（入库资产，**头发 UV 达 110** = 平铺头发贴图）在 GL 端整片发黑，
     # 六视角 `vk vs gl` 全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
     # ⇒ 判据：**资产必须带超出 [0,1] 的 UV**；换资产时要重新确认这一点，否则本用例退化成恒真的摆设。
-    # 资产缺失（独立构建且未提供 ASG_VERIFICATION_ASSET_DIR）⇒ 跳过并**打印原因**，不静默变绿。
-    set(_asg_uv_asset "${ASG_VERIFICATION_ASSET_DIR}/model/obj/female02/female02.obj")
+    # 资产缺失（`assets/` 被裁掉，或 ASG_VERIFICATION_ASSET_DIR 指向别处）⇒ 跳过并**打印原因**，不静默变绿。
+    set(_asg_uv_asset "${ASG_VERIFICATION_ASSET_DIR}/female02/female02.obj")
     if(EXISTS "${_asg_uv_asset}")
         gpu_case(gpu_uv_tiled --scene toycar
                  --model "${_asg_uv_asset}"

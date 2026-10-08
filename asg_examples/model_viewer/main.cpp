@@ -3,7 +3,7 @@
 // 场景挂到 Viewer，Trackball/CloseHandler 接管交互。
 //
 // 用法：
-//   model_viewer                          # 默认读 female02/female02.obj（同目录 mtl+贴图）
+//   model_viewer                          # 默认读 model_viewer_demo/box.obj（同仓自带）
 //   model_viewer -m d3d12 <model.obj>     # 指定后端 + 模型路径
 //   model_viewer -q [<model.obj>]         # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
 //                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
@@ -11,7 +11,8 @@
 //   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
 //                                         # contexts；OpenGL 忽略；--quad 下同值应用各端）
 //
-// 资源：examples 构建时把 asg_data_bridge/resource/model/obj/female02/ 拷到运行目录。
+// 资源：examples 构建时把**同仓** data_bridge_demo/box.obj 拷到运行目录的 model_viewer_demo/。
+// （V5.2.4 定案：示例侧弃用 female02，零跨仓资产依赖；复杂模型由命令行传入。）
 
 #include <asg/db/assimp_reader_writer.h>
 #include <asg/db/read_image.h> // v5 G3：--env 的 HDR 环境图解码（同 scene_diff）
@@ -366,7 +367,7 @@ int main(int argc, char* argv[])
     const char* model_path = parse_model(argc, argv);
     if (!model_path)
     {
-        model_path = "female02/female02.obj"; // 默认模型（CMake 拷到运行目录）
+        model_path = "model_viewer_demo/box.obj"; // 默认模型（CMake 拷到运行目录子目录）
     }
 
     // 加载模型：Options 挂 assimp 插件，asg::read 按扩展名分发。

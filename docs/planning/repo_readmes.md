@@ -135,8 +135,9 @@ MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、
 
 ## 资产策略
 
-⚠️ **待定**（`roadmap_v5` V5.2.4）：大资产（如 ToyCar 6.27 MB）**不进库仓**；
-测试/示例资产放哪、由谁携带，拆仓前须定案。
+✅ **已定案**（`roadmap_v5` V5.2.4，2026-10-08）：大资产**不进库仓**（桥仓回归纯代码）；
+**默认资产 `ToyCar`**（CC0，5.56 MB；`resource/` 目录总计 6.27 MB）与 **`female02`**（three.js / MIT，0.71 MB）
+**随验证仓** `asg_verification/assets/`；示例侧弃用 female02、默认改用同仓 `box.obj` ⇒ **零跨仓路径**。
 
 ## 许可证
 

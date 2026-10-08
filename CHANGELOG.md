@@ -1686,3 +1686,34 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：`ctest -R doc_` ⇒ **2/2 Passed**（`doc_links` 扫 `AGENTS.md`，无新增悬空链接）；纯文档改动 ⇒ 无构建语义影响。
 
 **边界**：只改**事实陈述**，规则条款（§1 开发准则 / §6 编码规范 / §7 工作约定）**一字未动**；历史面（`CHANGELOG.md` / `archive/` / `roadmap_v4.md` / `decisions` 历史条目）不回溯。
+
+---
+
+## [v5 C26] V5.2.4 资产归属落地：各归消费仓、桥仓回归纯代码 / Assets Per Consumer Repo
+
+**日期**：2026-10-08 ｜ **依据**：`roadmap_v5` **V5.2.4**（`decisions.md` **D97** 的两项剩余：资产物理位置 + female02 许可声明）。
+
+**定案（用户拍板）**：**各消费仓自带** —— `ToyCar` / `female02` 随**验证仓**；**桥仓不再持资产**（纯代码）；
+**示例侧弃用 `female02`**。理由：彻底解耦、零跨仓相对路径 —— 而跨仓路径正是 `repo_coupling_audit` 豁免清单的**唯一来源**。
+
+**实测前提（决定了 female02 不能随手删）**：`ToyCar` 的 `TEXCOORD_0` 实测 **U/V 全在 [0,1]**
+（3 mesh：U 0.002~0.978 / V 0.002~0.996）⇒ **替代不了** `female02` 在 `gpu_uv_tiled` 里的作用
+（该用例判据 = "资产必须带超出 [0,1] 的 UV"，守卫 `troubleshooting/gl_backend.md` §8.16 的 GL 采样器寻址模式 bug）
+⇒ **female02 一并随验证仓**（0.71 MB）。
+
+**变更**：① `git mv` 16 文件（**Git 识别为 rename ⇒ 史存**）：`asg_data_bridge/resource/model/gltf/ToyCar`
+→ `asg_verification/assets/ToyCar`、`.../obj/female02` → `asg_verification/assets/female02`；桥仓 `resource/` 删除；
+② 验证仓 `ASG_VERIFICATION_ASSET_DIR` 默认 = `${CMAKE_CURRENT_SOURCE_DIR}/assets`（原指桥仓源码树），
+用例路径 5 处同步；③ 示例仓删跨仓 `copy_directory`，改为拷**同仓** `data_bridge_demo/box.obj` →
+`model_viewer_demo/`，`model_viewer` 默认模型随之改（保 **V5.3.2**「默认参数即可运行」）；
+④ **补 `female02/LICENSE.md`**（three.js / MIT 溯源与声明）；⑤ 文档/注释 12 处 + `check_coupling.cmake` **豁免清零**。
+
+**判据**：① 耦合审计 ⇒「扫描 7 个 CMake 文件，**命中 0 处**」且**不再有"可删除"提示** ✓（改前 = 1 处豁免）；
+② `cmake --preset default --fresh` ⇒ GPU 组仍 **31** 条；③ **实跑依赖资产的 5 条用例 = 5/5 Passed**
+（`gpu_t1mr` / `gpu_rg_toycar_t0,t4` / `gpu_blob_criterion` / `gpu_uv_tiled`，80.7s）—— **非"缺失跳过"的假绿** ✓；
+④ `model_viewer` 构建后 `bin/Debug/model_viewer_demo/box.obj` 落盘 ✓。
+
+**边界**：资产**内容未改**（仅位置）；**D97 口径不变**（默认资产 ToyCar / 缺失即跳过 / 高细节走外部档）✓。
+⚠️ **另记（与本轮无关）**：本机非 GPU 组为 **7** 而非 14 —— `glTF-Validator` 已不在本机
+（`.ai_scratch/gltfval/` 被清、`.tools/` 不存在），7 条 external 用例**静默不注册**（`ASG_REQUIRE_GLTF_VALIDATOR=OFF`）
+⇒ 属环境缺失，见 `docs/planning/roadmap_v5.md` 待办；库仓已提供 `-DASG_REQUIRE_GLTF_VALIDATOR=ON` 可让它报错而**不是静默跳过**。

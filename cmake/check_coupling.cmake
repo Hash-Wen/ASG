@@ -12,7 +12,8 @@
 #   R1 越权用 ${CMAKE_SOURCE_DIR}（= 构建根；独立仓里 = 库自己）⇒ 应锚定
 #      ${PROJECT_SOURCE_DIR} / ${CMAKE_CURRENT_SOURCE_DIR}（跟随自身仓）。
 #   R2 向上跳出自身仓的相对路径（${PROJECT_SOURCE_DIR}/.. 或 ${CMAKE_CURRENT_SOURCE_DIR}/..）
-#      ⇒ 典型为跨仓拷资产 `../asg_data_bridge/resource/...`。
+#      ⇒ 典型为跨仓拷资产（历史形态 `../asg_data_bridge/resource/...`；2026-10-08 V5.2.4 后
+#      资产已各归其仓：验证/示例仓自带 `assets/`）。
 #
 # 允许清单（baseline）：已归因、待后续步骤收口的历史耦合。**新增即失败**（棘轮）；
 # 清单里已消失的项只提示、不失败（避免误报）。
@@ -24,12 +25,12 @@ if(NOT DEFINED REPO_ROOT)
 endif()
 
 # <相对路径>|<规则>|<理由>（每条对应**一处**命中）
+# 🎉 **2026-10-08（V5.2.4 落地）允许清单已清零** —— 资产改由**消费仓自带**：
+# `asg_verification/assets/{ToyCar,female02}`；示例侧**弃用 female02**、默认改用同仓 `box.obj`。
+# ⇒ 两条历史豁免（`asg_examples` 取桥仓 female02 / `asg_verification` 资产根指桥仓源码树）**均已消失**。
+# 现状：命中 **0** 处。**此后任何新增都是真耦合，必须改代码，不得加回清单。**
 set(_baseline
-    "asg_examples/CMakeLists.txt|R2|V5.2.4 资产归属定案前，示例仍按相对路径取桥仓的 female02"
-    # 2026-09-29（D96）：`tools/` → `asg_verification/` 后**自动进入扫描面**（glob = `asg_*/`）。
-    # 现只剩**一处**：资产根的默认值（`ASG_VERIFICATION_ASSET_DIR`）仍指桥仓源码树 —— 因为 V5.6
-    # 已把 ToyCar / female02 的两处拷贝改为经该变量（V5.6.3 收口 = V5.2.4 资产归属定案后改由消费侧提供）。
-    "asg_verification/CMakeLists.txt|R2|V5.6.3 前：验证资产根默认指桥仓源码树（ASG_VERIFICATION_ASSET_DIR）"
+    # （空 —— 保留变量形态：将来确有需要时登记，条目必须带「理由 + 收口步骤」）
 )
 
 # 比对键 = 前两段（`file|tag`）；第三段是给人看的理由，**不参与**比对
@@ -110,7 +111,7 @@ if(NOT _violations STREQUAL "")
     message(FATAL_ERROR
         "跨仓耦合审计未通过（新耦合必须修掉，而不是加进允许清单）：${_violations}\n"
         "  · R1 ⇒ 改用「PROJECT_SOURCE_DIR / CMAKE_CURRENT_SOURCE_DIR」这类跟随自身仓的锚点\n"
-        "  · R2 ⇒ 改为「资产由伞仓 / 消费侧提供」，或等资产归属定案（V5.2.4）\n"
+        "  · R2 ⇒ 改为「资产随消费仓自带」或「经包变量由消费侧提供」（V5.2.4 已定案，2026-10-08）\n"
         "  允许清单见 cmake/check_coupling.cmake（每条须带理由与收口步骤）。")
 endif()
 

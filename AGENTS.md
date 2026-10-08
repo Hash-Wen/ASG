@@ -52,9 +52,9 @@ asg_project/                    # 总集工作副本（五仓以**目录**形态
 ├── AGENTS.md                   # 本文件（AI 入口）
 ├── .clang-format · .editorconfig · .gitattributes
 ├── asg_scene_graph/            # ★ 库本体仓（下详；自带 CMake/presets/vcpkg.json/包配置/README/LICENSE）
-├── asg_data_bridge/            # 数据桥仓（模型/图片 → asg 纯数据；assimp + stb；自带同上）
+├── asg_data_bridge/            # 数据桥仓（模型/图片 → asg 纯数据；assimp + stb；**纯代码，不持资产**）
 ├── asg_examples/               # 示例仓（面向使用方演示 API；自带 CMake/README/LICENSE，待 V5.3 补 presets/vcpkg.json）
-├── asg_verification/           # ★ **第 5 仓**：质量保障资产（对拍/基准/排障/探针；注册全部 gpu 门禁）—— MD1 已定（**D96**）
+├── asg_verification/           # ★ **第 5 仓**：质量保障资产（对拍/基准/排障/探针；注册全部 gpu 门禁；**自带 `assets/{ToyCar,female02}`**）—— MD1 已定（**D96**）
 ├── cmake/                      # 总集 CMake 模块（check_changelog / check_coupling /
 │                               #   check_doc_links / consumer_template）
 └── docs/                       # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
@@ -115,8 +115,8 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
-- **`asg_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 **`asg::db`**，不并入顶层 `asg::`；位于 `asg_project/asg_data_bridge/`（与 examples/asg_verification 平级，当前同仓库不分离）。
-- **`asg_verification` 工程**（**第 5 仓**，`decisions.md` **D96**）：质量保障资产 —— 四端对拍（`scene_diff`）/ 材质区分（`material_diff`）/ 并行基准（`mt_stress`）/ 后端最小验证与排障（`gl_minimal`）/ DG 能力探针（`dg_array_probe` / `ibl_probe`）；**`gpu` 门禁的注册地**（31 条）。**不经 asg 封装、直链 DG 四后端**的那几个目标由 `DILIGENT_INSTALL_DIR` 提供路径。与示例的边界见 `asg_verification/CMakeLists.txt` 头部注释。
+- **`asg_data_bridge` 工程**（对齐 vsgXchange）：外部数据读取（obj 等 → asg 纯数据），ReaderWriter 插件式，依赖 asg + assimp + stb；命名空间 **`asg::db`**，不并入顶层 `asg::`；位于 `asg_project/asg_data_bridge/`（与 examples/asg_verification 平级，当前同仓库不分离）；**不持资产**（V5.2.4 定案 2026-10-08：`ToyCar` / `female02` 随**验证仓**自带）。
+- **`asg_verification` 工程**（**第 5 仓**，`decisions.md` **D96**）：质量保障资产 —— 四端对拍（`scene_diff`）/ 材质区分（`material_diff`）/ 并行基准（`mt_stress`）/ 后端最小验证与排障（`gl_minimal`）/ DG 能力探针（`dg_array_probe` / `ibl_probe`）；**`gpu` 门禁的注册地**（31 条）；**自带资产** `assets/{ToyCar,female02}`（V5.2.4 定案，2026-10-08）。**不经 asg 封装、直链 DG 四后端**的那几个目标由 `DILIGENT_INSTALL_DIR` 提供路径。与示例的边界见 `asg_verification/CMakeLists.txt` 头部注释。
 
 ---
 
