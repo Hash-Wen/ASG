@@ -1,0 +1,9 @@
+{
+  "name": "asg-examples",
+  "version-string": "0.1.0",
+  "description": "ASG 示例（面向使用方演示：viewer / checker_texture / data_bridge_demo / model_viewer）。只含本仓自身依赖：glfw3（asg 的窗口与 GL 后端运行期需要它）+ assimp（asg_data_bridge 的包配置会 find_dependency(assimp)，须在本 manifest 可见）。asg / asg_data_bridge 经 find_package 从安装产物取。",
+  "dependencies": [
+    "glfw3",
+    "assimp"
+  ]
+}

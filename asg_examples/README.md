@@ -2,9 +2,10 @@
 
 面向使用方的**演示**（对齐 `vsgExamples`）。项目自身的质量保障工具**不在这里**（它们在总集的 `asg_verification/`）。
 
-> ⚠️ **状态（2026-09-24）**：本仓**尚未**"独立可构建" —— 当前由总集构建（`roadmap_v5` V5.3.1~V5.3.3
-> 待做，且四演示的抽验需 GPU 环境）。库仓 `asg_scene_graph` 已先行独立化，本仓届时按
-> `cmake/consumer_template/` 的同一套接入。
+> ✅ **状态（2026-10-08）**：本仓**已可独立构建**（`roadmap_v5` **V5.3.1** 落地）—— 自带
+> `CMakeLists.txt`（**双形态**：总集 `add_subdirectory` / 独立 `find_package`）、`CMakePresets.json`、
+> `vcpkg.json`；三条坑（`/utf-8` + shader 契约资产部署 + 运行期 DLL **整目录**拷）照
+> `cmake/consumer_template/` 固化。**剩余**：**V5.3.3** 四后端**出窗抽验**（需 GPU 环境，人工）。
 
 ## 示例
 
@@ -12,14 +13,35 @@
 |---|---|---|
 | `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d11/d3d12/gl/vk`） | 需 GPU |
 | `checker_texture` | 程序化棋盘格 → 纹理 → 贴图盒体 | 需 GPU |
-| `data_bridge_demo` | obj 经数据桥导入 → asg 场景图 | 需 GPU |
+| `data_bridge_demo` | obj 经数据桥导入 → asg 场景图 | **控制台**示例（**不需 GPU**、无窗口；打印场景树后退出） |
 | `model_viewer` | 真实 glTF/obj + 贴图 + Trackball 查看 | 需 GPU |
+
+> ⚠️ **运行位置**：示例的默认资产按 **当前工作目录（CWD）** 解析（不是 exe 目录）⇒ 请在 **exe 所在目录**下运行
+> （双击或 `cd` 过去），或给绝对路径：`model_viewer D:\models\x.obj`。2026-10-08 实测：从别处启动 `model_viewer`
+> 会报 `Unable to open file "model_viewer_demo/box.obj"`（示例侧的健壮性可另立一条待办）。
 
 ## 接入方式
 
 **与 `cmake/consumer_template/` 同一套**：`/utf-8`（MSVC）+ shader 契约资产部署（`asg_SHADER_DIR`）+
 运行期 DLL **整目录**拷贝（`asg_RUNTIME_DIR`，勿用不递归的 `$<TARGET_RUNTIME_DLLS:>`）⇒ 本仓本身就是
 "消费方模板"的样板。
+
+## 独立构建
+
+```bash
+# 前置：先把库仓与桥仓构建 + 安装到一个前缀（或用 CMAKE_PREFIX_PATH 指到已有的）
+cd asg_project && cmake --build --preset default --config Debug && cmake --install .build --config Debug
+
+set VCPKG_ROOT=F:\03_WORKSPACE\Clion\.vcpkg
+set ASG_PREFIX_PATH=F:\03_WORKSPACE\Clion\asg_project\.install
+
+cmake --preset default                                   # 独立配置（→ asg_examples/.build）
+cmake --build --preset default --config Debug            # → .build/bin/Debug/*.exe
+```
+
+`ASG_PREFIX_PATH` 必须能 `find_package(asg)` 与 `find_package(asg_data_bridge)`（上面那条 `cmake --install`
+一次装好两个包）。**资产自带**：`box.obj` 随本仓（`data_bridge_demo/`），构建时拷到运行目录；
+**零跨仓路径**（V5.2.4 定案）。
 
 ## 依赖
 

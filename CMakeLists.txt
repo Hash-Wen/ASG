@@ -137,21 +137,13 @@ if(ASG_BUILD_DATA_BRIDGE)
 endif()
 
 # ---------------------------------------------------------------------------
-# 共享 CMake 函数（examples/ 与 asg_verification/ 共用；**伞仓级胶水**，不是库的产物）
+# 共享 CMake 函数：**已于 V5.3 撤销**（伞仓级胶水不再需要）
 # ---------------------------------------------------------------------------
-# shader 部署：把 ASG_SHADER_SOURCE_DIR（**由库仓设定**，见 asg_scene_graph/CMakeLists.txt）
-# 拷到 target 运行目录 shaders/。运行期从 **exe 同目录** shaders/ 读取（见
-# src/backend/scene_pipeline.cpp resolve_shader_file），也可用环境变量 ASG_SHADER_PATH 覆盖：
-# 改 shader 文件无需重编 C++，重跑 exe 即生效。
-# ⚠️ 拆仓后 examples/ 与 asg_verification/ 属**伞仓**，拿不到本函数 ⇒ 走包配置暴露的 `asg_SHADER_DIR`
-#    （V5.0.3 定形态：模板内给等价 add_custom_command 片段，见 cmake/consumer_template/）。
-function(asg_deploy_shaders target)
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_directory
-            ${ASG_SHADER_SOURCE_DIR}
-            $<TARGET_FILE_DIR:${target}>/shaders
-    )
-endfunction()
+# 原 `asg_deploy_shaders()` 已删除：`asg_examples/` 与 `asg_verification/` **各自自带**等价函数
+# （`asg_examples_deploy_shaders()` / `asg_verification_deploy_shaders()`），按 **V5.0.3** 定案形态
+# （"模板内给等价 add_custom_command 片段"，样板见 `cmake/consumer_template/`）实现 ⇒ 拆仓后不依赖伞仓。
+# shader 源目录仍由**库仓**设定（`ASG_SHADER_SOURCE_DIR`，见 asg_scene_graph/CMakeLists.txt）；
+# 各仓优先用它（总集 / 源码树），其次用包暴露的 `asg_SHADER_DIR`（独立构建）。
 
 # ---------------------------------------------------------------------------
 # 示例程序（面向使用方演示 API 用法）

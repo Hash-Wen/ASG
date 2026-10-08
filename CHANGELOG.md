@@ -1751,3 +1751,26 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 
 **边界**：工具**不入库**（`.tools/` 忽略 + `*.exe` 全局忽略）⇒ 换机器/CI 仍需 C27 的显式开关
 （`-DASG_GLTF_VALIDATOR=` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`，见 backlog ②③，**未做**）。
+
+---
+
+## [v5 C29] V5.3.1~V5.3.3 `asg_examples` 独立：双形态 + presets + manifest / Examples Repo Standalone
+
+**日期**：2026-10-08 ｜ **依据**：`roadmap_v5` **V5.3**（依赖 V5.1.5 / V5.0.2 / **V5.2.4 已收口**）。
+
+**变更**：① `asg_examples/CMakeLists.txt` 改为 **V5.6 同款双形态**（`project()` + C++20 + `/utf-8` + 运行期产物目录 +
+`if(NOT TARGET asg::scenegraph) find_package(asg)`；桥仓按"总集**裸名** / 包侧 `asg_data_bridge::`"两态取目标）；
+② 自带 shader 部署（`asg_examples_deploy_shaders`，优先 `ASG_SHADER_SOURCE_DIR`、其次 `asg_SHADER_DIR` —— **V5.0.3 形态**）
+与**运行期 DLL 整目录拷**（`asg_RUNTIME_DIR`，**仅独立构建**生效；总集内同目录 = no-op）；③ 新增本仓 `vcpkg.json`
+（glfw3 + assimp）与 `CMakePresets.json`（`VCPKG_ROOT` / `ASG_PREFIX_PATH` 走环境变量，不猜相对布局）；
+④ 伞仓那个 `asg_deploy_shaders()` **已无人使用 ⇒ 删除**（各仓自带等价物）。
+
+**判据（两条路径都实跑）**：① **总集内**：reconfigure + build ⇒ 四 exe 产出、**EXIT=0** ✓；
+② **独立仓**：`cmake --preset default`（env `VCPKG_ROOT` / `ASG_PREFIX_PATH`）⇒ Configuring done **EXIT=0**，
+build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll` + assimp 链路 DLL + `shaders/`（14）+ `box.obj` ✓；
+③ **起窗冒烟**：`viewer` **四后端** d3d11/d3d12/gl/vk 全部起窗**存活** ✓；`checker_texture` / `model_viewer` ✓；
+`data_bridge_demo` 为**控制台**示例（**无需 GPU**），打印场景树后正常退出 ✓。
+⚠️ 画面正确性 = **人眼抽验**（V5.3.3 未完全关闭）；默认资产按 **CWD** 解析 ⇒ 须在 exe 目录下运行。
+
+**边界**：示例**代码未改**（只动构建 + 文档）；`data_bridge_demo` 原标"需 GPU"**是错的** ⇒ README/根 README 已更正；
+`vcpkg.json` 只放本仓自身依赖（asg / 桥仓仍经 `find_package` 取）。

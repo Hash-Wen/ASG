@@ -315,9 +315,9 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
-| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / asg_data_bridge；`/utf-8` + DLL 整目录拷 + `asg_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | configure 成功 |
-| V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（**默认改用同仓 `box.obj`** —— V5.2.4 定案已弃用 female02；复杂模型走命令行） | V5.2.4 | 四个示例默认参数即可运行 |
-| V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 四个 exe 出窗正常 |
+| V5.3.1 | 按 V5.0 模板接入 | `find_package`（或 FetchContent）取 asg / asg_data_bridge；`/utf-8` + DLL 整目录拷 + `asg_SHADER_DIR` 部署 | V5.1.5、V5.0.2 | ✅ **2026-10-08**：**双形态**（总集 `add_subdirectory` / 独立 `find_package`）+ 自带 `CMakePresets.json` / `vcpkg.json`；**两条路径都实跑** —— 总集 build 四 exe ✓、独立 configure/build **EXIT=0** ✓ |
+| V5.3.2 | 演示资产就位 | `viewer` / `checker_texture` / `data_bridge_demo`（`box.obj` 随仓）/ `model_viewer`（**默认改用同仓 `box.obj`** —— V5.2.4 定案已弃用 female02；复杂模型走命令行） | V5.2.4 | ✅ **2026-10-08**：资产**随本仓**（`box.obj` 两处部署）、**零跨仓路径**；独立运行目录实测含 `shaders/`(14) + 资产 ✓ |
+| V5.3.3 | 四演示独立构建运行 | 四后端 `-m` **手工抽验**（**不作为托管 CI 项**，MD3） | V5.3.2 | 🟡 **部分（2026-10-08）**：`viewer` **四后端**（d3d11/d3d12/gl/vk）+ `checker_texture` + `model_viewer` **起窗存活** ✓；`data_bridge_demo`（**控制台**示例，无需 GPU）输出场景树后正常退出 ✓。⬜ **画面正确性 = 人眼抽验**（自动化判不了）；示例默认资产按 **CWD** 解析 ⇒ 须在 exe 目录下运行（README 已注明） |
 
 #### V5.6 `asg_verification` 独立（2026-09-29 新增 · MD1 定论）
 

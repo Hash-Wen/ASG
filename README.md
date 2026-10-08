@@ -22,7 +22,7 @@
 |---|---|---|
 | `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（干净探针 `EXIT=0`；门禁见其 `README.md`） |
 | `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`；**纯代码，不持资产**） | ✅ **可独立构建**（自带 `CMakeLists.txt` / presets / `vcpkg.json` / 包配置）；**资产策略已定案**（V5.2.4，2026-10-08）；剩余 V5.2.3 / V5.2.5 |
-| `asg_examples/` | 面向使用方的演示（四例，需 GPU） | ⬜ 仍由总集构建（V5.3 待做；已有 `CMakeLists.txt` / `README.md` / `LICENSE`，尚缺 `vcpkg.json` / presets） |
+| `asg_examples/` | 面向使用方的演示（四例；其中 `data_bridge_demo` 是**控制台**示例，不需 GPU） | ✅ **已可独立构建**（V5.3.1，2026-10-08：双形态 + `CMakePresets.json` + `vcpkg.json`；四后端起窗冒烟 ✓） |
 | `asg_verification/` | **质量保障资产**（对拍 / 基准 / 排障 / 探针；注册全部 `gpu` 门禁；自带 `assets/{ToyCar,female02}`） | ✅ **已可独立构建**（V5.6，2026-09-29：自带 CMake / presets / `vcpkg.json`，独立 configure → build `EXIT=0`） |
 | `cmake/` · `docs/` | 构建胶片 / 文档 | 随总集 |
 
@@ -90,7 +90,7 @@ asg_project/                    # 总集（工作副本目录名；四仓以目�
 │   ├── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
 │   └── LICENSE · README.md     #   仓许可（MIT）+ 仓内最短构建 / 消费路径
 ├── asg_data_bridge/            # 数据桥（静态库；自带 CMake / presets / vcpkg.json / cmake 包配置 / README）
-├── asg_examples/               # 示例（四例；自带 CMake / README / LICENSE，待 V5.3 补 vcpkg.json / presets）
+├── asg_examples/               # 示例（四例；自带双形态 CMake / presets / vcpkg.json / README / LICENSE）✅ 可独立构建
 ├── asg_verification/           # ★ **第 5 仓**：质量保障资产（6 个目标 + gpu 门禁注册 + 自带 assets/）；独立化 ✅ V5.6
 ├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / check_doc_links / consumer_template）
 ├── docs/                       # 文档（standards / decisions / planning / reference /

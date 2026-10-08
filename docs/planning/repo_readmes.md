@@ -146,34 +146,9 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 
 ## 4. `asg_examples`（示例）
 
-```markdown
-# asg_examples
-
-面向使用方的**演示**（对齐 `vsgExamples`）。项目自身的质量保障工具**不在这里**
-（它们在总集的 `asg_verification/`）。
-
-## 示例
-
-| 示例 | 演示内容 |
-|---|---|
-| `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d11/d3d12/gl/vk`） |
-| `checker_texture` | 程序化棋盘格 → 纹理 → 贴图盒体 |
-| `data_bridge_demo` | obj 经数据桥导入 → asg 场景图 |
-| `model_viewer` | 真实 glTF/obj + 贴图 + Trackball 查看 |
-
-## 接入方式
-
-**与 `cmake/consumer_template/` 同一套**（`/utf-8` + shader 契约资产部署 + 运行期 DLL 整目录拷贝），
-即本仓本身就是"消费方模板"的样板。
-
-## 依赖
-
-`asg`（MIT）、`asg_data_bridge`（MIT）、`glfw3`（**zlib/libpng**，按 MD9 归本仓）。
-
-## 许可证
-
-MIT。
-```
+**不另立骨架**：该仓 README **已就位为真实文件** —— `asg_examples/README.md`（2026-10-08 独立化，
+`roadmap_v5` **V5.3.1** 落地：双形态 CMake + `CMakePresets.json` + `vcpkg.json`）。拆仓时直接使用该文件
+（含「示例表 / 接入方式（三条坑）/ 独立构建 / 依赖 / 许可证」），并复制根 `LICENSE`。
 
 ## 5. `asg_verification`（第 5 仓）
 
@@ -196,7 +171,7 @@ MIT。
 - 本节内容属 **V5.0 产出**；**拆仓（G5）时**：各节 → 该仓 `README.md`，并复制根 `LICENSE`；
 - **落地进度（2026-09-24，A5）**：§1 / §2 / §3 / §4 四节已按**改名后（`asg_*`）与实测事实**重写并落成真实
   `README.md`（§1 在根 README：四仓关系图 + 现状对齐 + 目录名待改提示；`asg_scene_graph/` 全流程实测 ✓；
-  `asg_data_bridge/` 与 `asg_examples/` 如实标注"尚未独立可构建" ✓）。各仓 README 以**实际文件**为准，
+  `asg_data_bridge/`（2026-09-25 **C7**）与 `asg_examples/`（2026-10-08 **V5.3.1**）**均已独立可构建** ✓）。各仓 README 以**实际文件**为准，
   本文件不再重复其正文；余下 §5（版本策略）待落；
 - 拆仓完成后：本文件**删除或改为指针**，同时更新 `docs/README.md` 文档地图；
 - 许可证若在上游变更 → 回来更新 §「许可证核对结果」表并注明日期。
