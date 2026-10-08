@@ -1670,3 +1670,19 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据（实测三档 A/B/C）**：资产在位 ⇒ `gpu` 组 **31** 条；`-DASG_VERIFICATION_ASSET_DIR=<不存在>` ⇒ **26** 条（−5），且三条跳过原因各打印一次 ✓；再设 `-DASG_VERIFICATION_HIFI_MODEL=<DamagedHelmet.gltf>` ⇒ **27** 条（`gpu_hifi` 在列）✓。
 
 **边界**：资产**物理位置**（现随桥仓 `resource/`）与 **female02 许可声明**（来源 three.js / MIT，仓内无声明）**仍未收口** ⇒ 归 **V5.2.4 剩余项**；DamagedHelmet 上游 `metadata.json`（用于定案 NC 语义）因**网络不可达**待核。
+
+---
+
+## [v5 C25] `AGENTS.md` 事实审查：9 处过期陈述校正 / AGENTS Fact Audit
+
+**日期**：2026-10-03 ｜ **依据**：用户要求「挨个审查」（继根 `README.md` 之后的第二份）。AGENTS.md 是 AI 协作的**唯一入口**，过期陈述会持续误导后续会话。
+
+**最重要的两处（会直接导致错误决策）**：
+- **§5 依赖管理**：原写「**目前只集成 DiligentCore**，后续按需扩展 Tools/FX」—— 与 **D89** 直接矛盾：**DiligentFX 已集成**（`src/backend/ibl_cache.{h,cpp}` 调 `PBR_Renderer::PrecomputeCubemaps`；`src/CMakeLists.txt` 真链 `DiligentFX.lib`）。正确口径 = **Core + FX（仅 IBL 预计算）**；**DiligentTools 仍未集成**（D89「已核前置 ②」已核不需要）。
+- **§3 目录结构**：整棵树仍是**拆仓前**形态 —— 树里 `include/` / `src/` / `examples/` / `tests/` 直挂根下，**实测这四个路径都不存在**（分别在 `asg_scene_graph/` 与 `asg_examples/`），且树里**缺 `asg_scene_graph/` 这一层**。已**重写为五仓形态**（「总集树 + 库本体内部树」两段），并补齐 `cmake/` 真实 4 个模块、`docs/planning` 的**现行 `roadmap_v5.md`** 等 8 个文件、`docs/decisions/decisions.md`（总账）。
+
+**其余 7 处**：§2 当前阶段（「下一里程碑 = 四库拆分」→ **五仓 + v5 推进中**；`gpu` 组 15 → **31**、全量 18 → **45**）；§7-1 通读清单指向 `roadmap_v4`（→ 现行 **`roadmap_v5`**）；§8 常用命令的用例数（3+15=18 → **14+31=45**）与 `tests/` 路径（→ `asg_scene_graph/tests/`）；§8 `find_package` 目标名 `asg::asg` → **`asg::scenegraph`**（实测 `EXPORT_NAME scenegraph` + `NAMESPACE asg::`）；§1-4 功能域清单补 `state/ui/app`（现 **8 域**）；§9 总账范围 `D1~D90` → **`D1~D97`**；§9「当前规划」行改为 **五仓 + 总集（D96）**。
+
+**判据**：`ctest -R doc_` ⇒ **2/2 Passed**（`doc_links` 扫 `AGENTS.md`，无新增悬空链接）；纯文档改动 ⇒ 无构建语义影响。
+
+**边界**：只改**事实陈述**，规则条款（§1 开发准则 / §6 编码规范 / §7 工作约定）**一字未动**；历史面（`CHANGELOG.md` / `archive/` / `roadmap_v4.md` / `decisions` 历史条目）不回溯。

@@ -14,7 +14,7 @@
 
 3. **先跑通最小端到端，再往上加**：系统分层长。先让一个最小的完整链路（如 configure→编译→最小示例）跑起来，再逐步扩展。**绝不为尚未完成的复杂度拆掉当前能跑的东西。**
 
-4. **模块化、关注点分离**：各组件职责单一、边界清晰（对应单库 `asg` 内 `core/maths/nodes/io/backend` 的功能域划分）。
+4. **模块化、关注点分离**：各组件职责单一、边界清晰（对应库内 `core` / `maths` / `nodes` / `state` / `io` / `ui` / `app` / `backend` 八个功能域，见 §4）。
 
 5. **优先成熟的、有人维护的库**：没有明确理由不要自己重写（已用 Diligent Engine 即遵循此条）。
 
@@ -37,59 +37,65 @@ ASG（Agnostic Scene Graph）是一个**个人渲染场景图（scene graph）�
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（15 条）+ 单元组全绿（全量 18/18）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**下一里程碑 = 四库拆分**（`asg` 总集 / `asg_scene_graph` / `asg_examples` / `asg_data_bridge`，总集以 fetch 方式链接三者、四库在 GitHub 建库开源）——**本期不做实现**，见 **D80**。其余 §1 承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（**31** 条）+ 非 GPU 组（**14** 条）全绿（全量 **45**）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**当前里程碑 = v5「五大目标」**（G1 能力 / G2 glTF+PBR / G3 集成 / G4 远期 / **G5 建仓拆分**）——**目标形态已由 D80 的「四库」修订为「五仓 + 总集」**：`asg`（总集）+ `asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**（见 **D96**）。**已在推进**：V5.0 全部完成、V5.1（库仓独立）、V5.2 部分（桥仓可独立构建）、**V5.6 第 5 仓独立可构建**；**G5 的实际搬迁（`subtree split` / 建仓）未动工** ⇒ 现行交接见 `docs/planning/roadmap_v5.md` §8；v4 收官时遗留的承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball ①~③⑤ 未还（`docs/planning/archive/roadmap_v2.md` §4.4，承接清单见 `docs/planning/roadmap_v4.md` §1）。
 
 ---
 
 ## 3. 目录结构
 
 ```
-asg_project/
-├── CMakeLists.txt          # 顶层 CMake（C++20）
-├── CMakePresets.json       # 构建预设（VS 2022 x64 + vcpkg toolchain）
-├── vcpkg.json              # vcpkg manifest 依赖清单
-├── .clang-format           # 代码格式化配置（c++20）
-├── AGENTS.md               # 本文件（AI 入口）
-├── cmake/                  # 共享 CMake 模块（asg 包配置模板 asg-config.cmake.in）
-├── docs/                   # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
-│   ├── README.md           #   文档地图（分类入口，文档增删须回来更新）
-│   ├── standards/          #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
-│   ├── decisions/          #   ② 决策：architecture.md（架构 + ADR）、backlog.md（未决）
-│   ├── planning/           #   ③ 规划：roadmap_v4.md（已收官 2026-09-12）+ archive/（v1~v3 已归档）
-│   ├── reference/          #   ④ 事实：env_variables.md、vsg_migration/（VSG 差异档案，冻结）
-│   ├── troubleshooting/    #   ⑤ 排障：gl_backend.md（GL/DG 后端能力边界与踩坑）
-│   ├── verification/       #   ⑥ 验证：性能基线 / 对拍基准登记
-│   └── audit/              #   ⑦ 审计：core/（core 域 ↔ VSG 逐项对照审计工作区）
-├── include/                # 公共头文件（使用方通过 #include <asg/...> 访问）
-│   └── asg/
-│       ├── export.h        # 统一导出宏 ASG_API
-│       ├── core/           #   基础设施（Object/ref_ptr/Visitor/Allocator…）
-│       ├── maths/          #   数学（vec/mat/quat/transform…）
-│       ├── nodes/          #   场景图（Node/Group/Geometry）
-│       ├── state/          #   渲染状态纯数据（Image/Sampler）
-│       ├── io/             #   日志 + 序列化（Logger、Input/Output、ascii/binary 格式、ObjectFactory）
-│       ├── ui/             #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent）
-│       ├── app/            #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
-│       └── backend/        #   Diligent 渲染后端（render_engine/record_traversal）
-├── src/                    # 源文件（与 include/asg 的域一一对应）
-│   ├── core/
-│   ├── maths/
-│   ├── nodes/
-│   ├── state/
-│   ├── io/
-│   ├── app/
-│   └── backend/
-├── examples/               # 示例程序（面向使用方演示 API 用法；**将来独立成工程**，对齐 VSG 的 vsgExamples）
-├── asg_verification/       # ★ **第 5 仓**：质量保障资产（对拍 / 基准 / 排障 / 探针；6 个目标，注册全部 gpu 门禁）—— MD1 已定「独立成仓」（**D96**），见其 README.md
-├── asg_data_bridge/        # 数据桥工程（对齐 vsgXchange）：外部数据读取（模型/图片 → asg 纯数据，assimp + stb）
-└── tests/                  # 单元测试（Catch2 v3，按域/文件分目录，tag 规范见 tests/README.md）
+asg_project/                    # 总集工作副本（五仓以**目录**形态共存；实际搬迁 = roadmap_v5 G5）
+├── CMakeLists.txt              # 顶层 CMake（C++20；组装四子仓 + 注册门禁）
+├── CMakePresets.json           # 构建预设（VS 2022 x64 + vcpkg toolchain）
+├── vcpkg.json                  # 总集 manifest（catch2 / glfw3 / assimp / stb / rapidjson）
+├── LICENSE · README.md · CHANGELOG.md
+├── AGENTS.md                   # 本文件（AI 入口）
+├── .clang-format · .editorconfig · .gitattributes
+├── asg_scene_graph/            # ★ 库本体仓（下详；自带 CMake/presets/vcpkg.json/包配置/README/LICENSE）
+├── asg_data_bridge/            # 数据桥仓（模型/图片 → asg 纯数据；assimp + stb；自带同上）
+├── asg_examples/               # 示例仓（面向使用方演示 API；自带 CMake/README/LICENSE，待 V5.3 补 presets/vcpkg.json）
+├── asg_verification/           # ★ **第 5 仓**：质量保障资产（对拍/基准/排障/探针；注册全部 gpu 门禁）—— MD1 已定（**D96**）
+├── cmake/                      # 总集 CMake 模块（check_changelog / check_coupling /
+│                               #   check_doc_links / consumer_template）
+└── docs/                       # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
+    ├── README.md               #   文档地图（分类入口，文档增删须回来更新）
+    ├── standards/              #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
+    ├── decisions/              #   ② 决策：decisions.md（**项目级总账**）、architecture.md（架构 + ADR）、backlog.md（未决）
+    ├── planning/               #   ③ 规划：**roadmap_v5.md（现行）** + capability_plan / target_format_mapping /
+    │                           #      gltf_export_modes / repo_readmes / t1_contract_abi / auxiliary_split
+    │                           #      + roadmap_v4.md（已收官 2026-09-12）+ archive/（v1~v3 已归档）
+    ├── reference/              #   ④ 事实：env_variables.md、shader_contract.md、vsg_migration/（差异档案，冻结）
+    ├── troubleshooting/        #   ⑤ 排障：gl_backend.md（GL/DG 后端能力边界与踩坑）
+    ├── verification/           #   ⑥ 验证：性能基线 / 对拍基准登记
+    └── audit/                  #   ⑦ 审计：core/（core 域 ↔ VSG 逐项对照审计工作区）
+```
+
+**库本体（`asg_scene_graph/`）内部**——单库 `asg`（SHARED），命名空间 `asg::`：
+
+```
+asg_scene_graph/
+├── include/asg/                # 公共头（使用方 #include <asg/...>）
+│   ├── export.h                #   统一导出宏 ASG_API
+│   ├── core/                   #   基础设施（Object/ref_ptr/Visitor/Allocator…）
+│   ├── maths/                  #   数学（vec/mat/quat/transform…）
+│   ├── nodes/                  #   场景图（Node/Group/Geometry）
+│   ├── state/                  #   渲染状态纯数据（Image/Sampler）
+│   ├── io/                     #   日志 + 序列化（Logger、Input/Output、ascii/binary 格式、ObjectFactory）
+│   ├── ui/                     #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent）
+│   ├── app/                    #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
+│   └── backend/                #   Diligent 渲染后端（render_engine/record_traversal）
+├── src/                        # 源文件（与 include/asg 的域一一对应）
+├── resources/shaders/          # shader 契约资产（随库安装到 share/asg/shaders）
+├── tests/                      # 单元测试（Catch2 v3，按域/文件分目录；tag 规范见其 README.md）
+├── cmake/                      # 包配置模板（asg-config.cmake.in）
+└── CMakeLists.txt · CMakePresets.json · vcpkg.json · README.md · LICENSE
 ```
 
 ---
 
 ## 4. 核心库分层与依赖
 
-asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `asg::`，头文件统一放在 `include/asg/<域>/`，源文件在 `src/<域>/`。
+asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `asg::`，头文件统一放在 `include/asg/<域>/`，源文件在 `src/<域>/`。**库本体位于 `asg_scene_graph/` 仓**（该仓自带顶层 CMake / presets / `vcpkg.json` / 包配置，已可独立构建；导出目标为 **`asg::scenegraph`**）。
 
 **功能域划分**：
 
@@ -117,7 +123,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 ## 5. 依赖管理约定
 
 - **vcpkg**：manifest 模式（`vcpkg.json`），本机 vcpkg 位于 `F:\03_WORKSPACE\Clion\.vcpkg`，通过 `CMakePresets.json` 注入 toolchain。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（asg_data_bridge 模型/图片加载）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `asg/io/extras.h` 可见）**。
-- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。asg 通过 `src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。目前只集成 DiligentCore，后续按需扩展 Tools/FX。
+- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；本地源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。asg 通过 `asg_scene_graph/src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。**集成现状（2026-10-03 校正）**：**DiligentCore + DiligentFX 已集成** —— FX 用于 IBL 预计算（`backend/ibl_cache` 调 `PBR_Renderer::PrecomputeCubemaps`，见 **D89**），链接见 `src/CMakeLists.txt` 的 `DILIGENT_FX_LIB_DIR`；**DiligentTools 仍未集成**（D89「已核前置 ②」已核明确不需要）。
   - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
   - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），asg 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
@@ -183,7 +189,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 ## 7. 工作约定（针对 AI 助手）
 
 1. **大任务先拆解，后动手**：承接大任务（跨文件、跨域、多步骤的里程碑任务）时，先完成拆解再开写，不直接动手：
-   - **评估整体任务**：通读相关文档（`AGENTS.md`、路线图 `docs/planning/roadmap_v4.md`（**v4 已收官 2026-09-12**；下一里程碑 = 四库拆分 **D80**，未排期）、涉及域的架构说明），明确任务范围、目标与验收标准；
+   - **评估整体任务**：通读相关文档（`AGENTS.md`、**现行路线图 `docs/planning/roadmap_v5.md`**（五大目标 G1~G5；`roadmap_v4.md` 已收官 2026-09-12）、涉及域的架构说明），明确任务范围、目标与验收标准；
    - **对齐里程碑**：确认任务归属当前哪个里程碑/步骤（如 B1~B5 / C1~C5 / D1~D5），只做该步，不越界抢跑后续里程碑；
    - **确认整体技术路线**：关键技术决策先与用户对齐（见第 2 条「先确认，后动手」），优先参考 VSG 已验证模式，不临时发明新方案；
    - **拆解任务**：把任务拆成可独立验证的子任务，标清依赖关系（对应路线图「依赖」列）；
@@ -245,8 +251,8 @@ cmake --preset default
 # 构建
 cmake --build --preset default
 
-# 测试（组织/tag/命名规范见 tests/README.md）
-ctest --preset default                    # 全部（单元组 3 条 + GPU 集成组 gpu 15 条 = 18，≈37s）
+# 测试（组织/tag/命名规范见 asg_scene_graph/tests/README.md）
+ctest --preset default                    # 全部（非 GPU 组 14 条 + GPU 集成组 gpu 31 条 = 45；GPU 组 ≈190s）
 ctest --preset default -R asg_core        # 只跑 core 域组
 ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
 asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
@@ -255,7 +261,7 @@ asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（
 cmake --install .build --config Debug      # → <prefix>/（默认 .install，见 CMakePresets）
 
 # 外部工程消费（以 install 产物为唯一依赖，不需要源码树）
-#   find_package(asg CONFIG REQUIRED) → asg::asg / asg_SHADER_DIR / asg_RUNTIME_DIR
+#   find_package(asg CONFIG REQUIRED) → asg::scenegraph / asg_SHADER_DIR / asg_RUNTIME_DIR
 #   配置：-DCMAKE_PREFIX_PATH=<prefix>；消费方须自带 /utf-8 并拷贝运行期 DLL
 #   （完整前置清单见 docs/decisions/backlog.md「examples 独立成工程」）
 
@@ -274,10 +280,10 @@ clang-format -i <file>
 | 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
 | 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
-| **项目级决策总账** | `docs/decisions/decisions.md`（D1~D90 + P 待定） | 决策落定 / 状态演进时 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~**D97** + P 待定） | 决策落定 / 状态演进时 |
 | **对外概览**（里程碑 / 能力 / 目标格式 / 依赖） | `README.md`（根） | 每个里程碑结束 + 对外能力或目标格式变更时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
-| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**五大目标 G1~G5**，进行中；其中 G5 = 四库拆分，见 §0~§8 详案、§3 六项待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
+| 当前规划 / 里程碑状态 | `docs/planning/roadmap_v5.md`（**五大目标 G1~G5**，进行中；其中 G5 = 建仓拆分 —— 目标形态为 **五仓 + 总集**（`decisions.md` **D96**），见 §0~§8 详案；**MD1 已定**，其余待拍板）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |
 | 变更流水 / 验收数据 | `CHANGELOG.md` | 每个里程碑 |
 | 未决方向 / 想法 | `docs/decisions/backlog.md` | 有想法即记档 |
 | 运行期开关 | `docs/reference/env_variables.md` | 新增 / 删除开关时 |
