@@ -1717,3 +1717,15 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 ⚠️ **另记（与本轮无关）**：本机非 GPU 组为 **7** 而非 14 —— `glTF-Validator` 已不在本机
 （`.ai_scratch/gltfval/` 被清、`.tools/` 不存在），7 条 external 用例**静默不注册**（`ASG_REQUIRE_GLTF_VALIDATOR=OFF`）
 ⇒ 属环境缺失，见 `docs/planning/roadmap_v5.md` 待办；库仓已提供 `-DASG_REQUIRE_GLTF_VALIDATOR=ON` 可让它报错而**不是静默跳过**。
+
+---
+
+## [v5 C27] glTF-Validator 放置点固定化 + 缺失风险登记 / Pin the Validator Location
+
+**日期**：2026-10-08 ｜ **依据**：C26 边界记录的"7 条 external 用例静默不注册"。
+
+**变更**：① **固定放置点 = `asg_scene_graph/.tools/gltf_validator/`**（库仓稳定工具位，`asg_scene_graph/CMakeLists.txt` 自动搜索 HINTS **第一项**）—— 不再用 `.ai_scratch/gltfval/`（`AGENTS.md` §7-8 的**临时区**，正是本次丢工具的成因）；② 该目录**入库一份说明 `README.md`**（下载来源 / 为何放这里 / 三步自检 / CI 显式开关），`.gitignore` 加**反忽略链**（`*.exe` 仍不入库）；③ `docs/decisions/backlog.md` 登记该风险 —— 与 **C20** 同型（门禁**静默**少一组）。
+
+**判据**：`git check-ignore -v` ⇒ README 命中**反忽略**规则（`!.` 规则 ⇒ 可见）、`gltf_validator.exe` 命中忽略规则 ✓；`git status` 可见 `asg_scene_graph/.tools/` ✓。
+
+**边界**：**未下载**工具本体（本机网络曾不可达）⇒ 7 条用例**仍不注册**，直到手动放置；CI 侧处置（`-DASG_GLTF_VALIDATOR=<abs>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`）已写进该说明与 backlog。

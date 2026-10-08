@@ -58,8 +58,15 @@ Thumbs.db
 .ai_scratch/
 
 # 本地外部工具位：如官方 glTF-Validator（gltf_validator.exe，见顶层 CMakeLists 的
-# ASG_GLTF_VALIDATOR）——二进制工具，不纳入版本控制
+# ASG_GLTF_VALIDATOR）——二进制工具，不纳入版本控制（`*.exe` 亦已全局忽略）
 .tools/
+# 例外：**库仓工具位**留一份说明入库（从哪下载 / 放哪 / 怎么自检）——2026-10-08 实测"工具丢了没人知道"
+# （门禁 14 → 7 且不报警，见 CHANGELOG C26 边界与 decisions/backlog.md 同日条目）
+!/asg_scene_graph/.tools/
+/asg_scene_graph/.tools/*
+!/asg_scene_graph/.tools/gltf_validator/
+/asg_scene_graph/.tools/gltf_validator/*
+!/asg_scene_graph/.tools/gltf_validator/README.md
 
 # AI 工具工作区：CodeBuddy 的项目级数据（记忆/自动化/会话状态等）——**工具数据、非源码**，不纳入版本控制
 .codebuddy/

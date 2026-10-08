@@ -724,3 +724,26 @@ FX 的 IBL 全链路（建 `PBR_Renderer` → BRDF LUT → cube RT → `Precompu
 
 "顶 / 底视角"未覆盖。是否需要取决于将来是否出现只在俯仰方向暴露的缺陷（法线贴图 / 遮挡）。
 
+---
+
+## 2026-10-08：glTF-Validator 缺失 ⇒ 官校 7 条**静默不注册**（待办 · 环境侧）
+
+**现象（实测）**：`cmake --preset default --fresh` 后 `ctest -N -LE gpu` = **7**（应 **14**）——
+`gltf_external_validate*` 那 **7 条不注册**。`CMakeCache.txt` 中 `ASG_GLTF_VALIDATOR:FILEPATH=`（空）、
+`ASG_REQUIRE_GLTF_VALIDATOR:BOOL=OFF`。
+
+**根因**：工具**已不在本机** —— 原放置点 `.ai_scratch/gltfval/` **被清**（该目录按 `AGENTS.md` §7-8 属临时区）、
+`.tools/` 不存在。库仓逻辑（`asg_scene_graph/CMakeLists.txt` L76-91）：找不到 ⇒ **不注册**
+（"本地没这工具也能全量跑绿"是**设计**，不是 bug；但"**不报警**"是风险面）。
+
+**与 C20 同型**：同属"门禁静默少一条 / 少一组"（C20 = `add_test` 注册顺序；本条 = 环境缺失）。
+
+**处置**：
+- ✅ **已做（2026-10-08）**：固定放置点 = **`asg_scene_graph/.tools/gltf_validator/`**（库仓稳定工具位，
+  CMake HINTS 第一项），并**入库一份说明** `README.md`（`.gitignore` 已加反忽略；`*.exe` 仍不入库）；
+  `.ai_scratch/` 不再承担长期存放。
+- ⬜ **待做**：① 下载 `gltf_validator-2.0.0-dev.3.10-win64.zip` 解压到该目录（本机网络曾不可达）；
+  ② 关键环境改用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + **`-DASG_REQUIRE_GLTF_VALIDATOR=ON`** —— 让"缺失"
+  变成 configure **报错**而不是静默少 7 条；③ **MD3** 的 CI 范围（Windows + Linux 托管）落地时，
+  把该开关写进 workflow。
+
