@@ -1729,3 +1729,25 @@ blob（`maxblob` 1417~4341）—— 而它同日被证明是**上一节那个采
 **判据**：`git check-ignore -v` ⇒ README 命中**反忽略**规则（`!.` 规则 ⇒ 可见）、`gltf_validator.exe` 命中忽略规则 ✓；`git status` 可见 `asg_scene_graph/.tools/` ✓。
 
 **边界**：**未下载**工具本体（本机网络曾不可达）⇒ 7 条用例**仍不注册**，直到手动放置；CI 侧处置（`-DASG_GLTF_VALIDATOR=<abs>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`）已写进该说明与 backlog。
+
+---
+
+## [v5 C28] glTF-Validator 就位：官校 7 条门禁恢复 / Validator Provisioned
+
+**日期**：2026-10-08 ｜ **依据**：C27 固定的放置点 + `backlog.md` 同日条目的「① 待下载」。
+
+**变更**：① 下载官方 `gltf_validator-2.0.0-dev.3.10-win64.zip`（**2,320,898 B** = 官方资产清单字节数）并解压，
+`gltf_validator.exe`（5,520,896 B）+ 包内 `LICENSE` / `NOTICES`（Apache-2.0）落到 **`asg_scene_graph/.tools/gltf_validator/`**；
+② 该目录 `README.md` 补**版本 / 大小 / SHA256 / SHA512 锚点**与**本机下载通道**实测；③ backlog ① 标 ✅。
+
+**判据**：① `gltf_validator.exe --version` ⇒ `glTF 2.0 Validator, version 2.0.0-dev.3.10` ✓；
+② 配置期 ⇒ `-- glTF-Validator: <路径> ⇒ 注册外部校验用例 gltf_external_validate` ✓
+（**C27 里"未实证的发现链"至此被实证**）；③ `ctest -N -LE gpu` ⇒ **14**（C26 时 = 7）✓；
+④ 7 条 `gltf_external_validate*` ⇒ **7/7 Passed**（1.69s）✓。
+
+**⚠️ 环境教训（新，已入 `AGENTS.md` §7-12）**：本机 shell **无直连外网**（`curl` 连 `github.com:443` 超时），
+但**系统代理只配在 WinINET**（`ProxyServer=127.0.0.1:7890`），而 **`curl` 默认不读 WinINET**
+⇒ 用 `Invoke-WebRequest`（PS 5.1 走 WinINET）或 `curl -x`。这条曾让"直连下载"连续失败两次。
+
+**边界**：工具**不入库**（`.tools/` 忽略 + `*.exe` 全局忽略）⇒ 换机器/CI 仍需 C27 的显式开关
+（`-DASG_GLTF_VALIDATOR=` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`，见 backlog ②③，**未做**）。

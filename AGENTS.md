@@ -240,6 +240,17 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
     - **报错 ≠ 动作失败**：脚本报错后**必须另查实际产物**（本次 = 查 `CHANGELOG.md` 行数 1598 与备份 1632、
       确认段落标题在不在）—— 与上一条"占用失败 vs 内容未变"同一判据：**只信产物，不信退出码与日志** ✓。
 
+12. **外网下载通道与完整性（2026-10-08 实测）**：本机 shell **无直连外网**（`curl https://github.com/...`
+    直接 `Failed to connect ... :443`），而**系统代理只配在 WinINET**
+    （`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyServer=127.0.0.1:7890`）
+    —— **`curl` 默认不读 WinINET**。规矩：
+    - **下载工具 / 资产先试 `Invoke-WebRequest`**（PowerShell 5.1 走 WinINET），或显式 `curl -x <host:port>`；
+      两者都失败再按"无网络"处理，**别在同一通道上连试**；
+    - **完整性看官方清单，不只看"下到了"**：比对**上游公布的字节数**（本次 win64 zip = **2,320,898 B**）＋
+      本地 `Get-FileHash`（SHA256/SHA512 记进 `asg_scene_graph/.tools/gltf_validator/README.md`）——
+      "下到了文件" ≠ "下对了文件"；
+    - 工具本体**不入库**（`.tools/` 忽略、`*.exe` 全局忽略），**只把说明与锚点入库**。
+
 ---
 
 ## 8. 常用命令

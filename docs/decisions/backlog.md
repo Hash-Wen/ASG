@@ -742,8 +742,11 @@ FX 的 IBL 全链路（建 `PBR_Renderer` → BRDF LUT → cube RT → `Precompu
 - ✅ **已做（2026-10-08）**：固定放置点 = **`asg_scene_graph/.tools/gltf_validator/`**（库仓稳定工具位，
   CMake HINTS 第一项），并**入库一份说明** `README.md`（`.gitignore` 已加反忽略；`*.exe` 仍不入库）；
   `.ai_scratch/` 不再承担长期存放。
-- ⬜ **待做**：① 下载 `gltf_validator-2.0.0-dev.3.10-win64.zip` 解压到该目录（本机网络曾不可达）；
-  ② 关键环境改用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + **`-DASG_REQUIRE_GLTF_VALIDATOR=ON`** —— 让"缺失"
-  变成 configure **报错**而不是静默少 7 条；③ **MD3** 的 CI 范围（Windows + Linux 托管）落地时，
-  把该开关写进 workflow。
+- ✅ **已做（2026-10-08 同日）**：① 工具**已下载就位** —— `gltf_validator-2.0.0-dev.3.10-win64.zip`
+  （**2,320,898 B**，与官方资产清单一致）解压到该目录；**版本 / 哈希 / 本机下载通道**见该目录 `README.md`。
+  门禁**恢复 14/14**（7 条官校 **7/7 Passed**，1.69s）。
+- ⬜ **待做**：② 关键环境改用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + **`-DASG_REQUIRE_GLTF_VALIDATOR=ON`**
+  —— 让"缺失"变成 configure **报错**而不是静默少 7 条；③ **MD3** 的 CI 范围（Windows + Linux 托管）
+  落地时把该开关写进 workflow（GitHub runner 有外网 ⇒ 届时可评估 **vcpkg overlay port** 方案，
+  让"工具就位"进 vcpkg 依赖而不是靠目录约定）。
 

@@ -5,6 +5,10 @@
 `gltf_validator.exe` **本身不入库**（`.gitignore` 的 `.tools/` + 全局 `*.exe` 双重忽略），
 **只有本说明文件入库**。
 
+> ✅ **已就位（2026-10-08）**：本目录含 `gltf_validator.exe`（**5,520,896 B**）= 官方
+> `gltf_validator-2.0.0-dev.3.10-win64.zip` 解压产物，以及包内 `LICENSE` / `NOTICES`（**Apache-2.0**）。
+> 自检：`gltf_validator.exe --version` ⇒ `glTF 2.0 Validator, version 2.0.0-dev.3.10` ✓
+
 ## 为什么放这里，而不是 `.ai_scratch/`
 
 - `.ai_scratch/` 按 `AGENTS.md` **§7-8** 是**一次性 / 可丢弃**的临时区。2026-10-08 实测代价：
@@ -23,7 +27,21 @@
 - 下载 / 用法指引另见 `asg_scene_graph/cmake/validate_gltf.cmake` 注释与
   `docs/planning/gltf_export_modes.md` §8（验收项 2「可被第三方读」）
 
-## 放好后三步自检
+**本次实际取值（2026-10-08，可作再下载时的比对锚点）**：zip **2,320,898 B**（= 官方资产清单字节数）
+
+```
+SHA256 = C5068F51205DEEDC28ACC3529EE7E11EE60E853454F673093398EBA80142202C
+SHA512 = 923E66AAB00146FFAE1B545BF606C28B4F3F05476EB4BDDFAC6F3283760202D956C18A30E9983D0796388737F94B0FC33E6FDF0722E42F6DFC0B512C619A4885
+```
+
+⚠️ **本机下载通道（2026-10-08 实测，代价两条失败命令）**：shell **无直连外网** —— `curl` 连
+`github.com:443` 直接超时；但**系统代理只配在 WinINET**
+（`HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`：`ProxyEnable=1` /
+`ProxyServer=127.0.0.1:7890`），而 **`curl` 默认不读 WinINET**。⇒ 用 **`Invoke-WebRequest`**
+（PowerShell 5.1 走 WinINET，实测下载成功且字节数与官方清单一致），或显式 `curl -x 127.0.0.1:7890`。
+（同一教训已记入 `AGENTS.md` §7-12。）
+
+## 放好后三步自检（2026-10-08 已实跑 ✓）
 
 ```bash
 # 1) 工具本身能跑
@@ -37,6 +55,10 @@ cmake --preset default
 ctest --preset default -N -LE gpu          # 期望 Total Tests: 14（缺失时为 7）
 ctest --preset default -C Debug -R gltf_external_validate
 ```
+
+**本次实测结论**：① `--version` ⇒ `glTF 2.0 Validator, version 2.0.0-dev.3.10` ✓；
+② 配置期打印 `-- glTF-Validator: <路径> ⇒ 注册外部校验用例 gltf_external_validate` ✓（**发现链已被实证，非假设**）；
+③ `ctest -N -LE gpu` = **14** ✓（缺失时 7）；④ 7 条 `gltf_external_validate*` = **7/7 Passed**（1.69s）✓。
 
 ## CI / 关键环境：别依赖目录约定
 
