@@ -2,6 +2,7 @@
 
 #include <asg/app/window.h>
 
+#include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/ui/key_event.h>
 #include <asg/ui/pointer_event.h>
@@ -43,6 +44,11 @@ struct Impl
     // 首帧内容是否已上屏（glfwShowWindow 只调一次）。窗口创建时隐藏，首次
     // render_frame 完成 Present 后再显示，避免"先显示空窗口 → 白屏一闪"。
     bool content_shown = false;
+
+    // 最近一次 render_frame(view) 的 view：缩放回调靠它**在模态拖拽期间**立刻补一帧（见下）。
+    ref_ptr<View> last_view;
+    // 缩放回调重入保护（回调里会再入 render_frame → Present）。
+    bool in_size_callback = false;
 };
 
 namespace
@@ -149,6 +155,61 @@ ButtonMask button_mask_for_glfw_button(int button)
         case 4: return BUTTON_MASK_5;
         default: return BUTTON_MASK_OFF;
     }
+}
+
+// ---------------------------------------------------------------------------
+// 帧缓冲尺寸落地的**唯一入口**（每帧轮询与 GLFW 回调两条路共用）
+//
+// 修 backlog 2026-09-12「窗口缩放」的两个独立缺陷：
+//   ① **不跟随**：此前**未注册任何 resize 回调**，只靠主循环每帧轮询 ⇒ Windows 交互式拖拽
+//      （模态 resize 循环占住消息泵）时"拖着不动、松手才跳"。修法 = 注册
+//      `glfwSetFramebufferSizeCallback`，并在回调里**立刻补一帧**（模态循环里消息仍会被分发）。
+//   ② **比例变了**：viewport 本来就跟（取自 render target），错的是**相机投影** —— aspect 是
+//      示例里的编译期常量（`set_perspective(k_fov_y, 16.0f/9.0f, …)`），全库没有"尺寸变了 →
+//      重算投影"的点 ⇒ 画面被拉伸。修法 = 这里把新尺寸的 aspect 交给相机
+//      （`Camera::set_aspect_ratio`：只换 aspect、保留 fov/near/far；自定义投影矩阵的相机不受影响）。
+// 主循环里的轮询路径**保留为兜底**（其他平台 / 事件缺失时仍能收敛到正确尺寸）。
+// ---------------------------------------------------------------------------
+void apply_framebuffer_size(Impl& impl, int width, int height, View* view)
+{
+    impl.fb_width = width;
+    impl.fb_height = height;
+    impl.render_engine.resize(width, height);
+
+    if (view != nullptr && width > 0 && height > 0)
+    {
+        if (ref_ptr<Camera> camera = view->camera())
+        {
+            camera->set_aspect_ratio(static_cast<float>(width) / static_cast<float>(height));
+        }
+    }
+}
+
+// GLFW 帧缓冲尺寸回调（用 **framebuffer** 而非 window size：前者已含 DPI 缩放）：
+// 更新尺寸 → 交换链 resize → 相机 aspect 跟随 → **立刻出一帧**（拖拽期间跟手）。
+void framebuffer_size_callback(GLFWwindow* window, int width, int height)
+{
+    auto* impl = static_cast<Impl*>(glfwGetWindowUserPointer(window));
+    if (impl == nullptr || impl->owner == nullptr)
+    {
+        return;
+    }
+    if (width == impl->fb_width && height == impl->fb_height)
+    {
+        return; // 尺寸没变（回调可能被重复触发）
+    }
+    if (impl->in_size_callback)
+    {
+        return; // 防重入：下面会在回调里再入 render_frame → Present
+    }
+
+    impl->in_size_callback = true;
+    apply_framebuffer_size(*impl, width, height, impl->last_view.get());
+    if (impl->last_view)
+    {
+        impl->owner->render_frame(impl->last_view);
+    }
+    impl->in_size_callback = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -315,6 +376,8 @@ Window::Window(const WindowTraits& traits) : impl_(std::make_unique<Impl>(traits
     glfwSetScrollCallback(impl_->glfw_window, scroll_callback);
     glfwSetWindowFocusCallback(impl_->glfw_window, window_focus_callback);
     glfwSetWindowCloseCallback(impl_->glfw_window, window_close_callback);
+    // 缩放跟随（见 framebuffer_size_callback 上方说明）：回调里补帧 ⇒ 拖拽期间不漏帧。
+    glfwSetFramebufferSizeCallback(impl_->glfw_window, framebuffer_size_callback);
 
     // 按需设置窗口位置（负值表示交由系统级联放置）。注意 glfwSetWindowPos 的 x/y 是
     // 客户区左上角坐标，标题栏/边框位于其上方与左侧，传 0 会把标题栏推出屏幕外。
@@ -398,15 +461,16 @@ void Window::render_frame(const ref_ptr<View>& view)
         return;
     }
 
-    // 同步帧缓冲尺寸：窗口缩放时调整交换链。
+    // 记住本帧的 view：缩放回调要靠它**在模态拖拽期间**立刻补一帧（见 framebuffer_size_callback）。
+    impl_->last_view = view;
+
+    // 同步帧缓冲尺寸（**兜底路径**，主修在 framebuffer_size_callback）：调整交换链 + 相机 aspect。
     int fb_width = 0;
     int fb_height = 0;
     glfwGetFramebufferSize(impl_->glfw_window, &fb_width, &fb_height);
     if (fb_width != impl_->fb_width || fb_height != impl_->fb_height)
     {
-        impl_->fb_width = fb_width;
-        impl_->fb_height = fb_height;
-        impl_->render_engine.resize(fb_width, fb_height);
+        apply_framebuffer_size(*impl_, fb_width, fb_height, view.get());
     }
 
     // ⚠️ 显示判据是"**这一帧真的画了内容**"，不是"调用过一次 render_frame"（2026-09-15 修）：

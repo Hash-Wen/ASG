@@ -100,6 +100,7 @@ int main(int argc, char* argv[])
     // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
     // 立方体单位尺寸 [-0.5, 0.5]^3，相机 z=2.5 观察，略侧视以同时看到两个面。
     auto camera = asg::Camera::create();
+    // aspect 只是**初始值**（16:9 = 默认窗口）：窗口缩放后由 `Window` 自动跟随重算（2026-10-08）。
     camera->set_perspective(3.14159265f / 3.0f, 16.0f / 9.0f, 0.1f, 100.0f);
     camera->set_look_at(asg::vec3{0.5f, 0.3f, 2.5f}, asg::vec3{0.0f, 0.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f});
 

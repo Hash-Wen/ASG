@@ -1818,3 +1818,28 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 
 **边界**：开发态的**远端 URL 仍是占位**（五仓建库 = V5.5.2 后替换）；探针本体可丢弃（`.ai_scratch/`），
 **长期证据**已登记 `docs/verification/README.md` §3；未改任何库 / 门禁判据。
+
+---
+
+## [v5 C32] 修 P0「窗口缩放」（不跟随 + 比例失真）/ Fix P0 Window Resize
+
+**日期**：2026-10-08 ｜ **依据**：`docs/decisions/backlog.md` 2026-09-12 能力审计的 **P0 真 bug（用户可见）**。
+
+**根因（两条独立缺陷）**：① **不跟随** —— `Window` **未注册任何 resize 回调**，只靠主循环每帧轮询
+`glfwGetFramebufferSize` ⇒ Windows 交互式拖拽（模态 resize 循环占住消息泵）时"拖着不动、松手才跳"；
+② **比例失真** —— viewport 本来就跟（取自 render target），错的是**相机投影**：aspect 是示例里的
+**编译期常量**，全库没有"尺寸变了 → 重算投影"的点。
+
+**修法**：① `src/app/window.cpp` 注册 `glfwSetFramebufferSizeCallback`，并把尺寸落地收敛为**唯一入口**
+`apply_framebuffer_size()`（回调与每帧轮询共用）；回调里**立刻补一帧**（缓存 `last_view` + 重入保护）；
+② `Camera` **保存** fov / aspect / near / far 并新增 **`set_aspect_ratio()`**（只换 aspect 重算投影；
+`set_projection_matrix()` 传自定义矩阵后自动停用 —— 不覆盖用户矩阵）；`Window` 在尺寸落地时对
+`view->camera()` 调用它。示例 / 验证里 5 处 aspect 常量**保留为初始值**并加注（不再需人工维护）。
+
+**判据**：① `ctest -R asg_app` ⇒ **Passed**；`asg_tests.exe "[app]"` ⇒ **2 用例 / 7 断言全过** ✓
+（含"投影确实变了"与"等价于以新 aspect 重算"两条正例，及"不覆盖自定义矩阵 / 忽略非法值"两条边界）；
+② 非 GPU 组 **14 → 15**（新增 `asg_app` 组）并全绿 ✓；③ ① 的交互效果 = **示例出窗手工抽验**（自动化判不了）。
+
+**边界**：**未动** `Camera::Viewport` / `set_viewport`（全库零调用的死代码，另记待决）；未改后端 viewport /
+交换链逻辑（本已正确）；门禁条数引用（`AGENTS.md` §8 / 根 `README.md` / `verification/README.md` §6 /
+校验器说明 / `tests/README.md`）已同步为 **15**。

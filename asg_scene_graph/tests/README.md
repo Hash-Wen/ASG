@@ -34,6 +34,7 @@ TEST_CASE("core/array3d.h 3D 访问/拷贝/比较", "[core][array3d][data][compa
 ```bash
 # CTest 组
 ctest --preset default -R asg_core    # 只跑 [core] 组
+ctest --preset default -R asg_app     # 只跑 [app] 组（camera 的缩放投影重算）
 ctest --preset default -R asg_all     # 全量
 ctest --preset default -N             # 列出已注册测试
 

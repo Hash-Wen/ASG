@@ -293,6 +293,14 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    - **比例变了**：**viewport 其实是对的**（`modern_path.cpp:119-128` 取自 render target 尺寸，交换链会 resize）；**错的是相机投影**——`aspect` 是**编译期常量**（`examples/*/main.cpp` 构造期 `set_perspective(k_fov_y, 16.0f/9.0f, …)`），**全库无 resize 后重算 projection 的代码** → 画面被拉伸。
    - 附带：`Camera::Viewport` / `set_viewport`（`camera.h:30-36,60`）**全库零调用**（死代码，语义可疑）。
 
+   > ✅ **已修（2026-10-08）**：① 注册 `glfwSetFramebufferSizeCallback`（`Window` 构造内），回调里
+   > **更新尺寸 → 交换链 resize → 相机 aspect 跟随 → 立刻补一帧** ⇒ 模态拖拽期间"跟手"；
+   > ② `Camera` **保存投影参数**并新增 `set_aspect_ratio()`（只换 aspect 重算投影；`set_projection_matrix()`
+   > 传自定义矩阵后自动停用，不覆盖用户矩阵）⇒ 比例不再失真；每帧轮询保留为**兜底**路径。
+   > **回归**：新增 **`asg_app`** CTest 组（`tests/app/camera_test.cpp`，2 用例 / 7 断言）把 ② **断言化**；
+   > ① 属交互 / GPU 面 ⇒ 由示例出窗**手工抽验**（V5.3.3）。
+   > **未动**：附带项（`Camera::Viewport` / `set_viewport` 死代码）—— 留待决定"接上 or 删除"。
+
 2. **鼠标手感**（`src/app/trackball.cpp`）——5 个具体成因，非玄学：
    ① 灵敏度与 **framebuffer 像素尺寸**耦合（`:96` `x/width` 归一化；`:77` `world_per_pixel` 用 `height`）→ **DPI / 窗口尺寸改变手感**；
    ② **无平滑/阻尼/惯性**（`trackball.h:10-12` 明示不实现）；

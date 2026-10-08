@@ -137,6 +137,7 @@ int main(int argc, char* argv[])
     auto scene = build_scene(count);
 
     // 相机：从 +x+y+z 方向斜视网格中心，视野覆盖整片网格。
+    // ⚠️ `k_aspect` 只是**初始值**：窗口缩放后由 `Window` 自动跟随重算（2026-10-08，见 camera.h）。
     constexpr float k_fov_y = 3.14159265f / 3.0f;
     constexpr float k_aspect = 16.0f / 9.0f;
     const float per_row = std::sqrt(static_cast<float>(count));

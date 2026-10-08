@@ -401,6 +401,7 @@ int main(int argc, char* argv[])
     const float radius = asg::length(size) * 0.5f;
 
     // 相机视野：垂直 60°，aspect 与默认窗口 1280x720 匹配。
+    // ⚠️ `k_aspect` 只是**初始值**：窗口缩放后由 `Window` 自动跟随重算（2026-10-08，见 camera.h）。
     constexpr float k_fov_y = 3.14159265f / 3.0f;
     constexpr float k_aspect = 16.0f / 9.0f;
 

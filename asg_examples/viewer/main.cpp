@@ -96,6 +96,7 @@ asg::ref_ptr<asg::Node> build_scene()
 int main(int argc, char* argv[])
 {
     // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
+    // ⚠️ 这里的 aspect 只是**初始值**：窗口缩放后由 `Window` 调 `Camera::set_aspect_ratio` 自动跟随（2026-10-08）。
     auto camera = asg::Camera::create();
     camera->set_perspective(3.14159265f / 3.0f, 16.0f / 9.0f, 0.1f, 100.0f);
     camera->set_look_at(asg::vec3{0.0f, 0.0f, 2.0f}, asg::vec3{0.0f, 0.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f});

@@ -43,7 +43,8 @@ if(BUILD_TESTING)
     add_test(NAME asg_core COMMAND $<TARGET_FILE:asg_tests> "[core]")
     add_test(NAME asg_io COMMAND $<TARGET_FILE:asg_tests> "[io]") # 首个 io 域测试（object_factory）
     add_test(NAME asg_nodes COMMAND $<TARGET_FILE:asg_tests> "[nodes]") # 首个 nodes 域测试（compute_bounds）
-    set_tests_properties(asg_all asg_core asg_io asg_nodes PROPERTIES TIMEOUT 30)
+    add_test(NAME asg_app COMMAND $<TARGET_FILE:asg_tests> "[app]") # 首个 app 域测试（camera 的缩放投影重算）
+    set_tests_properties(asg_all asg_core asg_io asg_nodes asg_app PROPERTIES TIMEOUT 30)
 
     # --- 外部校验：官方 Khronos glTF-Validator（门禁；仅 configure 时找到它才注册）--------
     # 对应 `docs/planning/gltf_export_modes.md` §8 验收项 2「**可被第三方读**（唯一真判据）」：
