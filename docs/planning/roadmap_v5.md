@@ -352,9 +352,9 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 |---|---|---|---|---|
 | V5.4.1 | 总集 CMake | FetchContent **四仓**（`asg_scene_graph` / `asg_data_bridge` / `asg_examples` / `asg_verification`）：发布态 `GIT_TAG <tag>`（**不用分支**）/ 开发态 `FETCHCONTENT_SOURCE_DIR_*`（MD2） | V5.1~V5.3、V5.6 | 一条命令 configure / build 拉起四仓 |
 | V5.4.2 | `docs/` 留总集 + 链接修订 | MD6 归属；搬迁后全量查 docs 链接（**可加"零悬空"断言**，同 `doc_changelog_length` 的做法） | V5.4.1 | ✅ **2026-09-28（C15）**：做成 `doc_links` 用例（`cmake/check_doc_links.cmake`）；45 活文档 / 21 相对链接 / **悬空 0** ✓（排除历史面：`archive/`、`roadmap_v4.md`、`CHANGELOG.md`） |
-| V5.4.3 | 门禁归位 | `asg_verification/` 门禁注册（**MD1 已定**，详见 **V5.6**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | V5.6 | `ctest`（含 `gpu`）在本机全绿 |
-| V5.4.4 | CI（MD3） | GitHub Actions：Win + Linux 托管 runner → 配置 + 构建 + **单元测试** + 文档断言；**GPU 组不上托管 CI**（无 GPU） | V5.4.3 | 远端 Actions 绿 |
-| V5.4.5 | 验证口径公示 | `verification/README.md` 写明"哪类门禁在什么环境跑、谁跑"（**不假装已覆盖**） | V5.4.4 | 🟡 **口径已立（2026-10-08，先于 CI）**：见 `docs/verification/README.md` **§6**（含两条硬约束 + "非 GPU 组 = 14 条"对照基准）；⬜ 待 V5.4.4 落地后按实际 CI 复核一次 |
+| V5.4.3 | 门禁归位 | `asg_verification/` 门禁注册（**MD1 已定**，详见 **V5.6**）+ `doc_changelog_length` + `gpu` 组注册 + `gl_minimal` 的 DG 路径配置（§2 前置 5） | V5.6 | ✅ **总集侧已完成**（2026-10-08 复核：`asg_verification` 门禁注册 **31** 条 = V5.6；`doc_changelog_length` / `doc_links` / `repo_coupling_audit` / `asset_tracking_audit` 均已注册并绿；`gl_minimal` DG 路径随 V5.6 落定）；⏸ **「按仓门禁分配」随拆仓**（D98） |
+| V5.4.4 | CI（MD3） | GitHub Actions：Win + Linux 托管 runner → 配置 + 构建 + **单元测试** + 文档断言；**GPU 组不上托管 CI**（无 GPU） | V5.4.3 | ⬜ **v5 唯一有工程量的大项**（前置：① 远端仓**已备**（私库）；② **Diligent 在 runner 上从哪来** —— 待拍板：CI 构建 + 缓存 / 官方 v2.5.6 / 自托管） |
+| V5.4.5 | 验证口径公示 | `verification/README.md` 写明"哪类门禁在什么环境跑、谁跑"（**不假装已覆盖**） | V5.4.4 | 🟡 **口径已立（2026-10-08，先于 CI）**：见 `docs/verification/README.md` **§6**（含两条硬约束 + "非 GPU 组 = **16** 条"对照基准）；⬜ 待 V5.4.4 落地后按实际 CI 复核一次 |
 
 #### V5.5 发布验收
 
