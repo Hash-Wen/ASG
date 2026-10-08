@@ -300,6 +300,9 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    > **回归**：新增 **`asg_app`** CTest 组（`tests/app/camera_test.cpp`，2 用例 / 7 断言）把 ② **断言化**；
    > ① 属交互 / GPU 面 ⇒ 由示例出窗**手工抽验**（V5.3.3）。
    > **未动**：附带项（`Camera::Viewport` / `set_viewport` 死代码）—— 留待决定"接上 or 删除"。
+   > ✅ **已结案（2026-10-08，C37）**：**接上了** —— Trackball 重写后把 `Camera::viewport()` 作为
+   > 「渲染区」的**首选来源**（相机显式 viewport 优先 → 否则窗口客户区），用于轨迹球归一化与
+   > 「指针是否落在渲染区内」判定 ⇒ 不再是死代码，且顺带支撑多视口场景（旧债⑤）。
 
 2. **鼠标手感**（`src/app/trackball.cpp`）——5 个具体成因，非玄学：
    ① 灵敏度与 **framebuffer 像素尺寸**耦合（`:96` `x/width` 归一化；`:77` `world_per_pixel` 用 `height`）→ **DPI / 窗口尺寸改变手感**；
@@ -308,6 +311,16 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    ④ **无指针捕获** → 拖出窗口即中断；
    ⑤ 旋转靠 lookAt **重正交化**而非四元数累加 → roll/up 漂移。
    手感常量写死在 `trackball.h:111-119`（**应外露**——手感是消费者偏好）。
+
+   > **逐条处置（2026-10-08，C37 —— Trackball 按 VSG 原版完整重写）**：
+   > ① ✅ **已修**（归一化基准改为「渲染区」，渲染区取**窗口客户区**；本机 125% 缩放下实测）；
+   > ② ✅ **已修**（惯性 `throw` + 视点 `smoothstep` 缓动 + 键盘按帧积分）；
+   > ③ ⚠️ **未修（与 VSG 一致，需单独拍板）**：VSG 的 `zoom` 同样无下限 ⇒ 仍可缩进模型内部；
+   >    且 `pan` 仍 ∝ `dist` ⇒ 极近处平移步长趋 0。**是否加「最小距离」护栏 = 待拍板**（加即 asg 扩展）；
+   > ④ ⚠️ **未做**：未启用指针捕获（Windows 下按下按钮时系统会隐式捕获 ⇒ 本机不显；跨平台未验证）；
+   > ⑤ ✅ **已修**（`up` 改为按**方向**变换，与 VSG `rotate()` 同构）；
+   > **常量已外露** ✅（重写后是 `Trackball` 的 public 可调项）；⏳ **统一配置机制**（`Options` 链）
+   >    归档到下个里程碑 —— 见本文件末「2026-10-08 复访：配置 / Options 机制」条。
    ⚠️ **里程碑 B 已修的三条根因（改这块前先读，勿重犯）**：① **旋转漂移**——`rotate_view` 旋转后未
    重新正交化 `up`，float 精度下累积误差致失正交、相机逐渐翻转 → 旋转后按
    `forward=normalize(center-eye); side=normalize(cross(forward,up)); up=normalize(cross(side,forward))`
@@ -836,4 +849,37 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 **处置建议（未做）**：① 再遇到时先**单跑该用例**（区分偶发 / 稳定）；② 若复现 ≥2 次，抓
 `scene_diff` 的差异报告（容差分档见 `docs/verification/backends_diff.md`）判断是"真差异"还是
 "采集时序"；③ 长期可给 `gpu` 组的关键用例加"重复跑 3 次"的准入门槛。
+
+---
+
+## 2026-10-08 复访：配置 / Options 机制（**归档到下个里程碑 v6**）
+
+**来源**：用户提问「Trackball 参数能不能动态改？我没有 config 体系吗？」，并**明确否掉"胖基类"形态**：
+
+> 「我想要的是一套 **Options 机制**：各功能需要配置的，就**声明自己的配置**；如果存在**继承关系**，
+> 就**继续继承之前的配置**。」
+
+**现状（2026-10-08 实测）**：无应用级配置体系，现有三套都不是它 —— `io::Options`（**IO 上下文**，
+且 3 个字段空转：`file_cache` / 两个坐标系字段）、环境变量（功能性开关 `ASG_BENCH` / `ASG_DG_INFO`
++ 测试期若干）、示例各自手写 CLI（`-m` / `--quad` / `--threads` / `--env`）。
+
+**已确认的机制形态（草稿，待 v6 拍板）**：
+
+- **`Options` = 机制本身（零业务字段）**：`set<T>(block)` 只写本层；`find<T>()` 查本层 → 父层 → …（**这就是"继承"**）；
+  `derive()` 派生一层（`parent = this`，**覆盖而不污染父层**）。各功能自带配置块（`TrackballOptions` /
+  `IoOptions` / `WindowOptions`…），块自带**稳定名**（同时是 JSON 段名）。
+- **优先级链 = 链的深度**：`默认 → env → 文件 → CLI` 各挂一层，`find()` 由近及远 ⇒ 2026-09-08 B 条定的
+  「配置文件 > 环境变量 > 默认值」**无需任何判定代码**。
+- **对象侧统一入口**：`apply_options(*options)`（拉取）/ `update_options(block)`（单块）/ `capture_options(*options)`
+  （回读生效值 → 落盘/打印 ＝ 配置体系的**输出端**）。
+- **顺带收益**：`prepend_path_to_options_if_required`（现**零调用**）的语义即 `derive_with(...)` ⇒ 正好承载
+  glTF 多文件 / 嵌套引用 / `Packaged` 的 `files` 虚拟文件系统的**路径派生**（与 OSG/VSG 同源机制）。
+
+**三个待拍板点（v6 开工时定）**：① **机制名** —— `asg::Options` 已被 io 占用（把 io 那块改名 `IoOptions`，
+或机制改叫 `Settings`）；② **键方案** —— **字符串 + 块自带 `k_options_name`**（推荐：跨 DLL 稳定、
+与 `ObjectFactory` 的 `type_name` 同款；`std::type_index` 项目已明确规避跨 DSO 使用）；③ **存储** ——
+先用 `std::any` 并把「跨 DLL 一致性」列为**待实测**，如有问题换自研槽（`void*` + 拷贝/析构函数指针）。
+
+**纪律（v6 开工前提）**：**字段 = 有消费者才进**；预留字段必须**显式标注**。理由即 `io::Options` 的教训 ——
+照 VSG 抄了字段清单，机制只做了 1/3，留下 3 个无人消费的字段 ＝ **假承诺**（比没有更糟）。
 
