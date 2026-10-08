@@ -1843,3 +1843,23 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 **边界**：**未动** `Camera::Viewport` / `set_viewport`（全库零调用的死代码，另记待决）；未改后端 viewport /
 交换链逻辑（本已正确）；门禁条数引用（`AGENTS.md` §8 / 根 `README.md` / `verification/README.md` §6 /
 校验器说明 / `tests/README.md`）已同步为 **15**。
+
+---
+
+## [v5 C33] 修导入侧缺陷：平滑法线阈值过宽（硬边模型被"球面化"）/ Fix Over-smoothed Normals
+
+**日期**：2026-10-08 ｜ **依据**：用户实跑反馈 —— `model_viewer` 默认 `box.obj` "光影旋转很奇怪"。
+
+**诊断（实测）**：临时探针打印 assimp → asg 的法线 —— `box.obj`（**无 `vn`**）36 顶点只出 **8 个法线**
+（`±1/√6` 组合）= 跨 90° 棱边平均 ⇒ 立方体按**球面**着色。根因 = `aiProcess_GenSmoothNormals` 的
+`AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE` **默认 175°**（≈ 全平滑）。
+
+**修法**：`asg_data_bridge/src/assimp_reader_writer.cpp` 在 `ReadFile` **之前**设阈值 **60°**
+（折角 >60° 的两面各自保留面法线；连续曲面照旧平滑），并把「为何不能用默认值」写进注释。
+
+**判据（修前/修后，同一探针）**：① `box.obj` 法线**去重 8 → 6**、`n[0..3] = (0,0,1)`（平面法线）✓；
+② `female02` 去重 **444 不变** + 前几个法线**逐位不变**（连续曲面零影响）✓；③ `ToyCar`（自带 `vn`）未受影响 ✓；
+④ **全量 GPU 组 31/31 Passed**（241 s）✓；⑤ 非 GPU 组仍 **15/15** ✓。
+
+**边界**：只改**缺法线时**的生成策略（自带 `vn` 的模型完全不受影响）；材质 / 兜底参数未动
+（`box.obj` 无 `.mtl` ⇒ `metallic=0 / roughness=1` 哑光灰，属**预期**）。

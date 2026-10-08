@@ -21,6 +21,7 @@
 #include <asg/state/sampler.h>
 
 #include <assimp/Importer.hpp>
+#include <assimp/postprocess.h> // AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE（平滑角阈值）
 #include <assimp/material.h>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
@@ -44,6 +45,11 @@ public:
     //   aiProcess_Triangulate：保证每面 3 索引（DrawIndexed 用）。
     //   aiProcess_GenSmoothNormals（E.4）：网格**缺法线**（如无 vn 的 obj）时按面绕序
     //     cross 自动生成**平滑顶点法线**；自带 vn 的模型原样保留不受影响。
+    //     ⚠️ **平滑角阈值必须收窄**（2026-10-08 实测）：assimp 默认上限 **175°** ⇒ 90° 的硬边
+    //     也会被跨面平均 ⇒ **立方体被当成球面着色**（实测 `box.obj`：36 顶点只产出 **8** 个
+    //     角点平均法线 `(±0.408, ±0.408, ±0.816)`，面上出现渐变、高光随旋转"滑动"）。
+    //     取 60°：折角 >60° 的两面**各自保留面法线**（硬边锐利），连续曲面（人物等）照旧平滑。
+    static constexpr float k_max_smoothing_angle_deg = 60.0f;
     //   不用 aiProcess_JoinIdenticalVertices：obj 按 v/vt/vn 组合索引，assimp 已正确
     //     拆分独立顶点；强制合并可能破坏纹理接缝。不用 OptimizeGraph（重组节点树）。
     static constexpr unsigned int k_import_flags =
@@ -380,6 +386,8 @@ asg::Result<asg::ref_ptr<asg::Object>> AssimpReaderWriter::read(const asg::Path&
 
     // assimp ReadFile 接受 UTF-8 char*；asg::Path 在 Windows 是 wchar_t，需用 string() 转 UTF-8。
     Assimp::Importer importer;
+    // 平滑角阈值（理由见 k_max_smoothing_angle_deg 注释）：**必须在 ReadFile 之前**设置。
+    importer.SetPropertyFloat(AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE, Implementation::k_max_smoothing_angle_deg);
     const std::string utf8_filename = filename.string();
     const aiScene* scene = importer.ReadFile(utf8_filename.c_str(), Implementation::k_import_flags);
     if (!scene)
