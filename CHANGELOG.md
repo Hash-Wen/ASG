@@ -1883,3 +1883,26 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 **边界 / 留作决定**：引擎口径是"**无 material ⇒ 双面**"，但导入侧**总会造材质**（`double_sided = false`）
 ⇒ 该兜底对导入模型**永不触发**。"是否把导入侧默认材质改为双面"**未动**（见 `backlog.md` 同日条）——
 当前保持"资产应自证绕序"。
+
+---
+
+## [v5 C35] 修 `box.obj`「**从未入库**」+ 新增门禁「资产入库审计」/ Asset Tracking Audit
+
+**日期**：2026-10-08 ｜ **依据**：修 C34 时发现 `git status` 里没有它 —— 顺手一查：**`box.obj` 从未被跟踪**。
+
+**根因**：`.gitignore` 的 `*.obj`（为**编译产物**而设）把 `asg_examples/data_bridge_demo/box.obj` 一起吞了；
+唯一豁免 `!asg_data_bridge/resource/**/*.obj` 在 **V5.2.4 资产迁走后已失效**。后果：**本机一直正常**（文件就在磁盘上），
+而**干净 clone** 会在 `asg_examples` 的 POST_BUILD 拷资产时失败 ⇒ **直接威胁 V5.5.3「陌生人判据」**。
+（同类审计：五个仓内"被忽略但构建要读"的文件**仅此一个**；验证仓 `assets/`、`scene_diff/fixtures/` 均已入库 ✓。）
+
+**变更**：① `.gitignore` 豁免改按 V5.2.4 后的实际位置（`asg_verification/assets/**` + `asg_examples/**`）并注明成因；
+② `box.obj`（含 C34 的绕序修正）**纳入跟踪**；③ `.gitattributes` 给资产 OBJ 加 `diff` 属性（默认 `*.obj binary`
+让**资产改动在 git 里看不出 diff** —— C34 即被隐藏；存储仍按 binary ⇒ 零 churn）；④ **新增门禁 `asset_tracking_audit`**
+（`cmake/check_assets_tracked.cmake`，label `audit`）：把各仓 CMake 里"锚在源码树"的引用当候选，逐个核对文件/目录内容
+**都在 `git ls-files` 内**（跳仓外引用与构建树；无 `.git` 时**明确跳过**而非假绿）。
+
+**判据**：① `asset_tracking_audit` ⇒ 核对 **126 个引用、全部在跟踪内** ✓；② **反证**：`git rm --cached box.obj`
+⇒ 门禁**失败并点名该文件** ✓（非空转）—— 且这次反证**抓出了我自己断言的空转**：首版把 `${CMAKE_CURRENT_SOURCE_DIR}`
+当仓根解析 ⇒ 26 个引用被"不存在"跳过、**box.obj 恰在其中**（已修，核对数 5 → 126）；③ 非 GPU 组 **15 → 16** 全绿 ✓。
+
+**边界**：只加门禁 + 豁免 + 属性，**未改**任何渲染 / 导入行为；`.gitattributes` 的 `diff` 只影响显示，不动存储字节。

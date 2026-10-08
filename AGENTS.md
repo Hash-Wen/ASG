@@ -263,7 +263,7 @@ cmake --preset default
 cmake --build --preset default
 
 # 测试（组织/tag/命名规范见 asg_scene_graph/tests/README.md）
-ctest --preset default                    # 全部（非 GPU 组 15 条 + GPU 集成组 gpu 31 条 = 46；GPU 组 ≈245s）
+ctest --preset default                    # 全部（非 GPU 组 16 条 + GPU 集成组 gpu 31 条 = 47；GPU 组 ≈245s）
 ctest --preset default -R asg_core        # 只跑 core 域组
 ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
 asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）

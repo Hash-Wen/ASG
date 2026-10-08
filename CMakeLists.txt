@@ -114,6 +114,20 @@ if(BUILD_TESTING)
 endif()
 
 # ---------------------------------------------------------------------------
+# 资产入库审计（2026-10-08）：**构建要读的源码树文件必须在 git 里**
+# 踩过：`asg_examples/data_bridge_demo/box.obj` 被 `.gitignore` 的 `*.obj` 吞掉、**从未入库** ——
+# 本机一切正常（文件就在磁盘上），**干净 clone** 才在 POST_BUILD 拷贝时炸（直接威胁 V5.5.3 陌生人判据）。
+# 注册位置同样必须在 `include(CTest)` 之后（理由见上「CTest 开关」的 ⚠️）。
+# ---------------------------------------------------------------------------
+if(BUILD_TESTING)
+    add_test(NAME asset_tracking_audit
+             COMMAND ${CMAKE_COMMAND}
+                     -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
+                     -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_assets_tracked.cmake)
+    set_tests_properties(asset_tracking_audit PROPERTIES LABELS audit TIMEOUT 60)
+endif()
+
+# ---------------------------------------------------------------------------
 # Diligent Engine install 目录（库仓要求**显式必填** ⇒ 伞仓负责给出默认值：仓根相邻布局）
 # ---------------------------------------------------------------------------
 if(NOT DEFINED DILIGENT_INSTALL_DIR)

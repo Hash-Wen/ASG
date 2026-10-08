@@ -73,5 +73,10 @@ Thumbs.db
 
 *.log
 
-# 数据桥模型资源：Wavefront OBJ 是模型文件（非 C++ 编译产物 *.obj），需从上方 *.obj 忽略规则中豁免
-!asg_data_bridge/resource/**/*.obj
+# 模型资源：Wavefront OBJ 是**模型文件**（不是 C++ 编译产物 `*.obj`）⇒ 需从上方 `*.obj` 忽略规则中豁免。
+# ⚠️ 2026-10-08 修正：旧规则 `!asg_data_bridge/resource/**/*.obj` 在 V5.2.4 资产迁走后**已失效**，
+# 导致 `asg_examples/data_bridge_demo/box.obj` **从未入库**（本机一直正常，**干净 clone 会在 POST_BUILD
+# 拷贝时失败** —— 直接威胁 V5.5.3「陌生人判据」）。现按 V5.2.4 后的实际位置豁免。
+# 守门：`asset_tracking_audit`（`cmake/check_assets_tracked.cmake`）会核对"构建要读的源码树文件都已入库"。
+!asg_verification/assets/**/*.obj
+!asg_examples/**/*.obj

@@ -21,6 +21,11 @@ CMakeLists.txt text eol=crlf
 *.dll binary
 *.lib binary
 *.obj binary
+# 例外：**模型资源**（Wavefront OBJ）是文本 ⇒ 恢复可读 diff（存储仍按上面 binary，不做行尾规范化、零 churn）。
+# 2026-10-08 加：默认 `*.obj binary` 是给**编译产物**设的，结果资产 OBJ 的改动在 git 里**看不出 diff**
+#（本例 box.obj 绕序修正即被隐藏）。
+asg_verification/assets/**/*.obj diff
+asg_examples/**/*.obj diff
 *.png binary
 *.jpg binary
 *.jpeg binary

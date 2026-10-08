@@ -97,7 +97,7 @@
 | 单元 4 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes`） | Catch2 单测 | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
 | external **7 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
-| audit 1 条（`repo_coupling_audit`） | 跨仓耦合审计（棘轮式豁免清单，**现 0 命中**） | 任意机器 | 托管 CI | `ctest -R repo_coupling` |
+| audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
 | **gpu 31 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（≈245 s） |
 | 演示出窗（四例，**非门禁**） | 画面正确性 = **人眼抽验** | 本机（需 GPU） | 用户 | `asg_examples` 四 exe（V5.3.3） |
 
@@ -106,7 +106,7 @@
 1. **`gpu` 组不上托管 CI**（MD3）⇒ **CI 绿 ≠ 渲染没坏**；渲染回归**只能**由本机跑（四端对拍、探针、基准都在此）。
 2. **external 组需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG.md` **C26/C27/C28**）⇒
    关键环境用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`；
-   **对照基准：非 GPU 组 = 15 条**，出现 **8** 即"工具丢了"。
+   **对照基准：非 GPU 组 = 16 条**，出现 **9** 即"工具丢了"。
 
 **当前状态（2026-10-08）**：**托管 CI 未落地**（V5.4.4；且需先建远端仓 = V5.5.2）⇒ 表中"托管 CI"是**目标口径**，
 现阶段**全部在本机跑**。届时 `gpu` 组**按 MD3 明确排除**在托管 CI 之外（无 GPU），

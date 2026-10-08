@@ -52,7 +52,7 @@ cmake --preset default
 #    期望：-- glTF-Validator: <路径> ⇒ 注册外部校验用例 gltf_external_validate
 
 # 3) 7 条官校用例在册且通过
-ctest --preset default -N -LE gpu          # 期望 Total Tests: 15（缺失校验器时为 8）
+ctest --preset default -N -LE gpu          # 期望 Total Tests: 16（缺失校验器时为 9）
 ctest --preset default -C Debug -R gltf_external_validate
 ```
 

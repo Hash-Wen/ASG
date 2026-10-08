@@ -37,9 +37,9 @@
   外部判据 = **官方 Khronos 校验器**（**7 条** external 用例）。逐条对应表见
   [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
 - **未做**：`Packaged`（2.1 `files` + External Assets / TF13）· GLB v3（64 位容器；规范 GLB 章未核）。
-- **门禁**：`ctest --preset default -LE gpu` ⇒ **15/15**（单测 **5** 组 + 7 条官校 external + 跨仓耦合审计 +
-  文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒ 找不到时 **8/8**）；GPU 组
-  （`-L gpu`，31 条）需本机 GPU 环境。
+- **门禁**：`ctest --preset default -LE gpu` ⇒ **16/16**（单测 **5** 组 + 7 条官校 external + **2 项只读审计**
+  （跨仓耦合 / 资产入库）+ 文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒
+  找不到时 **9/9**）；GPU 组（`-L gpu`，31 条）需本机 GPU 环境。
 - 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
   [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
