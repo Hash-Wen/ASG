@@ -46,7 +46,7 @@
 | **T1 复刻内置 = 逐位一致**——ABI 路径零偏差的判定锚点（阶段③ `[replica] builtin vs t1: max=0` × 4 端；跨运行 MD5 亦逐位相同） | v4 F.4b-4（2026-09-11） | 同上。**复现（自证，一条命令）**：`scene_diff --scene t1`（四端）→ 看 `[replica]` 行 | 现行 |
 | T1 契约校验负例：拼错 ABI 符号（`pls_sample_bass`）/ 用户源声明契约资源名（`g_base_tex`）均被加载期精确拒绝 | v4 F.4b-4（2026-09-11） | 同上；可用 `scene_diff --scene custom --shader <file>` 复现 | 现行 |
 | **用户 shader 落地判据**：`UserShaderState` 三态（not-requested / active / rejected）+ `scene_diff --expect active\|rejected`——把"真生效"与"被拒回退内置"变为**机器可判定**；堵掉"`--shader` 被静默拒绝仍报 PASS（exit 0）"的假绿通道 | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节。**一条命令复现**：`scene_diff --scene t1`（四端 4× `state=active -> OK`）；负例：`--scene custom --shader user/_bad_typo.hlsl --backends vk --expect rejected` → exit 0；**反证**：去掉 `--expect rejected` → exit 1 | 现行 |
-| **CTest `gpu` 集成组（15 条，全量 18/18）**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/` | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节（含用例清单）。**一条命令**：`ctest -C Debug -L gpu`（≈34s）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
+| **CTest `gpu` 集成组**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/`。**条数演进**：v4 F.4 收尾时 **15 条**（全量 18/18）→ 现 **31 条**（V5.6 增 `gpu_ibl_*` / `gpu_dgarrays_*` / `gpu_uv_tiled` / `gpu_lights_ab` 等；非 GPU 组 **14** 条） | v4 F.4 收尾（2026-09-11），条数更新 2026-10-08 | `CHANGELOG.md` v4 F.4 收尾节（15 条时清单）。**一条命令**：`ctest -C Debug -L gpu`（**≈245 s**）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
 | **T1-P4 扩展成本试算 + 收敛结论**（额外纹理**不做**／ABI core **冻结**／扩展走 T2 自声明轨；仅落地自定义 uniform 作**验证实例**） | v4 F.4 收尾（2026-09-11） | `decisions.md` **D82**；`planning/t1_contract_abi.md` §6/§8；结论摘要见 `uniform_cost.md` | 现行 |
 | **自定义 uniform 验证实例（R4 实测）**：19 个文件 / GL stride 64→80（**+25% 顶点带宽**）/ 现代端槽 176→192B；**默认恒等零扰动**（`gpu` 17/17、全量 20/20）；A/B 双向断言 | v4 F.4 收尾（2026-09-11） | `uniform_cost.md`；用例 `gpu_t1_params_set` / `gpu_t1_params_identity`（`asg_verification/CMakeLists.txt`）；契约 `reference/shader_contract.md` §13 | 现行 |
 | **DG 资源数组支持度**（L0~L3 × 四端；bindless 路线不成立） | 2026-09-11 调研 | `dg_resource_arrays.md`；能力断言 `ctest -R dgarrays`（5 条，全量 25/25） | 现行 |
@@ -83,3 +83,29 @@
 `CHANGELOG.md` 按 D84 收敛为「每步 ≤30 行」：原先只存在于其正文的**数据表与判据边界**已搬入本目录
 （`backends_diff.md` / `perf_slot_channel.md` / `uniform_cost.md`），CHANGELOG 侧只留一行结论 + 指向；
 **`##` 节标题全部保留**，故外部按节名的引用不断链。
+
+---
+
+## 6. 门禁运行环境与责任人（v5 **V5.4.5** · MD3）
+
+**原则**：**不假装已覆盖** —— 哪类门禁在什么环境跑、由谁跑，写在此处，并与 CI 实际一致。
+
+| 门禁组 | 内容 | 运行环境 | 谁跑 | 一条命令 |
+|---|---|---|---|---|
+| 单元 4 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes`） | Catch2 单测 | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
+| external **7 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
+| doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
+| audit 1 条（`repo_coupling_audit`） | 跨仓耦合审计（棘轮式豁免清单，**现 0 命中**） | 任意机器 | 托管 CI | `ctest -R repo_coupling` |
+| **gpu 31 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（≈245 s） |
+| 演示出窗（四例，**非门禁**） | 画面正确性 = **人眼抽验** | 本机（需 GPU） | 用户 | `asg_examples` 四 exe（V5.3.3） |
+
+**两条硬约束**（均为实测教训）：
+
+1. **`gpu` 组不上托管 CI**（MD3）⇒ **CI 绿 ≠ 渲染没坏**；渲染回归**只能**由本机跑（四端对拍、探针、基准都在此）。
+2. **external 组需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG.md` **C26/C27/C28**）⇒
+   关键环境用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`；
+   **对照基准：非 GPU 组 = 14 条**，出现 **7** 即"工具丢了"。
+
+**当前状态（2026-10-08）**：**托管 CI 未落地**（V5.4.4；且需先建远端仓 = V5.5.2）⇒ 表中"托管 CI"是**目标口径**，
+现阶段**全部在本机跑**。届时 `gpu` 组**按 MD3 明确排除**在托管 CI 之外（无 GPU），
+external 组是否纳入取决于"校验器怎么上 runner"（见 `docs/decisions/backlog.md` 2026-10-08 条 ②③）。
