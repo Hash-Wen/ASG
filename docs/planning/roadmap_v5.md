@@ -241,7 +241,7 @@ asg（总集，最外层）
 | # | 步骤 | 验收 |
 |---|---|---|
 | V5.0 | 消费方模板与文档：CMake 模板（`/utf-8` + DLL 策略 + `MAP_IMPORTED_CONFIG` 说明）+ `LICENSE`(MIT) + 各仓 README 骨架 | 模板可被探针工程直接套用；LICENSE 就位 |
-| V5.1 | `asg_scene_graph` 独立（目录切分 + `subtree split` + 独立 build / install / 包导出） | 干净 clone → build → `find_package` 探针通过 |
+| V5.1 | `asg_scene_graph` 独立（目录切分 + ~~`subtree split`~~ + 独立 build / install / 包导出） | ✅ **目录切分 / 独立 configure·build·install / 包导出探针均已通过**（V5.1.2~V5.1.6，V5.1.2 于 **C40** 收尾）；⏸ **`subtree split`（真正的搬迁）随拆仓**（**D98**） |
 | V5.2 | `asg_data_bridge` 独立（包导出已具备，补 `vcpkg.json` 与资产策略） | 同上 |
 | V5.3 | `asg_examples` 独立（含 V5.0 模板落地） | 示例可独立构建运行 |
 | **V5.6** | **`asg_verification` 独立**（2026-09-29 新增 · **MD1 定论**；与 V5.3 并列） | ✅ **「独立可构建」已落地（2026-09-29）**：独立 configure → build **EXIT=0**、注册 31 条 `gpu` 用例；⬜ 遗留 = **V5.6.3 资产归属**（依赖 V5.2.4） |
@@ -301,7 +301,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | # | 任务 | 内容 / 产出 | 依赖 | 验收 |
 |---|---|---|---|---|
 | V5.1.1 | 跨仓耦合审计（**只读，先行**） | 全仓 CMake 清点 `${PROJECT_SOURCE_DIR}` / `${CMAKE_SOURCE_DIR}` / `../` / `PROJECT_*`（已知清单见 §4.2） | 无 | ✅ **2026-09-24（C4）**：做成 `repo_coupling_audit` 用例（棘轮式允许清单，新增即失败）；并修掉两处真实越权（Diligent 相对默认值、库侧够伞仓工具位）。归属落定（可加"零命中"断言）。**2026-10-08 已达成"零命中"**（豁免清零，见 §2 前置 8） |
-| V5.1.2 | 仓内文件清单定稿 | `include/` + `src/` + `resources/shaders/` + `cmake/asg-config.cmake.in` + `tests/` + `vcpkg.json`(glfw3 / catch2 / rapidjson) + `AGENTS.md` 编码约定节 | V5.1.1 | 🟡 **2026-09-24（C3）**：除 `AGENTS.md` 编码约定节外全部就位（自带顶层 CMakeLists 亦可 configure）。**2026-10-08 复核：该节仍未随库仓** ⇒ 唯一缺口 |
+| V5.1.2 | 仓内文件清单定稿 | `include/` + `src/` + `resources/shaders/` + `cmake/asg-config.cmake.in` + `tests/` + `vcpkg.json`(glfw3 / catch2 / rapidjson) + `AGENTS.md` 编码约定节 | V5.1.1 | ✅ **2026-10-08（C40）**：**唯一缺口（`AGENTS.md` 编码约定节）已随仓** ⇒ 新增 `asg_scene_graph/AGENTS.md`（编码规范 + 本仓特殊约定 + 构建/门禁/校验器开关 + 提交与判据纪律；**总集内以根 `AGENTS.md` 为真源、拆仓后即该仓真源**，库仓 `README.md` 已互指）。此前：2026-09-24（C3）除该节外全部就位 |
 | V5.1.3 | `subtree split` **临时目录演练** | 演练 + 核对文件树 + 演练产物能 configure / build | V5.1.2 | ✅ **2026-09-24（C3b）**：分支 `c3bb17c`，树内顶层 = V5.1.2 清单（无夹带）；导出到**另一路径**后 configure / build 成功 |
 | V5.1.4 | 独立顶层 CMake | `project(asg_scene_graph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；shader 部署等价入口（包侧 `asg_SHADER_DIR` + 模板片段；伞仓内侧为 `asg_deploy_shaders`） | V5.1.3、V5.0.3 | ✅ **2026-09-24（C3）**：独立仓 configure / build / install 成功 |
 | V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(asg)` 编译 / 链接 / 运行三关 | V5.1.4 | ✅ **2026-09-24（C3）**：探针 `EXIT=0`（并抓到/修掉两个导出缺陷：C++20 属性、`find_dependency(RapidJSON)`） |

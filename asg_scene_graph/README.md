@@ -71,6 +71,9 @@ target_link_libraries(app PRIVATE asg::scenegraph)   # 导出名 scenegraph，**
 `shader_contract`（外部 shader 契约）、`env_variables`、`gl_backend`（后端能力边界）等参考文档当前位于
 **总集**的 `docs/`（拆仓后的归属见 `roadmap_v5` V5.4.2）；本仓自带的文档为 `tests/README.md` 与本节。
 
+**协作约定见同目录 `AGENTS.md`**（`roadmap_v5` **V5.1.2** 落地）：编码规范与特殊约定、构建/测试/门禁
+（含 `VCPKG_ROOT` / `DILIGENT_INSTALL_DIR` 与校验器开关）、提交与判据纪律 —— 独立成仓后即可自足使用。
+
 ## 许可证
 
 **MIT**（拆仓时复制总集根的 `LICENSE`）。第三方依赖及其许可证见上表 —— 逐项**核对上游原文**（来源：

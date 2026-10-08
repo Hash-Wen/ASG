@@ -89,6 +89,7 @@ asg_scene_graph/
 ├── tests/                      # 单元测试（Catch2 v3，按域/文件分目录；tag 规范见其 README.md）
 ├── cmake/                      # 包配置模板（asg-config.cmake.in）
 └── CMakeLists.txt · CMakePresets.json · vcpkg.json · README.md · LICENSE
+    · AGENTS.md                 #   本仓协作约定（编码规范随仓；V5.1.2）
 ```
 
 ---
