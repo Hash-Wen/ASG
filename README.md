@@ -12,11 +12,16 @@
 > 历史：本仓原名 `pls`（Please, Let it show），2026-09-24 统一改名为 `asg`；**旧名 `pls` 全局弃用**
 >（不保留任何兼容，旧名不再有效果），过程见 [CHANGELOG.md](CHANGELOG.md) 的 C10~C14。
 
-## 仓库构成（五仓形态）
+## 仓库构成（五仓形态 · 单仓管理）
+
+**远端**：`Hash-Wen/ASG`（**私库**；公开与否为独立决定）。
 
 本仓是**总集（assembly）**：自身不含库代码，负责组装四个子仓并提供项目文档与门禁。
-拆仓（`roadmap_v5` 的 **G5**）尚未执行 —— 五个仓当前以**目录**形态共存于同一工作副本；其中库仓与数据桥
-已完成"可独立构建 / 可安装 / 可被 `find_package` 消费"。
+**拆仓（`roadmap_v5` 的 G5）已决定暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：五个仓以
+**目录**形态共存于同一仓，由 `add_subdirectory` 组装（**不上 `FetchContent`**、不建五仓远端）。子仓化成果
+（各自 CMake / presets / `vcpkg.json` / 包配置 / README / LICENSE）**保留为增益**：库仓 / 数据桥 / 示例 /
+验证仓**均已可独立构建**，库仓与数据桥可安装并被 `find_package` 消费。**重启条件**：出现第一个外部消费者 /
+第二个长期协作者 / 需库仓独立发行。
 
 | 目录 | 角色 | 状态（2026-09-29） |
 |---|---|---|
@@ -128,19 +133,22 @@ cmake --preset default                          # 配置（VS 2022 x64 + vcpkg m
 cmake --build --preset default --config Debug    # 构建 → .build/bin/Debug/
 ```
 
-`CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain
-（`CMAKE_TOOLCHAIN_FILE` → 本机 vcpkg `F:\03_WORKSPACE\Clion\.vcpkg`）。**仓库目录移动 / 改名过**
-时先跑一次 `cmake --preset default --fresh`（原因见上「目录结构」末注）。
+`CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain。**机器相关
+路径走环境变量（不入库）**：配置前先设 `VCPKG_ROOT=<你的 vcpkg 根>`（`CMAKE_TOOLCHAIN_FILE` →
+`$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`）；`DILIGENT_INSTALL_DIR` **可选**（未设时按
+「环境变量 → 仓根相邻布局默认值 → 明确报错」取值，见下「Diligent Engine 集成」）。**仓库目录移动 /
+改名过**时先跑一次 `cmake --preset default --fresh`（原因见上「目录结构」末注）。
 
 ### Diligent Engine 集成
 
 DiligentEngine 已迁出**独立构建**，不再由 asg 在配置阶段拉取。基线 = **官方 master 分支**
-（2026-09 切源；原 v2.5.6 已弃置；master 无 release tag，官方最新 tag 仍为 v2.5.6）：
-源码在 `F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\Source_latest`（submodule 结构），
-独立构建于同层 `BUILD/`，install 产物在顶层 `INSTALL/`。
+（2026-09 切源；原 v2.5.6 已弃置；master 无 release tag，官方最新 tag 仍为 v2.5.6）。
+**构建方自行准备**一份 install 产物：源码为 submodule 结构（DiligentCore / DiligentTools / DiligentFX /
+DiligentSamples），独立构建于源码同层 `BUILD/`，install 产物在顶层 `INSTALL/`。
 asg 通过**库仓顶层**（`asg_scene_graph/CMakeLists.txt`）的 `DILIGENT_INSTALL_DIR` 缓存变量引用该产物
-（头文件 + 静态库），不再下载/编译源码。该变量**显式必填**：总集算默认值后以 CACHE 变量传入，独立
-构建由 presets / `-D` 提供，未设会以明确信息 FATAL。当前集成 DiligentCore 与 **DiligentFX**（IBL 预计算）。
+（头文件 + 静态库），不再下载/编译源码。该变量**显式必填**：总集按「环境变量 → 仓根相邻布局默认值
+（`<仓根>/../.github_codes/DiligentEngine/INSTALL`）→ 报错」取值，独立构建由 presets / `-D` 提供，
+未设会以明确信息 FATAL。当前集成 DiligentCore 与 **DiligentFX**（IBL 预计算）。
 
 > install 布局注意：头文件按组件分层在 `include/DiligentCore/` 子目录；各图形后端独立产出
 > `GraphicsEngine*_64<d|r>.lib`（不合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`；

@@ -30,10 +30,10 @@
 
 ```bash
 # 前置：先把库仓与桥仓构建 + 安装到一个前缀（或用 CMAKE_PREFIX_PATH 指到已有的）
-cd asg_project && cmake --build --preset default --config Debug && cmake --install .build --config Debug
+cd <总集仓根> && cmake --build --preset default --config Debug && cmake --install .build --config Debug
 
-set VCPKG_ROOT=F:\03_WORKSPACE\Clion\.vcpkg
-set ASG_PREFIX_PATH=F:\03_WORKSPACE\Clion\asg_project\.install
+set VCPKG_ROOT=<你的 vcpkg 根>                    # 机器相关，不入库
+set ASG_PREFIX_PATH=<总集的 .install 前缀>
 
 cmake --preset default                                   # 独立配置（→ asg_examples/.build）
 cmake --build --preset default --config Debug            # → .build/bin/Debug/*.exe

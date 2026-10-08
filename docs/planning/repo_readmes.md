@@ -30,8 +30,9 @@
 ```markdown
 # ASG — Agnostic Scene Graph（总集）
 
-本仓是 **总集（assembly）**：自身**不含库代码**，以 **FetchContent** 组装三个子仓并提供
-项目文档与验证工具。
+本仓是 **总集（assembly）**：自身**不含库代码**，负责组装**四个子仓**并提供项目文档与门禁。
+**连接方式（2026-10-08 校正）**：**现行 = `add_subdirectory`**（单仓管理，`decisions.md` **D98**：拆仓暂缓、
+**不上 `FetchContent`**）；`FetchContent` 方案属**重启拆仓时**的形态（`roadmap_v5` §0~§8 详案保留）。
 
 | 子仓 | 角色 |
 |---|---|
@@ -93,7 +94,7 @@ asg 的**库本体**：场景图 + 渲染后端 + app。命名空间 `asg::`。
 ## 消费方式
 
     find_package(asg CONFIG REQUIRED)
-    target_link_libraries(app PRIVATE asg::asg)
+    target_link_libraries(app PRIVATE asg::scenegraph)
     # 暴露：asg_SHADER_DIR（shader 契约资产）、asg_RUNTIME_DIR（运行期 DLL）
     # 接入模板见 cmake/consumer_template/
 
@@ -166,7 +167,7 @@ MIT。第三方：assimp **BSD-3-Clause**、stb **MIT / Public Domain**。
 - 总集以 **tag pin** 子仓版本（**不用分支**）；
 - **契约变更**（`shader_contract` / per-draw 布局等）须**同步 bump 库 minor** 并**更新总集 pin**。
 
-## 6. 维护约定
+## 7. 维护约定
 
 - 本节内容属 **V5.0 产出**；**拆仓（G5）时**：各节 → 该仓 `README.md`，并复制根 `LICENSE`；
 - **落地进度（2026-09-24，A5）**：§1 / §2 / §3 / §4 四节已按**改名后（`asg_*`）与实测事实**重写并落成真实

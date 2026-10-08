@@ -1906,3 +1906,17 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 当仓根解析 ⇒ 26 个引用被"不存在"跳过、**box.obj 恰在其中**（已修，核对数 5 → 126）；③ 非 GPU 组 **15 → 16** 全绿 ✓。
 
 **边界**：只加门禁 + 豁免 + 属性，**未改**任何渲染 / 导入行为；`.gitattributes` 的 `diff` 只影响显示，不动存储字节。
+
+---
+
+## [v5 C36] 单仓管理定案：G5 拆仓暂缓 + 上仓前清理 / Single-Repo Decision & Pre-Push Cleanup
+
+**日期**：2026-10-08 ｜ **依据**：用户拍板（`decisions.md` **D98**）——「先不拆开，按一整个工程来管」「现在拆有点太早了，先不上 fetch」；远端 = **GitHub 私库 `Hash-Wen/ASG`**。
+
+**决定**：**G5 拆仓暂缓** —— 五仓继续以**目录**形态共存于同一仓，`add_subdirectory` 组装，**不上 `FetchContent`**、不建五仓远端。依据：多仓收益（外部消费者 / 多协作者 / 独立发行）**当前一个都不存在**；多仓的核心技术好处「物理阻止越界耦合」**已由 `repo_coupling_audit`（命中 0）机械替代**；而其成本立即发生（跨仓改动摩擦 / 5 份 CI / 版本 pin / 资产归属）；拆仓**无截止日期**（`subtree split` 随时可做）⇒ 推迟**零成本**、早拆**永久**背成本。**重启条件**：第一个外部消费者 / 第二个长期协作者 / 需库仓独立发行（届时只拆相关 1~2 仓）。
+
+**上仓前清理（本机绝对路径 8 处 ⇒ 0）**：① 顶层 `CMakePresets.json`：vcpkg toolchain 改 `$env{VCPKG_ROOT}/...`，删掉无用且含本机路径的 `Python3_EXECUTABLE`；② 顶层 `CMakeLists.txt`：`DILIGENT_INSTALL_DIR` 改**环境变量优先**（`-D/cache > $env{} > 仓根相邻默认值`，本机默认行为不变）；③ 文档 / 注释 6 处（`README.md` ×2、`AGENTS.md` ×2、`asg_examples/README.md`、`asg_scene_graph/src/CMakeLists.txt`）本机盘符改占位符或通用表述。**顺带修正**：`roadmap_v5` §6 风险表「大资产不进 `asg_verification`」（与 V5.2.4 定案矛盾）改为已收口并补「子仓独立构建会腐烂」新风险；`repo_readmes.md` 骨架 `asg::asg` → **`asg::scenegraph`**、子仓数 3 → **4**、重复的 `## 6.` 编号；`decisions.md` 头部「下一里程碑 = 四库拆分 D80」→ 现行 v5 + **D98**。
+
+**判据**：① `git grep` 本机盘符（排除历史面）⇒ **0 命中** ✓；② `cmake --preset default --fresh`（仅设 `VCPKG_ROOT`）⇒ Configuring / Generating done，`DILIGENT_INSTALL_DIR` 走仓根默认值 ✓；③ 门禁注册 **16 / 31** 不变、非 GPU 组 **16/16 Passed** ✓。
+
+**边界**：未改任何渲染 / 导入行为；子仓化成果（各自 CMake / presets / `vcpkg.json` / 包配置 / README / LICENSE + 独立可构建）**保留**，只把「仅拆仓才需要」的项（子仓根配置、`.gitignore` 规则按仓重写、门禁随仓、随库文档指针）**登记为重启待办**。

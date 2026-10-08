@@ -15,8 +15,8 @@
 # ---------------------------------------------------------------------------
 # Diligent Engine 产物（backend 需要）
 #
-# Diligent 已迁出独立构建：源码在 F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine\
-# （基线 = master 分支，Source_latest，submodule 结构；独立构建于同层 BUILD/），
+# Diligent 已迁出独立构建（源码与 install 由构建方自行准备，路径经 DILIGENT_INSTALL_DIR 传入）：
+# 基线 = master 分支（submodule 结构，独立构建于源码同层 BUILD/），
 # 此处只引用顶层 INSTALL/ 产物（头文件 + 静态库），不再下载/编译源码。
 #
 # install 布局按组件分目录：

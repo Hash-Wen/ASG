@@ -130,6 +130,12 @@ endif()
 # ---------------------------------------------------------------------------
 # Diligent Engine install 目录（库仓要求**显式必填** ⇒ 伞仓负责给出默认值：仓根相邻布局）
 # ---------------------------------------------------------------------------
+# 取值顺序：-D / cache > 环境变量 DILIGENT_INSTALL_DIR > 仓根相邻布局默认值（本机零配置；CI / 换机建议显式给）
+if(NOT DEFINED DILIGENT_INSTALL_DIR AND DEFINED ENV{DILIGENT_INSTALL_DIR})
+    set(DILIGENT_INSTALL_DIR "$ENV{DILIGENT_INSTALL_DIR}"
+        CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
+    message(STATUS "DILIGENT_INSTALL_DIR 取自环境变量：${DILIGENT_INSTALL_DIR}")
+endif()
 if(NOT DEFINED DILIGENT_INSTALL_DIR)
     set(DILIGENT_INSTALL_DIR "${CMAKE_SOURCE_DIR}/../.github_codes/DiligentEngine/INSTALL"
         CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
