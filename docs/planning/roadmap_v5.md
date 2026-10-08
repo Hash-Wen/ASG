@@ -307,9 +307,14 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 |---|---|---|---|---|
 | V5.2.1 | 包配置模板**随仓** | `cmake/asg_data_bridge-config.cmake.in` 搬进本仓（现经 `${PROJECT_SOURCE_DIR}` 指仓根，§4.2 ④） | V5.1.5 | ✅ **2026-10-08 复核**：模板**已随仓**（`asg_data_bridge/cmake/`，见其 README 内容节）；独立 configure 无路径错位（C7 实测） |
 | V5.2.2 | 自己的 `vcpkg.json` | assimp + stb（去掉 catch2 / glfw3） | V5.1.5 | ✅ **2026-09-25（C7）**：manifest 安装通过（`vcpkg install - done`）；并补顶层 `project()` / C++20 / `/utf-8` 与 `if(NOT TARGET asg::scenegraph) find_package(asg)` **双形态**⇒ 独立 build 产出 `asg_data_bridge.lib` ✓ |
-| V5.2.3 | 与 `asg_scene_graph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(asg)`（MD2、MD4） | V5.2.1 | 两种模式各跑通一次 |
+| V5.2.3 | 与 `asg_scene_graph` 的连接 | 开发态 `FETCHCONTENT_SOURCE_DIR_*` / 发布态 `find_package(asg)`（MD2、MD4） | V5.2.1 | ✅ **2026-10-08**：**两种模式各跑通一次** —— 发布态（`CMAKE_PREFIX_PATH`=install 前缀）与开发态（`FETCHCONTENT_SOURCE_DIR_ASG`=库仓源码树）**均 configure+build EXIT=0**（开发态从源码编出 `asgd.dll`）。开发态需 vcpkg feature **`dev-library-from-source`**（宿主 manifest 覆盖库仓依赖）+ `DILIGENT_INSTALL_DIR` |
 | V5.2.4 | **资产归属定案** | `resource/model/`（`gltf/ToyCar` 5.56 MB、`obj/female02` 0.7 MB；`test_2quad` **已不存在**）去留：大资产**不进库仓**；拆仓后 `../asg_data_bridge/resource/...` 复制路径的替代（§4.2 ③） | — | ✅ **口径已定（2026-09-29，`decisions.md` D97）**：默认资产 = **ToyCar**（CC0、三通道全齐、4 扩展储备）；高细节（DamagedHelmet 2048²）**不进仓**、走**可选外部档**；资产缺失 ⇒ **跳过 + 打印原因**（实测 31 ↔ 26）。✅ **已收口（2026-10-08）**：**物理位置 = 消费仓自带** —— `asg_verification/assets/{ToyCar,female02}`；**female02 许可声明已补**（`assets/female02/LICENSE.md`）；示例侧弃用 female02、改用同仓 `box.obj` ⇒ 耦合审计**豁免清零（命中 0）** |
-| V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | 三关全通、`write_png` 落盘 |
+| V5.2.5 | 包导出探针复跑 | 试抽探针 2（含 `MAP_IMPORTED_CONFIG` 那条坑） | V5.2.4 | ✅ **2026-10-08**：探针 2（照 `consumer_template`）**三关全通** —— configure / build / **run `PROBE OK`**，`write_png` **落盘 PNG（84 B）** ✓；**坑③回归**：显式 `CMAKE_CONFIGURATION_TYPES=Debug;MinSizeRel;RelWithDebInfo`（仅安装 Debug）⇒ Configuring/Generating done ✓ |
+
+> **状态（2026-10-08）**：**V5.2 全部完成**（V5.2.1~V5.2.5 皆 ✅）。桥仓现支持**三种连接**：总集 `add_subdirectory` /
+> 发布态 `find_package`（安装产物）/ **开发态** `FETCHCONTENT_SOURCE_DIR_ASG`（本地源码树；需 vcpkg feature
+> `dev-library-from-source` 提供库仓依赖 + `DILIGENT_INSTALL_DIR`）。⚠️ 开发态的远端 URL 仍是**占位**
+> （五仓建库 = V5.5.2 后替换）。
 
 #### V5.3 `asg_examples` 独立
 

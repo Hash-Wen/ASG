@@ -28,6 +28,17 @@
     find_package(asg_data_bridge CONFIG REQUIRED)   # 内部自动 find_dependency(asg, assimp)
     target_link_libraries(app PRIVATE asg_data_bridge::asg_data_bridge)
 
+## 与库仓的连接（两种方式，V5.2.3 / MD2）
+
+| 方式 | 命令要点 | 用途 |
+|---|---|---|
+| **发布态**（推荐） | `-DCMAKE_PREFIX_PATH=<asg install 前缀>`（或 preset 的环境变量 `ASG_PREFIX_PATH`） | 用**安装产物**；改库后需重新 install |
+| **开发态** | `-DFETCHCONTENT_SOURCE_DIR_ASG=<asg_scene_graph 源码目录>`（另需 `-DDILIGENT_INSTALL_DIR=<DG install>`） | 直接编**本地源码树**，免"改库 → 装库 → 编桥"摩擦 |
+| 总集内 | 不需要任何参数（库仓已 `add_subdirectory`，目标直接复用） | — |
+
+⚠️ **五仓建库前（V5.5.2）**，开发态**必须**显式给 `FETCHCONTENT_SOURCE_DIR_ASG`：`FetchContent_Declare` 里的
+URL **尚为占位**（建库后替换）。三种情况都找不到时，configure 会以明确信息 **FATAL**（不猜相对布局）。
+
 ## 资产策略
 
 ✅ **已定案（2026-10-08，`roadmap_v5` V5.2.4）**：**本仓不持资产**（回归纯代码）。

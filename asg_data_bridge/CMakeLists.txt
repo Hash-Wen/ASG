@@ -32,10 +32,29 @@ endif()
 # 运行期产物落 `bin/<配置>`（与库仓同一约定；本仓是静态库，受益的是链接它的 exe 与测试）
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
 
-# 库依赖：总集内 target 已存在 ⇒ 跳过；独立构建 ⇒ 从**安装产物**取（V5.2.3 的"发布态"）。
-# （开发态的 FetchContent 变体见 roadmap_v5 V5.2.3 / MD2，需要时再加，不影响此处。）
+# 库依赖（**双形态 + 两种连接方式**，V5.2.3 / MD2）：
+#   · 总集内：`asg::scenegraph` 已由库仓 `add_subdirectory` 定义 ⇒ 直接用，不做任何查找；
+#   · **发布态**（推荐）：`-DCMAKE_PREFIX_PATH=<asg install 前缀>` ⇒ find_package 取**安装产物**；
+#   · **开发态**：`-DFETCHCONTENT_SOURCE_DIR_ASG=<asg_scene_graph 源码目录>` ⇒ FetchContent 直接编
+#     **本地源码树**，免"改库 → 装库 → 编桥"摩擦（MD2 的 `FETCHCONTENT_SOURCE_DIR_<NAME>` 约定）。
 if(NOT TARGET asg::scenegraph)
-    find_package(asg CONFIG REQUIRED)
+    find_package(asg CONFIG QUIET)
+endif()
+if(NOT TARGET asg::scenegraph)
+    # 仍未找到 ⇒ 走开发态。**五仓建库前（V5.5.2）下面的 URL 是占位** ⇒ 此处必须显式给源码目录。
+    if(NOT DEFINED FETCHCONTENT_SOURCE_DIR_ASG)
+        message(FATAL_ERROR
+            "找不到 asg：二选一 ——\n"
+            "  · 发布态：-DCMAKE_PREFIX_PATH=<asg install 前缀>（先构建 + 安装库仓）\n"
+            "  · 开发态：-DFETCHCONTENT_SOURCE_DIR_ASG=<asg_scene_graph 源码目录>"
+            "（五仓建库前必须用这条 —— 本仓的远端 URL 尚为占位）\n"
+            "  注意：开发态还需 -DDILIGENT_INSTALL_DIR=<DG install 产物>（库仓要求显式必填）。")
+    endif()
+    include(FetchContent)
+    FetchContent_Declare(asg
+        GIT_REPOSITORY https://github.com/asg/asg_scene_graph.git   # 占位：V5.5.2 建库后替换为真实 URL
+        GIT_TAG v0.1.0)                                             # MD4：以 tag pin，不用分支
+    FetchContent_MakeAvailable(asg)
 endif()
 
 find_package(assimp CONFIG REQUIRED)

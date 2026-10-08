@@ -1795,3 +1795,26 @@ build ⇒ 四 exe **EXIT=0** ✓；运行目录实测含 `asgd.dll` + `glfw3.dll
 
 **边界**：只改**状态与实际不符**处 + 新增口径节；历史面（`CHANGELOG.md` / `archive/` / `roadmap_v4.md`）不回溯；
 **未动**任何门禁定义与判据（只补记门槛与对照值）。
+
+---
+
+## [v5 C31] V5.2.3 + V5.2.5 收口：桥仓三种连接方式 + 包导出探针 2 / Bridge Connections & Export Probe
+
+**日期**：2026-10-08 ｜ **依据**：`roadmap_v5` **V5.2.3 / V5.2.5**（V5.2.4 同日收口）⇒ **V5.2 全部完成**。
+
+**变更（V5.2.3）**：`asg_data_bridge/CMakeLists.txt` 的库依赖解析升级为**三种连接**：总集 `add_subdirectory`（目标已存在 ⇒ 跳过）
+→ **发布态** `find_package(asg)`（安装产物）→ **开发态** `FetchContent` + `FETCHCONTENT_SOURCE_DIR_ASG`（编本地源码树，
+免"改库 → 装库 → 编桥"摩擦）。三者皆不可得 ⇒ **FATAL 并给出两条路**（不猜相对布局）。
+⚠️ **新发现（开发态的宿主依赖契约）**：把库仓拉进本租构建树后，**宿主 manifest 必须覆盖库仓自身的依赖**
+（`glfw3` / `rapidjson` ← `src` 的 find_package；`catch2` ← `tests`，`ASG_BUILD_TESTS` 默认 ON）⇒ 新增 vcpkg **feature**
+`dev-library-from-source`（发布态不受影响，仍只拉 assimp + stb）。
+
+**变更（V5.2.5）**：照 `cmake/consumer_template/` 写**探针 2**（放 `.ai_scratch/`：临时、不入库），**只用两个 install 产物包**。
+
+**判据（全部实跑）**：① **V5.2.3**：发布态与开发态 **configure + build 均 EXIT=0**（开发态从源码编出 `asgd.dll` 50.4 MB）✓；
+② **V5.2.5 三关**：configure ✓ / build ✓ / run ⇒ **`PROBE OK`**，`write_png` **落盘 PNG（84 B）** ✓；
+③ **坑③回归**：显式 `CMAKE_CONFIGURATION_TYPES=Debug;MinSizeRel;RelWithDebInfo`（**只装了 Debug**）⇒ Configuring / Generating done ✓
+（包配置的**目标属性** `MAP_IMPORTED_CONFIG_*` 生效）；④ 文档门禁 `doc_*` + `repo_coupling_audit` ⇒ **3/3 Passed** ✓。
+
+**边界**：开发态的**远端 URL 仍是占位**（五仓建库 = V5.5.2 后替换）；探针本体可丢弃（`.ai_scratch/`），
+**长期证据**已登记 `docs/verification/README.md` §3；未改任何库 / 门禁判据。
