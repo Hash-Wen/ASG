@@ -883,3 +883,41 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 **纪律（v6 开工前提）**：**字段 = 有消费者才进**；预留字段必须**显式标注**。理由即 `io::Options` 的教训 ——
 照 VSG 抄了字段清单，机制只做了 1/3，留下 3 个无人消费的字段 ＝ **假承诺**（比没有更糟）。
 
+---
+
+## 2026-10-08 复访：CI（`roadmap_v5` V5.4.4 / MD3）方案 —— **暂缓**（触发 = Diligent 进 vcpkg）
+
+**决定（用户拍板 → `decisions.md` D99）**：「**CI 先不做，什么时候 DG 上 VCPKG 了我再考虑搞，这不是我现在该操心的事儿。**」
+
+**成本拆解（已核实）**：CI 的难点**不在 YAML，而在三件外部东西从哪来** ——
+
+1. **Diligent install 产物**：库仓 `DILIGENT_INSTALL_DIR` **必填**（未设直接 FATAL），托管 runner 上**没有**
+   ⇒ **这是唯一贵的一项**（要么 CI 里构建 DG + Actions cache 并守 MSVC 版本漂移；要么多养一个"无 DG 构建档"）；
+2. **vcpkg**：需自举（clone + bootstrap），配 binary cache 后基本免费；
+3. **glTF-Validator**：**最好办** —— runner 有外网，官方 win64 zip 是 Dart AOT、**零运行时依赖**；库仓早备
+   `-DASG_REQUIRE_GLTF_VALIDATOR=ON`（注释原文即「**CI 用**」）⇒ 缺失会 configure **报错**而非静默少 7 条。
+
+**已备好的三块砖（重启时不必重做）**：① 顶层 4 个构建开关（`ASG_BUILD_EXAMPLES` / `ASG_BUILD_VERIFICATION` /
+`ASG_BUILD_TESTS` / `ASG_BUILD_DATA_BRIDGE`）⇒ CI 可只编「库 + 测试」；② **C36 已把 presets 改为走
+`$env{VCPKG_ROOT}` / `$env{DILIGENT_INSTALL_DIR}`** ⇒ 路径可直接以 env 注入；③ 远端私库已建（**D98**）。
+
+**两条路线（重启时直接选）**：
+
+- **档 A（零代码改动，更真实）**：CI 真装 Diligent（pin **`bf9b8ae`**，**只编 Core + FX**，不做 Samples/Tools）
+  + Actions cache（key = DG commit + runner 镜像）⇒ 首跑 40~60 min、常态 10~15 min；**含 backend 编译**。
+- **档 B（库加"无 DG"构建档，更快 + 探路 Linux）**：`option(ASG_BUILD_BACKEND ON)` + backend 源清单条件化 +
+  DG 校验改条件 + **`window.cpp` 的 `RenderEngine` 调用加 guard**（≈10-20 行；⚠️ 副作用：无 DG 档下 `Viewer`
+  不可用 —— `Window` 依赖 `RenderEngine`）⇒ CI **3~5 min**。
+- **自托管 runner**：零构建成本，且是 **`gpu` 组（31 条）**长期自动化的**唯一现实路径**。
+
+**两条不可忘的边界**：① `gpu` 组**永不上托管 CI**（无 GPU）⇒ **CI 绿 ≠ 渲染没坏**；
+② **本仓从未在 Linux 编过**（V5.5.1 的「Win + Linux」至今是承诺）⇒ Linux job 首轮**大概率红**，
+建议先 `continue-on-error: true` **观察一轮**再转必过。
+
+**额度**：私有仓 Free = 2000 min/月，**Windows ×2 计费** ⇒ 档 A 首月一次性 ≈60~120 计费分钟、之后 ≈20~30/次；
+档 B ≈10/次。（**可选优化**：把 `assimp` 移为非默认 feature + CI 用 `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`
+跳过 ⇒ 首次省 10~20 min；库仓 manifest **本就无 assimp** ✓。）
+
+**重启时的判据（拟）**：CI 只跑**非 GPU 16 条**（文档 2 + 审计 2 + 单测 5 组 + 官校 7）；`push(main)` + `pr` +
+`workflow_dispatch`；绿 = 16/16。
+
