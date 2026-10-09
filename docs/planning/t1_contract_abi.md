@@ -354,5 +354,5 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 | GL 端 `pos`/`normal` 为 world 空间、`color` 已乘主色（CPU 折入） | `resources/shaders/record_vs_gl.hlsl` 注释、`reference/shader_contract.md` §3.2 |
 | 现代端 PS 读 `AsgPSInput`（含 `emissive`，无 slice）；`DrawItem` 为 VS-only（走甲） | `resources/shaders/asg_psinput.hlsli`、`reference/shader_contract.md` §4.2 |
 | GL 端 PS 的纹理为 `Texture2DArray` + immutable sampler（名字/类型与现代化端都不同） | `record_ps_gl.hlsl`、`reference/shader_contract.md` §6.2 |
-| `DILIGENT_MAX_LAYOUT_ELEMENTS = 16`；GL 现用 7（余量 9） | `reference/shader_contract.md` §2.4 |
+| `DILIGENT_MAX_LAYOUT_ELEMENTS = 16`；GL 现用 **8**（`ATTRIB0..7`，`ATTRIB7` = F.4 收尾的自定义参数）⇒ **余量 8** | `reference/shader_contract.md` §2.4（**权威值**；本条原写"7 / 余量 9"是 F.4 收尾**前**的数，2026-10-09 对齐） |
 | `LightParams` 两端同布局（帧粒度，20 floats） | `src/backend/light_params.h`、`reference/shader_contract.md` §5.3 |

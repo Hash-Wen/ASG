@@ -24,8 +24,9 @@ cmake --build --preset default
 ctest --preset default -LE gpu
 ```
 
-**判据（2026-09-24 本机实测）**：`configure` ⇒ `Configuring done` / `Generating done` ✓；
-`ctest -C Debug -LE gpu` ⇒ **10/10 passed**（4 组 Catch2 单测 + 6 条**官方 glTF 校验器**门禁）。
+**判据（2026-10-09 本机实测）**：`configure` ⇒ `Configuring done` / `Generating done` ✓；
+`ctest -C Debug -LE gpu` ⇒ **13/13 passed**（**5** 组 Catch2 单测 + **8** 条**官方 glTF 校验器**门禁）。
+> ⚠️ 总集侧同一组是 **17 条**（额外含 4 条文档 / 审计断言，只注册在总集）。
 > 说明：`doc_changelog_length`（CHANGELOG 篇幅断言）归**总集**，独立仓不注册它 ✓ 属预期。
 
 ## 内容

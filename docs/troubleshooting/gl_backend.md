@@ -322,7 +322,8 @@ F.2 把「每 draw 可变状态如何送达 shader」按后端切开（`RenderPa
    + 顶点折入的 slice，二者无法直接互换。`GlCompatPath::reject_custom_shaders` 对带
    `Material::shader` 的几何**按名告警一次**并回退内置着色——**显式拒绝**而非"碰巧没实现"
    （否则将来有人补上加载路径，会踩到"GL 报 `缺少契约资源名 g_tex`"这种不可理解的失败）。
-   要让同一份用户 shader 在 GL 端生效，需走 **T1 契约轨**（`pls_*()` 函数 ABI，未实现）。
+   要让同一份用户 shader 在 GL 端生效，需走 **T1 契约轨**（`pls_*()` 函数 ABI）—— ✅ **已实现**：
+  v4 F.4b-4 落成**四端通用**（`scene_diff --scene t1` 四端 PASS），证据见 `verification/README.md` §3。
    注：`ShaderCreateInfo.Macros` 传宏本身可用（宏生效）——问题是**同一文件内两份 main/结构体**。
 
 **验收**（`scene_diff` 三场景四端，`--threads 0` 与 `--threads 4`）：现代三端逐通道 max=0；
@@ -644,7 +645,7 @@ g_ibl_prefiltered.SampleLevel(g_ibl_prefiltered_sampler, refl, roughness * max_m
 **视角 0 的 PNG 哈希与修前逐位相同**（`6A63E2C6…`）⇒ 未破坏"视角 0 == 历史单视角"这条硬约束。
 
 **验证**：六视角对拍全绿 —— `replica max=0` ×6（GL 一处 `max=1 · 0.0000%`，既有 exact 档口径）；
-`vk vs gl` `0.2609 / 0.2245 / 0.2501 / 0.2139 / 0.2088 / 0.2509%`（限 2%）；全量门禁 **33/33**。
+`vk vs gl` `0.2609 / 0.2245 / 0.2501 / 0.2139 / 0.2088 / 0.2509%`（限 2%）；全量门禁 **33/33**（**当时口径**；现为 **48**）。
 
 **GL 能力边界（补一条）**：**GL 端的一次贴图集切换需要 ≥2 帧才稳定**（第 1 帧采白层）。消费方若在两个
 贴图集不同的视图/场景之间切换、并在**切换后第 1 帧**取图，会拿到白层帧 —— 这是 `TextureBank` 的既定

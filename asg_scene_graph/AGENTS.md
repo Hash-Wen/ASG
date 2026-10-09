@@ -32,13 +32,13 @@ ctest --preset default -C Debug -LE gpu    # 单元 + 官校 + 文档/审计门�
 ctest --preset default -C Debug -L gpu     # GPU 集成组（需本机 GPU；≈4 分钟）
 ```
 
-**门禁构成（本机实测）**：单元 **5** 组（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / `asg_app`）
-+ 官校 **7** 条 + 文档 **2** 条 + 审计 **2** 条 = **非 GPU 16 条**；`gpu` 组 **31** 条。
+**门禁构成（本机实测 2026-10-09）**：单元 **5** 组（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / `asg_app`）
++ 官校 **8** 条 + 文档 **2** 条 + 审计 **2** 条 = **非 GPU 17 条**；`gpu` 组 **31** 条（**全量 48**）。
 
 - **官校需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG` C26/C27/C28）⇒
   工具位置 = 本仓 `.tools/gltf_validator/`（见该目录 `README.md`）；关键环境用
   `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`，把"缺失"变成 configure **报错**。
-- **对照基准**：非 GPU 组 **16** 条；出现 **9** 即"校验器丢了"。
+- **对照基准**：非 GPU 组 **17** 条（本仓注册 13 条 + 总集独有的 4 条文档/审计）；出现 **9** 即"校验器丢了"（= 17 − 8 条官校）。
 - ⚠️ **改门禁数必须同步**总集的 `docs/verification/README.md` §6（那里是"谁在什么环境跑"的对外口径）。
 - GPU 组**不上托管 CI**（无 GPU）⇒ **CI 绿 ≠ 渲染没坏**，渲染回归只能本机跑。
 

@@ -32,26 +32,26 @@
 | 渲染提交基线（single-thread，四后端 ms/帧） | E.0（2026-09-07） | `docs/planning/archive/roadmap_v3.md` §2.3；`perf_slot_channel.md` | 现行（架构变更后需重测） |
 | 并行录制加速比（mt_stress 1500 ≈1.7× / 10000 ≈1.9×） | E.1（2026-09-08） | `perf_slot_channel.md` | 现行 |
 | 并行录制复测（1500，≈1.73×） | E3-v（2026-09-09） | `perf_slot_channel.md` | 现行 |
-| 单元测试全绿（pls_all / pls_core / pls_io） | 持续 | `tests/README.md`；`CHANGELOG.md` 各里程碑 | 现行 |
+| 单元测试全绿（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / `asg_app`） | 持续 | `tests/README.md`；`CHANGELOG.md` 各里程碑 | 现行 |
 | 四端一致性回归（`model_viewer -q`） | 各里程碑 | `CHANGELOG.md` 各里程碑验收 | 现行 |
 | 自动对拍（`scene_diff` 三场景 × 四端，逐通道 max ≤1/255） | v4 F.1（2026-09-11） | `backends_diff.md` §F.1 | 现行 |
 | F.2a / F.2b / F.4a 各阶段对拍数据、跨实现档（≤2%）校准依据 | v4 F.2a~F.4a | `backends_diff.md` | 现行 |
 | 单文件双入口切分**逐位无损**（12/12 端 PNG 与改造前 MD5 一致） | v4 F.4b-1（2026-09-11） | `backends_diff.md` §F.4b-1 | 现行 |
 | 自定义 PS 三端一致（`--scene custom` 现代三端 max=0）+ GL 显式拒绝（GL↔VK 7.4567%，属两种不同着色，预期） | v4 F.4b-2（2026-09-11） | `backends_diff.md` §F.4b-2（含 T2a 用户契约） | 现行 |
 | 槽位通道容量（16384 draw/路径）与跨块正确性（`--scene grid --grid 40` = 1600 draw 跨 7 块，现代三端 max=0，t=0/4 一致） | v4 F.3（2026-09-11） | `backends_diff.md` §F.3；容量与重绑代价见 `perf_slot_channel.md`；约束 `troubleshooting/gl_backend.md` §8.9 | 现行 |
-| per-draw 参数吞吐（1280×720，CPU 提交 ms/帧；256/1600 draw × t=0/4 × VK/D3D12） | v4 F.3（2026-09-11） | `perf_slot_channel.md`（`scene_diff --repeat` + `PLS_BENCH=1` 可复现） | 现行 |
+| per-draw 参数吞吐（1280×720，CPU 提交 ms/帧；256/1600 draw × t=0/4 × VK/D3D12） | v4 F.3（2026-09-11） | `perf_slot_channel.md`（`scene_diff --repeat` + `ASG_BENCH=1` 可复现） | 现行 |
 | T2b 外源完整 VS+PS：现代三端一致（`--scene customvs` max=0，t=0/4）+ **A/B 证明用户 VS 生效**（仅改 VS 形变 → 图像哈希变；复原后逐位回到基线）+ 轨道日志 | v4 F.4b-3（2026-09-11） | `backends_diff.md` §F.4b-3；契约规范 `reference/shader_contract.md` §7/§11.2 | 现行 |
 | GL 端对 T2（a/b）自定义 shader 显式拒绝并回退内置（GL 跑 `customvs`：GL↔VK 8.3917%，预期） | v4 F.4b-3（2026-09-11） | `backends_diff.md` §F.4b-2/§F.4b-3；契约文档 §8 | 现行 |
 | **T1 契约轨四端通用**：`--scene t1` 四端 PASS（现代三端同源档 max=0；GL↔VK 跨实现档 max=1 / 0.0000%） | v4 F.4b-4（2026-09-11） | `backends_diff.md` §F.4b-4；设计/审查 `planning/t1_contract_abi.md` | 现行 |
 | **T1 复刻内置 = 逐位一致**——ABI 路径零偏差的判定锚点（阶段③ `[replica] builtin vs t1: max=0` × 4 端；跨运行 MD5 亦逐位相同） | v4 F.4b-4（2026-09-11） | 同上。**复现（自证，一条命令）**：`scene_diff --scene t1`（四端）→ 看 `[replica]` 行 | 现行 |
 | T1 契约校验负例：拼错 ABI 符号（`pls_sample_bass`）/ 用户源声明契约资源名（`g_base_tex`）均被加载期精确拒绝 | v4 F.4b-4（2026-09-11） | 同上；可用 `scene_diff --scene custom --shader <file>` 复现 | 现行 |
 | **用户 shader 落地判据**：`UserShaderState` 三态（not-requested / active / rejected）+ `scene_diff --expect active\|rejected`——把"真生效"与"被拒回退内置"变为**机器可判定**；堵掉"`--shader` 被静默拒绝仍报 PASS（exit 0）"的假绿通道 | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节。**一条命令复现**：`scene_diff --scene t1`（四端 4× `state=active -> OK`）；负例：`--scene custom --shader user/_bad_typo.hlsl --backends vk --expect rejected` → exit 0；**反证**：去掉 `--expect rejected` → exit 1 | 现行 |
-| **CTest `gpu` 集成组**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/`。**条数演进**：v4 F.4 收尾时 **15 条**（全量 18/18）→ 现 **31 条**（V5.6 增 `gpu_ibl_*` / `gpu_dgarrays_*` / `gpu_uv_tiled` / `gpu_lights_ab` 等；非 GPU 组 **14** 条） | v4 F.4 收尾（2026-09-11），条数更新 2026-10-08 | `CHANGELOG.md` v4 F.4 收尾节（15 条时清单）。**一条命令**：`ctest -C Debug -L gpu`（**≈245 s**）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
+| **CTest `gpu` 集成组**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/`。**条数演进**：v4 F.4 收尾时 **15 条**（全量 18/18）→ 现 **31 条**（V5.6 增 `gpu_ibl_*` / `gpu_dgarrays_*` / `gpu_uv_tiled` / `gpu_lights_ab` 等；非 GPU 组 **17** 条） | v4 F.4 收尾（2026-09-11），条数更新 **2026-10-09** | `CHANGELOG.md` v4 F.4 收尾节（15 条时清单）。**一条命令**：`ctest -C Debug -L gpu`（**≈245 s**）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
 | **T1-P4 扩展成本试算 + 收敛结论**（额外纹理**不做**／ABI core **冻结**／扩展走 T2 自声明轨；仅落地自定义 uniform 作**验证实例**） | v4 F.4 收尾（2026-09-11） | `decisions.md` **D82**；`planning/t1_contract_abi.md` §6/§8；结论摘要见 `uniform_cost.md` | 现行 |
 | **自定义 uniform 验证实例（R4 实测）**：19 个文件 / GL stride 64→80（**+25% 顶点带宽**）/ 现代端槽 176→192B；**默认恒等零扰动**（`gpu` 17/17、全量 20/20）；A/B 双向断言 | v4 F.4 收尾（2026-09-11） | `uniform_cost.md`；用例 `gpu_t1_params_set` / `gpu_t1_params_identity`（`asg_verification/CMakeLists.txt`）；契约 `reference/shader_contract.md` §13 | 现行 |
 | **DG 资源数组支持度**（L0~L3 × 四端；bindless 路线不成立） | 2026-09-11 调研 | `dg_resource_arrays.md`；能力断言 `ctest -R dgarrays`（5 条，全量 25/25） | 现行 |
-| **消费方接入三关**（模板 `cmake/consumer_template/`，**不接 vcpkg、仅 install 产物**）：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `plsd.dll` + `glfw3.dll` + `shaders/`（13 文件） | v5 V5.0（2026-09-14） | 本表；`CHANGELOG.md`「v5 V5.0」节。**复现**：`cmake --install .build --config Debug` → 套用模板 → `-DCMAKE_PREFIX_PATH=<prefix>` 配置并构建 | 现行 |
-| **反证：缺 `plsd.dll` 的运行行为**（删掉后 → **静默无输出**，退出码 **`-1073741515` = 0xC0000135 `STATUS_DLL_NOT_FOUND`**，**无可读报错**） | v5 V5.0（2026-09-14） | 本表。**意义**：证明「DLL 整目录拷贝 `pls_RUNTIME_DIR`」不是装饰（`$<TARGET_RUNTIME_DLLS:>` 不递归故不足） | 现行 |
+| **消费方接入三关**（模板 `cmake/consumer_template/`，**不接 vcpkg、仅 install 产物**）：configure ✅ / build ✅ / run ✅（`linked OK` + `root children = 1`），运行目录含 `asgd.dll` + `glfw3.dll` + `shaders/`（13 文件） | v5 V5.0（2026-09-14） | 本表；`CHANGELOG.md`「v5 V5.0」节。**复现**：`cmake --install .build --config Debug` → 套用模板 → `-DCMAKE_PREFIX_PATH=<prefix>` 配置并构建 | 现行 |
+| **反证：缺 `asgd.dll` 的运行行为**（删掉后 → **静默无输出**，退出码 **`-1073741515` = 0xC0000135 `STATUS_DLL_NOT_FOUND`**，**无可读报错**） | v5 V5.0（2026-09-14） | 本表。**意义**：证明「DLL 整目录拷贝 `asg_RUNTIME_DIR`」不是装饰（`$<TARGET_RUNTIME_DLLS:>` 不递归故不足） | 现行 |
 | **MR 贴图四端落地（D86）**：① `--scene t1` 四端 `[replica] builtin vs t1: max=0`（走白层兜底路径）；② **`--scene t1mr`**（ToyCar 真 MR 贴图 × T1 材质）四端 `[replica] max=0` / GL `max=1 · 0.0000%`（exact 档）→ **ABI 真贴图路径纳入门禁**；③ **MR 生效证据** ToyCar mean rgb `(84.78,101.36,138.62)` → **`(84.86,101.38,138.64)`**；④ **零扰动证据** 无 MR 贴图场景 mean rgb 逐位不变（factor × 1.0f 浮点精确）；⑤ 全量 **27/27** | v5 G2 收尾（2026-09-14） | 本表；`CHANGELOG.md`「v5 G2」节。**复现**：`scene_diff --scene toycar --backends vk,gl`（看 `mean rgb`）；`scene_diff --scene t1` / `--scene t1mr`（看 `[replica]` 行）；`ctest -L gpu -R t1mr` | 现行 |
 | **多光源四端落地（D87）**：① **单灯画面逐位不变**（`--scene t1` / `t1mr` 四端 `[replica] max=0`）→ 多灯重构未扰动既有渲染；② **`--scene lights`**（同 `materials` 几何 + 2 平行/3 点/2 聚光）四端 mean rgb **同值** `(95.31,109.32,144.98)`、现代三端 `max=0`、`vk vs gl max=1 · 0.0000%` → **`LightArray` cbuffer 布局四端同构**；③ **A/B**：同几何无额外灯 `(90.48,106.32,142.00)` → 有灯 `(95.31,109.32,144.98)` = 多灯确实进画面 | v5 G2 收尾（2026-09-14） | 本表；`CHANGELOG.md`「v5 G2 多光源」节；布局真源 `src/backend/light_array.h`。**复现**：`scene_diff --scene lights`（四端）与 `--scene materials --backends vk`（A/B） | 现行 |
 | **DiligentFX IBL 四端实跑（D89 地基）**：cube RT 创建（`P2`）+ FX 预计算实跑（`P3`）+ BRDF LUT 物理区间（`P1`）+ 白环境**各向同性**断言（`P4`/`P5`）—— **四端 6/6 全绿**，且 BRDF LUT（`0.8330/0.0217`）与两个 cube（`1.0000`）**四端数值逐位一致** ⇒ D89 那两条"未核"（cube RT 支持度 / GL 能否跑 FX 预计算）已变成测定事实 | v5 G2 收尾（2026-09-14） | **`verification/diligentfx_ibl.md`**（完整表 + 方法 + 判读）。**复现**：`ibl_probe -m vk\|d3d12\|d3d11\|gl`；`ctest -L gpu -R gpu_ibl` | 现行 |
@@ -95,7 +95,7 @@
 | 门禁组 | 内容 | 运行环境 | 谁跑 | 一条命令 |
 |---|---|---|---|---|
 | 单元 **5** 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / **`asg_app`**） | Catch2 单测（`asg_app` = camera 缩放重算 + **Trackball 三键语义 / 视点 / Keyboard**，C32 / C37） | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
-| external **7 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
+| external **8 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
 | audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
 | **gpu 31 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（≈245 s） |
@@ -106,8 +106,9 @@
 1. **`gpu` 组不上托管 CI**（MD3）⇒ **CI 绿 ≠ 渲染没坏**；渲染回归**只能**由本机跑（四端对拍、探针、基准都在此）。
 2. **external 组需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG.md` **C26/C27/C28**）⇒
    关键环境用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`；
-   **对照基准：非 GPU 组 = 16 条**，出现 **9** 即"工具丢了"。
+   **对照基准：非 GPU 组 = 17 条**，出现 **9** 即"工具丢了"（= 17 − 8 条官校）。
 
-**当前状态（2026-10-08）**：**托管 CI 未落地**（V5.4.4；且需先建远端仓 = V5.5.2）⇒ 表中"托管 CI"是**目标口径**，
-现阶段**全部在本机跑**。届时 `gpu` 组**按 MD3 明确排除**在托管 CI 之外（无 GPU），
-external 组是否纳入取决于"校验器怎么上 runner"（见 `docs/decisions/backlog.md` 2026-10-08 条 ②③）。
+**当前状态（2026-10-09）**：**托管 CI ⏸ 暂缓**（`decisions.md` **D99**，触发 = **Diligent 进入 vcpkg**）⇒
+表中"托管 CI"是**目标口径**，现阶段**全部在本机跑**。远端仓**已建**（**GitHub 私库 `Hash-Wen/ASG`**，`main` 已推；
+**单仓管理** —— `D98` 拆仓暂缓 ⇒ V5.5.2 的"五仓建库"已按单仓形态兑现）。届时 `gpu` 组**按 MD3 明确排除**在托管 CI
+之外（无 GPU），external 组是否纳入取决于"校验器怎么上 runner"（见 `docs/decisions/backlog.md` 2026-10-08 条 ②③）。

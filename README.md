@@ -26,7 +26,7 @@
 | 目录 | 角色 | 状态（2026-09-29） |
 |---|---|---|
 | `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（干净探针 `EXIT=0`；门禁见其 `README.md`） |
-| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`；**纯代码，不持资产**） | ✅ **可独立构建**（自带 `CMakeLists.txt` / presets / `vcpkg.json` / 包配置）；**资产策略已定案**（V5.2.4，2026-10-08）；剩余 V5.2.3 / V5.2.5 |
+| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`；**纯代码，不持资产**） | ✅ **可独立构建**（自带 `CMakeLists.txt` / presets / `vcpkg.json` / 包配置）；**资产策略已定案**（V5.2.4，2026-10-08）；**V5.2.3 / V5.2.5 均 ✅（2026-10-08，两种连接模式 + 包导出探针）** |
 | `asg_examples/` | 面向使用方的演示（四例；其中 `data_bridge_demo` 是**控制台**示例，不需 GPU） | ✅ **已可独立构建**（V5.3.1，2026-10-08：双形态 + `CMakePresets.json` + `vcpkg.json`；四后端起窗冒烟 ✓） |
 | `asg_verification/` | **质量保障资产**（对拍 / 基准 / 排障 / 探针；注册全部 `gpu` 门禁；自带 `assets/{ToyCar,female02}`） | ✅ **已可独立构建**（V5.6，2026-09-29：自带 CMake / presets / `vcpkg.json`，独立 configure → build `EXIT=0`） |
 | `cmake/` · `docs/` | 构建胶片 / 文档 | 随总集 |
@@ -37,15 +37,19 @@
   **GL 与现代化的分离**，v4 于 2026-09-12 收官）。
 - **glTF 现状**（D90：目标格式 = glTF 2.1，双档输出）：写侧 `{Compat, External/Binary/Embedded}`、
   `{Native, External}`（2.1：`shapes` / 节点 `boundingVolume` / 稳定身份）与 `{Native, Binary}`
-  （2.1 JSON 装进 **GLB v2** 容器）；**纹理**（`images` / `samplers` / `textures` + 旁路 PNG）；
+  （2.1 JSON 装进 **GLB v2** 容器）；  **纹理**（`images` / `samplers` / `textures` + 旁路 PNG）；**节点可见性** `KHR_node_visibility`（写 + 读，C43）；
   读侧自身往返；**灯** `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；
-  外部判据 = **官方 Khronos 校验器**（**7 条** external 用例）。逐条对应表见
+  外部判据 = **官方 Khronos 校验器**（**8 条** external 用例）。逐条对应表见
   [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
-- **未做**：`Packaged`（2.1 `files` + External Assets / TF13）· GLB v3（64 位容器；规范 GLB 章未核）。
-- **门禁**：`ctest --preset default -LE gpu` ⇒ **16/16**（单测 **5** 组 + 7 条官校 external + **2 项只读审计**
+- **未做**（主要）：**动画 / 蒙皮 / morph** · **法线·AO 贴图** · **半透明**（alphaMode / blend / 排序）· **实例化** ·
+  External Assets / `Packaged`（TF13）· GLB v3（64 位容器；规范 GLB 章未核）· 2.1 三件「合规必需」
+  （`KHR_materials_emissive_strength` / `EXT_texture_webp` / `KHR_mesh_quantization`）
+  —— 逐条登记 + 排期见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md) §B。
+- **门禁**：`ctest --preset default -LE gpu` ⇒ **17/17**（单测 **5** 组 + **8** 条官校 external + **2 项只读审计**
   （跨仓耦合 / 资产入库）+ 文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒
-  找不到时 **9/9**）；GPU 组（`-L gpu`，31 条）需本机 GPU 环境。
-- 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
+  找不到时 **9/9**）；GPU 组（`-L gpu`，31 条）需本机 GPU 环境（**全量 48**）。
+- 规划见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md)（**现行**：质量 / 能力线）·
+  [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（**已条件收官**；G5 详案保留为重启原案）与
   [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
 > 已完成的里程碑：A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、
@@ -56,9 +60,12 @@
 > 分叉为两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；
 > `GlCompatPath` attribute 折入 + `Texture2DArray`），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
 >
-> **v5 进行中（2026-09-12 立项）**：五大目标按序推进 ——
-> **G1 能力清单** → **G2 glTF + PBR + 域真迁移** → **G3 View 挂载 / ImGui / Qt5** →
-> **G4 远期拆解（GIS / 模型查看器 / LLM Agent）** → **G5 建仓拆仓（排在最后）**。
+> **v5 已条件收官（2026-10-09；活跃剩余 = 0，见其头部横幅）**：五大目标 —— ✅ **G1** 能力清单 / **G2**
+> （glTF 文件读写 + PBR + 灯 + 相机 + 可见性）/ **G3 的 IBL** 已落地；**G3 其余（View 挂载 / ImGui / Qt5）·
+> G4 · `io`·`nodes` 真迁移 已移交 v6**；**G5 建仓拆仓 ⏸ 暂缓**（`D98`，继续单仓管理）。
+> **当前里程碑 = v6「质量 / 能力线」**（2026-10-09 立项，`D100`）⇒
+> [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md)：半透明 → 法线·切线·AO → 多线程资源上行 / MSAA /
+> 实例化 / 单面剔除 / 阴影 ＋ glTF 2.1 余量 ＋ 技术债；**当前批次 = 批次 1（半透明）**。
 > - **G2 能力侧已落地**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，D86）、多光源
 >   `LightArray`（D87）、灯改为场景图节点（D88）、**split-sum IBL + 天空盒 + HDR 环境图**（D89）；
 >   **glTF 文件级读写已实现**（`{Compat, *}` 三容器 + `{Native, External/Binary}`，含读侧往返与

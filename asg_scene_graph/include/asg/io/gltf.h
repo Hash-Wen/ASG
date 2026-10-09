@@ -61,9 +61,12 @@
 //       ＋ **每个节点的 `node.boundingVolume`**（= `shape` 索引 + `translation` 盒心；TRS 在
 //       **节点本地空间**）：几何叶子取顶点 AABB，组节点取**各子节点子树盒的并集** ⇒
 //       "父包住后代"由构造保证（⚠️ 2.1 的 `boundingVolume` **不含几何** ⇒ 与 `shapes` 耦合）。
-//   暂不出（warn）：纹理（`*_image` / `texture` 需要 PNG/JPEG 编码）· 其它自研节点类型 ·
-//       其它 `KHR_*` 扩展 · 动画 / 蒙皮 · 另四种 shape（`sphere`/`capsule`/`cylinder`/
-//       `plane` —— box 已够表达 AABB）· 正交相机。
+//   暂不出（warn）：**动画 / 蒙皮 / morph** · 其它自研节点类型 · 其它 `KHR_*` 扩展 ·
+//       另四种 shape（`sphere`/`capsule`/`cylinder`/`plane` —— box 已够表达 AABB）· 正交相机。
+//   ✅ **已出**（本节上方已列，勿再写成"未实现"）：**纹理三件套** `images`/`samplers`/`textures`
+//       （baseColor / metallicRoughness / emissive，PNG 编解码）；三容器形态照旧（External 旁路 PNG /
+//       Embedded 图片 data URI / Binary `bufferView`)。
+//   ✅ **已出（2026-10-08/09）**：**节点可见性** `KHR_node_visibility`（写 + 读，见上文与 `CHANGELOG` C43）。
 //
 // **确定性**：同一场景两次导出**逐字节一致** —— 键序按遍历序（无指针序容器参与输出）、
 //   数值走 rapidjson 最短往返 dtoa、`.bin` 按遍历序紧凑打包并 4 字节对齐。
@@ -116,7 +119,8 @@ enum class GlbVersion
     V3
 };
 
-// 图片存放方式（规范三种；首期未实现纹理，故当前只作占位）
+// 图片存放方式（规范三种）—— **均已落地**：External 旁路 PNG / Embedded 图片 data URI /
+// Binary `bufferView` + `mimeType`（见 `CHANGELOG` C8 起的纹理各节）
 enum class GltfImageStorage
 {
     External,
@@ -167,7 +171,7 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
 //    于是引擎侧的视图矩阵仍是**世界空间**的 —— 与写出器对称）/ **节点可见性**
 //    （`KHR_node_visibility.visible = false` ⇒ 清掉 `mask_visible` 位；`true` / 缺省 ⇒ 不动
 //    （规范默认值）；非布尔 / 缺 `visible` ⇒ warn + 按可见处理）。
-// ⚠️ 未读（写出器当前也不出）：纹理 / 相机 / 动画 / 蒙皮 / 其它扩展；`sparse` / `byteStride` /
+// ⚠️ 未读：**动画 / 蒙皮 / morph** · 其它扩展；`sparse` / `byteStride` /
 //    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）；
 //    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）；非灯节点的
 //    `translation` / `rotation` / `scale` ⇒ warn + 忽略（当前只读 `matrix`）。

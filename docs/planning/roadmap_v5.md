@@ -12,8 +12,9 @@
 > - **已落地**：五目标总纲（`A`~`C`）+ 能力计划（`planning/capability_plan.md`）+ **V5.0**
 >   （`LICENSE`(MIT) / 消费方模板 `cmake/consumer_template/` / 四仓 README 骨架 `planning/repo_readmes.md`）
 >   —— **V5.0 验收完成**：模板**三关复跑全通**（不接 vcpkg、仅 install 产物）+ **反证**（缺 `plsd.dll` → 静默失败、`0xC0000135`），证据 → `docs/verification/README.md`；
-> - **已落地（G2 能力侧，2026-09-14~15）**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，**D86**）、多光源 `LightArray` / 点光 / 聚光（**D87**）、灯改为场景图节点（**D88**）；**（G3）split-sum IBL + 天空盒 + HDR 环境图**（**D89**）；全量门禁 **33/33**（含多视角扫描 + 成片度判据）→ `CHANGELOG.md` v5 G2 / G3 各节。
+> - **已落地（G2 能力侧，2026-09-14~15）**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，**D86**）、多光源 `LightArray` / 点光 / 聚光（**D87**）、灯改为场景图节点（**D88**）；**（G3）split-sum IBL + 天空盒 + HDR 环境图**（**D89**）；全量门禁 **33/33**（**当时口径**；现为 **48** = 非 GPU 17 + gpu 31）→ `CHANGELOG.md` v5 G2 / G3 各节。
 > - **未开始**：**glTF 文件读写**（G2 名中的 "glTF" 至今只兑现了**材质语义**，文件级实现未排期 → `decisions.md` **D12** 仍记 `backlog.md`）、`io` / `nodes` 域**真迁移**、`G3` 的 `View` 挂载 / ImGui / Qt5（前置探针 `P-a` 未做）；以及 **`G5` 的全部搬迁**（`V5.1`~`V5.5`）——按 §A.2，`G5` **须等 G2 / G3 定型**。
+>   ⚠️ **本行是立项期（2026-09-16）快照**：其中 **glTF 文件读写已落地**（写/读两侧 + 官方校验器，见 `CHANGELOG` C8 起的 glTF 各节与 **C43** 的 `KHR_node_visibility`）；`G5` 全部搬迁 = **⏸ 暂缓（`D98`）**；`io`/`nodes` 真迁移与 G3 其余 = **已移交 v6**。**现行状态以上方"已收官"横幅为准。**
 > **目标模型格式 = glTF 2.1**（`decisions.md` **D90**，2026-09-16 拍板）：**2.1 优先的内部模型 + 双档输出**；计划项逐条对应表 = `planning/target_format_mapping.md`（其内部编号 `TF1~TF14`）。
 > v4（后端策略分叉）**已收官**。
 >
@@ -320,7 +321,7 @@ V5.1 asg_scene_graph ──┬──> V5.2 asg_data_bridge ──┐
 | V5.1.3 | `subtree split` **临时目录演练** | 演练 + 核对文件树 + 演练产物能 configure / build | V5.1.2 | ✅ **2026-09-24（C3b）**：分支 `c3bb17c`，树内顶层 = V5.1.2 清单（无夹带）；导出到**另一路径**后 configure / build 成功 |
 | V5.1.4 | 独立顶层 CMake | `project(asg_scene_graph VERSION 0.1.0)`；`DILIGENT_INSTALL_DIR` 改**显式必填**（停用相对默认值）；自建 `include(CTest)` / `enable_testing()`；shader 部署等价入口（包侧 `asg_SHADER_DIR` + 模板片段；伞仓内侧为 `asg_deploy_shaders`） | V5.1.3、V5.0.3 | ✅ **2026-09-24（C3）**：独立仓 configure / build / install 成功 |
 | V5.1.5 | install / 包导出复验 | 独立 `install` → 干净探针 `find_package(asg)` 编译 / 链接 / 运行三关 | V5.1.4 | ✅ **2026-09-24（C3）**：探针 `EXIT=0`（并抓到/修掉两个导出缺陷：C++20 属性、`find_dependency(RapidJSON)`） |
-| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`asg_tests` 按归属） | V5.1.4 | ✅ **2026-09-24（C3b）**：独立仓 `ctest -C Debug -LE gpu` ⇒ **10/10**（6 external + 4 单测）；顺带修掉独立树 DLL 落点缺陷 |
+| V5.1.6 | 单元测试独立跑通 | `ctest -LE gpu`（`asg_tests` 按归属） | V5.1.4 | ✅ **2026-09-24（C3b）**：独立仓 `ctest -C Debug -LE gpu` ⇒ **10/10**（6 external + 4 单测；**当时口径** —— 现为 **13/13** = 8 external + 5 单测）；顺带修掉独立树 DLL 落点缺陷 |
 
 #### V5.2 `asg_data_bridge` 独立
 

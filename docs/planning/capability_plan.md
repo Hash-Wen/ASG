@@ -40,7 +40,7 @@
 |---|---|---|
 | **一期** | **G1 + G2** | ① 能力计划与域审计资产落盘；② PBR **四端对拍 PASS**；③ `io`/`nodes` 迁移**族审计闭环**（`audit/` 回填） |
 | **二期** | **G3** | ① View 挂载 + **ImGui** + **Qt5** 示例可独立运行；② 窗口缩放两项缺陷修复有**反证**；③ 四端可见性按探针结论**如实标注** |
-| **三期** | **G4 + G5** | ① GIS / 模型查看器 / LLM Agent 三份规划各含**触发条件**；② **四仓可 clone + 一条命令拉起 + 陌生人判据实测通过** |
+| **三期** | **G4 + G5** | ① GIS / 模型查看器 / LLM Agent 三份规划各含**触发条件**；② **五仓（+ 总集）可 clone + 一条命令拉起 + 陌生人判据实测通过** —— ⏸ **G5 暂缓（`D98`，单仓管理）**，判据随之挂起 |
 
 #### 0.3.1 里程碑映射（2026-10-09 对齐 —— `decisions.md` **D100** / `roadmap_v6.md`）
 
@@ -95,7 +95,7 @@
 | **PBR 材质**：glTF `metallicRoughness`（baseColor / metallic / roughness / normal / occlusion / emissive 贴图 + 对应 factor），**四端一致** | ① VSG `Material`（VSG 无 PBR，取形态）；客观标准 = **glTF 2.0 规范**；② DG 可行性 | `audit/state/state_mapping.md` + `verification/backends_diff.md` |
 | **半透明**：alpha 混合可见 + **排序键由消费方提供**；与双面/剔除的相互影响 | ① VSG `DepthSorted` + 渲染队列；③ 原生语义 | `audit/state/`（缺口与成本分岔）+ `backlog.md` 2026-09-12 P1 第 4 项 |
 | **灯光可放置**：灯的位置/朝向由所在节点决定（而非全局常量），用户可把灯挂到场景任意处 | ① VSG `lighting/Light`（`Inherit<Node, Light>`，由 RecordTraversal 收集）；③ 原生语义 | **已落地** → `decisions.md` **D88** + `verification/README.md`（`gpu_lights_ab`） |
-| 光照扩展：点/聚光灯、多光源（现为**环境 + 平行光，且每类型仅取最后一盏**） | ① VSG `lighting/PointLight` / `lighting/SpotLight` + `DirectionalLight::angleSubtended`；客观标准 = 前向光照常规 | `→ audit/state/` + `backlog.md` 2026-09-14 |
+| 光照扩展：点/聚光灯、多光源（**✅ 已落地：环境 + 平行 / 点 / 聚光，各类型多盏**，走 `LightArray` cbuffer —— `decisions.md` **D87**；旧表述"每类型仅取最后一盏"已作废） | ① VSG `lighting/PointLight` / `lighting/SpotLight` + `DirectionalLight::angleSubtended`；客观标准 = 前向光照常规 | `→ audit/state/` + `backlog.md` 2026-09-14 |
 | 材质参数带宽**先算后做**：GL 端折入成本（实测 1 个 per-draw 标量 = +16B/顶点） | ② 实测 | `verification/uniform_cost.md` |
 
 ### 1.4 io / 序列化 / 资产
@@ -107,7 +107,7 @@
 | 内存流 / 逐行读 / 文本读写 | ① VSG `mem_stream.h` / `read_line.h` / `txt.h` | `→ audit/io/` |
 | 异步分页加载（不阻塞主循环的资产上行） | ① VSG `DatabasePager.h`；② DG 上行约束 | `→ audit/io/`（与三期分页瓦片共用机制） |
 | 瓦片机制（切片/索引/合并） | ① VSG `tile.h` | `→ audit/io/` |
-| glTF 资产**读写两侧**对齐（读已具备；写侧待定） | ① 无（asg 扩展）；③ glTF 2.0 规范 | `→ audit/io/` + `decisions.md` D12 |
+| glTF 资产**读写两侧**对齐（**✅ 两侧均已落地**：写出 `{Compat, External/Embedded/Binary}` + `{Native, External/Binary}`（2.1）/ 读入自身往返 / 官方校验器 **8** 条；**余量** = `roadmap_v6.md` §B.2） | ① 无（asg 扩展）；③ glTF 2.0 规范 | `→ audit/io/` + `decisions.md` D12 |
 
 ### 1.5 渲染后端 / 桥接层（backend）
 
@@ -126,7 +126,7 @@
 |---|---|---|
 | 消费方接入三条坑固化：`/utf-8`、DLL 整目录拷、`MAP_IMPORTED_CONFIG` | ② 实测 | `roadmap_v5.md` §2 前置 1~3；`decisions/backlog.md` 2026-09-11 条 |
 | 迁移**许可合规**：保留 VSG 版权声明（MIT）+ 逐文件来源标注 | ① VSG `LICENSE.md`（MIT） | `roadmap_v5.md` **P-c** |
-| `LICENSE`(MIT) + 四仓 README + 弃用/占位清理 | 判据；D85 | `roadmap_v5.md` **V5.0** |
+| `LICENSE`(MIT) + **五仓** README + 弃用/占位清理 | 判据；D85 | `roadmap_v5.md` **V5.0** |
 
 ---
 
@@ -151,7 +151,7 @@
 | **GIS 引擎规划**：分页瓦片体系（分页 LOD / 瓦片库 / 图层 / 调度策略） | G4（**只规划**） | ① VSG `PagedLOD` / `TileDatabase` / `Layer` + `io/DatabasePager` / `tile` | `→ planning/`（远期规划文件） |
 | **模型查看器规划**：现 `examples/model_viewer` 的建设目标正式化 | G4 | 现状示例 | 同上 |
 | **LLM Agent 操控场景规划**：机器可读契约（**可枚举可写字段** + 单一真源），库**不引入推理运行时** | G4 | `roadmap_v5.md` **MD10**；样板 `backend/shader_contract.h` | 同上 |
-| **四库拆分 + 总集 + 发布**：四仓可 clone、一条命令拉起、tag pin | G5 | `roadmap_v5.md` `§0`~`§8` 详案 | `roadmap_v5.md` `§4` 28 项任务清单 |
+| **五仓（+ 总集）拆分与发布**：各仓可 clone、一条命令拉起、tag pin —— ⏸ **暂缓（`D98` 拆仓 / `D99` CI）**；远端**已建**（GitHub 私库 + `main` 已推） | G5 | `roadmap_v5.md` `§0`~`§8` 详案（重启原案） | `roadmap_v5.md` `§4` 28 项任务清单 |
 | CI（Win + Linux 托管 runner：配置 + 构建 + 单元测试 + 文档断言；**GPU 组不上托管 CI**） | G5 | `roadmap_v5.md` **MD3** | `→ roadmap_v5` `§4.3` V5.4.4 |
 | 陌生人判据实测（仅凭 README 从零 clone 到跑起示例） | G5 | 判据 | `roadmap_v5.md` `§5` 验收 3 |
 | ~~后处理链 / IBL 预滤波（随 DiligentFX 评估）~~ → **IBL 环境光照已落地**（v5 G3）；**后处理链**仍待触发 | ~~G4~~ → **G3** | ① VSG 无直接对应（属 asg 扩展）；② DG FX 可用性（已实测） | **已落地** → `decisions.md` **D89** + `verification/diligentfx_ibl.md` + `CHANGELOG.md` v5 G3 |

@@ -5,7 +5,9 @@
 > ✅ **状态（2026-10-08）**：本仓**已可独立构建**（`roadmap_v5` **V5.3.1** 落地）—— 自带
 > `CMakeLists.txt`（**双形态**：总集 `add_subdirectory` / 独立 `find_package`）、`CMakePresets.json`、
 > `vcpkg.json`；三条坑（`/utf-8` + shader 契约资产部署 + 运行期 DLL **整目录**拷）照
-> `cmake/consumer_template/` 固化。**剩余**：**V5.3.3** 四后端**出窗抽验**（需 GPU 环境，人工）。
+> `cmake/consumer_template/` 固化。✅ **V5.3.3 已收口（2026-10-09）**：四后端出窗**人眼抽验**完成（`viewer` / `checker_texture` /
+> `model_viewer -q` / `data_bridge_demo` 均无异常；细节见 `CHANGELOG` **C45**）。⚠️ 运行须知：默认资产按 **CWD** 解析
+> ⇒ **须在 exe 目录下运行**。
 
 ## 示例
 

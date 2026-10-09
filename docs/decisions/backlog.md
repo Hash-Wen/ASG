@@ -1,8 +1,9 @@
 # 远期想法 / Backlog
 
 > 这里只记录"方向性想法"（可能永远不实施），不做排期与步骤细化。
-> 规划状态历史上以 `docs/planning/roadmap_v4.md` 为准（**v4 已于 2026-09-12 收官**；下一里程碑 =
-> 四库拆分 **D80**，本期不做实现 → **当前无「现行 roadmap」**）；本文件避免把未成熟想法写进 roadmap。
+> 规划状态以 `docs/planning/roadmap_v6.md` 为准（**现行**：质量 / 能力线，`decisions.md` **D100**）——
+> `roadmap_v4.md` 已收官（2026-09-12）、`roadmap_v5.md` **已条件收官**（2026-10-09；G5 拆仓 ⏸ 暂缓 = **D98**，
+> 其余未开工项已移交 v6）；本文件避免把未成熟想法写进 roadmap。
 
 ---
 
@@ -935,6 +936,6 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 档 B ≈10/次。（**可选优化**：把 `assimp` 移为非默认 feature + CI 用 `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`
 跳过 ⇒ 首次省 10~20 min；库仓 manifest **本就无 assimp** ✓。）
 
-**重启时的判据（拟）**：CI 只跑**非 GPU 16 条**（文档 2 + 审计 2 + 单测 5 组 + 官校 7）；`push(main)` + `pr` +
+**重启时的判据（拟）**：CI 只跑**非 GPU 17 条**（文档 2 + 审计 2 + 单测 5 组 + 官校 **8**）；`push(main)` + `pr` +
 `workflow_dispatch`；绿 = 16/16。
 

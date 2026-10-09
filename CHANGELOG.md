@@ -1,6 +1,6 @@
 # 变更日志 / Changelog
 
-> 本文档按里程碑记录 PLS 项目的重要变更，**每节 ≤30 行**（`AGENTS.md` §9「工作方式收敛」/ `decisions.md` D84）。
+> 本文档按里程碑记录 **ASG** 项目的重要变更，**每节 ≤30 行**（`AGENTS.md` §9「工作方式收敛」/ `decisions.md` D84）。
 > 每节只保留：变更要点 + 验收结论 + **指向权威文档的链接**；实现细节、推演过程、审查记录在 `docs/` 里。
 >
 > **细节去哪了**：
@@ -10,7 +10,7 @@
 > - DG 资源数组支持度 → `docs/verification/dg_resource_arrays.md`
 > - 后端踩坑 / 能力边界（含历史归档 §8.11）→ `docs/troubleshooting/gl_backend.md`
 > - 决策（D 编号）/ 未排期项 → `docs/decisions/decisions.md`、`docs/decisions/backlog.md`
-> - shader 契约 → `docs/reference/shader_contract.md`；里程碑状态 → `docs/planning/roadmap_v4.md`
+> - shader 契约 → `docs/reference/shader_contract.md`；里程碑状态 → `docs/planning/roadmap_v6.md`（**现行**）+ `roadmap_v5.md`（已收官）
 
 ---
 
@@ -2099,3 +2099,17 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 **顺带修正两处过期条（审账副产品）**：① **`V6.13` 结案** —— ~~`Camera::Viewport` 死代码"接上 or 删除"~~ **C38 记明已接上**（Trackball 的「**渲染区**」首选来源 + **支撑多视口**）；② **`V6.12` 收窄到真实残留** —— C38 记明「鼠标手感 5 成因」中 ① 旋转漂移 / ② 坐标系 / ⑤ 左键反向 **✅ 已修**、手感常量**已外露**；**仅剩** ③ **缩放无下限**（VSG 亦无 ⇒ 加护栏 = asg 扩展，**待拍板**）· ④ **指针捕获**（Windows 隐式捕获掩盖本机现象 ⇒ **跨平台未验证**）。
 
 **边界**：纯文档；未改任何代码行为、**未 push**。判据：非 GPU 门禁 **17/17 Passed**（含 `doc_links` 零悬空）。
+
+---
+
+## [v5 C48] 文档对账修复：57 处过时 / 矛盾陈述（状态口径 · 计数 · 旧命名）/ Docs Reconciliation
+
+**日期**：2026-10-09 ｜ **依据**：用户要求「过一遍文档看哪些过时 / 对不上」。**做法**：子代理全仓扫描 + 主代理抽验复核 ⇒ **57 处**（S1 会误导判断 **13** · S2 计数/事实错 **21** · S3 措辞/结构过期 **23**）。
+
+**处置原则（重要，后续沿用）**：① **活文档一律改**；② **历史条目不改写**（`CHANGELOG` 各步 · `decisions.md` 已定条目 · `backlog` 日期条 · `roadmap_v5` 立项期快照）——只**加"（当时口径）"**或就地补现状指针。
+
+**主要修正**：① **状态口径**：根 `README.md` / `AGENTS.md` / `architecture.md` / `backlog.md` 头部把「当前里程碑 = v5」「v5 进行中」改为 **v6（`D100`）+ v5 已条件收官**；桥仓 / 示例仓 README 去掉「**剩余** V5.2.3 / V5.2.5 / V5.3.3」（均已收口）；`AGENTS.md` 的「实际搬迁 = G5」「待 V5.3 补 presets」改按 **D98 单仓管理 / V5.3.1 已落地**。② **计数统一到实测**：非 GPU **16/14 → 17** · external **6/7 → 8** · 全量 **35/45/47 → 48**（`AGENTS.md`×2、根 `README.md`、库仓 `README.md`/`AGENTS.md`、`tests/README.md`、`verification/README.md` §6）；决策编号 **D97 → D100**。③ **过期"未做"改已落地**：`capability_plan.md` 的多光源 + glTF 读写两侧、`gl_backend.md` 的「T1 契约轨未实现」、`roadmap_v5.md` 快照的「glTF 文件读写未开始」（加注 + 指向 **C43**）。④ **`gltf.h` 三处自相矛盾**（「暂不出：纹理」「首期未实现纹理」「未读：纹理 / 相机」）⇒ 改为已落地，并写明"未出"只剩 **动画 / 蒙皮 / morph** 等。⑤ **旧命名与悬空**：`verification/README.md` 的 `pls_*` / `PLS_BENCH` / `plsd.dll` / `pls_RUNTIME_DIR` → **`asg_*`**；`docs/README.md` 标注 `TEMP_target_format_mapping.md` **已不在仓内**、"根目录 `tests/README.md`" 归位到**库仓**、`roadmap_v4` 行的"下一里程碑"改指 v6；「四仓 / 四库 → **五仓**」若干处。⑥ **跨文件矛盾**：`t1_contract_abi.md` 与 `shader_contract.md` §2.4 的 GL 布局占用（7/余量 9 vs **8/余量 8**）⇒ 按**权威值**统一并注明来源。
+
+**其余零散项**：`AGENTS.md` 目录树与流程第 1 条（"现行路线图"）、`CHANGELOG.md` 头部旧项目名 **`PLS` → `ASG`** 与其"里程碑状态"指针、`backlog.md`「CI 重启判据」条（16 → **17** / 官校 7 → **8**）、`decisions.md` **D99** 条目加"当时口径"、`docs/README.md` 的 `auxiliary_split` 验收计数（5/5 → 加"当时口径"）。
+
+**边界**：代码侧**只改 `gltf.h` 的注释**（零行为）；**未 push**。判据：非 GPU 门禁 **17/17 Passed**（含 `doc_links` 零悬空）。

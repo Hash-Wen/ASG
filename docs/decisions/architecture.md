@@ -1,8 +1,9 @@
 # ASG 架构设计
 
 > 本文档描述 asg 项目的整体架构、分层设计、功能域职责与关键设计决策（ADR）。
-> 目录结构、编码规范、构建约定详见 `AGENTS.md`；实现规划见 `docs/planning/roadmap_v4.md`
-> （**v4 已收官 2026-09-12**；下一里程碑 = 四库拆分 **D80**，未排期）。
+> 目录结构、编码规范、构建约定详见 `AGENTS.md`；**现行实现规划**见 `docs/planning/roadmap_v6.md`（质量 / 能力线，`D100`）。
+> （`roadmap_v4.md` 已收官 2026-09-12；`roadmap_v5.md` **已条件收官 2026-10-09** —— 其早期"下一里程碑 = 四库拆分
+> **D80**"的陈述**已作废**：**G5 拆仓 ⏸ 暂缓**（`D98`，继续单仓管理）。）
 
 ---
 
@@ -16,13 +17,16 @@ ASG（Agnostic Scene Graph）是一个个人渲染场景图项目，设计上借
 - 渲染是场景图的**消费者**，通过访问者（visitor）模式遍历场景图并生成绘制命令。
 - 分层清晰，编译隔离，核心逻辑可脱离 GPU 独立测试。
 
-**当前阶段**：实现「最小可用 Viewer」（参考 VSG `vsg/app/Viewer`），打通 `asg::Viewer` 开窗 → 场景图（`Node`/`Group`/`Geometry`）→ Camera/MVP → Diligent 渲染的端到端链路。
+**当前阶段（2026-10-09）**：该链路（`asg::Viewer` 开窗 → 场景图 → Camera/MVP → Diligent 渲染）**早已打通** ——
+里程碑 A~F 与 v5 主体均已完成（见 `CHANGELOG.md`）；**现行里程碑 = v6「质量 / 能力线」**（`docs/planning/roadmap_v6.md`）。
+⚠️ 本行原描述是**里程碑 A 时期的目标**，保留为历史。
 
 ---
 
 ## 2. 分层架构
 
-asg 是**单库 `asg`（SHARED）+ 功能域划分**：一个 CMake target `asg::asg`，内部按功能域组织头文件（`include/asg/<域>/`）与源文件（`src/<域>/`）。
+asg 是**单库 `asg`（SHARED）+ 功能域划分**：一个 CMake target（工程名 `asg_scene_graph`，导出名 **`asg::scenegraph`**），
+内部按功能域组织头文件（`include/asg/<域>/`）与源文件（`src/<域>/`）。
 
 ```
 ┌─────────────────────────────────────────────────────────┐

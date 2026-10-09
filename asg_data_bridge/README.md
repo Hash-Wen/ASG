@@ -6,8 +6,9 @@
 > ✅ **状态（2026-10-08 校正）**：本仓**已可独立构建 / 安装 / 被 `find_package` 消费** —— 自带顶层
 > CMake（`project()` + C++20 + `/utf-8`）、`CMakePresets.json`、`vcpkg.json`（V5.2.2，2026-09-25 **C7**：
 > manifest 安装 + 独立 build 产出 `asg_data_bridge.lib`）与包配置模板；总集内走 `add_subdirectory`、
-> 独立时走 `find_package(asg)`，**同一份定义双形态**。**剩余**：V5.2.3（两种连接模式各跑通一次）/
-> V5.2.5（包导出探针复跑），见 `roadmap_v5` §4.1。
+> 独立时走 `find_package(asg)`，**同一份定义双形态**。✅ **V5.2.3 / V5.2.5 均已收口（2026-10-08）**：两种连接模式各跑通一次
+> （发布态 `find_package` + 开发态 `FETCHCONTENT_SOURCE_DIR_ASG`）、包导出探针复跑三关全通（`PROBE OK` + 落盘 PNG）
+> ⇒ 证据见 `verification/README.md` §3 与 `CHANGELOG` **C31**。
 
 ## 内容
 
