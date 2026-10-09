@@ -62,6 +62,19 @@ constexpr const char* kVersionNative = "2.1"; // Native 档（2.1 完整；仍�
 constexpr const char* kLightsExtension = "KHR_lights_punctual";
 constexpr float kHalfPi = 1.5707964f; // π/2：spot 外锥半角上限
 
+// --- `KHR_node_visibility`（节点可见性的唯一标准落点）------------------------------
+// 形态：节点级 `node.extensions.KHR_node_visibility.visible`（bool，**默认 true**）⇒
+//   映射 = asg 的 `Node::mask` **不含 `mask_visible` 位** ⇔ 写 `visible: false`；
+//   `visible: true` 是规范默认值 ⇒ **不写**（确定性 + 产物简洁）。
+// 语义对照（**这正是 asg 剪枝的语义**）：`false` 隐藏该节点**及其整棵子树**，子树自身
+//   的 `true` 不会把它翻回来 —— 与 asg 的"递归前剪枝"同义（见 `core/inherit.h`）。
+// ⚠️ `KHR_node_visibility` **已 Ratified**（2026-10-08 联网核实；2.1 进一步把它列为
+//   合规必需）。与灯同款：进 `extensionsUsed`、**不进** `extensionsRequired`（不认识它的
+//   viewer 照样能读几何 ⇒ 写 required 反而会让整文件被拒，更不可读）。
+// ⚠️ 位通道（多视图 / 多趟并行）在 glTF 里**无标准落点** ⇒ 其余 63 位不落盘
+//   （`planning/target_format_mapping.md` §2.3）。
+constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
+
 // --- Data URI（`{Compat, Embedded}`：载荷 base64 内联 ⇒ 单文件自足、不产旁路 `.bin`）----------
 // 形态（**已用官方校验器 2.0.0-dev.3.10 实测**）：
 //   - 媒体类型 `application/octet-stream` 与 `application/gltf-buffer` **实测都判 0 error**
@@ -324,6 +337,18 @@ private:
     rapidjson::Value& array(const char* key);
     // 取 nodes[index]（同上：每次现取）。
     rapidjson::Value& node_at(std::size_t index) { return doc_["nodes"][static_cast<SizeType>(index)]; }
+    // 取（必要时建）**节点级** `extensions` 对象 —— 同一节点的多个扩展必须**合并**进同一个
+    // 对象：rapidjson 的 `AddMember` 不查重，直接加两个同名键会产出（含重复键的）非法 JSON。
+    // ⚠️ 与 `array` / `node_at` 同规矩：现取现用，不跨 AddMember 持引用。
+    rapidjson::Value& node_extensions(std::size_t index)
+    {
+        rapidjson::Value& node = node_at(index);
+        if (!node.HasMember("extensions"))
+        {
+            node.AddMember("extensions", rapidjson::Value(rapidjson::kObjectType), alloc());
+        }
+        return node["extensions"];
+    }
 
     // 返回 nodes 索引；-1 = 本节点跳过（已 warn）。**先序**：先占位，再递归子节点。
     // ⚠️ 递归实现 ⇒ 深树受栈深限制（首期接受；将来可改显式栈）。
@@ -387,6 +412,7 @@ private:
     std::string texture_uri_prefix_;
     bool warned_texture_ = false;
     bool warned_shader_ = false;
+    bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
 };
 
 rapidjson::Value& Builder::array(const char* key)
@@ -1043,6 +1069,20 @@ int Builder::build_node(const Node& node)
     array("nodes").PushBack(rapidjson::Value(rapidjson::kObjectType), alloc());
     const std::size_t index = doc_["nodes"].Size() - 1;
 
+    // 可见性（v5 C42/C43 的落盘面）：`(mask & mask_visible) == 0` ⇔ `visible: false`。
+    // 位置放在**最前**（与类型判定相邻）⇒ 产物里成员顺序稳定、便于逐字节对拍。
+    // ⚠️ 共享子树（DAG）已由写出器**复制**（`build_node` 无节点缓存 ⇒ 同一 asg 节点在
+    //   两个父下各产一个 glTF node，选项 `GltfSharedSubtrees::Inline` 的现行含义）⇒ 两条
+    //   路径各自带"祖先是否隐藏"，与 asg 的**按路径**剪枝语义一致 ✓
+    //   （`backlog.md` P1 第 3b 条；`SplitFiles` 仍未实现）。
+    if ((node.mask() & mask_visible) == mask_off)
+    {
+        visibility_used_ = true;
+        rapidjson::Value visible(rapidjson::kObjectType);
+        visible.AddMember("visible", rapidjson::Value(false), alloc());
+        node_extensions(index).AddMember(rapidjson::Value(kNodeVisibilityExtension, alloc()), visible, alloc());
+    }
+
     // 局部变换：**列主序 16 个 float 原样落**（`MatrixTransform` 是 `Group` 派生，先判它）。
     if (transform != nullptr && !is_identity(transform->matrix))
     {
@@ -1121,9 +1161,8 @@ int Builder::build_node(const Node& node)
 
         rapidjson::Value reference(rapidjson::kObjectType);
         reference.AddMember("light", rapidjson::Value(light_index), alloc());
-        rapidjson::Value node_extensions(rapidjson::kObjectType);
-        node_extensions.AddMember(rapidjson::Value(kLightsExtension, alloc()), reference, alloc());
-        node_at(index).AddMember("extensions", node_extensions, alloc());
+        // 经 `node_extensions` 合并（该节点可能已因可见性建有 `extensions` 对象）
+        node_extensions(index).AddMember(rapidjson::Value(kLightsExtension, alloc()), reference, alloc());
     }
 
     // 相机叶子 ⇒ 节点级 `camera` 索引 + **相机→世界**矩阵：
@@ -1284,13 +1323,22 @@ bool Builder::build(const ref_ptr<Object>& root)
     doc_.AddMember("scene", rapidjson::Value(0), alloc());
 
     // 用到扩展 ⇒ 根级 `extensionsUsed` **必须**声明（实测：缺声明报 2 个 error）。
-    // ⚠️ `extensionsRequired` **不写**：灯是"可忽略扩展"（viewer 不认识它照样能显示几何），
-    //    按规范语义写进 required 会让"不支持该扩展的 viewer **必须拒绝整个文件**" ⇒ 反而更不可读。
-    //    `GltfWriteOptions::extensions_required` 留给将来真正必需的扩展（当前无）。
-    if (!lights_.empty())
+    // ⚠️ `extensionsRequired` **不写**：灯与节点可见性都是"可忽略扩展"（viewer 不认识它照样
+    //    能显示几何），按规范语义写进 required 会让"不支持该扩展的 viewer **必须拒绝整个
+    //    文件**" ⇒ 反而更不可读。`GltfWriteOptions::extensions_required` 留给将来真正必需的
+    //    扩展（当前无）。
+    // 顺序固定（灯 → 可见性，字母序）⇒ 同一场景两次导出逐字节一致。
+    if (!lights_.empty() || visibility_used_)
     {
         rapidjson::Value used(rapidjson::kArrayType);
-        used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
+        if (!lights_.empty())
+        {
+            used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
+        }
+        if (visibility_used_)
+        {
+            used.PushBack(rapidjson::Value(kNodeVisibilityExtension, alloc()), alloc());
+        }
         doc_.AddMember("extensionsUsed", used, alloc());
     }
 

@@ -48,6 +48,15 @@
 //         （反深度列主序的六个固定元素位置 ⇒ 公式见 `src/io/gltf.cpp` 常量区）。
 //         ⚠️ 只支持**对称透视**：正交 / 偏心（`perspective(l,r,b,t,…)`）/ 抖动过 / 未设投影
 //         ⇒ **warn + 跳过**（glTF 相机表达不了 ⇒ 不产"看着对"的错相机）。
+//       · **节点可见性**（`KHR_node_visibility.visible`）：`Node::mask` **不含 `mask_visible` 位**
+//         ⇔ 写 `visible: false`；`true` 是规范默认值 ⇒ **不写**（确定性 + 产物简洁）。语义两侧
+//         同义：`false` 隐藏该节点**及其整棵子树**（子树里各自的 `true` 不会翻回来 —— 与 asg
+//         的"递归前剪枝"同义）。同样进 `extensionsUsed`、**不进** `extensionsRequired`。
+//         ⚠️ 位通道（多视图 / 多趟并行：主视图 / 阴影视图 / 拾取视图各一位）在 glTF **无标准
+//         落点** ⇒ 其余 63 位**不落盘**（`planning/target_format_mapping.md` §2.3）。
+//         ⚠️ 共享子树（DAG）由写出器**复制**解决：`build_node` 无节点缓存 ⇒ 同一 asg 节点在
+//         两个父下各产一个 glTF node，于是两条路径**各自**带"祖先是否隐藏" ⇒ 与 asg 的**按
+//         路径**剪枝语义一致 ✓（选项 `GltfSharedSubtrees` 现行含义即 `Inline`；`SplitFiles` 未实现）。
 //   `Native`（2.1）档另有：**`shapes[]`**（`type: "box"`，轴对齐 / 居中原点 / 各轴尺寸 > 0）
 //       ＋ **每个节点的 `node.boundingVolume`**（= `shape` 索引 + `translation` 盒心；TRS 在
 //       **节点本地空间**）：几何叶子取顶点 AABB，组节点取**各子节点子树盒的并集** ⇒
@@ -155,7 +164,9 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
 //    节点 `translation` / `rotation` ⇒ 灯的 `position` / `direction`；资源是共享的 ⇒ 每个引用
 //    节点各 clone 一份）/ **相机**（核心 `cameras[]`：`perspective` 四参数经 `set_perspective`
 //    重建；节点 `matrix`（相机→世界）**乘回祖先变换**后反解成 `LookAt` 的 eye/center/up，
-//    于是引擎侧的视图矩阵仍是**世界空间**的 —— 与写出器对称）。
+//    于是引擎侧的视图矩阵仍是**世界空间**的 —— 与写出器对称）/ **节点可见性**
+//    （`KHR_node_visibility.visible = false` ⇒ 清掉 `mask_visible` 位；`true` / 缺省 ⇒ 不动
+//    （规范默认值）；非布尔 / 缺 `visible` ⇒ warn + 按可见处理）。
 // ⚠️ 未读（写出器当前也不出）：纹理 / 相机 / 动画 / 蒙皮 / 其它扩展；`sparse` / `byteStride` /
 //    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）；
 //    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）；非灯节点的

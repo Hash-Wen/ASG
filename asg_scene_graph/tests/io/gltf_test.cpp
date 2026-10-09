@@ -1209,3 +1209,118 @@ TEST_CASE("io/gltf.h 自身往返（GLB）：读回一致 + 同路径重写逐�
 
     cleanup(path);
 }
+
+// ---------------------------------------------------------------------------
+// 节点可见性（`KHR_node_visibility`，v5 C42/C43 的落盘面）
+//
+// 映射：asg `Node::mask` **不含 `mask_visible` 位** ⇔ 写 `visible: false`；`true` 是规范
+// 默认值 ⇒ **不写**。语义两侧同义：`false` 隐藏该节点**及其整棵子树**（子树自己的 `true`
+// 不会翻回来，与 asg 的递归前剪枝一致）。
+//
+// 覆盖：
+//   ① 扩展声明：用到 ⇒ `extensionsUsed` 必须含它（**缺声明官方校验器报 2 个 error**）；
+//      ⚠️ **不进** `extensionsRequired`（写了会让"不认识该扩展的 viewer 必须拒绝整个文件"）；
+//   ② 只有隐藏节点带扩展，且**默认值 `visible: true` 不出现**在产物里；
+//   ③ 写出 → 读回：`visible: false` ⇒ 掩码清位；可见节点保持 `mask_all`；
+//      隐藏组**之下的几何**仍全可见（隐藏由**祖先剪枝**实现，不靠子树各自标位）；
+//   ④ 确定性：同一场景两次导出**逐字节一致**（`extensionsUsed` 的成员顺序固定）；
+//   ⑤ 外部文件（只读侧，手写 JSON）：显式 `visible: true` **不改**掩码、`false` 清位。
+//
+// 产物 `asg_gltf_visibility.gltf` 由 CTest 的 `gltf_external_validate_visibility` 交给
+// **官方 Khronos glTF-Validator** 判卷（第三方判据；见 tests/CMakeLists.txt）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 节点可见性：KHR_node_visibility（默认值不写 + extensionsUsed + 往返）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_visibility.gltf");
+    const auto bin_path = temp_path("asg_gltf_visibility.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(bin_path);
+
+    // 场景先序：0=root 1=隐藏组（清掉 `mask_visible`）2=其几何 3=可见组 4=其几何
+    auto hidden = asg::Group::create();
+    hidden->set_mask(asg::mask_all & ~asg::mask_visible);
+    hidden->add_child(asg::create_box());
+
+    auto visible = asg::Group::create();
+    visible->add_child(asg::create_box());
+
+    auto root = asg::Group::create();
+    root->add_child(hidden);
+    root->add_child(visible);
+
+    asg::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(asg::write_gltf(root, path.string(), options));
+
+    const auto doc = parse_file(path);
+
+    // --- ① 扩展声明 ---------------------------------------------------------
+    REQUIRE(doc.HasMember("extensionsUsed"));
+    REQUIRE(doc["extensionsUsed"].Size() == 1u);
+    const std::string used_name = doc["extensionsUsed"][0].GetString();
+    REQUIRE(used_name == "KHR_node_visibility");
+    // 可忽略扩展 ⇒ 不写 `extensionsRequired`
+    REQUIRE_FALSE(doc.HasMember("extensionsRequired"));
+
+    // --- ② 只有隐藏节点带扩展；默认值 `true` 不写 ----------------------------
+    REQUIRE(doc["nodes"].Size() == 5u);
+    REQUIRE(doc["nodes"][1].HasMember("extensions"));
+    REQUIRE(doc["nodes"][1]["extensions"].HasMember("KHR_node_visibility"));
+    const rapidjson::Value& vis = doc["nodes"][1]["extensions"]["KHR_node_visibility"];
+    REQUIRE(vis.IsObject());
+    REQUIRE(vis.HasMember("visible"));
+    REQUIRE(vis["visible"].IsBool());
+    REQUIRE(vis["visible"].GetBool() == false);
+
+    for (const rapidjson::SizeType i : {0u, 2u, 3u, 4u})
+    {
+        const bool has_visibility = doc["nodes"][i].HasMember("extensions")
+                                    && doc["nodes"][i]["extensions"].HasMember("KHR_node_visibility");
+        REQUIRE_FALSE(has_visibility); // 可见节点**不写**（规范默认值）
+    }
+
+    // --- ③ 往返：可见位读回 -------------------------------------------------
+    const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(reread != nullptr);
+    REQUIRE(reread->children().size() == 2u);
+    const asg::ref_ptr<asg::Node> hidden_back = reread->children()[0];
+    const asg::ref_ptr<asg::Node> visible_back = reread->children()[1];
+    REQUIRE((hidden_back->mask() & asg::mask_visible) == asg::mask_off);
+    REQUIRE(visible_back->mask() == asg::mask_all);
+    // 隐藏组**之下**的几何仍全可见：隐藏由祖先剪枝实现，子树不各自标位
+    const auto hidden_group_back = hidden_back.cast<asg::Group>();
+    REQUIRE(hidden_group_back != nullptr);
+    REQUIRE(hidden_group_back->children().size() == 1u);
+    REQUIRE(hidden_group_back->children()[0]->mask() == asg::mask_all);
+
+    // --- ④ 确定性：同场景两次导出逐字节一致 ---------------------------------
+    // ⚠️ 必须**同路径**重写：`.gltf` 里的 `buffers[0].uri` 含文件名 ⇒ 换文件名比文本会假红
+    //    （真实差异是 uri，不是导出器的非确定性）。
+    const std::string first = read_text(path);
+    REQUIRE(asg::write_gltf(root, path.string(), options));
+    REQUIRE(read_text(path) == first);
+
+    cleanup(path);
+    cleanup(bin_path);
+}
+
+TEST_CASE("io/gltf.h 节点可见性：外部文件只读（显式 `true` 不改掩码）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_visibility_foreign.gltf");
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        // 只用手写 JSON（无 mesh / buffer）：0=根组，1=显式 `visible: true`，2=显式 `false`
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"children":[1,2]},)"
+               R"({"extensions":{"KHR_node_visibility":{"visible":true}}},)"
+               R"({"extensions":{"KHR_node_visibility":{"visible":false}}}]})";
+    }
+
+    const auto group = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(group != nullptr);
+    REQUIRE(group->children().size() == 2u);
+    REQUIRE(group->children()[0]->mask() == asg::mask_all); // 显式 true = 默认值
+    REQUIRE((group->children()[1]->mask() & asg::mask_visible) == asg::mask_off);
+
+    cleanup(path);
+}

@@ -114,11 +114,20 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_camera.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-camera
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑥节点可见性（`KHR_node_visibility`）：节点级 `visible` 扩展 + `extensionsUsed`。
+        # 与灯样本同款：覆盖"**扩展声明与实际用法一致**"这条（缺 `extensionsUsed` 实测报 2 个
+        # error）⇒ 本用例是那条约束在第二个扩展上的常驻证据。
+        add_test(NAME gltf_external_validate_visibility
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_visibility.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-visibility
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
                              gltf_external_validate_textures
                              gltf_external_validate_embedded
                              gltf_external_validate_camera
+                             gltf_external_validate_visibility
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

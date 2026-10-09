@@ -2019,3 +2019,19 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 
 ---
 
+## [v5 C43] 可见性落盘：`KHR_node_visibility`（写出 + 读入 + 官方校验器判据）/ Node Visibility in glTF
+
+**日期**：2026-10-09 ｜ **依据**：`target_format_mapping.md` §2.3 / §11.9（★ 优先）、`backlog.md` P1 第 3b 条 —— 接 C42 的**机制**（掩码剪枝），本步补**落盘面**。扩展本体 = **Ratified**（2026-10-08 联网核实）。
+
+**映射（两侧语义逐字同义 —— 本步最省事的一点）**：`Node::mask` **不含 `mask_visible` 位** ⇔ `nodes[].extensions.KHR_node_visibility.visible = false`。规范原文「`false` 隐藏该节点**及其整棵子树**、子树自身的 `true` 不会把它翻回来」与 asg 的**递归前剪枝**同义 ⇒ **不需要翻译层**；`visible: true` 是规范默认值 ⇒ **不写**（确定性 + 产物简洁）。
+
+**DAG（`backlog.md` P1 第 3b 条的收口）—— 结论：不需要新机制**：写出器 `build_node` **无节点缓存** ⇒ 同一 asg 节点在两个父下**各产一个 glTF node**（选项 `GltfSharedSubtrees` 的现行含义即 `Inline` 复制）⇒ 两条路径**各自**带"祖先是否隐藏"，与 asg 的**按路径**剪枝语义**恰好一致** ✓（原先担心的"分裂 / 取任一可见"口径问题不存在；`SplitFiles` 仍未实现）。
+
+**实现**：写出侧 = 常量 `kNodeVisibilityExtension` + 节点级 `extensions` **合并助手** `node_extensions()`（惰性建对象；**灯扩展改走它** ⇒ 同一节点同时带灯与可见性时不会撞重复键）+ `visibility_used_` 标志（据此并入根级 `extensionsUsed`，顺序固定 = 灯 → 可见性 ⇒ 保持逐字节确定）。读入侧 = `kNodeVisibilityExtension` + **`kSupportedExtensions` 表**（`extensionsRequired` 的拒绝判定与 `extensionsUsed` 的提示**共用**它 ⇒ 将来新增支持扩展只改一处）。`mask_visible`（bit0）定义在 `core/mask.h`，兼作"资产级可见性位"。
+
+**判据**：① `tests/io/gltf_test.cpp` 两用例 —— 声明 / 默认值不写 / 往返（含"隐藏组**之下**的几何仍全可见"）/ 同路径重写逐字节确定 + 手写外部文件只读（显式 `true` 不改掩码）；② **官方 Khronos glTF-Validator** 新门禁 `gltf_external_validate_visibility`（`numErrors=0`）—— 与灯样本同款，正是"缺 `extensionsUsed` 实测报 2 error"那条约束的常驻证据；③ 非 GPU 门禁 **17/17 Passed**；GPU 四后端全量扫一遍得 **30/31**（`gpu_t1_mt` 一条红）⇒ **单跑复核 13.23 s 通过**，按 `tests/README.md` §3.1 判为**状态争用型假红**（本例出现在**串行**全量里，已记入该节实例；与 P2 无关 —— P2 只动 io / mask，未碰渲染路径）。
+
+**边界**：`extensionsRequired` **不写**（两个扩展都可忽略：写进去会让"不认识它的 viewer **必须拒绝整个文件**"）；位通道（多视图 / 多趟并行）在 glTF **无标准落点** ⇒ 其余 63 位不落盘；`SplitFiles` / `Packaged` 仍未实现。
+
+---
+

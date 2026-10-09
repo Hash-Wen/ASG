@@ -65,6 +65,26 @@ constexpr int kComponentUnsignedInt = 5125;   // UNSIGNED_INT
 // 灯扩展（与写出器同名同义 —— 契约两侧必须同步；形态与取值域见 `io/gltf.cpp` 常量区注释）
 constexpr const char* kLightsExtension = "KHR_lights_punctual";
 
+// 节点可见性扩展（与写出器同名同义）：`node.extensions.KHR_node_visibility.visible = false`
+// ⇒ 清掉 `mask_visible` 位（语义 = 隐藏该节点及其整棵子树，与 asg 剪枝同义）。
+constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
+
+// 本仓**已支持**（语义读得回来）的扩展名 —— `extensionsRequired` / `extensionsUsed` 的判定
+// 与提示都以此为准：required 含不支持的 ⇒ 拒绝读取；used 里不支持的 ⇒ 提示一次（几何仍照读）。
+constexpr const char* kSupportedExtensions[] = {kLightsExtension, kNodeVisibilityExtension};
+
+bool is_supported_extension(const char* name)
+{
+    for (const char* supported : kSupportedExtensions)
+    {
+        if (std::string(name) == supported)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Data URI 缓冲区（`{Compat, Embedded}`：`data:[<mime>];base64,<载荷>`；形态与实测见 `io/gltf.cpp`）
 constexpr const char* kDataUriPrefix = "data:";
 constexpr const char* kBase64Marker = ";base64,";
@@ -1122,6 +1142,33 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         }
     }
 
+    // 可见性（`KHR_node_visibility.visible`）：`false` ⇒ 清掉 `mask_visible` 位（其余位保持
+    // 默认全 1）；`true` / 缺省 / 扩展缺失 ⇒ 不动（规范默认值 = 可见）。
+    // 语义同写出侧：`false` 隐藏该节点**及其整棵子树**（规范原文）⇒ 与 asg 的递归前剪枝
+    // 同义，子树里各自的 `true` 不会把它翻回来（asg 也不访问被剪掉的子树）⇒ 无需沿树下传。
+    if (value.HasMember("extensions") && value["extensions"].IsObject())
+    {
+        const rapidjson::Value& extensions = value["extensions"];
+        if (extensions.HasMember(kNodeVisibilityExtension))
+        {
+            const rapidjson::Value& visibility = extensions[kNodeVisibilityExtension];
+            if (!visibility.IsObject() || !visibility.HasMember("visible"))
+            {
+                warn("read_gltf: 节点 {} 的 `{}` 扩展缺 `visible` ⇒ 按默认（可见）处理",
+                     index, kNodeVisibilityExtension);
+            }
+            else if (!visibility["visible"].IsBool())
+            {
+                warn("read_gltf: 节点 {} 的 `{}`.`visible` 不是布尔 ⇒ 按默认（可见）处理",
+                     index, kNodeVisibilityExtension);
+            }
+            else if (visibility["visible"].GetBool() == false)
+            {
+                node->set_mask(node->mask() & ~mask_visible);
+            }
+        }
+    }
+
     apply_extras(static_cast<Asset&>(*node), value);
     nodes_[index] = node;
     building_[index] = 0u;
@@ -1227,7 +1274,7 @@ ref_ptr<Object> read_gltf(const Path& filename)
     {
         for (const auto& entry : doc["extensionsRequired"].GetArray())
         {
-            if (entry.IsString() && std::string(entry.GetString()) != kLightsExtension)
+            if (entry.IsString() && !is_supported_extension(entry.GetString()))
             {
                 warn("read_gltf: 文件声明 `extensionsRequired` 含不支持的扩展 '{}' ⇒ 拒绝读取"
                      "（规范：不支持的必需扩展 MUST 拒绝）",
@@ -1240,7 +1287,7 @@ ref_ptr<Object> read_gltf(const Path& filename)
     {
         for (const auto& entry : doc["extensionsUsed"].GetArray())
         {
-            if (entry.IsString() && std::string(entry.GetString()) != kLightsExtension)
+            if (entry.IsString() && !is_supported_extension(entry.GetString()))
             {
                 warn("read_gltf: 扩展 '{}' 未读 ⇒ 其语义不会出现在读回结果里（几何仍照读）",
                      entry.GetString());
