@@ -9,7 +9,8 @@
 > 两者独立编号，引用时须注明来源，勿混引。
 >
 > **与权威文档的关系**：本文件是决策的**索引与快照**（回答"为什么这样定"），不替代——
-> `architecture.md`（架构 ADR 详述）、`planning/roadmap_v5.md`（**现行**；**G5 拆仓已暂缓 = 单仓管理**，**D98**）、
+> `architecture.md`（架构 ADR 详述）、`planning/roadmap_v6.md`（**现行**：质量 / 能力线，**D100**）、
+> `planning/roadmap_v5.md`（**已条件收官 2026-10-09**；**G5 拆仓已暂缓 = 单仓管理**，**D98**）、
 > `planning/roadmap_v4.md`（**v4 已收官 2026-09-12**）、`decisions/backlog.md`
 > （未决想法）、`CHANGELOG.md`（交付事实）、`troubleshooting/gl_backend.md`（后端能力边界）。
 > **决策的当前状态以代码与 CHANGELOG 为准**；本表对已演进 / 被推翻的条目加「现状」标注。

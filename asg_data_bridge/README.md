@@ -37,8 +37,9 @@
 | **开发态** | `-DFETCHCONTENT_SOURCE_DIR_ASG=<asg_scene_graph 源码目录>`（另需 `-DDILIGENT_INSTALL_DIR=<DG install>`） | 直接编**本地源码树**，免"改库 → 装库 → 编桥"摩擦 |
 | 总集内 | 不需要任何参数（库仓已 `add_subdirectory`，目标直接复用） | — |
 
-⚠️ **五仓建库前（V5.5.2）**，开发态**必须**显式给 `FETCHCONTENT_SOURCE_DIR_ASG`：`FetchContent_Declare` 里的
-URL **尚为占位**（建库后替换）。三种情况都找不到时，configure 会以明确信息 **FATAL**（不猜相对布局）。
+⚠️ **五仓建库 ⏸ 暂缓（`decisions.md` `D98`，2026-10-08：继续单仓管理）** ⇒ 发布态 `FetchContent` 的 URL
+**仍是占位、不会被替换**；**开发态必须**显式给 `FETCHCONTENT_SOURCE_DIR_ASG`（或改走 `find_package` 消费安装产物）。
+三种情况都找不到时，configure 会以明确信息 **FATAL**（不猜相对布局）。
 
 ## 资产策略
 
