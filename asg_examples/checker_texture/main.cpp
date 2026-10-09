@@ -55,7 +55,17 @@ asg::ref_ptr<asg::Array2D<asg::ubvec4>> make_checker_image(uint32_t size, uint32
 asg::ref_ptr<asg::Node> build_scene()
 {
     auto image = asg::Image::create(make_checker_image(256, 32)); // 8×8 棋盘格
-    auto sampler = asg::Sampler::create();
+    auto sampler = asg::Sampler::create(); // 默认：mag = min = Linear，max_anisotropy = 0
+
+    // ⚠️ **已知观感（2026-10-09 人眼抽验，`roadmap_v5` V5.3.3 ⇒ CHANGELOG C45）**：
+    //    贴图是 **256²**（每格 32 px）⇒ **贴近看**时每格被拉到 100+ 屏幕像素（≈3~4× 放大），
+    //    而 `Linear` 放大只对 2×2 texel 加权 ⇒ 看起来"糊"。**这是放大过滤的正常表现，不是缺陷**：
+    //    改成 `Filter::Nearest` 会变成**块状**（棋盘格"本该有的"锐利边界，更利于判读 UV 方向 / 无错位）。
+    //    **缩小侧不受影响** —— 普通纹理走**全 mip 链**（`backend/texture_cache.cpp` 的
+    //    `build_mip_chain_rgba8`）⇒ 远看**不闪**。
+    // 若将来要"贴脸也锐"：属**资产 / 采样策略**（提高分辨率 + 各向异性 + mip bias）——
+    //    `Sampler` 目前裁掉了 `mipmapMode` / `mipLodBias` / `anisotropyEnable`（见 `state/sampler.h` 头部）。
+    // 处置（用户拍板 2026-10-09）：**本示例不改行为**，只留本注释（`roadmap_v6.md` §B.3 的 V6.12~V6.15 类"随手项"可另行评估）。
 
     auto box_geom = asg::create_box();
     box_geom->image = image;

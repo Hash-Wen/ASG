@@ -42,7 +42,7 @@
 |---|---|---|---|---|
 | 2.1 | **变换族补全：`Transform` / `AbsoluteTransform` / `CoordinateFrame`** | A | **★扩展 `node.matrix` / TRS**；`CoordinateFrame` **○extras** | `Transform`(TRS) 与 `MatrixTransform`(mat4) 都是标准字段；**AbsoluteTransform / CoordinateFrame 无标准对应**（2.1 未引入组合/绝对变换语义）⇒ 烘焙 或 extras |
 | 2.2 | **条件可见性切换（`Switch`）** | A | **▲晋升 `KHR_node_visibility`** | 该扩展在 **2.1 中成为合规必需**，官方称"标准化节点可见性开关**直接支撑新的复杂场景特性**并改善 DCC 工作流"（确切语法待规范定稿） |
-| 2.3 | **可见性剪枝（`Mask` + visitor 携带 mask）** | — | **▲晋升 `KHR_node_visibility`**（落盘面）；**"mask 位通道 / 多视图并行"为 —** | `asg::Mask` **已存在零使用** ⇒ 现在有标准落点可对齐；位通道本身是运行时机制 |
+| 2.3 | **可见性剪枝（`Mask` + visitor 携带 mask）** | **✅ 机制 + 落盘均已落地（C42 / C43）** | **▲晋升 `KHR_node_visibility`**（落盘面）；**"mask 位通道 / 多视图并行"为 —** | **✅ 机制**：`Node::mask` + `Inherit::accept` 单点掩码门（两条不进 accept 的手工递归自带门）+ `Visitor::traversal_mask` / `override_mask`；**✅ 落盘**：`nodes[].extensions.KHR_node_visibility.visible`（`mask` 不含 `mask_visible` 位 ⇔ `false`；默认值不写；进 `extensionsUsed`、不进 `extensionsRequired`），判据 = **官方校验器 `numErrors=0`**（`gltf_external_validate_visibility`）+ 往返。**DAG 口径已收口**：写出器无节点缓存 ⇒ 共享节点**各产一个 node**（`Inline` 复制）⇒ 两条路径各自带"祖先是否隐藏"，与按路径剪枝一致；⚠️ 位通道无标准落点 ⇒ 其余 63 位不落盘 |
 | 2.4 | **显式剔除组 / ROI（`CullGroup` / `CullNode` / `RegionOfInterest`）** | A | **★核心 `boundingVolume`**（剔除用途）；`CullNode` 的显式开关 **○extras** | 2.1 明说 `boundingVolume` 可用于**剔除**；"声明式开关"无标准字段 |
 | 2.5 | **LOD（按屏幕占比/距离选子节点）** | A | **⏸不在 2.1**（LOD 明确不在核心）＋ **★核心 `boundingVolume` 作 `bound` 落点** | 官方口径：LOD / paging / streaming / availability maps 是"**建立在复杂场景之上的未来能力**"，"**已由 OGC 3D Tiles 的 glTF 扩展验证**" ⇒ **LOD 选择语义仍须自己表达**（`extras.asg.lod` / `MSFT_lod`◐），但 **`bound` 有标准落点** |
 | 2.6 | **合并/批组几何（`QuadGroup` / `Bin`）** | B | **★扩展 `EXT_mesh_gpu_instancing`**；**★核心 External Assets 多实例** | 批组本身是渲染实现（—）；"同一几何多实例"在 2.1 里由 **External Assets 的实例化**承担 |
@@ -168,7 +168,7 @@
 | 11.6 | **BVH `boundingVolume`（节点属性）**（包围任意内容；层级空间一致；**剔除 / 相交 / 按体积触发延迟加载**） | **缺 `ComputeBounds`**；LOD 的 `bound` | **★★ 最高优先**：同时服务 LOD、延迟加载、剔除。⚠️ **形态实核（2026-09-23，`draft-2.1` 的 `specification/2.1/schema/`）**：`node.boundingVolume` **不含几何** —— 它是 `{shape: <索引>, rotation?, scale?, translation?}`（TRS **相对节点本地坐标系**，均默认恒等，**仅 `shape` 必填**），几何外置到**顶层 `shapes[]`**（`{type:"box", box:{size:[3]}}`：轴对齐、**居中原点**、各轴尺寸 `> 0`）⇒ **`boundingVolume` 与 §2.7 的 `Shapes` 耦合**（不能只做其一）。⚠️ 推论：**几何叶子的局部 AABB 恰可无损表达**（box + `translation` = 盒心）⇒ **不需要 `ComputeBounds`**；`ComputeBounds` 是为**子树盒**（组节点）准备的。⚠️ 路径更正：2.1 的 schema 在 **`specification/2.1/`**（`2.0/` 目录在该分支仍是 2.0 内容） |
 | 11.7 | **Thumbnails**（内嵌/外链缩略图，无需 3D 引擎即可显示） | 资产库/浏览器 | 低优先 |
 | 11.8 | **64-bit GLB（binary format **v3**）**（4 GiB → **8 EiB**；**v2 保留**，导入器**必须同时支持 v2+v3**；v3 预留 chunk-encoding 字段） | 大场景/点云"必须分页"的紧迫性 | ★ 弱化分页刚需；⚠️ **写出器须能出 v2** 保最大兼容 |
-| 11.9 | **`KHR_node_visibility` 晋升合规必需** | `Switch` / `Mask` 可见性剪枝 | **★ 优先**：做它 = 对齐标准 |
+| 11.9 | **`KHR_node_visibility` 晋升合规必需**（扩展本体 = **Ratified**，2026-10-08 联网核实） | `Switch` / `Mask` 可见性剪枝（**机制 ✅ C42**） | **★ 优先**：余下只有**落盘** —— 写出 / 读入 `visible`（默认 `true` 不写、进 `extensionsUsed` 不进 `extensionsRequired`） |
 | 11.10 | **`KHR_materials_emissive_strength` 晋升合规必需** | `audit/state`：emissive **仅 RGB** | ★ 优先 |
 | 11.11 | **`KHR_mesh_quantization` 晋升合规必需** | 未登记 | ★ 省带宽 |
 | 11.12 | **`EXT_texture_webp` 晋升合规必需** | 未登记 | ★ 纹理格式 |

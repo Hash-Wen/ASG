@@ -11,7 +11,7 @@
 > | `reference/vsg_migration/01~16_*_mapping.md`（9 个域档） | 各域 VSG 差异档案（**2026-09-07 起冻结**：只记差异，**不维护当前状态**） |
 > | `troubleshooting/gl_backend.md` §2/§8.x/§9 | **GL 端能力边界**与已排除路线（含 §8.10 GL 不应用 CullMode 等） |
 > | `verification/`（`README.md` + 4 个数据文件） | 实测证据（对拍 / 性能 / uniform 成本 / DG 资源数组） |
-> | `CHANGELOG.md`（各节「边界」「明确不做」）、`decisions.md` D1~D85、`decisions/backlog.md` | 交付事实 / 取舍理由 / **"不做（有理由）"** |
+> | `CHANGELOG.md`（各节「边界」「明确不做」）、`decisions.md`（项目级总账）、`decisions/backlog.md` | 交付事实 / 取舍理由 / **"不做（有理由）"** |
 >
 > **基线锚**：VSG **1.1.16**（本地 `VulkanSceneGraph`）｜Diligent master **`bf9b8ae`**｜计划快照 **2026-09-14**
 
@@ -70,7 +70,7 @@
 |---|---|---|
 | 变换族补全：绝对变换 / 坐标系（层级变换已具备） | ① VSG `AbsoluteTransform` / `CoordinateFrame` | `audit/nodes/nodes_mapping.md`（待建） |
 | 条件可见性切换（同一棵树按开关显示不同子树） | ① VSG `Switch` | `audit/nodes/nodes_mapping.md` |
-| **可见性剪枝（机制）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask；③ `asg::Mask` **已存在但零使用** | `audit/nodes/nodes_mapping.md` + `backlog.md` 2026-09-12 P1 第 3 项 |
+| **可见性剪枝（机制 + 落盘）**：节点带 mask，遍历前剪整棵子树；同一棵树可同时喂主视图 / 阴影视图 / 拾取视图 | ① VSG `Mask` + visitor 携带 mask（asg 把判定收在 `Inherit::accept` 单点）；③ `asg::Mask` | **✅ 已落地（C42 机制 / C43 落盘）**：`Node::mask` + `Visitor::traversal_mask` / `override_mask`；glTF 侧 `KHR_node_visibility`（写出 + 读入 + **官方校验器** `gltf_external_validate_visibility`）；判据 `tests/nodes/node_mask_test.cpp` + `tests/io/gltf_test.cpp`。⚠️ 位通道（多视图并行）不落盘（glTF 无落点）⇒ `target_format_mapping.md` §2.3 |
 | 节点级显式剔除组 / 感兴趣区域（**声明式机制**，非自动策略） | ① VSG `CullGroup` / `CullNode` / `RegionOfInterest` | `audit/nodes/nodes_mapping.md` |
 | LOD（按屏幕占比/距离选子节点；morph 另行评估） | ① VSG `LOD` | `audit/nodes/nodes_mapping.md` |
 | 合并/批组几何（同材质多网格一次提交） | ① VSG `QuadGroup` / `Bin` | `audit/nodes/nodes_mapping.md` |

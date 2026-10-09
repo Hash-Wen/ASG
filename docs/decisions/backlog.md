@@ -331,8 +331,25 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
 
 **P1 基座缺口（不做就不是基座）**
 
-3. **可见性剪枝**：`nodes/` 无 `visible`/`mask` 成员；`Group::traverse`（`src/nodes/group.cpp:32-46`）与 `collect_draw_children`（`src/backend/scene_collect.h:75-102`）**无条件递归**。**但 `asg::Mask` 已存在**（`core/mask.h`，注释已写明"作为场景图节点可见性等位标志的载体"）→ **类型备好、零使用**。
-   → "组显隐扩散到组下"天然由**递归前剪枝**实现（整棵子树不访问，语义自动正确且省性能）；建议 `Node::mask` + **visitor 携带 mask**（同一棵树可同时喂主视图 / 阴影视图 / 拾取视图）。⚠️ 不要做成沿树下传的 bool 参数。
+3. ✅ **可见性剪枝 —— 已实现**（2026-10-08，`CHANGELOG.md` **C42**）。落地形态 = 原建议 + 两处细化：
+   - **数据**：`Node::mask`（默认 `mask_all`）+ `mask()` / `set_mask()`（`asg::Mask` 从"零使用"变为在用）；
+   - **判定**：`Inherit::accept` 的**单点掩码门**（`mask_enter`，对齐 VSG `vsg/app/View.h::t_accept`）——
+     不相交 ⇒ 递归前剪枝（整棵子树不访问）；相交 ⇒ **先缓存进入前的掩码、再收窄**为
+     `& (override_mask | node.mask())`，访问完恢复。⚠️ **顺序写反即破坏路径隔离**（实测踩过，用例钉住）；
+   - **消费者**：`Visitor` / `ConstVisitor` 各带 `traversal_mask` / `override_mask`（多视图各给一位）；
+     两条**手工递归**（`collect_draw_children` / `collect_light_children`）不经 accept ⇒ **自带同一掩码门**
+     （本项唯一需要"重复实现"的地方，已在其头注释写明）；
+   - **`override_mask` 的用途**：`ComputeBounds` 构造即置 `mask_all` ⇒ **包围盒无视可见性**
+     （空间属性不随显隐变化，否则相机取景 / glTF `boundingVolume` 会抖动）；
+   - **判据**：`tests/nodes/node_mask_test.cpp`（7 用例）+ `tests/core/footprint_test.cpp` 台账（`Node` **+8 B**）；
+   - **边界**：掩码**不参与** asg 原生 io 往返与 `compare`（运行时视图状态）；glTF 落盘见第 3b 条。
+3b. ✅ **DAG ⇒ glTF 落盘（已收口，2026-10-09，`CHANGELOG.md` C43）**：结论 = **不需要新机制**。
+   写出器 `build_node` **无节点缓存** ⇒ 同一 asg 节点在两个父下**各产一个 glTF node**（选项
+   `GltfSharedSubtrees` 现行含义即 `Inline` 复制）⇒ 两条路径**各自**带"祖先是否隐藏"，与 asg 的
+   **按路径**剪枝**恰好一致** ✓（原先担心的"分裂 vs 取任一可见"口径问题不存在）。
+   可见性落盘 = `KHR_node_visibility.visible`（`mask` 不含 `mask_visible` 位 ⇔ `false`；默认值不写；
+   进 `extensionsUsed`、不进 `extensionsRequired`），判据 = 官方校验器 `numErrors=0` + 往返 + 逐字节确定。
+   ⚠️ 仍存的两处边界：**位通道**（多视图并行）无标准落点 ⇒ 其余 63 位不落盘；`SplitFiles` 未实现。
 4. **半透明**：`BlendDesc`/`IndependentBlendEnable` **全仓 0 命中**；`base_color_factor` 是 `vec4` 但 shader **只取 `.rgb`**（`record.hlsl:60,93`）；**无透明物体排序**。齐备需四件：材质 `alpha_mode` + PSO `BlendDesc` + 透明队列排序（**排序键由消费方定**）+ 与 `CULL_MODE_NONE` 的相互影响（双面透明需两次绘制）。**是文本（第 9 项）的前置。**
 5. **多线程资源上行**：`src/backend/` **零 mutex** → `GeometryCache`/`TextureCache` **未同步，后台线程调用即 UB**；上传为**首帧一次性**（无暂存队列/分帧）；缓存键**存裸指针**（对象销毁→悬垂）。
    → **asg 该给机制**（线程安全上行通道 + **驻留预算/回收** + 生命周期契约）；**不该给策略**（LOD 规则 / 瓦片金字塔 / 四叉树 / 视锥剔除 = 消费方领域逻辑）。

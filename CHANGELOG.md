@@ -2053,3 +2053,21 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 
 ---
 
+## [v5 C45] V5.3.3 收口：四演示人眼抽验完成（v5 活跃剩余 = 0）/ Human Visual Check Done
+
+**日期**：2026-10-09 ｜ **依据**：`roadmap_v5` **V5.3.3**（MD3：四后端 `-m` **手工抽验**，**不作为托管 CI 项**）。**由用户本人执行；纯文档登记，无代码改动。**
+
+**范围与结论**（须在 exe 目录下运行 —— 示例资产按 **CWD** 解析）：
+
+| 示例 | 覆盖 | 结论 |
+|---|---|---|
+| `viewer` | `-m d3d11` / `d3d12` / `gl` / `vk` | **起窗存活 + 画面正确** ✓ |
+| `checker_texture` | 四后端 | ✓ |
+| `model_viewer` | 含 `-q` 四端同屏联动 | ✓ |
+| `data_bridge_demo` | 控制台（无需 GPU） | 场景树 + `total geometries` 正常 ✓ |
+
+**唯一观感项（已定性为预期，非缺陷）**：`checker_texture` **贴近时偏糊** —— 根因 = **256² 贴图放大**（`make_checker_image(256, 32)`：每格 32 texel 被拉到 100+ 屏幕像素 ≈ 3~4×）＋ `Sampler` 默认 `mag_filter = Filter::Linear`（bilinear 只对 2×2 texel 加权 ⇒ 无细节可还原）。**改 `Nearest` 会变块状**（棋盘格"本该有的"锐利边界）；**缩小侧不受影响** —— 普通纹理走 `build_mip_chain_rgba8` **全 mip 链** ⇒ 远看**不闪**。⇒ "贴脸也锐"属**资产 / 采样策略**（高分辨率 + 各向异性 + mip bias；`Sampler` 现裁掉 `mipmapMode` / `mipLodBias` / `anisotropyEnable`，将来要锐即从那处回补），**不是库缺口**。
+
+**后续处置（用户拍板 2026-10-09：选 **C**）**：在 `asg_examples/checker_texture/main.cpp` **加注释**写明"近看放大 = 预期 / 改 `Nearest` 会变块状 / 缩小侧有全 mip 链 / 要锐须回补采样器裁剪项"，**不改渲染行为**；**A**（示例改 `Nearest`）与 **B**（提高贴图分辨率）**保留为将来可选**（不排期）。
+
+**结果**：✅ **v5 活跃剩余 = 0** —— 其余为 ⏸ **触发式挂起**（`D98` 拆仓 / 发布 · `D99` CI）＋ ⬜ **未开工**（G3 View 挂载 / G4 远期拆解 / `io`·`nodes` 真迁移，需单独排期）；**质量 / 能力线在 v6**（`D100`，`planning/roadmap_v6.md`）。判据：非 GPU 门禁 **17/17 Passed**。
