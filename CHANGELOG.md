@@ -2035,3 +2035,21 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 
 ---
 
+## [v5 C44] 里程碑 v6 立项：质量 / 能力线（v5 只留收官）/ Milestone v6: Quality & Capability Line
+
+**日期**：2026-10-09 ｜ **依据**：用户拍板（`decisions.md` **D100**）—— 原话「**新建 V6, 把这些没事闲的放到 V6 处理, 看看 V5 还剩下什么**」。**纯文档登记，无代码改动。**
+
+**新建 `planning/roadmap_v6.md`**：把 v5 里「可做、但不阻塞任何交付」的项**集中收编**（不复制既有论证，只做收编 + 排序 + 判据）：
+- **B.1 渲染基座缺口**：半透明（P1-4，**排首位** —— 文本 / UI 的前置）· 法线贴图 + 切线 + AO（**整链 4 段**；⚠️ 前置 = T1 冻结契约口径 + GL 折入成本先算后做；路线 A 显式 `TANGENT` vs B `ddx/ddy`，试金石 = `female02`）· 多线程资源上行 · MSAA · 实例化（`EXT_mesh_gpu_instancing`）· 单面剔除 + 绕序确认 + 阴影 · **可见性位通道接线**（机制 C42 + 落盘 C43 已备，尚无消费者）；
+- **B.2 glTF 2.1 余量**：三件「合规必需」（`emissive_strength` / `texture_webp` / `mesh_quantization`）· `normalTexture`/`occlusionTexture`（随 B.1 法线）· External Assets / `files` / `Packaged` / GLB v3 · 读侧补强（`sparse` / `byteStride` / 多 primitive… 按需）；
+- **B.3 技术债**：Trackball 微调 · `Camera::Viewport` 死代码（接上 or 删除）· 导入侧默认材质双面 · `io::Options`；
+- **B.4 接管自 v5（本轮不排期）**：G3（View 挂载 / ImGui / Qt5，探针 `P-a` 未做）· G4（远期拆解）· `io`·`nodes` 真迁移 —— **2026-10-09 用户拍板由 v5 移交 v6**（性质 = 集成 / 规划 / 结构，非"质量线"）。
+
+**v5 结转账（`roadmap_v6.md` §D）**：V5.4.1 / V5.4.3 / V5.5 **⏸ 随 D98**（拆仓）；V5.4.4 / V5.4.5 **⏸ 随 D99**（CI，触发 = Diligent 进 vcpkg）；**G3 / G4 / 真迁移 已移交 v6（未排期）** ⇒ **v5 名下无未开工项**（`V5.3.3` 随后由 **C45** 收口）。
+
+**同步修订**：`decisions.md` **D100**（含**同日修订**：G3 / G4 / 真迁移 的归属由「仍挂 v5」改为「**移交 v6**」）+ 编号范围陈述（`D1~D100`）；`roadmap_v5.md` 顶部加 v6 指针 + 去掉易漂移的固定编号范围；`docs/README.md` 地图（结构树 + 清单表 + 编号范围）按"文档增删必须回写本表"更新；`capability_plan.md` 去掉固定编号范围。
+
+**边界**：纯文档；未改任何代码行为。判据：非 GPU 门禁 **17/17 Passed**（含 `doc_links` **零悬空** —— 新文档的链接全部指向真实文件）。
+
+---
+
