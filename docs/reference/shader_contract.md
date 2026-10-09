@@ -115,7 +115,10 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 来源：`InputLayout.h:40` —— `DILIGENT_MAX_LAYOUT_ELEMENTS = 16`（**DG 硬编码上限**，非 GL 独有）。
 
 - 现有现代端占 **4** 个（`ATTRIB0..3`）→ 余量 12；
-- 现有 GL 端占 **8** 个（`ATTRIB0..7`，`ATTRIB7` = F.4 收尾的自定义参数）→ **余量 8**；
+- 现有 GL 端占 **10** 个（`ATTRIB0..9`：`ATTRIB3` = world normal、`ATTRIB4/5` = 主色/自发光 array slice、
+  `ATTRIB6` = 自发光系数、`ATTRIB7` = F.4 收尾的自定义参数、`ATTRIB8` = PBR metallic/roughness、`ATTRIB9` = MR array slice）
+  → **余量 6**；证据 = `src/backend/scene_pipeline.cpp:215-226` + `resources/shaders/record_vs_gl.hlsl:22-34`
+  （本行原写"8 个（`ATTRIB0..7`）/ 余量 8"是 v5 G2 之前的数，**2026-10-09 按实测更正**）；
 - 契约扩展（新增 per-draw 折入通道）受此上限约束，且 **GL 端是短板**。
 
 ### 2.5 禁止项

@@ -93,7 +93,7 @@
 | 能力项（可观测行为） | 参照来源 | 状态权威源 |
 |---|---|---|
 | **PBR 材质**：glTF `metallicRoughness`（baseColor / metallic / roughness / normal / occlusion / emissive 贴图 + 对应 factor），**四端一致** | ① VSG `Material`（VSG 无 PBR，取形态）；客观标准 = **glTF 2.0 规范**；② DG 可行性 | `audit/state/state_mapping.md` + `verification/backends_diff.md` |
-| **半透明**：alpha 混合可见 + **排序键由消费方提供**；与双面/剔除的相互影响 | ① VSG `DepthSorted` + 渲染队列；③ 原生语义 | `audit/state/`（缺口与成本分岔）+ `backlog.md` 2026-09-12 P1 第 4 项 |
+| **半透明**：alpha 混合可见 + **排序键由消费方提供**；与双面/剔除的相互影响（✅ **评估页已出 2026-10-09** = `planning/alpha_blending.md` —— MASK 便宜（不新增 PSO 维度）、BLEND 三处硬骨头；**待拍板 `A1`~`A6`**） | ① VSG `DepthSorted` + 渲染队列；③ 原生语义 | `audit/state/`（缺口与成本分岔）+ `backlog.md` 2026-09-12 P1 第 4 项 + `planning/alpha_blending.md` |
 | **灯光可放置**：灯的位置/朝向由所在节点决定（而非全局常量），用户可把灯挂到场景任意处 | ① VSG `lighting/Light`（`Inherit<Node, Light>`，由 RecordTraversal 收集）；③ 原生语义 | **已落地** → `decisions.md` **D88** + `verification/README.md`（`gpu_lights_ab`） |
 | 光照扩展：点/聚光灯、多光源（**✅ 已落地：环境 + 平行 / 点 / 聚光，各类型多盏**，走 `LightArray` cbuffer —— `decisions.md` **D87**；旧表述"每类型仅取最后一盏"已作废） | ① VSG `lighting/PointLight` / `lighting/SpotLight` + `DirectionalLight::angleSubtended`；客观标准 = 前向光照常规 | `→ audit/state/` + `backlog.md` 2026-09-14 |
 | 材质参数带宽**先算后做**：GL 端折入成本（实测 1 个 per-draw 标量 = +16B/顶点） | ② 实测 | `verification/uniform_cost.md` |

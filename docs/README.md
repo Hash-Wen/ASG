@@ -41,6 +41,7 @@ docs/
 │   ├── roadmap_v6.md       #   当前规划：质量 / 能力线（v6，D100）
 │   ├── roadmap_v5.md       #   已收官（条件收官 2026-10-09）：五大目标总纲 + G5 详案（D98 暂缓；仍留本目录）
 │   ├── capability_plan.md  #   能力计划（A：计划清单 · 1/2/3 期）——不含现状，现状见 audit/
+│   ├── alpha_blending.md   #   半透明落地评估（v6 批次 1；MASK/BLEND 两档 + 待拍板 A1~A6）
 │   ├── repo_readmes.md     #   五仓 README 骨架（V5.0 产出·暂存位，拆仓时各取一节）
 │   ├── roadmap_v4.md       #   已收官（2026-09-12）
 │   ├── t1_contract_abi.md  #   T1（pls_*() ABI）设计草案，待拍板
@@ -95,6 +96,7 @@ docs/
 | 文件 | 生命期 | 说明 |
 |---|---|---|
 | `capability_plan.md` | **进行中（2026-09-14 建立）** | **能力计划（A · 计划清单）**：能力项（**可观测行为**命名）× **1/2/3 期**（一期=G1+G2 / 二期=G3 / 三期=G4+G5）+ 边界（不做·待触发）+ 候选。**不承载现状**——现状权威源 = `audit/<域>/`（对照+待办）、`troubleshooting/gl_backend.md`（后端边界）、`verification/`（实测）、`CHANGELOG.md`/`decisions.md`/`backlog.md`（交付与取舍）；完成度用**计数**（`➖`/`⏸` 不进分母），不用百分比 |
+| `alpha_blending.md` | **评估中（2026-10-09 建立；v6 批次 1）** | **半透明（alpha）落地评估**：`MASK`（`alphaMode=MASK`/`alphaCutoff`，GL 折入 `ATTRIB10` = +4 B/顶点、**不新增 PSO 维度**）与 `BLEND`（PS 输出真 alpha + **PSO `BlendDesc` 维度** + **两条路径透明队列排序**）两档的**现状证据（`文件:行`）/ 成本对照 / 分步判据**；**待拍板 `A1`~`A6`**（分期 · 排序键口径 · 混合与深度 · T1 是否暴露 alpha · GL 折入 · 双面透明）。**只做评估、不含实现** |
 | `repo_readmes.md` | **暂存位（2026-09-14 建立；2026-09-29 扩为五仓）** | **五仓 README 骨架（V5.0 产出）**：`asg` / `asg_scene_graph` / `asg_data_bridge` / `asg_examples` 四节即各仓将来 `README.md` 初稿（**第 5 仓 `asg_verification` 的 README 已就位为真实文件**，本节只给指针）+ 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
 | `roadmap_v6.md` | **进行中（2026-10-09 立项，`decisions.md` D100）** | **质量 / 能力线**：把 v5 里「可做但不阻塞交付」的项集中收编 —— 渲染基座缺口（半透明 → 法线·切线·AO → 多线程资源上行 / MSAA / 实例化 / 单面剔除·绕序 / 阴影 / 可见性位通道接线）＋ **glTF 2.1 余量**（三件"合规必需" / `normalTexture`·`occlusionTexture` / External Assets·`Packaged`·GLB v3 / 读侧补强）＋ 技术债。含**§D v5 结转账**（v5 活跃剩余 = **0**；G3/G4/真迁移**已移交本里程碑 §B.4**）与 **§C 执行梳理**（批次表 / 交叉索引 / 完成定义）。**边界**：无消费者不补；涉及 T1 冻结契约或已实测成本（GL 折入）的先出评估 |
 | `roadmap_v5.md` | **✅ 已收官（条件收官，2026-10-09；挂起项随 `D98` / `D99`）** | **五大目标总纲**（`A`~`C` 节）：**G1** 能力清单 → **G2** glTF+PBR + 域真迁移 → **G3** View 挂载 / ImGui / Qt5 → **G4** 远期拆解（GIS / 模型查看器 / LLM Agent）→ **G5** 建仓拆仓（**必须最后**）。`§0`~`§8` = **G5 详案**（四库拆分全文：MD1~MD6 + 28 项任务清单 + 6 条跨仓断裂点），编号与内容原样保留；本阶段新增口径 = A.3（**MD7~MD10**）。**收官结论（2026-10-09，`CHANGELOG` C46）**：**活跃剩余 = 0** —— G1 能力计划已立、**G2 的 glTF 文件读写 + PBR 材质侧 + G3 的 IBL 已落地**、`V5.3.3` 人眼抽验已收口；**质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移 已移交 `roadmap_v6.md`（D100）**；**G5 搬迁 ⏸ 暂缓（D98）**、**CI ⏸ 暂缓（D99）**。⚠️ **本文件留在 `planning/`（不进 `archive/`）**：§0~§8 的 G5 详案是拆仓重启时的**执行原案** |

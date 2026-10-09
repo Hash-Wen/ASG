@@ -18,7 +18,7 @@
 | 切线 / bitangent（TBN 基础） | `TANGENT`（vec4，w=手性） | ❌ | 同上（顶点布局、`record_vs_gl.hlsl:22-34`、`shader_contract.h:106` 现代端 4 属性均无） | 无 |
 | **AO / occlusion** | `occlusionTexture` + `occlusionStrength` | ❌ | 全仓 `OCCLUSION` **0 命中**；PS 的 IBL 项**直接相加、无遮蔽乘法**（`record.hlsl:146`） | 无 |
 | clearcoat | `KHR_materials_clearcoat` | ❌ | 全仓 `CLEARCOAT` **0 命中** | 无 |
-| ior / specular | `KHR_materials_ior` / `KHR_materials_specular` | ❌ | **F0 硬编码 0.04**（`record.hlsl:137`；`pls_abi.hlsli:128` 同） | 无 |
+| ior / specular | `KHR_materials_ior` / `KHR_materials_specular` | ❌ | **F0 硬编码 0.04**（`record.hlsl:137`；`resources/shaders/asg_abi.hlsli` 同 —— ⚠️ 旧名 `pls_abi.hlsli` 已随 PLS→ASG 改名，行号亦已漂移） | 无 |
 
 ## 2. 透明 / alpha
 
@@ -37,7 +37,7 @@
 | 灯光**可放置**（位置/朝向由所在节点决定） | ① VSG `lighting/Light` | ✅ 已落地 | `decisions.md` **D88** | `gpu_lights_ab`（A/B：灯随变换必须**不同**）|
 | 点 / 聚 / 平行光 + 多光源 | 前向光照常规 | ✅ 上限 **4/8/4** | `record.hlsl:152-208`；`record_ps_gl.hlsl:83-137`；`backend/light_array.h` | `gpu_lights`、`gpu_lights_ab` |
 | IBL split-sum（irradiance / prefiltered / BRDF LUT） | — | ✅ | `resources/shaders/pls_ibl.hlsli:50-77`；`record.hlsl:111,146` | `gpu_ibl_{d3d11,d3d12,gl,vk}` |
-| 材质参数**带宽约束**（GL 折入：1 个 per-draw 标量 = **+16B/顶点**） | — | ⚠️ 约束（**非能力**） | `planning/capability_plan.md:87` + `verification/uniform_cost.md` | — |
+| 材质参数**带宽约束**（GL 折入：per-draw 标量 **每值 +4 B/顶点** —— 即 `float` = +4 B、`float4` = +16 B；实例：`params` float4 = +16 B、`mr` float2 = +8 B、`mr_slice` float = +4 B） | — | ⚠️ 约束（**非能力**） | `src/backend/vertex_layout.h:28-38` + `planning/capability_plan.md:87` + `verification/uniform_cost.md` | — |
 
 ## 4. 与资产的一致性（静默偏差实例）
 

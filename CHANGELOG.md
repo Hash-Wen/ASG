@@ -2114,3 +2114,19 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 **补遗（同日）**：`decisions.md` 头部"与权威文档的关系"把 `roadmap_v5` 的**现行**标记改为 `roadmap_v6`（v5 标已收官）；`asg_data_bridge/README.md` 的"五仓建库前（V5.5.2）…URL 尚为占位"改按 **`D98` 暂缓**口径（占位**不会被替换**，开发态必须显式给 `FETCHCONTENT_SOURCE_DIR_ASG`）。
 
 **边界**：代码侧**只改 `gltf.h` 的注释**（零行为）；**未 push**。判据：非 GPU 门禁 **17/17 Passed**（含 `doc_links` 零悬空）。
+
+---
+
+## [v6 C49] 批次 1 起步：半透明落地评估页（MASK / BLEND 两档）+ 3 处陈旧文档更正 / Alpha Assessment
+
+**日期**：2026-10-09 ｜ **依据**：`roadmap_v6.md` §C.1 **批次 1**（`V6.1` 半透明）；按 v6 的 DoD「**先评估 → 拍板 → 动手**」。**本步纯文档（零代码改动）**。
+
+**新建 `planning/alpha_blending.md`**（评估页；全部证据带 `文件:行`）：
+- **现状**：材质 `base_color_factor` 的 **alpha 完整保留但无人消费**（4 份 PS 输出恒 `1.0`）；**无** `alpha_mode`/`alpha_cutoff`；**`BlendDesc` 全仓 0 命中**（走 DG 默认 = 不混合）；深度**测试与写入均开**（`Func = GREATER`）；绘制**按树序、无任何排序**；GL 折入惯例 = **每值 +4 B/顶点**；glTF 写 `baseColorFactor` **含第 4 分量**却**不写** `alphaMode`。
+- **档 1 MASK**（建议先做）：材质 2 字段（4 处同步）→ 桥 → GL **折入 `ATTRIB10`**（+4 B/顶点，余量 6）+ 现代端 per-draw 槽（**零顶点成本**）→ 4 份 PS 加 `clip`。**不新增 PSO 维度**；判据 = **`cutoff=0` 逐位零扰动反证** + 裁剪生效 + 校验器 + 往返 + 默认值不写。
+- **档 2 BLEND**：PS 输出真 alpha（4 份 + GL 主色折入扩 RGBA）/ **PSO `BlendDesc` 维度**（现代 2→**4**、GL 6→**12**；⚠️ **`BlendDesc` 不进 DG 资源签名 ⇒ SRB 预期不必展开，须实测** —— 已列为**步骤 2.0 前置探针**）/ **两条路径每帧透明队列 + 从远到近排序**（插入点 `record_traversal.cpp:155-157`；⚠️ **排序键现无落点，需新增消费方接口**）/ 透明档 **depth-write off** / 双面透明两次绘制（**本期不做**）。
+- **待拍板 `A1`~`A6`**：分期（建议先 MASK）· **排序键口径**（建议 `FrameInput` 增 `sort_key`，默认 0 ⇒ 树序不变）· 混合公式与深度（建议固定 `SrcAlpha/InvSrcAlpha` + write off）· **T1 是否暴露 alpha**（建议本期不 ⇒ 不碰 `D82` 冻结面）· GL 折入 vs 挤进 `params`（建议折入）· 双面透明（本期不做）。含**成本对照表 / 分步实施 / 明确不做**（OIT · 折射透射 · 材质排序策略 · TAA）。
+
+**顺带更正 3 处陈旧文档**（侦查发现，均为活文档）：① `reference/shader_contract.md` §2.4：GL attribute 占用 **8 → 实测 10**（`ATTRIB0..9`，余量 8 → **6**，证据 `scene_pipeline.cpp:215-226` + `record_vs_gl.hlsl:22-34`）；② `audit/state/state_mapping.md` 的 `pls_abi.hlsli` → **`asg_abi.hlsli`**（旧前缀 + 行号漂移）；③ 同文件带宽口径 → **每值 +4 B/顶点**（`float` = +4 B / `float4` = +16 B，`vertex_layout.h:28-38`）。
+
+**边界**：零代码改动；**未 push**（远端两次重试均 `Connection was reset` ⇒ 网络问题，本地提交完好，待网络恢复重试）。判据：非 GPU 门禁 **17/17 Passed**（`doc_links` 零悬空）。
