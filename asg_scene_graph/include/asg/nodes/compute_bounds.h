@@ -64,6 +64,12 @@ namespace asg
 class ASG_API ComputeBounds : public ConstVisitor
 {
 public:
+    // 构造函数：`override_mask = mask_all` ⇒ **无视节点可见性掩码**（与 VSG
+    // `CompileTraversal` / `CollectResourceRequirements` 在构造里置 `overrideMask`
+    // 同款用法）。理由：包围盒是**空间属性** —— 隐藏一个组不该让父盒缩水，否则
+    // 相机取景与 glTF `boundingVolume` 会随显隐抖动。掩码语义见 `core/inherit.h`。
+    ComputeBounds() { override_mask = mask_all; }
+
     // 结果：世界空间包围盒。遍历后仍为**空盒**（`bounds.valid() == false`）
     // 表示子树里没有任何带位置数据的几何（而非"包围盒在原点"）。
     dbox bounds;

@@ -52,8 +52,11 @@ TEST_CASE("core 体积账：元数据只让资产对象付一个指针", "[core]
     //   ② `block128 uuid_`（16 B，D95 §7.1：稳定身份 ⇒ 导出时可去重、跨会话稳定）
     // ⇒ **数据载体（`Value<T>` / `Array*` / `Data`）一个字节都不付**这条仍然成立。
     REQUIRE(sizeof(asg::Asset) == sizeof(asg::Object) + sizeof(void*) + sizeof(asg::block128));
-    // `Node` 不加数据成员（原样一个指针）。
-    REQUIRE(sizeof(asg::Node) == sizeof(asg::Asset));
+    // `Node` 多**一个 `Mask`（8 B）**：v5 能力线「可见性剪枝」（2026-10-08，C37）的
+    // 逐节点可见性位，对齐 `vsg::Node::mask`；判定/收窄在 `Inherit::accept` 的单点
+    // 掩码门（`core/inherit.h`），节点只持数据。⇒ Node 自 2026-10-08 起**不再是零成员**，
+    // 本行是那条增量的常驻台账（改大小必须改这里，且必须说清为什么）。
+    REQUIRE(sizeof(asg::Node) == sizeof(asg::Asset) + sizeof(asg::Mask));
 
     // 台账（每次运行都打印；数字即验收记录）。
     WARN("体积账（x64 Debug）：Object="

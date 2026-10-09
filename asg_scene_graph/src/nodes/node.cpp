@@ -6,7 +6,7 @@
 namespace asg
 {
 
-Node::Node(const Node& rhs, const CopyOp& copyop) : Inherit<Asset, Node>(rhs, copyop)
+Node::Node(const Node& rhs, const CopyOp& copyop) : Inherit<Asset, Node>(rhs, copyop), mask_(rhs.mask_)
 {
 }
 

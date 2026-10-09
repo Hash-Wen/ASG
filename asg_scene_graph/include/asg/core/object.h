@@ -70,6 +70,18 @@ public:
 
     std::size_t reference_count() const noexcept { return ref_count_.load(std::memory_order_relaxed); }
 
+    // --- 场景图节点标识（编译期）------------------------------------------
+    // 是否**场景图节点**（`Node` 家族）：供 `Inherit::accept` 用 `if constexpr`
+    // 决定是否施加可见性掩码门（见 `inherit.h` 的 `mask_gate`）⇒ 非节点类型
+    // **零开销、零行为变化**（accept 分派与今天逐字相同）。
+    //   - `true`：`Node` 及其派生（Group / Geometry / MatrixTransform / Camera /
+    //     Light 及 4 派生 / View）⇒ 参与掩码剪枝（数据面见 `nodes/node.h` 的
+    //     `mask()` / `set_mask()`）；
+    //   - `false`：其余 Object 派生（`Data` 家族 / `Material` / `Image` /
+    //     `Sampler` / `Objects` / `External` / `ViewMatrix` / ui 事件 /
+    //     `Window` / `Viewer`）⇒ 掩码语义对其透明。
+    static constexpr bool is_scene_graph_node = false;
+
     // --- 遍历支持（双重派发） ----------------------------------------------
     // 将自身分发给 visitor 的 apply 对应重载。具体节点类型通过 Inherit 自动
     // 覆写为 apply(Derived&)；Object 的默认实现仅分发为 apply(Object&)。

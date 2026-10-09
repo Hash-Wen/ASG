@@ -1998,3 +1998,24 @@ env 化** / 远端私库 D98）、**两条路线**（档 A 零改动含 backend 
 期替代品**：文档 / 审计 / 单测的 **16 条本机门禁照常**（`ctest -LE gpu`）—— CI 只是把"谁记得跑"变成"自动跑"。
 
 **边界**：纯文档登记，无代码改动。判据：非 GPU 门禁 **16/16 Passed**。
+
+---
+
+## [v5 C42] 可见性剪枝落地（单点掩码门 + DAG 按路径判定）/ Visibility Pruning
+
+**日期**：2026-10-08 ｜ **依据**：`backlog.md` P1 第 3 项（基座缺口）、`capability_plan.md` §1.2、`target_format_mapping.md` §2.3（落盘面 = `KHR_node_visibility`，**扩展本体已 Ratified**，2026-10-08 联网核实）。纯代码 + 单测，无远端动作。
+
+**机制（对齐 VSG `vsg/app/View.h::t_accept`）**：`Node::mask`（默认 `mask_all`）+ `Visitor` / `ConstVisitor` 的 `traversal_mask` / `override_mask`；判定与收窄落在 `Inherit::accept` 的**单点掩码门**（`mask_enter`）—— 不相交 ⇒ **递归前剪枝**（整棵子树不访问，"组显隐扩散到组下"）；相交 ⇒ **先缓存进入前的掩码、再收窄**为 `& (override_mask | node.mask())`，访问完恢复 ⇒ 掩码是**遍历路径上的状态**。非节点对象经 `Object::is_scene_graph_node` 走编译期分支 ⇒ 零开销、零行为变化。
+
+**⚠️ 实测踩坑（本步最值钱的一条）**：缓存与收窄顺序写反（先收窄后缓存）⇒ 兄弟节点看到被本节点收窄过的掩码、**路径隔离被破坏**（实测：两位都要时只走了 A 分支，得 3 而非 5）。`node_mask_test.cpp` 的 DAG 用例当场钉住；`inherit.h` 注释已写明"先缓存、后收窄"。
+
+**DAG（用户提问）**：asg 允许同一节点被多个 `Group` 引用 ⇒ 该节点**没有**唯一的"是否可见"，只有"经某条路径是否可见"；本实现按路径独立判定、**节点上不留痕迹**（用例断言遍历后共享节点掩码与访问者掩码都不被改写）。位语义供多视图 / 多趟（主视图 / 阴影视图 / 拾取视图各一位）。
+
+**接入点（唯二需要重复实现的地方）**：`backend/scene_collect.h` 的两条**手工递归**（`collect_draw_children` / `collect_light_children`）不经 `accept` ⇒ 自带同一掩码门；`GeometryCollector` 走 accept ⇒ 自动受门。`ComputeBounds` 构造即置 `override_mask = mask_all` ⇒ **包围盒无视可见性**（空间属性不随显隐变化）。
+
+**判据**：`tests/nodes/node_mask_test.cpp`（7 用例：默认不变 / 组遮蔽整子树 / DAG 按路径 / 收窄语义 / `override_mask` / 包围盒无视显隐 / 非节点对象不受影响）；`tests/core/footprint_test.cpp` 台账更新（`Node` **+8 B = 一个 `Mask`**）；非 GPU 门禁 **16/16 Passed**（`[nodes]` 50 断言全过）。
+
+**边界**：掩码**不参与** asg 原生 io 往返与 `compare`（运行时视图状态）；glTF 落盘（写出 / 读入 `visible`，`extensionsUsed` 声明、**不进 `extensionsRequired`**、默认值不写）**待做**，且 **DAG ⇒ "不相交严格树"** 的导出口径**已收口** ⇒ **C43 落地**（写出器复制，不需要新机制；见 `backlog.md` P1 第 3b 条）。
+
+---
+

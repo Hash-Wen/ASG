@@ -1,5 +1,6 @@
 #pragma once
 
+#include <asg/core/mask.h>
 #include <asg/core/object.h>
 
 #include <asg/export.h>
@@ -72,6 +73,22 @@ class ASG_API Visitor : public Object
 {
 public:
     virtual ~Visitor() = default;
+
+    // --- 可见性掩码（对齐 vsg::Visitor 的 traversalMask / overrideMask）------
+    // 剪枝判定与"沿树收窄"都发生在 `Inherit::accept`（单点，见 inherit.h 的
+    // mask_gate）：
+    //   - `traversal_mask`：本访问者**想看**的位。节点与它相交才被访问；进入
+    //     节点后**收窄**为 `traversal_mask & (override_mask | node.mask())`，
+    //     该节点访问完**恢复** ⇒ 掩码是**遍历路径上的状态**、不写在节点上。
+    //     ⚠️ 这正是共享子节点（DAG）正确的原因：同一节点经不同父路径可达时，
+    //     准入与否**按路径独立判定**，节点上不存在"有效可见性"这种值。
+    //   - `override_mask`：**强制通过**的位（`| node.mask()` 同时参与判定与收窄）。
+    //     用于"无视可见性"的遍历 —— 典型即**包围盒计算**（空间属性不随显隐变化，
+    //     见 nodes/compute_bounds.h 构造函数）。
+    // 默认值 `mask_all` / `mask_off` ⇒ 既有访问者行为**逐字不变**（全 1 掩码与
+    // 任何节点掩码都相交，且收窄为恒等）。
+    Mask traversal_mask = mask_all;
+    Mask override_mask = mask_off;
 
     virtual void apply(Object&);
     virtual void apply(Data&);

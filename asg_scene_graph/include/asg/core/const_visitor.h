@@ -1,5 +1,7 @@
 #pragma once
 
+#include <asg/core/mask.h>
+
 #include <asg/export.h>
 
 namespace asg
@@ -37,6 +39,11 @@ class ASG_API ConstVisitor
 {
 public:
     virtual ~ConstVisitor() = default;
+
+    // 可见性掩码：语义与 `Visitor::traversal_mask` / `override_mask` **逐字相同**
+    // （判定与收窄同在 `Inherit::accept`，见 visitor.h 处的完整说明）。
+    Mask traversal_mask = mask_all;
+    Mask override_mask = mask_off;
 
     virtual void apply(const Object&);
     virtual void apply(const Data&);

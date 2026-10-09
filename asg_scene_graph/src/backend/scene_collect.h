@@ -9,6 +9,12 @@
 //     变换节点继承 Group 会被 GeometryCollector 自动递归（apply(Group&) 降级派发），
 //     但绘制收集需要世界矩阵，故走本函数专用栈。
 //
+// 可见性掩码（v5 能力线「可见性剪枝」，2026-10-08）：本文件两条**手工递归**
+// （collect_draw_children / collect_light_children）自带掩码门 —— 它们不经
+// `accept`，拿不到 `core/inherit.h` 的单点门，故必须在此自行施加同一判据
+// （不相交 ⇒ 递归前跳过整棵子树；相交 ⇒ 子树掩码收窄为 `& child->mask()`）。
+// `GeometryCollector` 走 accept ⇒ 自动受门，无需重复实现。
+//
 // 矩阵语义：列主序 mat4，顶点列向量 p_world = M_parent * (M_local * p)（沿祖先链左乘）；
 // 法线用世界矩阵 3x3 线性部分（旋转/均匀缩放有效；非均匀缩放的法线应逆转置，见
 // geometry_cache 注释）。
@@ -17,6 +23,7 @@
 #include <vector>
 
 #include <asg/app/view.h>
+#include <asg/core/mask.h>
 #include <asg/core/visitor.h>
 #include <asg/maths/mat4.h>
 #include <asg/nodes/geometry.h>
@@ -73,7 +80,9 @@ struct DrawGeometry
 };
 
 // 递归访问子树的内部实现（矩阵栈：进入 MT 左乘其局部矩阵，Group 透传）。
-inline void collect_draw_children(const Group& group, const asg::mat4& parent_world,
+// `traversal_mask` = **已收窄**的可见性掩码（沿途累乘 `& child->mask()`，语义与
+// `core/inherit.h` 的掩码门同式）。手工递归未经 accept ⇒ 掩码门在此自行施加。
+inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
                                   std::vector<DrawGeometry>& out)
 {
     for (const auto& child : group.children())
@@ -82,14 +91,19 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         {
             continue;
         }
+        if (!mask_intersects(traversal_mask, child->mask()))
+        {
+            continue; // 递归前剪枝：该节点及其整棵子树都不进绘制项
+        }
+        const Mask child_mask = traversal_mask & child->mask();
         if (const auto* mt = child->cast<const MatrixTransform>())
         {
             const asg::mat4 child_world = parent_world * mt->matrix;
-            collect_draw_children(*mt, child_world, out);
+            collect_draw_children(*mt, child_world, child_mask, out);
         }
         else if (const auto* inner_group = child->cast<const Group>())
         {
-            collect_draw_children(*inner_group, parent_world, out);
+            collect_draw_children(*inner_group, parent_world, child_mask, out);
         }
         else if (const auto* geometry = child->cast<const Geometry>())
         {
@@ -103,10 +117,13 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
 }
 
 // 收集全部可绘制项（Geometry + 世界矩阵）。View 本身是 Group 派生，identity 起步。
-inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out)
+// `traversal_mask` 默认全 1（既有调用方行为不变）；多视图/多趟（主视图 / 阴影视图 /
+// 拾取视图各一位）由调用方给不同位。View 自身掩码参与判定（等价于 VSG 中
+// `View::accept` 的那一次判定）。
+inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out, Mask traversal_mask = mask_all)
 {
     out.clear();
-    collect_draw_children(view, asg::mat4{}, out);
+    collect_draw_children(view, asg::mat4{}, traversal_mask & view.mask(), out);
 }
 
 // ---------------------------------------------------------------------------
@@ -145,7 +162,8 @@ inline asg::vec3 light_world_position(const asg::vec3& local, const asg::mat4& w
 
 // 递归收集子树里的灯（矩阵栈语义与 collect_draw_children 一致：进 MatrixTransform 左乘其
 // 局部矩阵，Group 透传）。灯是**叶子**（`Light : Node`，非 Group），故先判灯再判容器。
-inline void collect_light_children(const Group& group, const asg::mat4& parent_world,
+// `traversal_mask` 同 collect_draw_children：手工递归自带掩码门（隐藏的组连带其灯一起不参与）。
+inline void collect_light_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
                                    std::vector<LightInstance>& out)
 {
     for (const auto& child : group.children())
@@ -154,26 +172,31 @@ inline void collect_light_children(const Group& group, const asg::mat4& parent_w
         {
             continue;
         }
+        if (!mask_intersects(traversal_mask, child->mask()))
+        {
+            continue; // 递归前剪枝
+        }
+        const Mask child_mask = traversal_mask & child->mask();
         if (const auto* light = child->cast<const Light>())
         {
             out.push_back(LightInstance{light, parent_world});
         }
         else if (const auto* mt = child->cast<const MatrixTransform>())
         {
-            collect_light_children(*mt, parent_world * mt->matrix, out);
+            collect_light_children(*mt, parent_world * mt->matrix, child_mask, out);
         }
         else if (const auto* inner_group = child->cast<const Group>())
         {
-            collect_light_children(*inner_group, parent_world, out);
+            collect_light_children(*inner_group, parent_world, child_mask, out);
         }
     }
 }
 
-// 收集整棵场景树的灯（View 本身是 Group 派生，identity 起步）。
-inline void collect_lights(const Group& root, std::vector<LightInstance>& out)
+// 收集整棵场景树的灯（View 本身是 Group 派生，identity 起步）。掩码语义同上（View 自身掩码参与）。
+inline void collect_lights(const Group& root, std::vector<LightInstance>& out, Mask traversal_mask = mask_all)
 {
     out.clear();
-    collect_light_children(root, asg::mat4{}, out);
+    collect_light_children(root, asg::mat4{}, traversal_mask & root.mask(), out);
 }
 
 // 取**环境图**（v5 G3，IBL 的光源本体）：收集到的灯里首个带环境图的环境光即返回其像素数据。
