@@ -26,4 +26,7 @@ struct AsgPSInput
                                        //   不加 nointerpolation：与本文件既有取舍一致（折入属性一律
                                        //   插值；实测逐位差仅 ±1ulp，跨实现档容差内）
     float  mr_slice       : TEXCOORD8; // MR 贴图 array slice（折入 ATTRIB9；v5 G2 收尾）
+    float2 alpha_params   : TEXCOORD9; // 半透明参数（折入 ATTRIB10；v6 批次 1：x = 有效 cutoff，
+                                       //   y = 主色系数 alpha）。同本文件既有取舍：**不加
+                                       //   nointerpolation**（折入属性一律插值；逐顶点同值 ⇒ 恒定）
 };

@@ -351,7 +351,7 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    可见性落盘 = `KHR_node_visibility.visible`（`mask` 不含 `mask_visible` 位 ⇔ `false`；默认值不写；
    进 `extensionsUsed`、不进 `extensionsRequired`），判据 = 官方校验器 `numErrors=0` + 往返 + 逐字节确定。
    ⚠️ 仍存的两处边界：**位通道**（多视图并行）无标准落点 ⇒ 其余 63 位不落盘；`SplitFiles` 未实现。
-4. **半透明**：`BlendDesc`/`IndependentBlendEnable` **全仓 0 命中**；`base_color_factor` 是 `vec4` 但 shader **只取 `.rgb`**（`record.hlsl:60,93`）；**无透明物体排序**。齐备需四件：材质 `alpha_mode` + PSO `BlendDesc` + 透明队列排序（**排序键由消费方定**）+ 与 `CULL_MODE_NONE` 的相互影响（双面透明需两次绘制）。**是文本（第 9 项）的前置。**
+4. **半透明**：`BlendDesc`/`IndependentBlendEnable` **全仓 0 命中**；`base_color_factor` 是 `vec4` 但 shader **只取 `.rgb`**（`record.hlsl:60,93`）；**无透明物体排序**。齐备需四件：材质 `alpha_mode` + PSO `BlendDesc` + 透明队列排序（**排序键由消费方定**）+ 与 `CULL_MODE_NONE` 的相互影响（双面透明需两次绘制）。**是文本（第 9 项）的前置。** ✅ **MASK 档已落地（2026-10-09，`CHANGELOG.md` C50）**：`alphaMode=MASK` + `alphaCutoff` → PS `clip`/GL `discard`（`cutoff=0` 构造性零扰动）；GL 折入 `ATTRIB10`（+4 B/顶点）/ 现代端进 per-draw 槽；四端对拍 + glTF 往返 + 官方校验器。`BLEND`（混合 + 透明队列排序）仍为待做。
 5. **多线程资源上行**：`src/backend/` **零 mutex** → `GeometryCache`/`TextureCache` **未同步，后台线程调用即 UB**；上传为**首帧一次性**（无暂存队列/分帧）；缓存键**存裸指针**（对象销毁→悬垂）。
    → **asg 该给机制**（线程安全上行通道 + **驻留预算/回收** + 生命周期契约）；**不该给策略**（LOD 规则 / 瓦片金字塔 / 四叉树 / 视锥剔除 = 消费方领域逻辑）。
 

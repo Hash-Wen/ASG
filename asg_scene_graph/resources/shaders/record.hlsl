@@ -40,6 +40,8 @@ cbuffer DrawItem
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局与 CPU 侧一致
     float4   g_params;     // 用户自定义参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
     float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
+    float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
+                           //   y = 主色系数 alpha（z/w 保留）
 };
 
 struct VSInput
@@ -67,6 +69,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.params = g_params;
     // v5 G2：PBR 金属度/粗糙度随接口传给 PS（同上，per-draw 常量语义）。
     ps_output.mr = g_pbr.xy;
+    // v6 批次 1：半透明参数（有效 cutoff + 主色系数 alpha）随接口传给 PS（同 走甲 惯例）。
+    ps_output.alpha_params = g_alpha.xy;
     return ps_output;
 }
 
@@ -118,7 +122,13 @@ cbuffer LightArray
 //      逐位对拍判定；改这里必须同步改 ABI 实现与 `user/t1_replica.hlsl`。
 float4 ps_main(in AsgPSInput ps_input) : SV_Target
 {
-    const float3 albedo = g_base_tex.Sample(g_base_sampler, ps_input.uv).rgb * ps_input.color;
+    // v6 批次 1（半透明 · MASK 档）：取**完整 RGBA** 采样（下面仍只取 .rgb ⇒ 既有算式逐字不变），
+    // 再按 MASK 判据二值裁剪。glTF 语义：alpha = 主色贴图 .a × 主色系数 .a（系数由 VS 经
+    // `g_alpha.y` 送达）。⚠️ 非 MASK 材质 `x == 0` ⇒ `clip(alpha - 0)` **永不触发**（alpha ≥ 0）
+    // ⇒ 既有不透明场景**逐位不变**是构造性保证（见 docs/planning/alpha_blending.md §2）。
+    const float4 base_sample = g_base_tex.Sample(g_base_sampler, ps_input.uv);
+    clip(base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x);
+    const float3 albedo = base_sample.rgb * ps_input.color;
     const float3 emissive =
         g_emissive_tex.Sample(g_emissive_sampler, ps_input.uv).rgb * ps_input.emissive;
 

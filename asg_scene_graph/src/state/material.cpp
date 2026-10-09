@@ -85,6 +85,8 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       roughness_factor(rhs.roughness_factor),
       metallic_roughness_image(copyop(rhs.metallic_roughness_image)),
       double_sided(rhs.double_sided),
+      alpha_mode(rhs.alpha_mode),
+      alpha_cutoff(rhs.alpha_cutoff),
       shader(rhs.shader),
       shader_params(rhs.shader_params)
 {
@@ -126,6 +128,9 @@ void Material::read(Input& input)
     input.read_value<float>("metallic_factor", metallic_factor);
     input.read_value<float>("roughness_factor", roughness_factor);
     input.read_value<bool>("double_sided", double_sided);
+    // v6 批次 1：半透明（枚举走 uint32_t 通道，与 Sampler 的 address_mode 同一写法）。
+    input.read_value<uint32_t>("alpha_mode", alpha_mode);
+    input.read_value<float>("alpha_cutoff", alpha_cutoff);
 }
 
 void Material::write(Output& output) const
@@ -147,6 +152,8 @@ void Material::write(Output& output) const
     output.write_value<float>("metallic_factor", metallic_factor);
     output.write_value<float>("roughness_factor", roughness_factor);
     output.write_value<bool>("double_sided", double_sided);
+    output.write_value<uint32_t>("alpha_mode", alpha_mode);
+    output.write_value<float>("alpha_cutoff", alpha_cutoff);
 }
 
 int Material::compare(const Object& rhs) const
@@ -195,6 +202,16 @@ int Material::compare(const Object& rhs) const
     if (double_sided != other.double_sided)
     {
         return double_sided ? 1 : -1;
+    }
+    // v6 批次 1：半透明参与比较（同 shader_params 的理由：漏比 → 材质去重键相同而
+    // 可见性/裁剪阈值不同 → 静默错渲染）。
+    if (alpha_mode != other.alpha_mode)
+    {
+        return alpha_mode < other.alpha_mode ? -1 : 1;
+    }
+    if (int r = compare_float(alpha_cutoff, other.alpha_cutoff); r != 0)
+    {
+        return r;
     }
     // v4 F.4b-2：自定义着色程序名参与比较（影响材质去重键，勿漏）。
     if (shader != other.shader)

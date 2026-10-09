@@ -50,8 +50,14 @@ cbuffer LightArray
 
 float4 main(in AsgPSInput ps_input) : SV_Target
 {
-    const float3 albedo = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice)).rgb *
-                          ps_input.color;
+    // v6 批次 1（半透明 · MASK 档）：与 record.hlsl 的现代内置 PS **同一判据、同一数据**
+    //（GL 端的 cutoff/系数 alpha 来自折入的属性 ATTRIB10）。取完整 RGBA 后二值裁剪；
+    // 非 MASK ⇒ cutoff 0 ⇒ 永不触发（构造性零扰动）。
+    const float4 base_sample = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice));
+    // ⚠️ GL 是 GLSL：**没有** HLSL 的 `clip()` 内建（编译报 C7506）⇒ 用 `discard` 表达同一二值裁剪。
+    if (base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x < 0.0)
+        discard;
+    const float3 albedo = base_sample.rgb * ps_input.color;
     const float3 emissive = g_emissive_tex
                                 .Sample(g_emissive_tex_sampler,
                                         float3(ps_input.uv, ps_input.emissive_slice))

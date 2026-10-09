@@ -1,7 +1,8 @@
 // F.1 对拍基建：四端离屏渲染同一场景 → 出 PNG → 两步像素对拍（一切以 VK 为基准）。
 //
 // 用法：
-//   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|t1mr|lights|grid]
+//   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|t1mr|lights|grid
+//              |alphamask|alphamask0|alphaopaque]   ← 后三个 = v6 批次 1 半透明 MASK 三联对照
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,d3d11,gl] [--threads N] [--modern-tol N] [--gl-tol N]
 //              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
@@ -83,6 +84,7 @@
 #include <asg/nodes/node.h>
 #include <asg/state/light.h>
 #include <asg/state/material.h>
+#include <asg/state/sampler.h>
 
 #include <GLFW/glfw3.h>
 #if defined(_WIN32)
@@ -443,10 +445,11 @@ bool parse_options(int argc, char* argv[], Options& opts)
             asg::error("[scene_diff] invalid --expect-replica '{}' (expect match|differ)", text);
             return false;
         }
-        if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights")
+        if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
+            opts.scene != "alphamask" && opts.scene != "alphamask0")
         {
-            asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights "
-                       "(replica baseline)");
+            asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
+                       "alphamask / alphamask0 (replica baseline)");
             return false;
         }
     }
@@ -611,6 +614,86 @@ asg::ref_ptr<asg::Geometry> make_colored_box(asg::vec4 factor)
     material->metallic_factor = 0.0f;
     geometry->material = material;
     return geometry;
+}
+
+// ---------------------------------------------------------------------------
+// v6 批次 1「半透明 · MASK 档」演示 / 对拍场景
+// ---------------------------------------------------------------------------
+
+// 带 **alpha 通道** 的程序化棋盘（4 像素格：半数为 alpha=0 的"孔洞"）。
+// ⚠️ 采样器必须 `Nearest`：若用 Linear/三线性，mip 与双线性会把 alpha 插值到 0~1 之间，
+//    "二值裁剪"就退化成"阈值边缘随 mip 漂移"——判据会变成对 mip 选择的间接测试，失去意义。
+asg::ref_ptr<asg::Image> make_alpha_checker_image()
+{
+    constexpr std::uint32_t k_size = 16u;
+    auto pixels = asg::UBVec4Array2D::create(k_size, k_size);
+    auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+    for (std::uint32_t y = 0; y < k_size; ++y)
+    {
+        for (std::uint32_t x = 0; x < k_size; ++x)
+        {
+            const std::size_t i = static_cast<std::size_t>(y) * k_size + x;
+            const bool hole = (((x / 4u) + (y / 4u)) % 2u) == 0u;
+            bytes[i * 4u + 0] = 60u;  // R
+            bytes[i * 4u + 1] = 140u; // G
+            bytes[i * 4u + 2] = 220u; // B
+            bytes[i * 4u + 3] = hole ? 0u : 255u; // A：**裁剪的输入**
+        }
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM（与 io / 桥仓同一约定）
+    return asg::Image::create(pixels);
+}
+
+// 一块"贴 alpha 棋盘"的面板（复用 `make_colored_box` 的几何 + 径向外法线）。
+asg::ref_ptr<asg::Geometry> make_alpha_panel(const asg::ref_ptr<asg::Image>& image, asg::AlphaMode mode,
+                                             float cutoff)
+{
+    auto geometry = make_colored_box(asg::vec4{1.0f, 1.0f, 1.0f, 1.0f});
+    auto sampler = asg::Sampler::create();
+    sampler->mag_filter = asg::Filter::Nearest; // 见 `make_alpha_checker_image` 的说明
+    sampler->min_filter = asg::Filter::Nearest;
+    sampler->address_mode_u = asg::AddressMode::ClampToEdge;
+    sampler->address_mode_v = asg::AddressMode::ClampToEdge;
+    geometry->material->sampler = sampler;
+    geometry->material->base_color_image = image;
+    geometry->material->alpha_mode = mode;
+    geometry->material->alpha_cutoff = cutoff;
+    geometry->material->double_sided = true; // 盒子内壁也可见（不引入剔除变量）
+    return geometry;
+}
+
+// 场景 ⑦：**三联对照**（同一张 alpha 贴图、同一几何、同一相机，只有材质模式/阈值不同）
+//
+//   [左] `OPAQUE`                —— 基线：alpha 被忽略 ⇒ **一个洞都没有**
+//   [中] `MASK` + `cutoff`       —— 二值裁剪 ⇒ alpha=0 的格子**被裁掉**（硬边孔洞）
+//   [右] `MASK` + `cutoff = 0`   —— 恒不触发 ⇒ 与左**逐位相同**（零扰动的可见形式）
+//
+// 为什么把三块放进**同一张图**：让"裁剪确实生效"与"非 MASK 零扰动"两条判据**肉眼可验**，
+// 不依赖日志数字；逐位判定另由 `--expect-replica` 承担（见 CMakeLists 的 `gpu_alpha_mask*`）。
+//
+// `mask_panel = false` ⇒ 中块也用 `OPAQUE`（三块全基线）——这是副本对拍的**基线版**。
+SceneSetup build_alpha_mask(float aspect, bool mask_panel, float cutoff)
+{
+    const auto image = make_alpha_checker_image();
+    constexpr float k_spacing = 1.8f;
+
+    auto root = asg::Group::create();
+    for (int i = 0; i < 3; ++i)
+    {
+        // 0 = 基线（恒 OPAQUE）；1 = 变体（受 `mask_panel`/`cutoff` 控制）；2 = 恒 `MASK` + 0（恒不裁剪）
+        const asg::AlphaMode mode = (i == 0) ? asg::AlphaMode::Opaque
+                                             : (mask_panel ? asg::AlphaMode::Mask : asg::AlphaMode::Opaque);
+        const float panel_cutoff = (i == 2) ? 0.0f : cutoff;
+        const asg::vec3 position{(static_cast<float>(i) - 1.0f) * k_spacing, 0.0f, 0.0f};
+        auto mt = asg::MatrixTransform::create(asg::translate(position));
+        mt->add_child(make_alpha_panel(image, mode, panel_cutoff));
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, k_spacing * 2.0f, aspect, &setup);
+    return setup;
 }
 
 // 场景 ①：ToyCar（glTF，真实资产；emissive 贴图留待 F.2 消费，本步只用 base color）。
@@ -956,6 +1039,25 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = setup;
         return true;
     }
+    if (opts.scene == "alphamask")
+    {
+        // 半透明 · MASK（v6 批次 1）：三联对照，中块 = `MASK` + 阈值 0.5 ⇒ 可见孔洞。
+        out = build_alpha_mask(aspect, /*mask_panel=*/true, 0.5f);
+        return true;
+    }
+    if (opts.scene == "alphamask0")
+    {
+        // 同上但中块阈值 = **0**（`clip(alpha - 0)` 永不触发）⇒ 三块应**逐位相同**；
+        // 配副本基线（三块全 OPAQUE）即"零扰动"的逐位判据（门禁 `gpu_alpha_mask_identity`）。
+        out = build_alpha_mask(aspect, /*mask_panel=*/true, 0.0f);
+        return true;
+    }
+    if (opts.scene == "alphaopaque")
+    {
+        // 三联的**基线版**（三块全 OPAQUE）：副本对拍的基线，也可单独跑（对照图）。
+        out = build_alpha_mask(aspect, /*mask_panel=*/false, 0.5f);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -963,7 +1065,8 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         return true;
     }
     asg::error("[scene_diff] unknown --scene '{}' (expect "
-               "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid)",
+               "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
+               "alphamask/alphamask0/alphaopaque)",
                opts.scene);
     return false;
 }
@@ -1433,8 +1536,12 @@ int main(int argc, char* argv[])
     // 判定锚点（world/model 空间搞反、主色未折、slice 取错都会在此暴露），且不再依赖手工比对哈希。
     // `lights` 仅在 `--expect-replica differ` 时启用副本对照（基线 = 灯直接挂 View 那一版）：
     // 用来断言"**灯随变换确实生效**"。默认（不带该 flag）只做四端一致，不建基线。
+    // `alphamask0` 恒建基线（其判据就是"与基线逐位相同"）；`alphamask` 仅在 `--expect-replica differ`
+    // 时建（用来断言"裁剪确实改变了画面"）。默认跑 `alphamask` 只做四端一致，不付这份代价。
     const bool replica_mode = (opts.scene == "t1" || opts.scene == "t1mr") ||
-                              (opts.scene == "lights" && opts.expect_replica_differ);
+                              (opts.scene == "lights" && opts.expect_replica_differ) ||
+                              opts.scene == "alphamask0" ||
+                              (opts.scene == "alphamask" && opts.expect_replica_differ);
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -1450,7 +1557,9 @@ int main(int argc, char* argv[])
                                  ? build_toycar(opts.model_path, aspect, base_setup)
                                  : (opts.scene == "lights")
                                        ? ((base_setup = build_lights(aspect, /*use_rig=*/false)), true)
-                                       : ((base_setup = build_custom("", aspect)), true);
+                                       : (opts.scene == "alphamask" || opts.scene == "alphamask0")
+                                             ? ((base_setup = build_alpha_mask(aspect, false, 0.5f)), true)
+                                             : ((base_setup = build_custom("", aspect)), true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");

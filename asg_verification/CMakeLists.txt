@@ -328,6 +328,15 @@ if(BUILD_TESTING)
     # 丢了（灯不再跟随变换）——那种回归只会让四端一致性测试**照过**，必须靠本用例钉住。
     gpu_case(gpu_lights_ab --scene lights --expect-replica differ --out ${_scene_diff_out}/lights-ab)
 
+    # v6 批次 1「半透明 · MASK 档」：程序化的 alpha 棋盘三联对照（见 `scene_diff/main.cpp` 注释）。
+    #   - `gpu_alpha_mask`：中块 `MASK` + 阈值 0.5 ⇒ 四端一致 + 画面**有可见孔洞**；
+    #   - `gpu_alpha_mask_identity`：中块阈值 0.0 ⇒ 与 OPAQUE 基线**逐位相同**（零扰动判据）；
+    #   - `gpu_alpha_mask_cut`：与 OPAQUE 基线比较 ⇒ 必须**不同**（裁剪确实改变了画面）。
+    gpu_case(gpu_alpha_mask --scene alphamask --out ${_scene_diff_out}/alpha-mask)
+    gpu_case(gpu_alpha_mask_identity --scene alphamask0 --out ${_scene_diff_out}/alpha-mask0)
+    gpu_case(gpu_alpha_mask_cut --scene alphamask --expect-replica differ
+            --out ${_scene_diff_out}/alpha-mask-cut)
+
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
     set(_rg_scenes materials transform grid)

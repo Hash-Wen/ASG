@@ -14,6 +14,28 @@
 
 ---
 
+## [v6 C50] V6.1 批次 1 落地：半透明 MASK 档（alphaMode / alphaCutoff）
+
+**日期**：2026-10-09 ｜ **依据**：`roadmap_v6.md` §C.1 **V6.1 半透明**；评估页 `planning/alpha_blending.md`。
+
+**变更**：
+- **材质数据面**：`Material` 新增 `alpha_mode`（OPAQUE/MASK/BLEND）+ `alpha_cutoff`；clone / `compare` / read / write 全部同步（`material.h:86-93`、`material.cpp:88-133`）。
+- **桥读 assimp**：`asg_data_bridge` 读 `AI_MATKEY_GLTF_ALPHAMODE` / `AI_MATKEY_GLTF_ALPHACUTOFF`（`assimp_reader_writer.cpp:254-281`）。
+- **glTF 读写**：写默认值 `OPAQUE` / `0.5` 不写；MASK/BLEND 如实落盘；读回灌（`gltf.cpp:747-764`、`gltf_read.cpp:663-689`）；未知 mode 按 OPAQUE 处理并告警。
+- **两条渲染路径统一**：
+  - 现代端：`DrawItemData` 扩 `alpha_cutoff` + `base_alpha`（224B payload / 256B 槽）；`pack_draw_item` 写 `g_alpha`（`draw_item.h:52-73`、`modern_pipeline.cpp:164-170`）。
+  - GL 端：顶点布局扩 `ATTRIB10`（`vertex_layout.h:42-49`）+ `geometry_cache` 折入 cutoff/base_alpha（`geometry_cache.cpp:186-189`）；per-vertex 成本 = **+4 B**（余量 6）。
+- **PS 裁剪**：4 份像素着色器加 `clip(albedo.a * base_alpha - cutoff)`；GL 端用 `discard` 替代（GLSL 无 `clip`，报 `C7506`，修 4 处：`asg_ps_gl.hlsl`、`asg_ps_gl_cull.hlsl`、`record_ps_gl.hlsl`、`record_ps_gl_cull.hlsl`）。
+- **判据 / 门禁**：
+  - 单测：`tests/state/material_test.cpp`（3 用例，13 断言）+ `tests/io/gltf_test.cpp` 新增 2 例（默认值不写 / MASK 往返 / BLEND 保真 / 未知串按 OPAQUE）。
+  - GPU：`asg_verification/scene_diff` 新增 `alphamask` / `alphamask0` / `alphaopaque` 三联对照场景（同一张 alpha 棋盘：左 OPAQUE、中 MASK/0.5、右 MASK/0.0）；注册 `gpu_alpha_mask` / `gpu_alpha_mask_identity`（cutoff=0 ↔ OPAQUE 基线逐位相同） / `gpu_alpha_mask_cut`（裁剪必须改变画面）。
+
+**边界**：`BLEND` 档（混合 + 透明队列排序）**本期不做**，留在 `planning/alpha_blending.md` §5/§6。`alphaCutoff` 对 BLEND 只作数据承载。
+
+**验收**：非 GPU 门禁 **17/17**、GPU 门禁 **34/34**。✅ `v6 批次 1 MASK` 完成；`BLEND` 为待做。
+
+---
+
 ## [里程碑 A] 最小可用 Viewer + 多后端渲染 / Minimal Viewer with Multi-Backend Rendering
 
 **日期**：2026-08-30 ｜ **影响**：打通「开窗 → 场景图 → Camera/MVP → DG 渲染」端到端链路，四后端可切换。

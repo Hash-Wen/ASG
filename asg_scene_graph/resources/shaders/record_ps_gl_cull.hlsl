@@ -69,8 +69,13 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
         discard;
     }
 
-    const float3 albedo = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice)).rgb *
-                          ps_input.color;
+    // v6 批次 1（半透明 · MASK 档）：与 record_ps_gl.hlsl **逐字一致**（本文件只多入口参数 +
+    // 首行 discard，见文件头；两文件同改同测）。
+    const float4 base_sample = g_tex.Sample(g_tex_sampler, float3(ps_input.uv, ps_input.slice));
+    // ⚠️ GLSL 无 `clip()`（C7506）⇒ `discard`（与 record_ps_gl.hlsl 同改同测）。
+    if (base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x < 0.0)
+        discard;
+    const float3 albedo = base_sample.rgb * ps_input.color;
     const float3 emissive = g_emissive_tex
                                 .Sample(g_emissive_tex_sampler,
                                         float3(ps_input.uv, ps_input.emissive_slice))

@@ -744,6 +744,23 @@ int Builder::build_material(const Material& material)
     {
         value.AddMember("doubleSided", rapidjson::Value(true), alloc());
     }
+    // v6 批次 1：半透明（glTF `alphaMode` / `alphaCutoff`，核心键、**无需扩展**）。
+    // **默认值不写**（守"逐字节确定 + 产物简洁"纪律，与 `doubleSided` / 倍率键同款）：
+    //   - `OPAQUE`（规范默认）⇒ 不写 `alphaMode`；
+    //   - `MASK` / `BLEND` ⇒ 写；
+    //   - `alphaCutoff` **仅 MASK 且值 ≠ 0.5（规范默认）时写**（其余情形写它无意义，只增噪声）。
+    // ⚠️ `BLEND` 是**如实写出**（往返保真）；渲染端本期按不透明处理（混合 + 排序 = 步骤 2，
+    //    见 docs/planning/alpha_blending.md）—— 故这里**不**降级成 `MASK`、也不吞掉该键。
+    if (material.alpha_mode != AlphaMode::Opaque)
+    {
+        const char* mode_name = (material.alpha_mode == AlphaMode::Mask) ? "MASK" : "BLEND";
+        value.AddMember("alphaMode", rapidjson::Value(mode_name, alloc()), alloc());
+        if (material.alpha_mode == AlphaMode::Mask && material.alpha_cutoff != 0.5f)
+        {
+            value.AddMember("alphaCutoff",
+                            rapidjson::Value(static_cast<double>(material.alpha_cutoff)), alloc());
+        }
+    }
     add_extras(value, material);
 
     array("materials").PushBack(value, alloc());

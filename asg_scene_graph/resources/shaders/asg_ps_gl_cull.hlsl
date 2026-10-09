@@ -35,5 +35,10 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
     f.asg_slices = float3(ps_input.slice, ps_input.emissive_slice, ps_input.mr_slice);
     f.params     = ps_input.params;
     f.mr         = ps_input.mr;
+    // v6 批次 1（半透明 · MASK 档）：与 asg_ps_gl.hlsl / asg_ps_modern.hlsl / 内置 PS 同一判据
+    //（见 asg_ps_modern.hlsl 同处注释）；非 MASK ⇒ cutoff 0 ⇒ 永不触发。
+    // ⚠️ GLSL 无 `clip()`（C7506）⇒ `discard`。
+    if (asg_sample_base(f).a * ps_input.alpha_params.y - ps_input.alpha_params.x < 0.0)
+        discard;
     return asg_material(f);
 }

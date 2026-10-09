@@ -1,0 +1,71 @@
+// ---------------------------------------------------------------------------
+// 材质纯数据单测（state 域）
+//
+// v6 批次 1「半透明 · MASK 档」的**数据面**判据：`alpha_mode` / `alpha_cutoff` 两个字段
+// 必须被**克隆**、**比较**（去重键）、**默认值**三处覆盖 —— 漏任一处都会变成"静默错渲染"：
+//   - 漏克隆 ⇒ 克隆体丢裁剪阈值（树被复制一次后叶片不裁）；
+//   - 漏比较 ⇒ 两个仅阈值不同的材质被去重成同一个 ⇒ 其中一个画面错且**无痕**；
+//   - 默认值偏规范 ⇒ 外来 glTF 少键时行为与规范不符。
+// 渲染面（`effective_alpha_cutoff` → 顶点折入 / per-draw 槽 → PS 的 clip/discard）由
+// `asg_verification` 的 `gpu_alpha_mask*` 对拍覆盖（backend 域依本仓约定不设单测）。
+// ---------------------------------------------------------------------------
+
+#include <asg/core/copy_op.h>
+#include <asg/state/material.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+TEST_CASE("state/material.h 半透明字段默认值 = glTF 规范默认（OPAQUE / 0.5）", "[state]")
+{
+    const auto material = asg::Material::create();
+    // 默认值**必须**等于 glTF 规范默认：glTF 侧"缺键即取默认"（见 gltf_read.cpp），
+    // 两侧默认值一旦不一致，往返就不是恒等。
+    REQUIRE(material->alpha_mode == asg::AlphaMode::Opaque);
+    REQUIRE(material->alpha_cutoff == 0.5f);
+}
+
+TEST_CASE("state/material.h 克隆（拷贝构造 + CopyOp）保留半透明字段", "[state]")
+{
+    auto material = asg::Material::create();
+    material->alpha_mode = asg::AlphaMode::Mask;
+    material->alpha_cutoff = 0.25f;
+
+    // 拷贝构造（clone 的底层路径；析构受保护 ⇒ 走 `create` 而非栈对象）
+    const auto copy_ctor = asg::Material::create(*material);
+    REQUIRE(copy_ctor != nullptr);
+    REQUIRE(copy_ctor->alpha_mode == asg::AlphaMode::Mask);
+    REQUIRE(copy_ctor->alpha_cutoff == 0.25f);
+
+    // clone（CopyOp 体系，材质去重 / 场景深拷贝走这条）
+    // ⚠️ **显式传 `CopyOp{}`**：无参 `clone()` 是 `Object` 的**非虚**便捷重载，派生类只声明
+    //    `clone(const CopyOp&)` 会**隐藏**它 ⇒ 走不到 `Material::clone`（实测返回基类对象，
+    //    `cast<Material>()` 为 nullptr）。此处断言的是"深拷贝路径保留字段"，故按虚入口调用。
+    const auto cloned = material->clone(asg::CopyOp{})->cast<asg::Material>();
+    REQUIRE(cloned != nullptr);
+    REQUIRE(cloned->alpha_mode == asg::AlphaMode::Mask);
+    REQUIRE(cloned->alpha_cutoff == 0.25f);
+}
+
+TEST_CASE("state/material.h compare 覆盖半透明字段（材质去重键）", "[state]")
+{
+    const auto base = asg::Material::create();
+    const auto same = asg::Material::create();
+    REQUIRE(base->compare(*same) == 0); // 同为默认 ⇒ 相等（前置条件：uuid 未生成时参与不影响）
+
+    // 仅模式不同
+    auto mode_diff = asg::Material::create();
+    mode_diff->alpha_mode = asg::AlphaMode::Mask;
+    REQUIRE(base->compare(*mode_diff) != 0);
+    REQUIRE(mode_diff->compare(*base) != 0); // 反号亦非零（可双向去重）
+
+    // 仅阈值不同（MASK 下才有渲染意义，但**数据面**一律参与比较）
+    auto cutoff_diff = asg::Material::create();
+    cutoff_diff->alpha_cutoff = 0.75f;
+    REQUIRE(base->compare(*cutoff_diff) != 0);
+
+    // 模式与阈值都不同（更不该相等）
+    auto both_diff = asg::Material::create();
+    both_diff->alpha_mode = asg::AlphaMode::Blend;
+    both_diff->alpha_cutoff = 0.1f;
+    REQUIRE(mode_diff->compare(*both_diff) != 0);
+}

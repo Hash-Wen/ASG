@@ -16,10 +16,25 @@
 #include <asg/state/image.h>
 #include <asg/state/sampler.h>
 
+#include <cstdint>
 #include <string>
 
 namespace asg
 {
+
+// 半透明模式（glTF `material.alphaMode`；v6 批次 1「半透明 · MASK 档」）。
+// 值**对齐 glTF 枚举**（OPAQUE=0 / MASK=1 / BLEND=2）⇒ 文件与内存一一对应，无需映射表：
+//   - `Opaque`（**规范默认**）：alpha 一律忽略（与 v6 之前的行为完全一致）；
+//   - `Mask`：**二值裁剪**——alpha < `alpha_cutoff` 的片元丢弃（"硬边"：树叶 / 栅栏 / 发丝卡片）；
+//   - `Blend`：混合（半透明）。⚠️ **本期为数据承载、渲染按 `Opaque` 处理**（混合 + 透明队列排序
+//     是 `planning/alpha_blending.md` 的**步骤 2**，尚未实施）—— 目的是让 glTF 往返**不丢信息**，
+//     待做项已登记在 `CHANGELOG`/`decisions/backlog.md` P1-4。
+enum class AlphaMode : std::uint8_t
+{
+    Opaque = 0,
+    Mask = 1,
+    Blend = 2,
+};
 
 // 基类为 `Asset`（D93）：材质是 glTF **实体**（`materials[]`，有自己的 `extras`）
 // ⇒ 需要携带元数据。同类还有 `Image`（→ `images[]`/`textures[]`）与 `Sampler`。
@@ -67,6 +82,15 @@ public:
     // (shader, double_sided) 缓存两份 PSO；**无 material 的几何按 true（双面）**以保持既有行为
     // —— 见 `src/backend/material_util.h` 的 `double_sided()`。
     bool double_sided = false;
+    // ---- 半透明（v6 批次 1，MASK 档：glTF `alphaMode` / `alphaCutoff`）------------------
+    // 模式（glTF 规范默认 `OPAQUE`）。消费方式：**有效阈值** = (mode == Mask) ? `alpha_cutoff` : 0，
+    // 由两条路径共用 `src/backend/material_util.h` 的 `effective_alpha_cutoff()` 解析 ⇒ 折入顶点
+    // （GL）/ 写 per-draw 槽（现代端）的值对非 MASK 材质恒为 `0.0f`；而 shader 的
+    // `clip(alpha - 0.0f)` **永不触发**（alpha ≥ 0）⇒「既有不透明场景逐位不变」是**构造性**保证。
+    AlphaMode alpha_mode = AlphaMode::Opaque;
+    // 二值裁剪阈值（glTF `alphaCutoff`，**规范默认 0.5**）。**仅 `AlphaMode::Mask` 时被消费**；
+    // 其余模式该字段只作数据承载（glTF 往返保真）。判定处 = 各 PS 的 `clip(albedo.a - cutoff)`。
+    float alpha_cutoff = 0.5f;
     // 自定义着色程序（v4 F.4b-2，T2a）：**文件名，相对 shaders/**（如 "user/toon.hlsl"）；
     // 空 = 使用 asg 内置材质。该文件**只写 PS**（VS 由 asg 固定提供），且必须满足
     // docs/reference/shader_contract.md 的契约——缺符号会在加载期被校验器拒绝。

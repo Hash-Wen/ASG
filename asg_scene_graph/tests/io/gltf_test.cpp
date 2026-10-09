@@ -1324,3 +1324,136 @@ TEST_CASE("io/gltf.h 节点可见性：外部文件只读（显式 `true` 不改
 
     cleanup(path);
 }
+
+// v6 批次 1「半透明 · MASK 档」的 **glTF 面**判据：
+//   ① 默认值不写（`OPAQUE` 不落 `alphaMode`、`0.5` 不落 `alphaCutoff`）——守"产物简洁 + 逐字节确定"；
+//   ② 非默认值如实写 + 读回灌（往返保真，含 `BLEND`）；
+//   ③ 未知 `alphaMode` 串 **不静默**（按 OPAQUE 处理，与读侧告警一致）。
+TEST_CASE("io/gltf.h 材质半透明：`alphaMode`/`alphaCutoff` 默认值不写 + 往返", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_alpha.gltf");
+    cleanup(path);
+
+    // --- ① 默认（OPAQUE / 0.5）⇒ 两个键**都不应**出现在产物里 -------------------
+    {
+        auto material = asg::Material::create();
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE(doc.HasMember("materials"));
+        REQUIRE(doc["materials"].Size() == 1u);
+        const auto& written = doc["materials"][0];
+        REQUIRE_FALSE(written.HasMember("alphaMode"));
+        REQUIRE_FALSE(written.HasMember("alphaCutoff"));
+    }
+
+    // --- ② MASK + 0.25 ⇒ `alphaMode` 与 `alphaCutoff` 都写，且读回一致 ----------
+    {
+        auto material = asg::Material::create();
+        material->alpha_mode = asg::AlphaMode::Mask;
+        material->alpha_cutoff = 0.25f;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        const auto& written = doc["materials"][0];
+        REQUIRE(written.HasMember("alphaMode"));
+        REQUIRE(std::string(written["alphaMode"].GetString()) == "MASK");
+        REQUIRE(written.HasMember("alphaCutoff"));
+        REQUIRE(written["alphaCutoff"].GetDouble() == 0.25); // 0.25 二进制精确，可直接等值比
+
+        const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+        REQUIRE(reread != nullptr);
+        REQUIRE(reread->children().size() == 1u);
+        const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        REQUIRE(read_geometry->material != nullptr);
+        REQUIRE(read_geometry->material->alpha_mode == asg::AlphaMode::Mask);
+        REQUIRE(read_geometry->material->alpha_cutoff == 0.25f);
+    }
+
+    // --- ②' MASK + **0.5（规范默认）** ⇒ 只写 `alphaMode`，`alphaCutoff` 省略 ----
+    {
+        auto material = asg::Material::create();
+        material->alpha_mode = asg::AlphaMode::Mask; // cutoff 保持 0.5
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        const auto& written = doc["materials"][0];
+        REQUIRE(std::string(written["alphaMode"].GetString()) == "MASK");
+        REQUIRE_FALSE(written.HasMember("alphaCutoff"));
+    }
+
+    // --- ②'' `BLEND`（本期渲染按不透明处理，但**文件层必须保真**）--------------
+    {
+        auto material = asg::Material::create();
+        material->alpha_mode = asg::AlphaMode::Blend;
+        material->alpha_cutoff = 0.1f;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE(std::string(doc["materials"][0]["alphaMode"].GetString()) == "BLEND");
+
+        const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+        const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry->material->alpha_mode == asg::AlphaMode::Blend);
+        // `alphaCutoff` 对 BLEND 无渲染意义，但读侧如实回灌（写侧不写 ⇒ 读回为默认 0.5）
+        REQUIRE(read_geometry->material->alpha_cutoff == 0.5f);
+    }
+
+    cleanup(path);
+}
+
+// 读侧的非规范取值：借**自家产物改一个串**（不手写 glTF 结构，避免与几何/缓冲约定耦合）。
+TEST_CASE("io/gltf.h 材质半透明：读侧未知 `alphaMode` 按 OPAQUE（不静默）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_alpha_foreign.gltf");
+    cleanup(path);
+
+    auto material = asg::Material::create();
+    material->alpha_mode = asg::AlphaMode::Mask;
+    material->alpha_cutoff = 0.75f;
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+    REQUIRE(asg::write_gltf(root, path.string()));
+
+    // 把 `"alphaMode":"MASK"` 改成规范外的 `"FADE"`（其余结构不动 ⇒ 仍是可读的合法 glTF）
+    std::string text = read_text(path);
+    const std::size_t pos = text.find("\"MASK\"");
+    REQUIRE(pos != std::string::npos);
+    text.replace(pos, 6, "\"FADE\"");
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << text;
+    }
+
+    const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(reread != nullptr);
+    REQUIRE(reread->children().size() == 1u);
+    const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->alpha_mode == asg::AlphaMode::Opaque);
+    // `alphaCutoff` 与模式**解耦**读（不因模式未知而丢值）
+    REQUIRE(read_geometry->material->alpha_cutoff == 0.75f);
+
+    cleanup(path);
+}

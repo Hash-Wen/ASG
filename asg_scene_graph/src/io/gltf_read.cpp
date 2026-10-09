@@ -660,6 +660,29 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     {
         material->double_sided = value["doubleSided"].GetBool();
     }
+    // v6 批次 1：半透明（glTF `alphaMode` / `alphaCutoff`，核心键）。两者都属"默认值不写"
+    // 那类键 ⇒ **缺省即用 `Material` 的构造默认**（`Opaque` / 0.5，与规范默认一致）；
+    // 非规范取值**不静默**（本侧逐字比对，未知串按 OPAQUE 并告警一次，便于定位外来文件）。
+    if (value.HasMember("alphaMode") && value["alphaMode"].IsString())
+    {
+        const std::string mode = value["alphaMode"].GetString();
+        if (mode == "MASK")
+        {
+            material->alpha_mode = AlphaMode::Mask;
+        }
+        else if (mode == "BLEND")
+        {
+            material->alpha_mode = AlphaMode::Blend;
+        }
+        else if (mode != "OPAQUE")
+        {
+            warn("read_gltf: materials[{}] 的 alphaMode '{}' 非规范取值 ⇒ 按 OPAQUE 处理", index, mode);
+        }
+    }
+    if (value.HasMember("alphaCutoff") && value["alphaCutoff"].IsNumber())
+    {
+        material->alpha_cutoff = static_cast<float>(value["alphaCutoff"].GetDouble());
+    }
     apply_extras(*material, value);
 
     materials_[index] = material;

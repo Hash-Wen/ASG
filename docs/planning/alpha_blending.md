@@ -1,6 +1,6 @@
 # 半透明（alpha）落地方案评估 —— MASK / BLEND 两档 / Alpha Blending Assessment
 
-> **归属**：`roadmap_v6.md` **§C.1 批次 1**（`V6.1` 半透明）｜**日期**：2026-10-09 ｜ **状态**：**评估已完成，待拍板 `A1`~`A6`（§5）**
+> **归属**：`roadmap_v6.md` **§C.1 批次 1**（`V6.1` 半透明）｜**日期**：2026-10-09 ｜ **状态**：**✅ MASK 已落地（C50）；BLEND（混合 + 透明排序）仍为 §5/§6 待做**
 >
 > **依据**：① `audit/state/state_gaps.md` **G-1**（四件缺：材质字段 / cutoff / blend / 排序）；② `decisions/backlog.md`
 > **2026-09-12 P1-4**（"齐备需四件…**排序键由消费方定**…是文本的前置"）；③ `planning/target_format_mapping.md` **§3.7**

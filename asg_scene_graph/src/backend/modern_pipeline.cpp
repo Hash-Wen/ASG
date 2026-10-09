@@ -36,8 +36,9 @@ namespace
 {
 using namespace Diligent;
 
-// 打包槽内容（208B = 52 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
-// + slices(4) + params(4，F.4 收尾验证实例) + pbr(4，v5 G2：metallic/roughness)。
+// 打包槽内容（224B = 56 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
+// + slices(4) + params(4，F.4 收尾验证实例) + pbr(4，v5 G2：metallic/roughness)
+// + alpha(4，v6 批次 1：x = 有效 cutoff, y = 主色系数 alpha)。
 // 与 record.hlsl（VS 区）的 cbuffer DrawItem 逐字段对齐，不得漂移。
 // ⚠️ 偏移一律取 draw_item.h 的 `k_draw_item_*_offset` 常量（**单一真源**）——不再写偏移字面量。
 void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_payload_size / sizeof(float)])
@@ -55,6 +56,8 @@ void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_paylo
     std::memcpy(payload + k_draw_item_params_offset, data.shader_params.value, 4 * sizeof(float));
     payload[k_draw_item_pbr_offset] = data.metallic;
     payload[k_draw_item_pbr_offset + 1] = data.roughness;
+    payload[k_draw_item_alpha_offset] = data.alpha_cutoff;
+    payload[k_draw_item_alpha_offset + 1] = data.base_alpha;
 }
 
 } // namespace

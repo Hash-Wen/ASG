@@ -24,9 +24,9 @@
 
 | 能力项 | 参照 | 现状 | 证据 | 门禁覆盖 |
 |---|---|---|---|---|
-| 材质级 opacity | `baseColorFactor.a` | 🟡 **值存了、渲染层丢** | 桥读 `AI_MATKEY_OPACITY` 并乘入 `base_color_factor.a`（`assimp_reader_writer.cpp:241-245`）；PS 只取 `.rgb`（`record.hlsl:121,131`）、**alpha 恒返回 1.0**（`record.hlsl:210`；GL 同 `record_ps_gl.hlsl:139`） | 无 |
-| alphaMode | `alphaMode`（OPAQUE/MASK/BLEND） | ❌ | 全仓 `alphaMode`·`alpha_mode` **0 命中**（既不读也不存，亦未声明忽略） | 无 |
-| alphaCutoff（MASK / alpha test） | `alphaCutoff` | ❌ | 全仓 `alphaCutoff`·`alpha_cutoff` **0 命中**；PS 无 `clip`/alpha test（唯一 discard 是背面剔除变体 `pls_ps_gl_cull.hlsl:24-27`） | 无 |
+| 材质级 opacity / `baseColorFactor.a` | `baseColorFactor.a` | ✅ **MASK 档已消费** | `base_color_factor` 含 alpha 通道；GL 端把 `base_alpha` 折入 `ATTRIB10.y`（`vertex_layout.h:42-49` / `geometry_cache.cpp:186-189`）；现代端进 per-draw 槽 `g_alpha.y`（`draw_item.h:52-53` / `modern_pipeline.cpp:164-170`）；4 份 PS 用 `albedo.a * base_alpha` 做 clip/discard（`record.hlsl:130`、`record_ps_gl.hlsl:57-59`、`asg_ps_modern.hlsl:27-29`、`asg_ps_gl.hlsl:25-27`） | `gpu_alpha_mask*`（3 条：裁剪生效 / cutoff=0 零扰动 / 四端一致） |
+| `alphaMode`（OPAQUE/MASK/BLEND） | `alphaMode` | ✅ **MASK 已落地 / BLEND 未做** | `Material` 字段（`material.h:90`）；读（`gltf_read.cpp:663-682`）/ 写（`gltf.cpp:747-764`）默认值 `OPAQUE` 不写；桥读 `AI_MATKEY_GLTF_ALPHAMODE`（`assimp_reader_writer.cpp:23` 含 gltf material 头、`254-281` 解析） | `tests/state/material_test.cpp`、`tests/io/gltf_test.cpp`、`gpu_alpha_mask*` |
+| `alphaCutoff`（MASK / alpha test） | `alphaCutoff` | ✅ **MASK 已落地 / BLEND 未做** | `Material` 字段（`material.h:93`）/ 有效值 `effective_alpha_cutoff()`（`material_util.h:91-98`）；读（`gltf_read.cpp:685-689`）/ 写（`gltf.cpp:752-759`）默认值 `0.5` 对 MASK 不写；PS 按 `clip(albedo.a - cutoff)`，GL 用 `discard`（C7506 教训） | `tests/state/material_test.cpp`、`tests/io/gltf_test.cpp`、`gpu_alpha_mask*` |
 | alpha blending（PSO 混合状态） | — | ❌ | 全仓 `BlendDesc`·`BlendEnable`·`RenderTargetBlend`·`SrcBlend` **0 命中**；PSO 只设 Rasterizer/DepthStencil/InputLayout（`modern_pipeline.cpp:266-291`、`scene_pipeline.cpp:300-325`） | 无 |
 | 透明排序 | — | ❌ | 全仓无 transparent/排序逻辑（唯一排序是贴图 array 的 key 序 `texture_array.cpp:218-222`） | 无 |
 

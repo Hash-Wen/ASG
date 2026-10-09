@@ -46,8 +46,8 @@ public:
     GeometryCache& operator=(const GeometryCache&) = delete;
 
     // 打包并返回 geometry 的 interleaved 顶点缓冲（含 base/emissive/mr 三个 slice、emissive
-    // 系数、PBR metallic/roughness；ST：world 矩阵烘焙位置/法线，默认单位=不烘焙）。
-    // 失败/无顶点返回 nullptr。
+    // 系数、PBR metallic/roughness、半透明 cutoff+系数 alpha；ST：world 矩阵烘焙位置/法线，
+    // 默认单位=不烘焙）。失败/无顶点返回 nullptr。
     Diligent::IBuffer* ensure_interleaved(Geometry& geometry, float base_slice, float emissive_slice,
                                           float mr_slice, const asg::mat4& world = {});
 
@@ -74,7 +74,7 @@ private:
     Diligent::IRenderDevice* device_ = nullptr;
 
     // interleaved 顶点缓冲缓存 key：输入决定者指针 + **折入顶点的值**（世界矩阵 / 材质主色 /
-    // 自发光系数 / 自定义参数 / PBR metallic+roughness）。
+    // 自发光系数 / 自定义参数 / PBR metallic+roughness / 半透明 cutoff+系数 alpha）。
     // 任一输入不同（含同一几何挂不同 MT）都必须独立缓冲；折入值按**值**入键（material 指针无法
     // 区分"就地改值"）。
     // ⚠️ 折入值一律以 **IEEE-754 位模式**（`std::uint32_t`）入键，**不直接存 `float`**：
@@ -87,7 +87,8 @@ private:
                                        std::array<std::uint32_t, 3>,  // base_color factor（.rgb）
                                        std::array<std::uint32_t, 3>,  // emissive factor（.rgb）
                                        std::array<std::uint32_t, 4>,  // shader_params（F.4 收尾）
-                                       std::array<std::uint32_t, 2>>; // pbr（metallic/roughness，v5 G2）
+                                       std::array<std::uint32_t, 2>,  // pbr（metallic/roughness，v5 G2）
+                                       std::array<std::uint32_t, 2>>; // alpha（有效 cutoff / 系数 a，v6）
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。

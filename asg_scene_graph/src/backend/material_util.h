@@ -77,6 +77,26 @@ inline asg::vec4 shader_params(const Geometry& geometry)
     return geometry.material ? geometry.material->shader_params : asg::vec4{1.0f, 1.0f, 1.0f, 1.0f};
 }
 
+// 返回某几何的**有效 alpha 裁剪阈值**（v6 批次 1「半透明 · MASK 档」，对齐 glTF
+// `alphaMode = MASK` + `alphaCutoff`）：
+//   = (material 存在 且 `alpha_mode == AlphaMode::Mask`) ? `alpha_cutoff` : **0.0f**
+//
+// 为什么是「有效值」而不是原字段（这是本档**零扰动**的支点）：
+//   - 非 MASK 材质（Opaque / Blend / 无材质）⇒ 0.0f ⇒ shader 里 `clip(alpha - 0.0f)`
+//     **永不触发**（alpha ≥ 0）⇒「既有不透明场景逐位不变」是**构造性**保证，不靠"记得别开"；
+//   - MASK 材质 ⇒ 取 `alpha_cutoff`（glTF 默认 0.5）⇒ 二值裁剪；
+//   - `Blend` 本期按 Opaque 处理（混合 + 排序 = 步骤 2，见 `planning/alpha_blending.md`）。
+// 消费方：现代端写进 per-draw 槽的 `g_alpha.x`（record.hlsl 的 VS 经 AsgPSInput 传给 PS）；
+// GL 端折进顶点（ATTRIB10.x）。**两条路径共用本函数**，勿各写一份（双轨漂移）。
+inline float effective_alpha_cutoff(const Geometry& geometry)
+{
+    if (geometry.material && geometry.material->alpha_mode == AlphaMode::Mask)
+    {
+        return geometry.material->alpha_cutoff;
+    }
+    return 0.0f;
+}
+
 // 返回某几何是否**双面渲染**（v4 收官欠账；承接 glTF `material.doubleSided`）。
 //   - 无 material（旧隐式材质 / 纯几何）→ **true（双面）**：保持既有行为（此前 CullMode 恒为 NONE），
 //     避免"无材质几何突然消失"；这是**安全默认**，不是 glTF 语义（glTF 的默认在 material 里）；

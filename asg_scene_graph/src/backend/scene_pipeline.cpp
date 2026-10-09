@@ -208,9 +208,10 @@ bool ScenePipeline::create()
     // stride=48、offset=0/12/20/32/44，与 GeometryCache 打包一致。
     // ATTRIB3 = world normal（E.4）；ATTRIB4 = 主色 array slice；ATTRIB5 = 自发光 array slice；
     // ATTRIB6 = 自发光系数（v4 F.2b）；ATTRIB7 = 自定义参数（v4 F.4 收尾验证实例）；
-    // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）。
-    // AUTO offset 依序得 stride=92、offset=0/12/20/32/44/48/52/64/80/88，
-    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=92）严格一致。
+    // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）；
+    // ATTRIB10 = 半透明参数（float2；v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 alpha）。
+    // AUTO offset 依序得 stride=100、offset=0/12/20/32/44/48/52/64/80/88/92，
+    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=100）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
     static const Diligent::LayoutElement layout_elements[] = {
         Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
@@ -223,6 +224,7 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{7, 0, 4, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{8, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{9, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{10, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：

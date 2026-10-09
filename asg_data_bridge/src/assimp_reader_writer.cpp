@@ -20,6 +20,7 @@
 #include <asg/state/material.h>
 #include <asg/state/sampler.h>
 
+#include <assimp/GltfMaterial.h> // AI_MATKEY_GLTF_ALPHAMODE / ALPHACUTOFF（v6 批次 1 半透明）
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h> // AI_CONFIG_PP_GSN_MAX_SMOOTHING_ANGLE（平滑角阈值）
 #include <assimp/material.h>
@@ -249,6 +250,34 @@ public:
         // factor.a：无 DIFFUSE 色时以 opacity 为 alpha，否则 DIFFUSE.a × opacity。
         material->base_color_factor = asg::vec4{
             color.r, color.g, color.b, has_color ? color.a * opacity : opacity};
+
+        // v6 批次 1：半透明（glTF `alphaMode` / `alphaCutoff`；assimp 的 glTF 导入器把它们放进
+        // `AI_MATKEY_GLTF_ALPHAMODE` / `AI_MATKEY_GLTF_ALPHACUTOFF`，见 assimp/GltfMaterial.h）。
+        // **取到才覆盖**（缺省留给 `Material` 的构造默认 `Opaque` / 0.5 = glTF 规范默认）——
+        // 与上面 metallic/roughness 同一口径，避免"非 glTF 源吃到 glTF 默认值"。
+        // ⚠️ 别拿它推 `OPACITY`（上一段）：OBJ/FBX 的 opacity < 1 不代表 glTF 的 BLEND。
+        aiString alpha_mode;
+        if (aiGetMaterialString(ai_mat, AI_MATKEY_GLTF_ALPHAMODE, &alpha_mode) == AI_SUCCESS)
+        {
+            const std::string mode = alpha_mode.C_Str();
+            if (mode == "MASK")
+            {
+                material->alpha_mode = asg::AlphaMode::Mask;
+            }
+            else if (mode == "BLEND")
+            {
+                material->alpha_mode = asg::AlphaMode::Blend;
+            }
+            else if (mode != "OPAQUE")
+            {
+                asg::warn("[asg_data_bridge] 素材 alphaMode '{}' 非规范取值 ⇒ 按 OPAQUE 处理", mode);
+            }
+        }
+        float alpha_cutoff = 0.0f;
+        if (aiGetMaterialFloat(ai_mat, AI_MATKEY_GLTF_ALPHACUTOFF, &alpha_cutoff) == AI_SUCCESS)
+        {
+            material->alpha_cutoff = alpha_cutoff;
+        }
 
         int twosided = 0;
         aiGetMaterialInteger(ai_mat, AI_MATKEY_TWOSIDED, &twosided);

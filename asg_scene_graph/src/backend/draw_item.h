@@ -44,17 +44,22 @@ struct DrawItemData
     // 现代端写进槽的 g_pbr.xy；GL 端折进顶点（ATTRIB8，float2）。
     float metallic = 1.0f;
     float roughness = 1.0f;
+    // 半透明（v6 批次 1，MASK 档）：现代端写进槽的 g_alpha.xy；GL 端折进顶点（ATTRIB10，float2）。
+    //   - `alpha_cutoff` = **有效**阈值（`material_util.h::effective_alpha_cutoff`，非 MASK ⇒ 0）
+    //     ⇒ shader 里 `clip(alpha - alpha_cutoff)` 对既有不透明材质**永不触发**；
+    //   - `base_alpha` = `base_color_factor.a`（glTF 语义：alpha = 贴图 .a × 系数 .a）。
+    //     GL 端主色按 RGB 折入（ATTRIB2 是 float3）⇒ 系数 alpha 另走这一路，不能省。
+    float alpha_cutoff = 0.0f;
+    float base_alpha = 1.0f;
 };
 
-// 现代端 uniform 槽布局：内容 **208B**（13 个 16B 对齐块）→ 槽按 256B 对齐
+// 现代端 uniform 槽布局：内容 **224B**（14 个 16B 对齐块）→ 槽按 256B 对齐
 //（D3D12 的 ConstantBufferOffsetAlignment = 256；256 为其下限，实际按 device limits 取）。
-// 176 → 192B（F.4 收尾验证实例 +1 个 vec4）→ **208B**（v5 G2 PBR +1 个 vec4）：槽 256B 仍余 48B，
-// **槽尺寸与块容量不变**（16384 draw/路径）。
-//
-// ⚠️ 字段偏移以**下面的常量为单一真源**：`pack_draw_item`（modern_pipeline.cpp）不再写偏移字面量。
-// 背景（backlog「三处 per-draw 布局无编译期校验」）：CPU 结构体 / 打包代码 / shader cbuffer 三处
-// 曾靠人工同步，任一处漂移即**静默错位**；下方 static_assert 至少让**尺寸**漂移在编译期炸出来。
-inline constexpr std::uint32_t k_draw_item_payload_size = 208;
+// 176 → 192B（F.4 收尾验证实例 +1 个 vec4）→ **208B**（v5 G2 PBR +1 个 vec4）→
+// **224B**（v6 批次 1 半透明 +1 个 vec4）⇒ 槽 256B 仍余 32B，**槽尺寸与块容量不变**（16384 draw/路径）。
+// ⚠️ 槽容量是硬约束（D3D11 单 cbuffer 64KB = 256×256B）⇒ 下一个 vec4 会**顶满**：再加字段前
+//    必须先按 `verification/uniform_cost.md` 的口径算账（现代端零顶点成本的前提就是这个 48B 余量）。
+inline constexpr std::uint32_t k_draw_item_payload_size = 224;
 inline constexpr std::uint32_t k_draw_item_slot_size = 256;
 
 // 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
@@ -65,8 +70,9 @@ inline constexpr std::uint32_t k_draw_item_emissive_offset = 36;   // float4   g
 inline constexpr std::uint32_t k_draw_item_slices_offset = 40;     // float4   g_tex_slices（x/y）
 inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g_params
 inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
+inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a）
 
-static_assert(k_draw_item_pbr_offset + 4 == k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_alpha_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
 
@@ -106,6 +112,9 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.shader_params = shader_params(*item.geometry);
         out.metallic = metallic_factor(*item.geometry);
         out.roughness = roughness_factor(*item.geometry);
+        // v6 批次 1：有效 cutoff（非 MASK ⇒ 0）+ 主色系数 alpha（glTF：alpha = 贴图 .a × 系数 .a）。
+        out.alpha_cutoff = effective_alpha_cutoff(*item.geometry);
+        out.base_alpha = out.base_color.w;
     }
     else
     {
@@ -116,6 +125,8 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         // roughness 1.0 = glTF 规范默认）。
         out.metallic = 0.0f;
         out.roughness = 1.0f;
+        out.alpha_cutoff = 0.0f; // 无材质 ⇒ 不裁剪（与 effective_alpha_cutoff 同一口径）
+        out.base_alpha = 1.0f;
     }
 }
 
