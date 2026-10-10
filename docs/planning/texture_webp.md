@@ -38,7 +38,17 @@
   `WebP::webpdemux`、`WebP::libwebpmux`、`WebP::sharpyuv`（目标名已核实：`share/WebP/WebPTargets-debug.cmake`）。
 - ⚠️ **与 stb 完全不同**：libwebp **不是 header-only** ⇒ 要链接、要带走 `libwebp.dll`（运行时 DLL 已被
   `$<TARGET_RUNTIME_DLLS:asg>` 自动带走，`src/CMakeLists.txt:323-325`）、导出包还要 `find_dependency`。
-- ⚠️ 它目前是**别处的传递依赖**（三个 `vcpkg.json` 里都没有）⇒ **必须**写进 manifest（根 + `asg_scene_graph` + `asg_data_bridge`）才算数。
+- ⚠️ **它的来源已查清（2026-10-10）：不是我们的依赖链**。核实结论：
+  - `assimp 6.0.4` port 的依赖列表里**没有** libwebp（`.vcpkg/ports/assimp/vcpkg.json` = `jhasse-poly2tri / kubazip / minizip / polyclipping / pugixml / rapidjson / stb / utfcpp / zlib`）；
+  - `stb_image.h`（283 KB）里 `webp` **命中 0** ⇒ stb **读也不支持** WebP（不是"只差编码器"）；
+  - 真正装它的是**同工作区的邻居项目**：`F:\03_WORKSPACE\Clion\.github_codes\rocky\source\vcpkg.json`
+    → `{ "name": "gdal", "features": ["recommended-features", "webp"] }`，与 asg **共用同一个 vcpkg 根**。
+  ⇒ **对我们仍是新增依赖**（必须写进 manifest：根 + `asg_scene_graph` + `asg_data_bridge`）；
+  本机省下的只是**编译时间**（已构建过 ⇒ vcpkg 命中缓存），**换机器 / CI 上会真的下载编译**。
+- ⚠️ **没有"header-only 替代"这条捷径**（用户提问核实）：`stb` / `lodepng` / `fpng` / `qoi.h` / `jpgd.cpp`
+  全是别的格式；WebP 是**两套编解码器**（有损 `VP8` + 无损 `VP8L`）+ RIFF 容器，libwebp 是数万行 C +
+  SIMD 汇编 ⇒ 任何"单文件版"只能是把同一坨代码拼成 amalgamation（编译更慢、维护更差，不是真收益）。
+  ⇒ **要 WebP 就必然链接 libwebp**；能省的只是**只链解码器** `WebP::webpdecoder`（读侧够用）。
 - ⚠️ **书面约束冲突**：`AGENTS.md:116` 规定 `io` 域"**零外部依赖**"（rapidjson 已是**第一次**破例）⇒
   libwebp 是**第二次破例**，需**显式拍板并回写 AGENTS.md**。
 
@@ -53,6 +63,11 @@
 
 ⇒ **本项目当前没有"纹理体积"痛点**：`{Compat,*}` 判据场景用的是 2×2 小图、仓内无大纹理资产、也没有"导出给 Cesium / 3D Tiles"这类消费者
 ⇒ **写侧的收益在本项目里暂时 ≈ 0，成本却实打实**（编码器 + 依赖破例 + 拍板）。
+
+💡 **替代路径（评估性价比时的"基准对手"）**：若目标真是"产物变小"又不想动依赖 —— glTF **核心**本就支持
+JPEG（`image/jpeg` 是核心 mimeType），而 `stb_image_write` **自带 `stbi_write_jpg`** ⇒ **零新依赖**，
+只需加一条 `mimeType` 分支 + `.jpg` 后缀 + 质量参数（唯一代价：**无 alpha 通道**）。
+WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 当基准，WebP 的净收益就只剩这一点。
 
 ## 5. 读侧 vs 写侧：成本 / 收益完全不对称
 

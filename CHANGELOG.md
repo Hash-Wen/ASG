@@ -25,7 +25,11 @@
   无回退 ⇒ 两者都进（不支持的客户端**必须拒绝整个文件**）。
 - **依赖账（最反直觉的一条）**：`libwebp` **已在本机 installed 树**（**1.6.0**，含 encode/decode 头与 `.lib`/`.dll`），
   CMake 目标 `WebP::webp` / `WebP::webpdecoder`（已核实）⇒ 引入成本主要是"**写进 manifest + 链接 + 带走 DLL**"，
-  不是"下载编译"。⚠️ 但它是 `AGENTS.md:116`（`io` 域零外部依赖）的**第二次破例**（第一次是 rapidjson）⇒ 需拍板并回写。
+  不是"下载编译"。⚠️ **来源已查清：不是我们的依赖链** —— `assimp 6.0.4` port 不依赖 libwebp、`stb` 读也不支持 WebP
+  （`stb_image.h` 里 `webp` 命中 0）；真凶是同工作区邻居项目 `rocky/source/vcpkg.json` 的 `gdal` `webp` 特性，
+  共用同一个 vcpkg 根 ⇒ 本机只省了**编译时间**，换机器 / CI 会真编译。⚠️ 另：**无 header-only 替代**
+  （WebP = VP8 + VP8L 两套编解码器 + RIFF 容器）⇔ 只能链 libwebp（读侧可只链 `webpdecoder`）。
+  ⚠️ 它是 `AGENTS.md:116`（`io` 域零外部依赖）的**第二次破例**（第一次是 rapidjson）⇒ 需拍板并回写。
 - **真正的难点是「体积悖论」**：带 PNG 回退 = 两份都落盘 ⇒ **体积不降反增**；不带回退才真省（−26%）却要进
   `extensionsRequired` ⇒ 不认识的 viewer 会**拒收整个文件**。规范自己只在"传输体积是瓶颈（GB~TB 级）"时推荐无回退。
 - **读侧 / 写侧成本收益完全不对称**：读侧 ≈ 半天（可只链 `webpdecoder`、数据模型零改动、backend 零改动、失败回退 PNG ⇒ 风险低、
