@@ -8,17 +8,23 @@
 用户提问（2026-09-15）：「PBR 支持是不是还不完善？比如透明？凹凸纹理什么的？」
 **结论：是，不完善** —— 但**缺的性质分两类**（详见各条「性质」行）：
 ① **整链缺**（材质→桥→顶点/属性→ABI/PS 四段全无）：法线贴图、AO、clearcoat、ior/specular；
-② **值有、渲染层丢**：材质 opacity（桥已乘进 `base_color_factor.a`，PS 只取 `.rgb`、alpha 恒 1.0）。
+② ~~值有、渲染层丢：材质 opacity（桥已乘进 `base_color_factor.a`，PS 只取 `.rgb`、alpha 恒 1.0）~~
+   ⇒ **已接上**（2026-10-10 C51）：BLEND 档 PS 输出 `albedo.a × 系数.a`，配 PSO 混合。
 **且这些都不是"不做"**：`planning/capability_plan.md` §1.3 把 PBR 材质（含 **normal / occlusion 贴图**）与
 **半透明**列为**一期计划项**；§4「边界 14 条」里**一条都没涉及它们** ⇒ 属"该做、只是没做"。
 
-## G-1 半透明 / alpha（缺：alphaMode + alphaCutoff + 混合 + 排序）
+## G-1 半透明 / alpha（缺：alphaMode + alphaCutoff + 混合 + 排序）→ ✅ **已补齐（2026-10-09 C50 + 2026-10-10 C51）**
 
-- **现状**：见 `state_mapping.md` §2 —— 四项（材质字段、cutoff、blend、排序）**全无**；材质 opacity 值已在但被丢。
+- **现状**：~~四项（材质字段、cutoff、blend、排序）全无~~ ⇒ **四项均已落地**，见 `state_mapping.md` §2（四项各行已标 ✅ + 判据用例）。
+  - 落地内容：材质 `alpha_mode` / `alpha_cutoff` 字段 + 桥读 + glTF 往返；MASK 档 PS `clip` / GL `discard`
+    （`cutoff=0` 零扰动）；BLEND 档 PS 输出真 alpha + PSO `BlendDesc` 维度（开混合 + **关深度写**）
+    + 透明队列**远→近**排序（`record_traversal.cpp::sort_transparent_to_back`，共享编排层）。
+  - ⚠️ 排序键最终是**库内自算相机距离**（原设想"由消费方提供"未采纳，见 `planning/alpha_blending.md` §5 `A2`）。
 - **性质**：**值有、渲染层丢**（不是"完全没数据"）⇒ 起点比看上去近。
 - **消费者影响**：① 透明资产（玻璃/水/发片/叶）**画成不透明**，可能整块挡住后面 ⇒ **画错**，不只是"不好看"；
   ② 文本/UI 明确"**依赖半透明，顺序上不可前置**"（`capability_plan.md:162`）⇒ 它挡着 UI 那条线。
-- **处置**：**应补**（已有条目：`backlog.md` 2026-09-12 P1 第 4 项；本页不重复，只登记关系）。
+- **处置**：✅ **已补**（2026-10-09 C50 MASK / 2026-10-10 C51 BLEND；条目见 `backlog.md` P1 第 4 项）。
+  **剩余边界**：双面透明两次绘制（未做，登记在 `planning/alpha_blending.md` §7）。
 - **附加判断（成本分岔，供动手前评估）**：
   - **alpha MASK（`clip`）成本最低且不新增 PSO 维度** —— 把 `alphaCutoff` 折入顶点（cutoff=0 时
     `clip(a-0)` 恒不触发 ⇒ 天然退化为 no-op），与既有"折入"惯例一致（同 `material_util.h` 的

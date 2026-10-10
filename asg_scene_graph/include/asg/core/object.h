@@ -105,6 +105,18 @@ public:
     virtual bool is_compatible(const std::type_info& type) const noexcept { return typeid(Object) == type; }
 
     // 安全向下转型（dynamic_cast 封装，失败返回 nullptr），对齐 VSG 成员 cast。
+    //
+    // ⚠️ **所有权：返回**裸指针**且**不增引用计数**（借用语义，与 VSG 一致）⇒ 调用方**不持有**
+    //    对象。仅当"另有持有者在更外层保活"（具名 `ref_ptr` / 容器 / 树上的父节点）时才安全。
+    //
+    // ⚠️ **实测踩过的坑（勿回退）**：`ptr->cast<T>()` 里 `ptr` 若是 `ref_ptr`，`operator->` 先解出
+    //    `Object*` ⇒ **调到的是本函数**（裸指针版），而不是 `ref_ptr::cast`（会 `ref()` 的持有版）。
+    //    于是 `obj->clone(CopyOp{})->cast<Material>()` 这种**链式**写法：`clone()` 返回的临时
+    //    `ref_ptr<Object>` 在**语句末**析构 ⇒ 对象引用计数归零被释放 ⇒ 拿到的裸指针立刻悬垂
+    //    （后续读字段 = 读已释放内存，值随堆状态变，**时红时绿**）。正确写法二选一：
+    //      const auto owned = obj->clone(CopyOp{});        // ① 具名 ref_ptr 先保活
+    //      const auto typed = owned.cast<Material>();      //    再走 ref_ptr::cast（会 ref()）
+    //      auto* borrowed = owned->cast<Material>();       // ② 或明确只在 owned 存活期内用
     template<typename T>
     T* cast() noexcept { return dynamic_cast<T*>(this); }
     template<typename T>
@@ -175,6 +187,8 @@ private:
 };
 
 // 辅助函数：将 Object 裸指针安全向下转型（对齐 VSG 类外 cast，R 由参数自动推导）。
+// ⚠️ 与成员版同**借用语义**：返回裸指针、不增引用计数，入参为 nullptr 时返回 nullptr。
+//    「持有版」是 `ref_ptr::cast<U>()`——需要把结果存下来时用它（见成员版注释的踩坑说明）。
 template<typename T, typename R>
 T* cast(R* object) noexcept
 {

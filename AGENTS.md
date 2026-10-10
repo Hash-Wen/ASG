@@ -160,6 +160,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 以下约定是针对 asg 渲染场景图项目的补充与例外，**优先于 `cpp_project_standard.md` 的通用条款**：
 
 1. **侵入式引用计数是允许的例外**：asg 采用仿 VSG 的 `object` + `ref_ptr<T>` 侵入式引用计数。裸 `new` 仅允许出现在 `ref_ptr` 的受控构造点（如 `ref_ptr<Node>(new Node())` 或工厂函数），对象在引用计数归零时 `delete this`。**禁止在业务逻辑中散落裸 `new`/`delete`**，禁止在侵入式体系外混用 `std::shared_ptr` 管理同一对象。
+   - ⚠️ **`cast` 有两个同名入口，所有权不同（实测踩坑，2026-10-10）**：`ref_ptr<T>::cast<U>()` 返回 `ref_ptr<U>`（**持有**，会 `ref()`）；`Object::cast<T>()` 返回**裸指针**且**不增引用计数**（**借用**，对齐 VSG）。`ptr->cast<U>()` 中 `ptr` 是 `ref_ptr` 时，`operator->` 先解出裸指针 ⇒ **调到的是后者**。故**禁止**在临时 `ref_ptr` 上链式转型——`obj->clone(CopyOp{})->cast<Material>()` / `read(path).cast<Group>()`（后者是 `.` 故安全）：临时对象在语句末析构 ⇒ 引用计数归零 ⇒ 拿到的指针立刻悬垂（读字段 = 读已释放内存，**时红时绿**）。正确写法：先**具名** `ref_ptr` 保活，再 `.cast<U>()`。详见 `object.h` 的 `cast` 注释。
 
 2. **错误处理策略**：项目**禁用异常**（与 Google 风格、Diligent 接口一致）。错误处理优先级：
    - 内部不变量/前置条件 → `assert`
