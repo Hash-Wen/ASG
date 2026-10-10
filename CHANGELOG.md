@@ -14,6 +14,29 @@
 
 ---
 
+## [v6 C53] V6.8 批次 2 步骤 2：`EXT_texture_webp` **落地评估页**（不动代码）
+
+**日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §B.2 **V6.8**；`target_format_mapping.md` §3.4 / §11.12。
+
+**新建 `planning/texture_webp.md`**（评估页；规范形态**已联网核实** Khronos 官方 README —— 状态 **Ratified**）：
+
+- **形态不是"换图片格式"，而是"texture 上的第二源"**：`texture.extensions.EXT_texture_webp.source` 指向 WebP image，
+  原 `texture.source` 保留为 PNG/JPEG **回退**；有回退 ⇒ 只进 `extensionsUsed`（规范明说**不应**进 `extensionsRequired`），
+  无回退 ⇒ 两者都进（不支持的客户端**必须拒绝整个文件**）。
+- **依赖账（最反直觉的一条）**：`libwebp` **已在本机 installed 树**（**1.6.0**，含 encode/decode 头与 `.lib`/`.dll`），
+  CMake 目标 `WebP::webp` / `WebP::webpdecoder`（已核实）⇒ 引入成本主要是"**写进 manifest + 链接 + 带走 DLL**"，
+  不是"下载编译"。⚠️ 但它是 `AGENTS.md:116`（`io` 域零外部依赖）的**第二次破例**（第一次是 rapidjson）⇒ 需拍板并回写。
+- **真正的难点是「体积悖论」**：带 PNG 回退 = 两份都落盘 ⇒ **体积不降反增**；不带回退才真省（−26%）却要进
+  `extensionsRequired` ⇒ 不认识的 viewer 会**拒收整个文件**。规范自己只在"传输体积是瓶颈（GB~TB 级）"时推荐无回退。
+- **读侧 / 写侧成本收益完全不对称**：读侧 ≈ 半天（可只链 `webpdecoder`、数据模型零改动、backend 零改动、失败回退 PNG ⇒ 风险低、
+  收益是"外来 WebP 资产读不出来"的兼容性）；写侧 ≈ 1~2 天 + 拍板 + 依赖破例，而本项目**当前无消费者 ⇒ 收益 ≈ 0**。
+- **判据与未实测项**：官方校验器（2.0.0-dev.3.10）对 `EXT_texture_webp` **是否报错未实测** ⇒ 动手前先跑 10 分钟探针；
+  若不认则该档不进 `external` 门禁、且写侧必须带 PNG 回退。
+
+**待拍板 `W1`~`W5`**（建议 **W1 接受破例 + W2 只做读侧**；写侧等真实需求）。**本条不改任何代码。**
+
+---
+
 ## [v6 C52] V6.8 批次 2 步骤 1：自发光强度（`KHR_materials_emissive_strength`）
 
 **日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §B.2 **V6.8**（2.1「合规必需」三件之一）；`target_format_mapping.md` §3.3 / §11.10。

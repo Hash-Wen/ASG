@@ -56,7 +56,7 @@
 | 3.1 | **PBR 材质**：baseColor / metallic / roughness / normal / occlusion / emissive 贴图与 factor | ✅/🟡/❌ 混合 | **★扩展** `pbrMetallicRoughness` + `normalTexture` + `occlusionTexture` + `emissiveTexture` + `TANGENT` 属性 | glTF 2.0 即有；2.1 未变。⚠️ 缺口（`audit/state`）：**normal map 整链缺**（材质字段/桥/顶点 tangent/PS 采样全无）、**AO 缺**（PS 的 IBL 项直接相加**无遮蔽乘法**）。**✅ 纹理容器已落地（2026-09-25，C8）**：`baseColorTexture` / `emissiveTexture` / `metallicRoughnessTexture` 的 `images`/`samplers`/`textures`（写 + 读）；三容器形态（External 旁路 PNG / Embedded 图片 data URI / Binary `bufferView`+`mimeType`）+ 按源对象与 `{source,sampler}` 去重 + PNG 编解码（库内 `io/image_codec`，stb）；判据 = 官方校验器 `numErrors=0`（且独立解码出 `2×2 rgba 8bit`）+ 三容器**往返** ✓。⚠️ 仍**未**覆盖 `normalTexture` / `occlusionTexture`（其材质字段 / 顶点 `TANGENT` / AO 链本身缺，见"现状"列） |
 | 3.2 | 材质扩展：**clearcoat** / **ior** / **specular** | ❌ | **★扩展** `KHR_materials_clearcoat` / `KHR_materials_ior` / `KHR_materials_specular` | ⚠️ 现状：**F0 硬编码 0.04** ⇒ 无 ior/specular |
 | 3.3 | **emissive 强度** | ✅ **已落地（2026-10-10，C52）** | **▲晋升 `KHR_materials_emissive_strength`** | `Material::emissive_strength`（默认 1.0 = 规范默认）；渲染层在取值口 `material_util.h::emissive_factor()` **CPU 侧折进系数**（shader / 顶点布局 / 槽位零改动）；写侧**默认不写** + 越界不写；官方校验器 `numErrors=0` |
-| 3.4 | **纹理格式扩展（WebP）** | — | **▲晋升 `EXT_texture_webp`** | 2.1 合规必需 |
+| 3.4 | **纹理格式扩展（WebP）** | ⏸ **评估页已出（2026-10-10，C53）** = `planning/texture_webp.md`（不动代码） | **▲晋升 `EXT_texture_webp`** | 2.1 合规必需。⚠️ **形态 = texture 上的第二源**（`extensions.EXT_texture_webp.source` + 原 `source` 作 PNG 回退），不是"换图片格式" ⇒ 存在**体积悖论**（带回落 ⇒ 体积不降反增；不带 ⇒ 须进 `extensionsRequired`）。**依赖已就位**（本机 libwebp 1.6.0）但属 `io` 域**第二次外部依赖破例**。**建议只读侧先做**，待拍板 `W1`~`W5` |
 | 3.5 | **网格量化** | — | **▲晋升 `KHR_mesh_quantization`** | 2.1 合规必需 ⇒ 省带宽 |
 | 3.6 | 纹理压缩（KTX2 / Basis） | — | **★扩展 `KHR_texture_basisu`** | 未晋升（2.1 未列） |
 | 3.7 | **半透明：alpha 混合 + 排序键由消费方** | **🟡 MASK ✅ / BLEND ❌** | **★扩展 `alphaMode`（OPAQUE/MASK/BLEND）+ `alphaCutoff`**；**排序 —** | **MASK 已落地（2026-10-09，C50）**：`alphaMode`/`alphaCutoff` 进 `Material`、折入顶点/per-draw 槽、PS `clip`/GL `discard`、glTF 读写 + 官方校验器 + 桥读 assimp。`BLEND`（`BlendDesc` + 透明排序）仍为 `capability_plan.md` 三期 / `alpha_blending.md` 步骤 2 待做。
@@ -171,7 +171,7 @@
 | 11.9 | **`KHR_node_visibility` 晋升合规必需**（扩展本体 = **Ratified**，2026-10-08 联网核实） | `Switch` / `Mask` 可见性剪枝（**机制 ✅ C42**） | **★ 优先**：余下只有**落盘** —— 写出 / 读入 `visible`（默认 `true` 不写、进 `extensionsUsed` 不进 `extensionsRequired`） |
 | 11.10 | **`KHR_materials_emissive_strength` 晋升合规必需** | ~~`audit/state`：emissive **仅 RGB**~~ ⇒ ✅ **已落地（2026-10-10，C52）** | ★ 优先 |
 | 11.11 | **`KHR_mesh_quantization` 晋升合规必需** | 未登记 | ★ 省带宽 |
-| 11.12 | **`EXT_texture_webp` 晋升合规必需** | 未登记 | ★ 纹理格式 |
+| 11.12 | **`EXT_texture_webp` 晋升合规必需** | ⏸ **评估页已出**（2026-10-10，C53 = `planning/texture_webp.md`；规范形态已联网核实 = Ratified） | ★ 纹理格式（待拍板 `W1`/`W2`） |
 | 11.13 | **Non-Sequential Attributes**（TEXCOORD/COLOR 可非连续、可任意起始索引） | 多套 UV 表达 | 一般 |
 | 11.14 | **Accessor 新组件类型**（`SIGNED_INT`/`DOUBLE`/`HALF_FLOAT`/`INT64`/`UINT64`） | 高精度/GIS/科学可视化 | 一般 |
 
