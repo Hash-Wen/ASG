@@ -75,6 +75,7 @@ add_library(asg SHARED
     io/extras.cpp
     io/gltf.cpp
     io/gltf_read.cpp
+    io/gltf_reader_writer.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp

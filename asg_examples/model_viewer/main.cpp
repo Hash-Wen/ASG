@@ -27,6 +27,7 @@
 #include <asg/ui/frame_event.h>
 #include <asg/io/logger.h>
 #include <asg/io/options.h>
+#include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
 #include <asg/io/read.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
@@ -375,7 +376,10 @@ int main(int argc, char* argv[])
     }
 
     // 加载模型：Options 挂 assimp 插件，asg::read 按扩展名分发。
-    auto options = asg::Options::create(asg::db::AssimpReaderWriter::create());
+    // v6「asg × glTF 强绑定」Phase 0：**glTF 走原生读器**（`GltfReaderWriter`），桥只管
+    // 非 glTF 格式（其白名单已移除 `.gltf/.glb`）⇒ viewer 与库内测试**同一条读路径**。
+    auto options = asg::Options::create(asg::GltfReaderWriter::create(),
+                                        asg::db::AssimpReaderWriter::create());
     auto result = asg::read(model_path, options);
     if (!result.is_ok())
     {

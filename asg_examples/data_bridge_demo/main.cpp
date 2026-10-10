@@ -6,6 +6,7 @@
 #include <asg/db/assimp_reader_writer.h>
 
 #include <asg/io/options.h>
+#include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件（本示例读 .obj ⇒ 桥）
 #include <asg/io/read.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
@@ -54,7 +55,9 @@ int main(int argc, char* argv[])
     const char* model = (argc > 1) ? argv[1] : "box.obj";
 
     // Options 挂 assimp 插件：asg::read 按扩展名分发到 AssimpReaderWriter。
-    auto options = asg::Options::create(asg::db::AssimpReaderWriter::create());
+    // v6「桥出局」：glTF 交给原生读器插件；桥保留为非 glTF 格式（本示例的 .obj）导入器。
+    auto options = asg::Options::create(asg::GltfReaderWriter::create(),
+                                        asg::db::AssimpReaderWriter::create());
 
     auto result = asg::read(model, options);
     if (!result.is_ok())

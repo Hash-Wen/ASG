@@ -58,8 +58,16 @@ public:
         aiProcess_OptimizeMeshes | aiProcess_ImproveCacheLocality;
 
     // 支持的扩展名（小写，assimp 可读的模型格式）。
+    //
+    // ⚠️ **`.gltf` / `.glb` 已于 2026-10-10 移除**（v6「asg × glTF 强绑定」Phase 0：**桥在 glTF
+    //    路径上出局**）。理由：同一份 glTF 曾有两条语义不同的读路径 —— 库内测试走原生
+    //    `read_gltf`（`io/gltf_read.cpp`，fail-closed、按写出器覆盖面重建），上层应用走桥
+    //    （assimp + stb，带三角化/法线生成/UV 翻转等"修复"）⇒ "测试绿但 viewer 不显示"、
+    //    以及扩展（如 `EXT_texture_webp`）要改两处。现由 `asg::io::GltfReaderWriter` 统一。
+    //    **本桥保留为非 glTF 格式的导入器**（obj/fbx/dae/3ds/ply/stl/x）；若要导入式读取
+    //    脏 glTF，须先经"桥读 + `write_gltf` 转合规产物"离线转换（登记在 backlog）。
     static constexpr const char* k_extensions[] = {
-        ".obj", ".gltf", ".glb", ".fbx", ".dae", ".3ds", ".ply", ".stl", ".x", nullptr,
+        ".obj", ".fbx", ".dae", ".3ds", ".ply", ".stl", ".x", nullptr,
     };
 
     // 判断文件名是否为 assimp 支持的格式（用 asg::compatible_extension，尊重 options 的 extension_hint）。
