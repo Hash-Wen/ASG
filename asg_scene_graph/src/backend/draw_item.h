@@ -51,6 +51,11 @@ struct DrawItemData
     //     GL 端主色按 RGB 折入（ATTRIB2 是 float3）⇒ 系数 alpha 另走这一路，不能省。
     float alpha_cutoff = 0.0f;
     float base_alpha = 1.0f;
+    // v6 批次 1 步骤 2（BLEND 档）：`material_util.h::uses_alpha_blend` ⇒ 1.0，否则 0.0。
+    // 走 `g_alpha.z`（GL 端 = ATTRIB10.z）→ PS 据此决定"输出真 alpha 还是恒 1.0"；
+    // CPU 侧据此决定"进透明队列 + 用 transparent PSO"。
+    // ⚠️ 用 flag 而非"把 alpha 乘好传下来"：alpha 来自**贴图采样**（PS 才有），CPU 拿不到。
+    float blend_alpha = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **224B**（14 个 16B 对齐块）→ 槽按 256B 对齐
@@ -70,7 +75,7 @@ inline constexpr std::uint32_t k_draw_item_emissive_offset = 36;   // float4   g
 inline constexpr std::uint32_t k_draw_item_slices_offset = 40;     // float4   g_tex_slices（x/y）
 inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g_params
 inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
-inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a）
+inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
 
 static_assert(k_draw_item_alpha_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
@@ -115,6 +120,7 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         // v6 批次 1：有效 cutoff（非 MASK ⇒ 0）+ 主色系数 alpha（glTF：alpha = 贴图 .a × 系数 .a）。
         out.alpha_cutoff = effective_alpha_cutoff(*item.geometry);
         out.base_alpha = out.base_color.w;
+        out.blend_alpha = uses_alpha_blend(*item.geometry) ? 1.0f : 0.0f;
     }
     else
     {
@@ -127,6 +133,7 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.roughness = 1.0f;
         out.alpha_cutoff = 0.0f; // 无材质 ⇒ 不裁剪（与 effective_alpha_cutoff 同一口径）
         out.base_alpha = 1.0f;
+        out.blend_alpha = 0.0f;  // 无材质 ⇒ 不混合（与 uses_alpha_blend 同一口径）
     }
 }
 

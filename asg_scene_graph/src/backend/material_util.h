@@ -84,8 +84,7 @@ inline asg::vec4 shader_params(const Geometry& geometry)
 // 为什么是「有效值」而不是原字段（这是本档**零扰动**的支点）：
 //   - 非 MASK 材质（Opaque / Blend / 无材质）⇒ 0.0f ⇒ shader 里 `clip(alpha - 0.0f)`
 //     **永不触发**（alpha ≥ 0）⇒「既有不透明场景逐位不变」是**构造性**保证，不靠"记得别开"；
-//   - MASK 材质 ⇒ 取 `alpha_cutoff`（glTF 默认 0.5）⇒ 二值裁剪；
-//   - `Blend` 本期按 Opaque 处理（混合 + 排序 = 步骤 2，见 `planning/alpha_blending.md`）。
+//   - MASK 材质 ⇒ 取 `alpha_cutoff`（glTF 默认 0.5）⇒ 二值裁剪。
 // 消费方：现代端写进 per-draw 槽的 `g_alpha.x`（record.hlsl 的 VS 经 AsgPSInput 传给 PS）；
 // GL 端折进顶点（ATTRIB10.x）。**两条路径共用本函数**，勿各写一份（双轨漂移）。
 inline float effective_alpha_cutoff(const Geometry& geometry)
@@ -95,6 +94,19 @@ inline float effective_alpha_cutoff(const Geometry& geometry)
         return geometry.material->alpha_cutoff;
     }
     return 0.0f;
+}
+
+// 该几何是否走 **BLEND 档**（v6 批次 1 步骤 2；glTF `alphaMode = BLEND`）。
+//
+// BLEND 与 MASK 互斥：`BLEND` **不裁剪**（阈值保持 0，见上），改为「PS 输出真 alpha + PSO 开混合
+// + 进透明队列（远→近排序）」。这是**渲染路径的分叉开关**，故取布尔而非数值：
+//   - `true`  ⇒ 该 draw 用 transparent PSO（BlendEnable + 深度写关）并被排到透明队列；
+//   - `false` ⇒ OPAQUE / MASK 一律按既有不透明路径提交 ⇒ **既有场景逐位不变**。
+// ⚠️ 判定必须**只看材质**（不看 `base_color_factor.a < 1`）：OBJ/FBX 的 opacity < 1 不等于 glTF
+//    的 BLEND（口径见 `alpha_blending.md` §5 A3），混用会把"带 alpha 系数的不透明材质"误判成透明。
+inline bool uses_alpha_blend(const Geometry& geometry)
+{
+    return geometry.material != nullptr && geometry.material->alpha_mode == AlphaMode::Blend;
 }
 
 // 返回某几何是否**双面渲染**（v4 收官欠账；承接 glTF `material.doubleSided`）。

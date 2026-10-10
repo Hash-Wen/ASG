@@ -34,7 +34,7 @@
 
 | # | 项 | 现状（指针） | 前置 | 判据 |
 |---|---|---|---|---|
-| **V6.1** | **半透明**：`alphaMode`(OPAQUE/MASK/BLEND) + `alphaCutoff` + PSO `BlendDesc` + **透明队列排序（排序键由消费方给）** | 材质 opacity **值已存、渲染层丢**（PS 只取 `.rgb`）；blend / 排序全仓 0 命中 → `audit/state/state_gaps.md` G-1、`backlog.md` P1-4；✅ **评估页 = `planning/alpha_blending.md`**；✅ **MASK 已落地（C50）** | ✅ **MASK 通过**：`alphaMode`/`alphaCutoff` 字段 + 桥读 + glTF 往返 + 4 份 PS `clip`/GL `discard` + GL 折入 ATTRIB10 / 现代端 per-draw 槽；`BLEND` 仍为待做 | ① MASK 档 = `clip(a-cutoff)` 折入顶点（cutoff=0 天然 no-op）；② BLEND 档 = 透明队列 + 远→近排序（**两条路径都要改**）⇒ 四端对拍 + 与 `CULL_MODE_NONE` 的相互影响用例。**它是"文本/UI"的前置** |
+| **V6.1** | **半透明**：`alphaMode`(OPAQUE/MASK/BLEND) + `alphaCutoff` + PSO `BlendDesc` + **透明队列排序** | 材质 opacity **值已存、渲染层丢**（PS 只取 `.rgb`）；blend / 排序全仓 0 命中 → `audit/state/state_gaps.md` G-1、`backlog.md` P1-4；✅ **评估页 = `planning/alpha_blending.md`**；✅ **MASK 已落地（2026-10-09，C50）**；✅ **BLEND 已落地（2026-10-10，C51）** | ✅ **全部通过**：MASK（字段/桥读/glTF/折入/PS clip）+ BLEND（PS 输出真 alpha + PSO 透明维度 + 远→近排序 + 深度写策略 + 四端对拍） | ① MASK 档 = `clip(a-cutoff)`；② BLEND 档 = 透明队列 + 远→近排序 + 关深度写；③ 双面透明两次绘制**仍为边界**。`V6.1` 已完成，是"文本/UI"前置 |
 | **V6.2** | **法线贴图 + 切线 + AO**（**整链 4 段**：桥 → 材质字段 → 顶点/属性布局 → ABI/PS） | 桥不读 `aiTextureType_NORMALS`/`_OCCLUSION`；材质无字段；无 `TANGENT`；PS 无采样 ⇒ `ToyCar_normal.png` / `Fabric_normal.png` **导入即丢**（state_gaps G-2/G-3） | ⚠️ **两条前置必须先过**：① **T1 冻结契约口径**（新增材质输入若进 `pls_abi.hlsli` ⇒ 先按 `planning/t1_contract_abi.md` 定「T1-P4 还是 T2 轨」，**不得顺手加**）；② **GL 折入成本先算后做**（per-draw 标量 = **+16 B/顶点**，`verification/uniform_cost.md`） | **路线二选一**：**A 显式 `TANGENT`**（四段）vs **B `ddx/ddy` 兜底 TBN**（三段、不动顶点布局，硬边/大 UV 有瑕疵）。试金石 = **`female02`（头发 UV 110）** + ToyCar 法线肉眼可见 |
 | **V6.3** | **多线程资源上行**：线程安全通道 + **驻留预算/回收** + 生命周期契约 | `src/backend/` **零 mutex** ⇒ 缓存未同步、后台线程调用即 UB；上传为**首帧一次性**；缓存键**存裸指针**（`backlog.md` P1-5） | 无 | 后台线程上行用例（可重复、无竞态）+ 回收预算实测；**给机制不给策略** |
 | **V6.4** | **MSAA**：`RenderSettings{sample_count}` + **resolve 后再读** | `SampleCount` 全仓 =1（`backlog.md` P2-6） | ⚠️ 影响 **staging 读回**（对拍工具依赖读回）⇒ 先定读回口径 | 四端 `sample_count=4` 对拍不劣化 + resolve 后读回正确（FXAA/TAA 仍属消费方） |
@@ -77,7 +77,7 @@
 
 | 批次 | 项 | 为什么在这一批 | 门槛（先满足什么才能动手） | 判据类型 |
 |---|---|---|---|---|
-| **批次 1（当前起点）** | **V6.1 半透明** | ① **解锁下游**（文本 / UI 的前置）；② **值已在**（材质 opacity 存了、PS 丢）⇒ 起点最近；③ MASK 档可**折入顶点**、不新增 PSO 维度（与既有 `double_sided` / `address_mode` 折入惯例同） | ✅ **MASK 已落地（2026-10-09，C50）**：`alphaMode`/`alphaCutoff` 字段 + 桥读 + glTF 往返 + 4 份 PS `clip`/GL `discard` + GL 折入 ATTRIB10 / 现代端 per-draw 槽；`BLEND` 仍为待做 | 四端对拍（多视角）+ **`cutoff=0` 零扰动反证** + 官方校验器 + 往返 |
+| **批次 1** | **V6.1 半透明** | ① **解锁下游**（文本 / UI 的前置）；② **值已在**（材质 opacity 存了、PS 丢）⇒ 起点最近；③ MASK 档可**折入顶点**、BLEND 档新增 PSO 维度 | ✅ **全部落地（2026-10-09 C50 + 2026-10-10 C51）**：MASK + BLEND（PS 输出真 alpha + PSO 混合 + 透明队列排序 + 深度写策略） | 四端对拍（多视角）+ **`cutoff=0` 零扰动反证** + **`alpha=1` 零扰动反证** + 官方校验器 + 往返 |
 | **批次 2（便宜且对齐 2.1）** | V6.8（三件"合规必需"） | 便宜、纯粹对齐目标格式（D90 = 2.1 优先） | 无硬门槛；`webp` / `quantization` 需先定"**编码器 / 转换从哪来**" | 官方校验器 `numErrors=0` + 往返 |
 | **批次 3（要评估的重活）** | V6.2 法线·切线·AO → **V6.9**（`normalTexture` / `occlusionTexture` 落盘） | 收益最大，但**碰 T1 冻结契约 + 已实测成本** | **必须先出一页评估**：TBN 路线 **A/B** + 走 **T1-P4 还是 T2** + GL 折入成本实算 + 试金石判据（`female02` 硬边 / UV 110） | 四端对拍（`female02` / ToyCar）+ 校验器 + 往返 |
 | **批次 4（渲染质量 / 资源通道）** | V6.4 MSAA → V6.3 多线程上行 → V6.6 剔除·绕序·阴影 → V6.5 实例化 → V6.7 位通道接线 | 互相有前置：MSAA 改**读回口径**；实例化沿用 PSO 演进经验；**位通道接线要等"第二趟遍历"**（= 阴影视图） | V6.4 / V6.5 先评估；V6.6 的**绕序确认必须先做**（否则剔除即翻车） | 四端对拍 + draw 数对照 + 读回正确性 |

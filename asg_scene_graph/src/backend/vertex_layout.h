@@ -9,14 +9,14 @@
 // 顶点格式（E.4 起含 normal；F.2b/A.4/G2 逐次追加）：pos vec3(0,12B) + uv vec2(12,8B) +
 // color vec3(20,12B) + normal vec3(32,12B) + slice float(44,4B) + emissive_slice float(48,4B) +
 // emissive vec3(52,12B) + params vec4(64,16B) + pbr vec2(80,8B) + mr_slice float(88,4B) +
-// alpha vec2(92,8B) = stride 100（v6 批次 1 半透明追加）。
+// alpha vec3(92,12B) = stride 104（v6 批次 1 半透明追加：MASK 档 2 个 float，步骤 2 BLEND 再 +1）。
 
 #include <cstdint>
 
 namespace asg
 {
 
-inline constexpr std::uint32_t k_vertex_stride = 100; // 12+8+12+12+4+4+12+16+8+4+8（见上）
+inline constexpr std::uint32_t k_vertex_stride = 104; // 12+8+12+12+4+4+12+16+8+4+12（见上）
 inline constexpr std::uint32_t k_pos_offset = 0;
 inline constexpr std::uint32_t k_uv_offset = 12;
 inline constexpr std::uint32_t k_color_offset = 20;
@@ -37,13 +37,15 @@ inline constexpr std::uint32_t k_pbr_offset = 80;
 // base/emissive 同路线折进顶点；代价 = **+4B/顶点**（per-draw 标量在 GL 端的成本口径见
 // verification/uniform_cost.md）。现代端**不折**（独立纹理 + per-material SRB，零成本）。
 inline constexpr std::uint32_t k_mr_slice_offset = 88;
-// v6 批次 1「半透明 · MASK 档」：半透明参数折进顶点（ATTRIB10，float2；stride 92 → 100，
-// 代价 = **+8B/顶点**）：
+// v6 批次 1「半透明」：半透明参数折进顶点（ATTRIB10；MASK 档 float2 → stride 92 → 100，
+// 步骤 2 BLEND 档 float3 → stride 100 → 104，累计代价 = **+12B/顶点**）：
 //   x = **有效 alpha 裁剪阈值**（`material_util.h::effective_alpha_cutoff`：非 MASK ⇒ 0
 //       ⇒ shader 的 `clip(a - 0)` 永不触发 ⇒ 既有不透明场景**逐位不变**是构造性保证）；
 //   y = **主色系数 alpha**（`base_color_factor.a`）—— glTF 语义 alpha = 贴图 .a × 系数 .a，
 //       而 GL 端主色按 **RGB** 折入（ATTRIB2 是 float3，见 geometry_cache）⇒ 系数 alpha 无法
 //       从既有通道取回，故必须随本通道下来。
+//   z = **BLEND 开关**（`material_util.h::uses_alpha_blend` ⇒ 1.0）：PS 据此决定"输出真 alpha
+//       （供 PSO 混合）还是恒 1.0"。与 x/y 同通道 ⇒ 只多 4B/顶点。
 // ⚠️ 这是本仓**第二次**为"逐几何常量"付顶点带宽（前几次：params +16B、pbr +8B、mr_slice +4B）；
 //    口径 = **每个 float 值 +4B/顶点**（见 verification/uniform_cost.md）。现代端**不折**
 //    （per-draw 槽，零顶点成本）——两条路径的差就在这类字段上，对拍时留意。

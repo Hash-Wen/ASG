@@ -138,10 +138,13 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8），同样按值入键——同一几何换材质参数
     // 必须得到独立缓冲（material 指针区分不了"就地改值"）。
     const std::array<std::uint32_t, 2> pbr_key{bits_of(metallic), bits_of(roughness)};
-    // v6 批次 1：半透明（有效 cutoff + 主色系数 alpha）折入顶点（ATTRIB10），同样按值入键
-    //（同一几何改材料模式的 alphaMode/alphaCutoff 必须重打顶点）。
+    // v6 批次 1：半透明（有效 cutoff + 主色系数 alpha + BLEND 开关）折入顶点（ATTRIB10），同样
+    // 按值入键（同一几何改材质 alphaMode/alphaCutoff 必须重打顶点；**BLEND 开关也在键里**——
+    // 它改变顶点数据本身，漏了会复用旧缓冲 ⇒ 混合静默不生效）。
     const float alpha_cutoff = effective_alpha_cutoff(geometry);
-    const std::array<std::uint32_t, 2> alpha_key{bits_of(alpha_cutoff), bits_of(factor.w)};
+    const float blend_flag = uses_alpha_blend(geometry) ? 1.0f : 0.0f;
+    const std::array<std::uint32_t, 3> alpha_key{bits_of(alpha_cutoff), bits_of(factor.w),
+                                                 bits_of(blend_flag)};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
@@ -252,12 +255,14 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
             auto* out_pbr = reinterpret_cast<float*>(dst + asg::k_pbr_offset);
             out_pbr[0] = metallic;
             out_pbr[1] = roughness;
-            // v6 批次 1：半透明（ATTRIB10，float2）——x = **有效** cutoff（非 MASK ⇒ 0 ⇒
+            // v6 批次 1：半透明（ATTRIB10，float3）——x = **有效** cutoff（非 MASK ⇒ 0 ⇒
             // shader 的 `clip(a - 0)` 永不触发，既有画面逐位不变的构造性保证）；y = 主色系数
-            // alpha（GL 端主色只折 RGB，见上方 out_color；glTF 语义 alpha = 贴图 .a × 系数 .a）。
+            // alpha（GL 端主色只折 RGB，见上方 out_color；glTF 语义 alpha = 贴图 .a × 系数 .a）；
+            // z = BLEND 开关（1.0 ⇒ PS 输出真 alpha 供 PSO 混合）。
             auto* out_alpha = reinterpret_cast<float*>(dst + asg::k_alpha_offset);
             out_alpha[0] = alpha_cutoff;
             out_alpha[1] = factor.w;
+            out_alpha[2] = blend_flag;
         }
 
         Diligent::BufferDesc bd;

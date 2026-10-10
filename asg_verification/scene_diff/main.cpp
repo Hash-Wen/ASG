@@ -2,7 +2,8 @@
 //
 // 用法：
 //   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|t1mr|lights|grid
-//              |alphamask|alphamask0|alphaopaque]   ← 后三个 = v6 批次 1 半透明 MASK 三联对照
+//              |alphamask|alphamask0|alphaopaque]   ← v6 批次 1 半透明 MASK 三联对照
+//              |alphablend|alphablend1|alphablendbase] ← 步骤 2 BLEND（混合 + 透明队列）
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,d3d11,gl] [--threads N] [--modern-tol N] [--gl-tol N]
 //              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
@@ -446,10 +447,11 @@ bool parse_options(int argc, char* argv[], Options& opts)
             return false;
         }
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
-            opts.scene != "alphamask" && opts.scene != "alphamask0")
+            opts.scene != "alphamask" && opts.scene != "alphamask0" && opts.scene != "alphablend" &&
+            opts.scene != "alphablend1")
         {
             asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
-                       "alphamask / alphamask0 (replica baseline)");
+                       "alphamask / alphamask0 / alphablend / alphablend1 (replica baseline)");
             return false;
         }
     }
@@ -660,6 +662,63 @@ asg::ref_ptr<asg::Geometry> make_alpha_panel(const asg::ref_ptr<asg::Image>& ima
     geometry->material->alpha_cutoff = cutoff;
     geometry->material->double_sided = true; // 盒子内壁也可见（不引入剔除变量）
     return geometry;
+}
+
+// 一块"可半透"的面板（步骤 2 BLEND 档用）：几何同 `make_colored_box`，只按参数设模式 / 主色 alpha。
+// 无贴图 ⇒ `albedo.a` 取白纹理的 1.0 ⇒ 输出 alpha = **主色系数 .a**（glTF 语义：贴图 .a × 系数 .a）。
+asg::ref_ptr<asg::Geometry> make_blend_panel(const asg::vec4& factor, asg::AlphaMode mode)
+{
+    auto geometry = make_colored_box(factor);
+    geometry->material->alpha_mode = mode;
+    // 单面（见 `build_alpha_blend` 注释 ②：双面 + 关深度写 ⇒ 自重叠脏像素）
+    geometry->material->double_sided = false;
+    return geometry;
+}
+
+// v6 批次 1 **步骤 2（BLEND 档）**演示 / 对拍场景：**三层半透明片沿视线前后错开**
+//
+//   三片 `BLEND` 面板：沿 z 前后错开（z = -1 / 0 / +1）+ 轻微横向偏移 ⇒ 屏幕上**部分重叠**
+//   ⇒ 重叠区的颜色**取决于绘制顺序**（先远后近才是正确叠加）。背后的天空即"被透出的东西"。
+//
+// ⚠️ **两处刻意的取舍（都实测踩过，勿回退）**：
+//   ① **不设背景板**：早期版本在 z=-3 放了一块大背景板，结果多视角环绕到**板后**时被它挡住
+//      ⇒ 那些视角两幅图必然相同 ⇒ `--expect-replica differ` 判失败（假红）。去掉后每片都透天空。
+//   ② **面板单面（`double_sided = false`）**：透明档**关深度写**，双面几何的**背面会盖住正面**
+//      （alpha=1 时混合 = 替换）⇒ 自重叠出脏像素 ⇒ `alphablend1` 的"与不透明逐位相同"判失败。
+//      单面凸立方体每个像素只被**一个正面**覆盖（且任意方位都有正面朝外）⇒ 既无自重叠又不消失。
+//
+// 两个判据场景（配副本基线 = 面板全 OPAQUE 的同一场景）：
+//   - `alphablend`  alpha = 0.5 ⇒ 与基线**必须不同**（混合确实改变了画面）；
+//   - `alphablend1` alpha = 1.0 ⇒ 与基线**必须逐位相同**（`src.a = 1` 时混合是恒等变换
+//     ⇒ "开了混合但没真半透"不该动任何像素 ⇒ 对既有场景零扰动的**反证**）。
+//
+// ⚠️ **判据边界（如实记录）**：四端一致只能判"四端用同一顺序"，**判不了顺序本身是否正确**
+//     —— 顺序错时四端会同错且仍彼此一致。顺序的正确性由本场景的**重叠区**在图上肉眼可验
+//     （近处片压住远处片）；若要机器判，需要一张 CPU 侧算好的参考色（记 backlog）。
+SceneSetup build_alpha_blend(float aspect, bool blend_panels, float panel_alpha)
+{
+    auto root = asg::Group::create();
+
+    // 三片：颜色不同（红/绿/蓝）、alpha 由 `panel_alpha` 给；沿 z 前后错开 + 轻微横向偏移
+    // ⇒ 屏幕上**相邻且部分重叠**，重叠区即"顺序敏感区"。
+    const asg::vec4 colors[3] = {asg::vec4{0.90f, 0.20f, 0.20f, panel_alpha},
+                                 asg::vec4{0.20f, 0.85f, 0.30f, panel_alpha},
+                                 asg::vec4{0.25f, 0.35f, 0.95f, panel_alpha}};
+    const float z_positions[3] = {-1.0f, 0.0f, 1.0f};
+    for (int i = 0; i < 3; ++i)
+    {
+        const asg::vec3 position{static_cast<float>(i - 1) * 0.55f, 0.0f, z_positions[i]};
+        auto mt = asg::MatrixTransform::create(asg::translate(position) *
+                                               asg::scale(asg::vec3{1.7f, 1.7f, 0.05f}));
+        mt->add_child(make_blend_panel(colors[i],
+                                       blend_panels ? asg::AlphaMode::Blend : asg::AlphaMode::Opaque));
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, 4.0f, aspect, &setup);
+    return setup;
 }
 
 // 场景 ⑦：**三联对照**（同一张 alpha 贴图、同一几何、同一相机，只有材质模式/阈值不同）
@@ -1058,6 +1117,25 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_alpha_mask(aspect, /*mask_panel=*/false, 0.5f);
         return true;
     }
+    if (opts.scene == "alphablend")
+    {
+        // 步骤 2：三片 `BLEND`（alpha 0.5）叠在背景板前 ⇒ 与 OPAQUE 基线**必须不同**。
+        out = build_alpha_blend(aspect, /*blend_panels=*/true, 0.5f);
+        return true;
+    }
+    if (opts.scene == "alphablend1")
+    {
+        // 步骤 2 的**零扰动反证**：三片 `BLEND` 但 alpha = 1.0 ⇒ 混合是恒等变换 ⇒
+        // 与 OPAQUE 基线**逐位相同**（`gpu_alpha_blend_identity`）。
+        out = build_alpha_blend(aspect, /*blend_panels=*/true, 1.0f);
+        return true;
+    }
+    if (opts.scene == "alphablendbase")
+    {
+        // BLEND 场景的**基线版**（三片全 OPAQUE）：副本对拍的基线，也可单独跑。
+        out = build_alpha_blend(aspect, /*blend_panels=*/false, 0.5f);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -1066,7 +1144,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     }
     asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
-               "alphamask/alphamask0/alphaopaque)",
+               "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase)",
                opts.scene);
     return false;
 }
@@ -1540,8 +1618,9 @@ int main(int argc, char* argv[])
     // 时建（用来断言"裁剪确实改变了画面"）。默认跑 `alphamask` 只做四端一致，不付这份代价。
     const bool replica_mode = (opts.scene == "t1" || opts.scene == "t1mr") ||
                               (opts.scene == "lights" && opts.expect_replica_differ) ||
-                              opts.scene == "alphamask0" ||
-                              (opts.scene == "alphamask" && opts.expect_replica_differ);
+                              opts.scene == "alphamask0" || opts.scene == "alphablend1" ||
+                              (opts.scene == "alphamask" && opts.expect_replica_differ) ||
+                              (opts.scene == "alphablend" && opts.expect_replica_differ);
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -1559,7 +1638,10 @@ int main(int argc, char* argv[])
                                        ? ((base_setup = build_lights(aspect, /*use_rig=*/false)), true)
                                        : (opts.scene == "alphamask" || opts.scene == "alphamask0")
                                              ? ((base_setup = build_alpha_mask(aspect, false, 0.5f)), true)
-                                             : ((base_setup = build_custom("", aspect)), true);
+                                             : (opts.scene == "alphablend" || opts.scene == "alphablend1")
+                                                   ? ((base_setup = build_alpha_blend(aspect, false, 0.5f)),
+                                                      true)
+                                                   : ((base_setup = build_custom("", aspect)), true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");

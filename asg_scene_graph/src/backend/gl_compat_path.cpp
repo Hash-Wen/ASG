@@ -102,18 +102,21 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
         }
         const bool two_sided = double_sided(*item.geometry);
         const asg::AddressMode address = address_mode(*item.geometry);
-        // 已解析且 shader 名与**剔除模式 / 寻址模式**都未变 → 直接复用（避免每帧重复加载/建 PSO）
+        // v6 批次 1 步骤 2：BLEND ⇒ transparent PSO 变体（开混合 + 不写深度）。
+        const bool transparent = uses_alpha_blend(*item.geometry);
+        // 已解析且 shader 名与**剔除模式 / 寻址模式 / 透明档**都未变 → 直接复用（避免每帧重复加载/建 PSO）
         if (const auto it = t1_psos_.find(item.geometry);
             it != t1_psos_.end() && it->second.shader == name && it->second.pso != nullptr &&
-            it->second.double_sided == two_sided && it->second.address_mode == address)
+            it->second.double_sided == two_sided && it->second.address_mode == address &&
+            it->second.transparent == transparent)
         {
             continue;
         }
         Diligent::IPipelineState* pso =
-            pipeline_->t1_pso_for(name, two_sided, address, /*create_if_missing=*/true);
+            pipeline_->t1_pso_for(name, two_sided, address, transparent, /*create_if_missing=*/true);
         if (pso != nullptr)
         {
-            t1_psos_[item.geometry] = {name, two_sided, address, pso};
+            t1_psos_[item.geometry] = {name, two_sided, address, transparent, pso};
             continue;
         }
         t1_psos_.erase(item.geometry);
@@ -334,11 +337,14 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             const bool two_sided = draw_item.geometry ? double_sided(*draw_item.geometry) : true;
             const asg::AddressMode address = draw_item.geometry ? address_mode(*draw_item.geometry)
                                                                : asg::AddressMode::ClampToEdge;
+            // v6 批次 1 步骤 2：BLEND ⇒ transparent PSO 变体（透明项已由排序排到末尾）。
+            const bool transparent =
+                draw_item.geometry ? uses_alpha_blend(*draw_item.geometry) : false;
             Diligent::IPipelineState* want = t1_pso_of(draw_item);
             if (want == nullptr)
             {
-                // 内置材质（或无 T1）：按**剔除模式 × 阵列寻址模式**取内置 PSO 变体。
-                want = pipeline_->pso(two_sided, address);
+                // 内置材质（或无 T1）：按**剔除模式 × 阵列寻址模式 × 透明档**取内置 PSO 变体。
+                want = pipeline_->pso(two_sided, address, transparent);
             }
             if (want != current_pso)
             {
@@ -525,11 +531,13 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             const asg::AddressMode address = draw_items[i].geometry
                 ? address_mode(*draw_items[i].geometry)
                 : asg::AddressMode::ClampToEdge;
+            const bool transparent =
+                draw_items[i].geometry ? uses_alpha_blend(*draw_items[i].geometry) : false;
             // T1 材质切其独立 PSO（缓存由主线程预热填充，worker 只读）。
             Diligent::IPipelineState* want = t1_pso_of(draw_items[i]);
             if (want == nullptr)
             {
-                want = pipeline_->pso(two_sided, address);
+                want = pipeline_->pso(two_sided, address, transparent);
             }
             if (want != current_pso)
             {

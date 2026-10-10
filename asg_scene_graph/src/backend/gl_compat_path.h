@@ -114,11 +114,12 @@ private:
         bool double_sided = true;       // 该几何当时的剔除模式（PSO 状态，见 material_util.h）
         asg::AddressMode address_mode = // 该几何当时的阵列寻址模式（同为 PSO 状态）
             asg::AddressMode::ClampToEdge;
+        bool transparent = false;       // 该几何当时是否 BLEND（v6 批次 1 步骤 2；同为 PSO 状态）
         Diligent::IPipelineState* pso = nullptr;
     };
     // per-geometry 的材质 PSO：key = 几何（主线程预热填充，worker 只读）。
-    // 存 shader 名 / double_sided / address_mode 是为了在材质运行期被改过时**正确失效**
-    //（三者都是 PSO 状态维度，任一变化都必须换 PSO）。
+    // 存 shader 名 / double_sided / address_mode / transparent 是为了在材质运行期被改过时
+    // **正确失效**（四者都是 PSO 状态维度，任一变化都必须换 PSO）。
     std::map<const asg::Geometry*, MaterialPso> t1_psos_;
 
     // [bench] ASG_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。

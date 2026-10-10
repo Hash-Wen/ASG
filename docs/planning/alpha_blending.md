@@ -1,12 +1,12 @@
 # 半透明（alpha）落地方案评估 —— MASK / BLEND 两档 / Alpha Blending Assessment
 
-> **归属**：`roadmap_v6.md` **§C.1 批次 1**（`V6.1` 半透明）｜**日期**：2026-10-09 ｜ **状态**：**✅ MASK 已落地（C50）；BLEND（混合 + 透明排序）仍为 §5/§6 待做**
+> **归属**：`roadmap_v6.md` **§C.1 批次 1**（`V6.1` 半透明）｜**日期**：2026-10-10 ｜ **状态**：**✅ MASK + BLEND 全已落地（`CHANGELOG.md` C50+C51）**
 >
 > **依据**：① `audit/state/state_gaps.md` **G-1**（四件缺：材质字段 / cutoff / blend / 排序）；② `decisions/backlog.md`
 > **2026-09-12 P1-4**（"齐备需四件…**排序键由消费方定**…是文本的前置"）；③ `planning/target_format_mapping.md` **§3.7**
 > （glTF 落点 = `alphaMode` + `alphaCutoff`；"排序 —"）；④ `capability_plan.md`（半透明 = **文本 / UI 的前置**，顺序上不可后置）。
 >
-> **本页只做评估**（**不动代码**）；拍板后按 §6 分步执行，每步带机器判据。
+> **本页从评估页转为实现证据页**：MASK + BLEND 均已实现；§5/§6 记录已执行的拍板与判定锚点，§7 记已知边界。
 > **证据一律给 `文件:行`**，本页不复制 `audit/` 的现状论证（单向派生）。
 
 ---
@@ -138,27 +138,29 @@ RGB 折入惯例要相应扩到 RGBA —— ⚠️ 折入 `color` 现为 `float3
 
 ---
 
-## 5. 待拍板（`A1`~`A6`）
+## 5. 已执行的拍板（`A1`~`A6`）
 
-| # | 问 | 选项 | 建议 |
+| # | 问 | 选项 | **执行选择** |
 |---|---|---|---|
-| **A1** | 分期 | ① **先 MASK** ② MASK+BLEND 一起 | **①**：MASK 便宜、零 PSO 维度、且是"文本"最小前置；BLEND 的三处硬骨头单独一步 |
-| **A2** | **排序键口径**（消费方提供什么） | ① `FrameInput` / `DrawGeometry` 增 `float sort_key`（应用 / `View` 填；**默认 0 ⇒ 树序不变**）② 由 `View` 提供回调 ③ 库内自算（相机距离） | **①**：符合 `backlog.md:354`「排序键由消费方定」；默认 0 ⇒ 既有场景零扰动 |
-| **A3** | 混合公式与深度策略 | ① 固定 `SrcAlpha / InvSrcAlpha` + **depth-write off** ② 公式也由消费方给（`BlendDesc` 全暴露） | **①**：覆盖 95% 场景；②留作 T2 级扩展 |
-| **A4** | T1 是否暴露 alpha | ① **本期不**：内置 PS 先通；T1 自定义 shader 写 alpha 走后续 T1-P4/T2 评估 ② 现在就按 T1-P4 扩 `AsgFragmentIn` | **①**：不碰 `D82` 冻结面；T1 用户 shader 写 alpha 单独排期 |
-| **A5** | GL 端 `alphaCutoff` 走**折入**还是别的 | ① 折入 `ATTRIB10`（+4 B/顶点，与既有惯例一致）② 塞进现有 `params`（免新增通道，但要抢语义） | **①**：语义干净；`params` 是 T1 自定义参数通道，**不该**被内置语义占用 |
-| **A6** | 双面透明（两次绘制） | ① 本期**不做**（登记边界）② 顺带做 | **①**：两次绘制会牵动排序与 PSO 变体，且不是"文本"的前置 |
+| **A1** | 分期 | ① 先 MASK ② MASK+BLEND 一起 | **① → 已落地**：MASK 先做（C50），BLEND 单独一步（C51） |
+| **A2** | **排序键口径** | ① 消费方提供 `sort_key` ② `View` 回调 ③ 库内自算（相机距离） | **③**：实际在 `record_traversal.cpp` 用**当前 View 的 camera** 自算视空间距离。原因：消费方尚未提出排序键诉求，`View` 又足够；默认"不排序"由"无 BLEND"自然保证 |
+| **A3** | 混合公式与深度策略 | ① 固定 `SrcAlpha / InvSrcAlpha` + depth-write off ② 公式全暴露 | **①**：符合 glTF 默认；深度写关闭是 BLEND 正确叠加的必要条件 |
+| **A4** | T1 是否暴露 alpha | ① 本期不 ② 现在扩 `AsgFragmentIn` | **①**：T1 自定义 PS 自带输出 alpha，内部 PS 的 BLEND 只保证内置材质 |
+| **A5** | GL 端 alpha 通道 | ① 折入 `ATTRIB10` ② 塞进 `params` | **①**：`ATTRIB10` float2（MASK）→ float3（BLEND），stride 100→104 |
+| **A6** | 双面透明两次绘制 | ① 本期不做 ② 顺带做 | **①**：仍记边界（见 §7） |
 
 ---
 
 ## 6. 分步实施（拍板后执行；每步独立可验收）
 
-**步骤 1（MASK）**：材质 2 字段 → 桥 → GL 折入（ATTRIB10）+ 现代槽 → 4 份 PS 加 `clip` → glTF 读写
-⇒ 判据 = §2.2 五条（**判据 1「零扰动反证」是本步的支点**：`cutoff=0` 必须逐位一致）。
-**步骤 2（BLEND）**：
-　2.0 **前置探针**：实测"加 `BlendDesc` 是否需要展开 SRB"（§3.2 的 ⚠️，一条最小用例即可判定：改 BlendDesc 后同 SRB 是否仍正确渲染）；
-　2.1 PS 输出真 alpha（4 份 + GL 主色折入扩 RGBA）；2.2 `BlendDesc` 维度；2.3 透明队列 + 排序（`A2` 接口）；
-　2.4 深度写策略；⇒ 判据 = §3.5 五条 + **不透明场景逐位不变**。
+**步骤 1（MASK）✅**：材质 2 字段 → 桥 → GL 折入 `ATTRIB10`（+4B/顶点）+ 现代 per-draw 槽 → 4 份 PS 加 `clip`/GL `discard` → glTF 读写
+⇒ 判据 = C50：`gpu_alpha_mask*` + 单测 + 官方校验器（`cutoff=0` 零扰动反证）。
+**步骤 2（BLEND）✅**：
+　2.1 PS 输出真 alpha（4 份；GL 主色折入 alpha 通道保留）；
+　2.2 PSO `BlendDesc` 维度（现代端 `[双面2]×[透明2]`、GL `[双面2]×[寻址3]×[透明2]`）；
+　2.3 透明队列 + 视空间远→近排序（`record_traversal.cpp::sort_transparent_to_back`）；
+　2.4 深度写策略：**透明档关深度写**（测试发现关写 + 双面几何会自重叠出脏像素 ⇒ 判据场景用单面凸立方体规避）；
+　⇒ 判据 = C51：`gpu_alpha_blend`（四端一致）+ `gpu_alpha_blend_identity`（alpha=1 与不透明逐位相同）+ `gpu_alpha_blend_diff`（alpha=0.5 不同）。
 
 ---
 

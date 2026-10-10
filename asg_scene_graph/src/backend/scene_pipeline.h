@@ -97,20 +97,23 @@ public:
     void draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& view_proj,
                   Diligent::ITextureView* sky_srv);
 
-    // 内置 PSO：按 **(是否双面 × 阵列寻址模式)** 取——两者都是**材质级常量**且**都只能落在 PSO
-    // 状态里**（DG GL 不按 draw 重放状态）⇒ 与 `double_sided` 同一套路（见 material_util.h）。
-    // 索引：剔除 [0]=单面（背面剔除）/[1]=双面（不剔除）；寻址由 pso_address_variant() 给（0..2）。
-    Diligent::IPipelineState* pso(bool double_sided, asg::AddressMode address) const noexcept
+    // 内置 PSO：按 **(是否双面 × 阵列寻址模式 × 是否透明)** 取——三者都是**材质级常量**且**都只能
+    // 落在 PSO 状态里**（DG GL 不按 draw 重放状态）⇒ 与 `double_sided` 同一套路（见 material_util.h）。
+    // 索引：剔除 [0]=单面（背面剔除）/[1]=双面（不剔除）；寻址由 pso_address_variant() 给（0..2）；
+    // 透明 [0]=不透明（关混合、写深度）/[1]=BLEND（开混合、不写深度，v6 批次 1 步骤 2）。
+    Diligent::IPipelineState* pso(bool double_sided, asg::AddressMode address,
+                                  bool transparent = false) const noexcept
     {
-        return pso_[double_sided ? 1u : 0u][pso_address_variant(address)];
+        return pso_[double_sided ? 1u : 0u][pso_address_variant(address)][transparent ? 1u : 0u];
     }
 
     // T1 契约轨（`asg_*()` ABI，docs/planning/t1_contract_abi.md）：按 shader 文件名为材质取独立 PSO
     // ——**VS 复用内置 GL VS**（record_vs_gl.hlsl），PS 为 asg 的 T1 包装入口（同上拼装）。
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
     // ⚠️ 创建 GPU 资源 → 必须**主线程**调用（worker 录制期传 create_if_missing=false 只查缓存）。
+    // `transparent`：v6 批次 1 步骤 2（BLEND 档）——混合开关与深度写同为 PSO 状态 ⇒ 各一份 PSO。
     Diligent::IPipelineState* t1_pso_for(const std::string& shader_file, bool double_sided,
-                                         asg::AddressMode address, bool create_if_missing);
+                                         asg::AddressMode address, bool transparent, bool create_if_missing);
     // 指定用户 shader（文件名，相对 shaders/）在本管线的落地状态（v4 F.4 收尾）。
     // T1 轨：成功建 PSO → t1_psos_；被契约校验拒绝（含非 T1 的 T2 文件）→ rejected_shaders_。
     [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const
@@ -146,8 +149,8 @@ private:
     RenderTargetDesc target_desc_{};
     size_t num_srbs_ = 1;
 
-    // 内置 PSO：[剔除 2] × [阵列寻址 k_pso_address_variants]（见 pso()）。
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][k_pso_address_variants];
+    // 内置 PSO：[剔除 2] × [阵列寻址 k_pso_address_variants] × [透明 2]（见 pso()）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][k_pso_address_variants][2];
     // 内置 VS：T1 材质的 PSO 复用它（VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // PSO 创建模板：create() 装配一次（布局/资源变量/immutable sampler 都是契约常量，
@@ -155,9 +158,9 @@ private:
     // **按寻址模式各一份**：immutable sampler 表随寻址模式变（其余字段相同）。
     Diligent::GraphicsPipelineStateCreateInfo pso_template_[k_pso_address_variants]{};
     bool has_pso_template_ = false;
-    // T1 材质 PSO 缓存（key = (**shader 文件名**, 是否双面, 阵列寻址模式)）与"已拒绝"备忘
-    //（避免重复报错刷屏）。三个维度都是 PSO 状态 ⇒ 任一变化都必须另建 PSO。
-    std::map<std::tuple<std::string, bool, asg::AddressMode>,
+    // T1 材质 PSO 缓存（key = (**shader 文件名**, 是否双面, 阵列寻址模式, 是否透明)）与"已拒绝"备忘
+    //（避免重复报错刷屏）。四个维度都是 PSO 状态 ⇒ 任一变化都必须另建 PSO。
+    std::map<std::tuple<std::string, bool, asg::AddressMode, bool>,
              Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
         t1_psos_;
     std::set<std::string> rejected_shaders_;

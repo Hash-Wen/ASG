@@ -31,7 +31,8 @@ struct VSInput
     float4 params         : ATTRIB7; // 自定义参数（v4 F.4 收尾验证实例；逐几何常量折入）
     float2 mr             : ATTRIB8; // PBR metallic/roughness（v5 G2；逐几何常量折入）
     float  mr_slice       : ATTRIB9; // MR 贴图 texture array slice index（v5 G2 收尾）
-    float2 alpha_params   : ATTRIB10; // 半透明参数（v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 a）
+    float3 alpha_params   : ATTRIB10; // 半透明参数（v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 a，
+                                  // z = BLEND 开关 ⇒ PS 据此输出真 alpha）
 };
 
 AsgPSInput main(in VSInput vs_input)

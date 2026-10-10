@@ -75,11 +75,13 @@ public:
     // 惰性建 PSO + MVP/LightParams/槽缓冲（幂等；中途失败释放全部关键资源以便重试）。
     bool create();
 
-    // 内置 PSO：按**是否双面**取（`double_sided` 是 **PSO 状态**而非 per-draw 数据，
-    // 见 material_util.h）。索引 0 = 单面（背面剔除）/ 1 = 双面（不剔除）。
-    Diligent::IPipelineState* pso(bool double_sided) const noexcept
+    // 内置 PSO：按**是否双面** × **是否透明（BLEND）**取（两者都是 **PSO 状态**而非 per-draw 数据，
+    // 见 material_util.h）。索引 = [双面 ? 1 : 0][透明 ? 1 : 0]。
+    // v6 批次 1 步骤 2：透明档 = 开 `BlendDesc`（SrcAlpha / InvSrcAlpha）+ **关深度写**
+    //（深度测试仍开）⇒ 与不透明档各一份 PSO，互不干扰。
+    Diligent::IPipelineState* pso(bool double_sided, bool transparent = false) const noexcept
     {
-        return pso_[double_sided ? 1u : 0u];
+        return pso_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
     }
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
@@ -107,10 +109,11 @@ public:
     //   - 用户 PS 经 load_shader(Platform::modern, Stage::pixel) 加载并过契约校验，
     //     **VS 复用内置 vs_shader_**（用户只写 PS，见 contract §1 T2a）；
     //   - double_sided：**PSO 状态**维度（剔除模式），故同一 shader 的单面/双面各一份 PSO；
+    //   - transparent：**PSO 状态**维度（v6 批次 1 步骤 2：混合开关 + 深度写），同理各一份；
     //   - create_if_missing：true 仅**主线程预热阶段**用；false = 录制期只查缓存，
     //     未命中返回 nullptr（调用方应回退内置 PSO 或跳过该 draw）。
     Diligent::IPipelineState* pso_for(const std::string& shader_file, bool double_sided,
-                                      bool create_if_missing);
+                                      bool transparent, bool create_if_missing);
 
     // ---------------------------------------------------------------------
     // v5 G3：**天空盒背景**（全屏三角形，单独一遍）
@@ -166,7 +169,7 @@ public:
     {
         for (const auto& entry : user_psos_)
         {
-            if (entry.first.first == shader_file)
+            if (std::get<0>(entry.first) == shader_file)
             {
                 return UserShaderState::Active;
             }
@@ -182,7 +185,8 @@ private:
     // 创建 PSO（显式指定 VS 与 PS 与**剔除模式**）：内置 PSO 传内置两者；T2a 传内置 VS + 用户 PS；
     // T2b 传用户 VS + 用户 PS。`double_sided` 决定 CullMode（见 material_util.h）。失败返回空。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> create_pso(Diligent::IShader* vs, Diligent::IShader* ps,
-                                                                 bool double_sided, const char* name);
+                                                                 bool double_sided, bool transparent,
+                                                                 const char* name);
 
     // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
     // 见本文件顶部三条约束）。失败返回空。
@@ -193,13 +197,13 @@ private:
     RenderTargetDesc target_desc_{};
     size_t num_srbs_ = 1;
 
-    // 内置 PSO：索引 0 = 单面（背面剔除），1 = 双面（不剔除）。
-    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2];
+    // 内置 PSO：[是否双面][是否透明]（透明档 = BLEND，见 pso() 注释）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][2];
     // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
-    // 用户着色程序 PSO 缓存：key = (**shader 文件名**, 是否双面)——剔除是 PSO 状态，
-    // 同一 shader 的单面/双面各需一份 PSO。
-    std::map<std::pair<std::string, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> user_psos_;
+    // 用户着色程序 PSO 缓存：key = (**shader 文件名**, 是否双面, 是否透明)——两者都是 PSO 状态，
+    // 同一 shader 的各组合各需一份 PSO。
+    std::map<std::tuple<std::string, bool, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> user_psos_;
     // 已被契约校验拒绝过的 shader 文件名：避免逐 draw / 逐录制路径重复报同一条错误（日志刷屏）。
     std::set<std::string> rejected_shaders_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;

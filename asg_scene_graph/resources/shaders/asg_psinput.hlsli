@@ -13,7 +13,8 @@
 //   params   用户自定义参数（per-draw 常量；v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
 //   mr       PBR 金属度/粗糙度（per-draw 常量；x = metallic, y = roughness，v5 G2）
 //   alpha_params  半透明参数（per-draw 常量；x = **有效** alpha 裁剪阈值 = 非 MASK 时 0，
-//                 y = 主色系数 alpha，v6 批次 1）—— 裁剪判据见 shader_contract.md §4.1
+//                 y = 主色系数 alpha，z = BLEND 开关（1 = 输出真 alpha 供 PSO 混合），
+//                 v6 批次 1）—— 裁剪 / 混合判据见 shader_contract.md §4.1
 //
 // ⚠️ 本文件由 asg 维护；用户 shader 通过 #include "asg_psinput.hlsli" 引用，
 //    asg 在加载期展开（DG 不参与 include 解析）。
@@ -33,5 +34,5 @@ struct AsgPSInput
     //   非 MASK 材质 ⇒ x = 0 ⇒ **永不触发**（albedo.a ≥ 0）⇒ 既有画面逐位不变（构造性）；
     //   MASK 材质 ⇒ x = alphaCutoff。
     // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
-    nointerpolation float2 alpha_params : TEXCOORD6;
+    nointerpolation float3 alpha_params : TEXCOORD6;
 };

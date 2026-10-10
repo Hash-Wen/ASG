@@ -14,12 +14,15 @@
 #include "dg_context.h"
 #include "light_array.h"
 #include "light_params.h"
+#include "material_util.h" // v6 批次 1 步骤 2：uses_alpha_blend（透明队列判定）
 #include "render_path.h"
 #include "scene_collect.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/SwapChain.h"
 
+#include <algorithm> // v6 批次 1 步骤 2：stable_partition / stable_sort（透明队列）
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -29,6 +32,60 @@ namespace asg
 namespace
 {
 using namespace Diligent;
+
+// v6 批次 1 步骤 2（BLEND 档）：**透明队列**——把 `alphaMode = BLEND` 的 draw 移到列表末尾，
+// 并在其中按「离相机由远到近」排序。
+//
+// 为什么必须排序：BLEND 走的是「目标混合」，混合**不可交换** —— 只有先画远的、再画近的，
+// 才能得到正确的叠加结果（近处的片挡在远处的片之上）。顺序反了画面就错，且**不报错**。
+//
+// 为什么放在这里（共享编排层，而不是两条路径各写一份）：
+//   - 排序的输入是「场景序 + 相机」，与后端无关；两条路径、单/多线程提交都吃同一份 `draw_items`；
+//   - 放在路径里 ⇒ 两次实现 + 两侧漂移（与 `collect_draw_items` 同一条纪律）；
+//   - 不透明项**保持原相对顺序**（`stable_partition`）⇒ 既有场景的 draw 序、槽位分配逐位不变。
+//
+// ⚠️ 排序键 = **视空间到相机的距离**（不是"世界 z"，也不是 ND C 深度）：反深度约定下 NDC 的
+//    大小关系与直觉相反，用距离最不容易搞反，且与投影参数无关。
+void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometry>& items)
+{
+    const auto is_blend = [](const backend::DrawGeometry& item)
+    {
+        return item.geometry != nullptr && backend::uses_alpha_blend(*item.geometry);
+    };
+    const auto first_transparent =
+        std::stable_partition(items.begin(), items.end(),
+                              [&](const backend::DrawGeometry& item) { return !is_blend(item); });
+    const auto count = static_cast<std::size_t>(items.end() - first_transparent);
+    if (count < 2)
+    {
+        return; // 0/1 个透明项 ⇒ 顺序无意义（也不必取相机）
+    }
+    const Camera* camera = view.camera().get();
+    const mat4 view_matrix = (camera != nullptr) ? camera->view_transform() : mat4{};
+
+    // (距离, 下标) → 由远到近 → 按序重排透明段。
+    std::vector<std::pair<float, std::size_t>> keys;
+    keys.reserve(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const backend::DrawGeometry& item = *(first_transparent + static_cast<std::ptrdiff_t>(i));
+        const vec3 world_origin = item.world * vec3{0.0f, 0.0f, 0.0f};
+        const vec3 view_pos = view_matrix * world_origin;
+        keys.emplace_back(std::sqrt(view_pos.x * view_pos.x + view_pos.y * view_pos.y +
+                                    view_pos.z * view_pos.z),
+                          i);
+    }
+    std::stable_sort(keys.begin(), keys.end(),
+                     [](const auto& a, const auto& b) { return a.first > b.first; }); // 远 → 近
+
+    std::vector<backend::DrawGeometry> sorted;
+    sorted.reserve(count);
+    for (const auto& key : keys)
+    {
+        sorted.push_back(*(first_transparent + static_cast<std::ptrdiff_t>(key.second)));
+    }
+    std::move(sorted.begin(), sorted.end(), first_transparent);
+}
 } // namespace
 
 struct RecordTraversal::Impl
@@ -154,6 +211,8 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     //（单线程与并行共用同一列表；MatrixTransform 局部矩阵在收集期累乘成世界矩阵）。
     std::vector<backend::DrawGeometry> draw_items;
     backend::collect_draw_items(*view, draw_items);
+    // v6 批次 1 步骤 2：透明项排到末尾并按远→近排序（不透明项保持原序 ⇒ 既有场景逐位不变）。
+    sort_transparent_to_back(*view, draw_items);
     input.draw_items = &draw_items;
 
     return impl_->path->render_frame(*view, input);

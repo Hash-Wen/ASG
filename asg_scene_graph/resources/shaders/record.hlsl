@@ -41,7 +41,7 @@ cbuffer DrawItem
     float4   g_params;     // 用户自定义参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
     float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
     float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
-                           //   y = 主色系数 alpha（z/w 保留）
+                           //   y = 主色系数 alpha，z = BLEND 开关（1 ⇒ 输出真 alpha，w 保留）
 };
 
 struct VSInput
@@ -69,8 +69,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.params = g_params;
     // v5 G2：PBR 金属度/粗糙度随接口传给 PS（同上，per-draw 常量语义）。
     ps_output.mr = g_pbr.xy;
-    // v6 批次 1：半透明参数（有效 cutoff + 主色系数 alpha）随接口传给 PS（同 走甲 惯例）。
-    ps_output.alpha_params = g_alpha.xy;
+    // v6 批次 1：半透明参数（有效 cutoff + 主色系数 alpha + BLEND 开关）随接口传给 PS（同 走甲 惯例）。
+    ps_output.alpha_params = g_alpha.xyz;
     return ps_output;
 }
 
@@ -217,5 +217,11 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
-    return float4(shaded + emissive, 1.0);
+    // v6 批次 1 步骤 2（BLEND 档）：**仅** `alphaMode = BLEND`（z = 1）时输出真 alpha
+    // `albedo.a × 系数.a`（供 PSO 的 SrcAlpha/InvSrcAlpha 混合）；其余（OPAQUE / MASK / 无材质）
+    // 恒 1.0 ⇒ 既有场景**逐位不变**（混合关闭时输出 alpha 本就无去处，不该动它）。
+    const float out_alpha = (ps_input.alpha_params.z > 0.5)
+                                ? base_sample.a * ps_input.alpha_params.y
+                                : 1.0;
+    return float4(shaded + emissive, out_alpha);
 }

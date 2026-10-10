@@ -123,15 +123,18 @@ bool ScenePipeline::create()
     // 幂等保护：仅当所有关键资源都创建成功才直接返回。若中途失败（pso 已建但
     // mvp_buffer 缺失），必须释放全部资源重试，否则幂等保护会因 pso 非空直接
     // return，导致 draw 用空指针崩溃或无法绘制。
-    if (pso_[0][0] && pso_[1][0] && mvp_buffer_)
+    if (pso_[0][0][0] && pso_[1][0][0] && mvp_buffer_)
     {
         return true;
     }
     for (auto& cull_row : pso_)
     {
-        for (auto& entry : cull_row)
+        for (auto& address_row : cull_row)
         {
-            entry.Release();
+            for (auto& entry : address_row)
+            {
+                entry.Release();
+            }
         }
     }
     mvp_buffer_.Release();
@@ -209,7 +212,8 @@ bool ScenePipeline::create()
     // ATTRIB3 = world normal（E.4）；ATTRIB4 = 主色 array slice；ATTRIB5 = 自发光 array slice；
     // ATTRIB6 = 自发光系数（v4 F.2b）；ATTRIB7 = 自定义参数（v4 F.4 收尾验证实例）；
     // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）；
-    // ATTRIB10 = 半透明参数（float2；v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 alpha）。
+    // ATTRIB10 = 半透明参数（float3；v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 alpha，
+    // z = BLEND 开关）。
     // AUTO offset 依序得 stride=100、offset=0/12/20/32/44/48/52/64/80/88/92，
     // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=100）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
@@ -224,7 +228,7 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{7, 0, 4, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{8, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{9, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{10, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{10, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：
@@ -292,39 +296,67 @@ bool ScenePipeline::create()
     pso_ci.pVS = vs;
     pso_ci.pPS = ps;
 
-    // 名字按寻址变体区分：**6 份 PSO 同名会让 DG 的签名/兼容性断言无法定位是哪一份**
+    // 名字按「寻址变体 × 是否透明」区分：**多份 PSO 同名会让 DG 的签名/兼容性断言无法定位是哪一份**
     //（断言原文只报 PSO 名）。**static**：PSO 描述会引用该字符串，须长期有效。
-    static const char* const k_pso_names[k_pso_address_variants] = {"RecordTraversal PSO [addr=clamp]",
-                                                                   "RecordTraversal PSO [addr=repeat]",
-                                                                   "RecordTraversal PSO [addr=mirror]"};
-    // 内置 PSO：**2 × 3 = 6 份** = [剔除：i=0 单面 / i=1 双面] × [材质阵列寻址：clamp/repeat/mirror]。
+    static const char* const k_pso_names[k_pso_address_variants][2] = {
+        {"RecordTraversal PSO [addr=clamp]", "RecordTraversal PSO [addr=clamp, blend]"},
+        {"RecordTraversal PSO [addr=repeat]", "RecordTraversal PSO [addr=repeat, blend]"},
+        {"RecordTraversal PSO [addr=mirror]", "RecordTraversal PSO [addr=mirror, blend]"}};
+    // 内置 PSO：**2 × 3 × 2 = 12 份** = [剔除：i=0 单面 / i=1 双面] ×
+    // [材质阵列寻址：clamp/repeat/mirror] × [透明：t=0 不透明 / t=1 BLEND（v6 批次 1 步骤 2）]。
     // 两个维度都是**材质级常量、且都只能落在 PSO 状态里**（GL 后端对同一 PSO 内的 per-draw 变化
     // 不重放）⇒ 与 `double_sided` 同一套路（见 material_util.h 的 double_sided / address_mode）。
     // **FrontCounterClockwise 显式设 True**：D3D 默认 False（顺时针为正面）、GL 默认逆时针
     // → 不设则两端"正面"定义相反；依据 glTF 2.0 规范「正面三角形的绕序为逆时针」。
     for (unsigned m = 0; m < k_pso_address_variants; ++m)
     {
-        // 名字带变体（否则 6 份 PSO 同名，DG 的签名/兼容性断言只报同名 PSO，无法定位是哪一份）。
-        pso_ci.PSODesc.Name = k_pso_names[m];
         // 材质阵列的 immutable sampler 换成该寻址模式那一行（IBL 三行恒 clamp）。
         pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = sampler_tables.rows[m];
         pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = PsoSamplerTables::k_per_row;
-        for (unsigned i = 0; i < 2; ++i)
+        for (unsigned t = 0; t < 2; ++t)
         {
-            const bool two_sided = (i == 1);
-            pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
-                two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
-            // ⚠️ GL 后端**不应用**上面的 `CullMode`（§8.10 实测）⇒ 单面变体必须换成**剔除变体的 PS**
-            //（二者都设：现代三端走管线状态、GL 走着色器层 discard，语义一致）。
-            pso_ci.pPS = two_sided ? ps : ps_cull;
-            Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
-            device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
-            if (!new_pso)
+            const bool transparent = (t == 1);
+            // 名字带变体（否则多份 PSO 同名，DG 的签名/兼容性断言只报同名 PSO，无法定位是哪一份）。
+            pso_ci.PSODesc.Name = k_pso_names[m][t];
+            // 透明档（v6 批次 1 步骤 2，glTF `alphaMode = BLEND`）：开混合（straight alpha）
+            // + **关深度写**（深度测试仍开）——否则先画的透明片写深度会挡掉更远的透明片。
+            // 不透明档：BlendDesc 保持默认（关）+ 写深度 ⇒ 既有场景逐位不变。
+            pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable =
+                transparent ? Diligent::False : Diligent::True;
+            if (transparent)
             {
-                asg::error("[record] CreateGraphicsPipelineState failed (address variant {})", m);
-                return false;
+                auto& rt0 = pso_ci.GraphicsPipeline.BlendDesc.RenderTargets[0];
+                rt0.BlendEnable = Diligent::True;
+                rt0.SrcBlend = Diligent::BLEND_FACTOR_SRC_ALPHA;
+                rt0.DestBlend = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+                rt0.BlendOp = Diligent::BLEND_OPERATION_ADD;
+                rt0.SrcBlendAlpha = Diligent::BLEND_FACTOR_ONE;
+                rt0.DestBlendAlpha = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+                rt0.BlendOpAlpha = Diligent::BLEND_OPERATION_ADD;
+                rt0.RenderTargetWriteMask = Diligent::COLOR_MASK_ALL;
             }
-            pso_[i][m] = std::move(new_pso);
+            else
+            {
+                pso_ci.GraphicsPipeline.BlendDesc.RenderTargets[0] = Diligent::RenderTargetBlendDesc{};
+            }
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                const bool two_sided = (i == 1);
+                pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
+                    two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
+                // ⚠️ GL 后端**不应用**上面的 `CullMode`（§8.10 实测）⇒ 单面变体必须换成**剔除变体的 PS**
+                //（二者都设：现代三端走管线状态、GL 走着色器层 discard，语义一致）。
+                pso_ci.pPS = two_sided ? ps : ps_cull;
+                Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
+                device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
+                if (!new_pso)
+                {
+                    asg::error("[record] CreateGraphicsPipelineState failed (address variant {}, blend {})",
+                               m, t);
+                    return false;
+                }
+                pso_[i][m][t] = std::move(new_pso);
+            }
         }
         // PSO 模板（每寻址模式一份）：T1 材质复用同一套布局/资源变量/immutable sampler，
         // **只替换 PS 与剔除模式**（见 t1_pso_for）。模板内的指针均指向本函数内的 static 数组
@@ -379,13 +411,14 @@ bool ScenePipeline::create()
 }
 
 Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_file, bool double_sided,
-                                                    asg::AddressMode address, bool create_if_missing)
+                                                    asg::AddressMode address, bool transparent,
+                                                    bool create_if_missing)
 {
     if (shader_file.empty())
     {
         return nullptr;
     }
-    const auto cache_key = std::make_tuple(shader_file, double_sided, address);
+    const auto cache_key = std::make_tuple(shader_file, double_sided, address, transparent);
     if (const auto it = t1_psos_.find(cache_key); it != t1_psos_.end())
     {
         return it->second;
@@ -445,6 +478,22 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     ci.pPS = user_ps;
     ci.GraphicsPipeline.RasterizerDesc.CullMode =
         double_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
+    // 透明档（v6 批次 1 步骤 2）：模板是"不透明"那一份，这里按 flag 覆写混合与深度写
+    //（与内置 PSO 的 transparent 变体同参，见上方创建循环）。
+    ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable =
+        transparent ? Diligent::False : Diligent::True;
+    if (transparent)
+    {
+        auto& rt0 = ci.GraphicsPipeline.BlendDesc.RenderTargets[0];
+        rt0.BlendEnable = Diligent::True;
+        rt0.SrcBlend = Diligent::BLEND_FACTOR_SRC_ALPHA;
+        rt0.DestBlend = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+        rt0.BlendOp = Diligent::BLEND_OPERATION_ADD;
+        rt0.SrcBlendAlpha = Diligent::BLEND_FACTOR_ONE;
+        rt0.DestBlendAlpha = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+        rt0.BlendOpAlpha = Diligent::BLEND_OPERATION_ADD;
+        rt0.RenderTargetWriteMask = Diligent::COLOR_MASK_ALL;
+    }
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
     device_->CreateGraphicsPipelineState(ci, &new_pso);
     if (!new_pso)
@@ -480,7 +529,7 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITe
         // 剔除维度不进签名，故 PSO 取 `pso_[0][variant]`（单面那份）即可覆盖两档剔除。
         const unsigned variant = static_cast<unsigned>(slot % k_pso_address_variants);
         Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> new_srb;
-        pso_[0][variant]->CreateShaderResourceBinding(&new_srb, true);
+        pso_[0][variant][0]->CreateShaderResourceBinding(&new_srb, true);
         if (!new_srb)
         {
             return false;

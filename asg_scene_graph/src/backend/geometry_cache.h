@@ -88,7 +88,7 @@ private:
                                        std::array<std::uint32_t, 3>,  // emissive factor（.rgb）
                                        std::array<std::uint32_t, 4>,  // shader_params（F.4 收尾）
                                        std::array<std::uint32_t, 2>,  // pbr（metallic/roughness，v5 G2）
-                                       std::array<std::uint32_t, 2>>; // alpha（有效 cutoff / 系数 a，v6）
+                                       std::array<std::uint32_t, 3>>; // alpha（有效 cutoff / 系数 a / BLEND 开关，v6）
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。

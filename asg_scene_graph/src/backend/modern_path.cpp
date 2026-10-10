@@ -228,11 +228,13 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 // 自定义 PS（T2a）：先确保其 PSO 已建（VS 复用内置 VS）；失败回退内置 PSO。
                 // 剔除模式（material.double_sided）同为 PSO 状态 → 两种变体都要预热。
                 const bool two_sided = double_sided(geometry);
+                // v6 批次 1 步骤 2：透明（BLEND）同为 PSO 状态 ⇒ 变体也要预热。
+                const bool transparent = uses_alpha_blend(geometry);
                 Diligent::IPipelineState* pso =
-                    pipeline_->pso_for(shader_name(geometry), two_sided, true);
+                    pipeline_->pso_for(shader_name(geometry), two_sided, transparent, true);
                 if (pso == nullptr)
                 {
-                    pso = pipeline_->pso(two_sided);
+                    pso = pipeline_->pso(two_sided, transparent);
                 }
                 const asg::Sampler* sampler_desc =
                     geometry.material ? geometry.material->sampler.get() : nullptr;
@@ -350,10 +352,12 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     // 仅查缓存（材质资源已在主线程预热阶段建齐）——worker 线程不写缓存。
     // 自定义 PS（T2a）：PSO 已在主线程预热阶段建好；录制期只查缓存，未命中回退内置 PSO。
     const bool two_sided = double_sided(geometry);
-    Diligent::IPipelineState* pso = pipeline_->pso_for(shader_name(geometry), two_sided, false);
+    // v6 批次 1 步骤 2：BLEND 档走 transparent PSO 变体（开混合 + 不写深度）。
+    const bool transparent = uses_alpha_blend(geometry);
+    Diligent::IPipelineState* pso = pipeline_->pso_for(shader_name(geometry), two_sided, transparent, false);
     if (pso == nullptr)
     {
-        pso = pipeline_->pso(two_sided);
+        pso = pipeline_->pso(two_sided, transparent);
     }
     const asg::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
     Diligent::IShaderResourceBinding* srb =

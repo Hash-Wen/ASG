@@ -336,6 +336,16 @@ if(BUILD_TESTING)
     gpu_case(gpu_alpha_mask_identity --scene alphamask0 --out ${_scene_diff_out}/alpha-mask0)
     gpu_case(gpu_alpha_mask_cut --scene alphamask --expect-replica differ
             --out ${_scene_diff_out}/alpha-mask-cut)
+    # 步骤 2（BLEND）：三片半透明叠在背景板前（屏幕上部分重叠 ⇒ 顺序敏感）。
+    #   - `gpu_alpha_blend`：alpha 0.5 ⇒ 与 OPAQUE 基线**必须不同**（混合确实生效）；
+    #   - `gpu_alpha_blend_identity`：alpha 1.0 ⇒ 与基线**逐位相同**（`src.a=1` 时混合恒等
+    #     ⇒ "开了混合但没真半透"不动任何像素，是既有不透明场景零扰动的反证）。
+    # ⚠️ 判据边界：四端一致判不了**顺序本身**（顺序错时四端会同错）⇒ 顺序靠本场景的
+    #    重叠区在落盘图上肉眼可验；若要机器判需 CPU 侧参考色（记 backlog）。
+    gpu_case(gpu_alpha_blend --scene alphablend --out ${_scene_diff_out}/alpha-blend)
+    gpu_case(gpu_alpha_blend_identity --scene alphablend1 --out ${_scene_diff_out}/alpha-blend1)
+    gpu_case(gpu_alpha_blend_diff --scene alphablend --expect-replica differ
+            --out ${_scene_diff_out}/alpha-blend-diff)
 
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。

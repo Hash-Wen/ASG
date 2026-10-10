@@ -58,6 +58,7 @@ void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_paylo
     payload[k_draw_item_pbr_offset + 1] = data.roughness;
     payload[k_draw_item_alpha_offset] = data.alpha_cutoff;
     payload[k_draw_item_alpha_offset + 1] = data.base_alpha;
+    payload[k_draw_item_alpha_offset + 2] = data.blend_alpha; // v6 步骤 2：BLEND 开关（PS 据此输出真 alpha）
 }
 
 } // namespace
@@ -75,13 +76,18 @@ ModernPipeline::~ModernPipeline() = default;
 bool ModernPipeline::create()
 {
     // 幂等保护：仅当关键资源都创建成功才直接返回；中途失败则释放全部重试（同 ScenePipeline）。
-    if (pso_[0] && pso_[1] && mvp_buffer_ && light_buffer_ && light_array_buffer_ &&
-        draw_item_blocks_.size() == num_srbs_)
+    if (pso_[0][0] && pso_[1][0] && pso_[0][1] && pso_[1][1] && mvp_buffer_ && light_buffer_ &&
+        light_array_buffer_ && draw_item_blocks_.size() == num_srbs_)
     {
         return true;
     }
-    pso_[0].Release();
-    pso_[1].Release();
+    for (auto& cull_row : pso_)
+    {
+        for (auto& entry : cull_row)
+        {
+            entry.Release();
+        }
+    }
     vs_shader_.Release();
     user_psos_.clear();
     mvp_buffer_.Release();
@@ -135,12 +141,15 @@ bool ModernPipeline::create()
     // 内置 VS shader 保存为成员：用户 PS（T2a）复用它创建 PSO（VS 由 asg 固定提供）。
     vs_shader_ = vs;
 
-    // 内置 PSO：**两份**——索引 0 = 单面（背面剔除）、1 = 双面（不剔除）。
-    // 剔除是 PSO 状态（`material.double_sided`），不能按 draw 改（GL 后端同 PSO 内改状态亦不重放）。
+    // 内置 PSO：**四份**——[是否双面] × [是否透明]。
+    // 剔除是 PSO 状态（`material.double_sided`），不能按 draw 改（GL 后端同 PSO 内改状态亦不重放）；
+    // 透明（v6 批次 1 步骤 2）同理：`BlendDesc` 与深度写都是 PSO 状态 ⇒ 不透明/透明各一份。
     // 用户 PSO 走同一构造逻辑（见 create_pso / pso_for）。
-    pso_[0] = create_pso(vs, ps, /*double_sided=*/false, "Modern PSO (cull back)");
-    pso_[1] = create_pso(vs, ps, /*double_sided=*/true, "Modern PSO (double sided)");
-    if (!pso_[0] || !pso_[1])
+    pso_[0][0] = create_pso(vs, ps, /*double_sided=*/false, /*transparent=*/false, "Modern PSO (cull back)");
+    pso_[1][0] = create_pso(vs, ps, /*double_sided=*/true, /*transparent=*/false, "Modern PSO (double sided)");
+    pso_[0][1] = create_pso(vs, ps, /*double_sided=*/false, /*transparent=*/true, "Modern PSO (cull back, blend)");
+    pso_[1][1] = create_pso(vs, ps, /*double_sided=*/true, /*transparent=*/true, "Modern PSO (double sided, blend)");
+    if (!pso_[0][0] || !pso_[1][0] || !pso_[0][1] || !pso_[1][1])
     {
         return false;
     }
@@ -207,6 +216,7 @@ bool ModernPipeline::create()
 Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Diligent::IShader* vs,
                                                                             Diligent::IShader* ps,
                                                                             bool double_sided,
+                                                                            bool transparent,
                                                                             const char* name)
 {
     // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
@@ -286,8 +296,27 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
     // 反深度约定（near→1.0, far→0.0）：DepthFunc = GREATER，清深度 0.0（与 GL 路径一致）。
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::True;
-    pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = Diligent::True;
+    // 深度写：**透明档关**（v6 批次 1 步骤 2）。否则先画的透明片会写深度、挡掉后面（更远）的
+    // 透明片 ⇒ 排序再对也看不到重叠层次。不透明档保持写（既有行为，逐位不变）。
+    pso_ci.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = transparent ? Diligent::False : Diligent::True;
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthFunc = Diligent::COMPARISON_FUNC_GREATER;
+    // 混合（v6 批次 1 步骤 2，`alphaMode = BLEND`）：**仅透明档开**。
+    // 系数取 glTF 规范的「straight（非预乘）alpha」：`src.rgb * src.a + dst.rgb * (1 - src.a)`；
+    // alpha 通道同理合成（SrcAlphaBlend = ONE 让目标 alpha 单调累积，供后续合成/截图判读）。
+    // ⚠️ 不透明档**不开**混合（保持 BlendEnable=False）⇒ 既有场景逐位不变，不受混合精度影响。
+    if (transparent)
+    {
+        auto& rt0 = pso_ci.GraphicsPipeline.BlendDesc.RenderTargets[0];
+        rt0.BlendEnable = Diligent::True;
+        rt0.SrcBlend = Diligent::BLEND_FACTOR_SRC_ALPHA;
+        rt0.DestBlend = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+        rt0.BlendOp = Diligent::BLEND_OPERATION_ADD;
+        rt0.SrcBlendAlpha = Diligent::BLEND_FACTOR_ONE;
+        rt0.DestBlendAlpha = Diligent::BLEND_FACTOR_INV_SRC_ALPHA;
+        rt0.BlendOpAlpha = Diligent::BLEND_OPERATION_ADD;
+        rt0.RenderTargetWriteMask = Diligent::COLOR_MASK_ALL;
+    }
+    // 非独立混合：单 RT，保持默认（IndependentBlendEnable = False）。
     pso_ci.GraphicsPipeline.InputLayout =
         Diligent::InputLayoutDesc{layout_elements, sizeof(layout_elements) / sizeof(layout_elements[0])};
     pso_ci.pVS = vs;
@@ -304,13 +333,13 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
 }
 
 Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file, bool double_sided,
-                                                  bool create_if_missing)
+                                                  bool transparent, bool create_if_missing)
 {
     if (shader_file.empty())
     {
-        return pso(double_sided); // 内置材质
+        return pso(double_sided, transparent); // 内置材质
     }
-    const auto cache_key = std::make_pair(shader_file, double_sided);
+    const auto cache_key = std::make_tuple(shader_file, double_sided, transparent);
     if (const auto it = user_psos_.find(cache_key); it != user_psos_.end())
     {
         return it->second;
@@ -371,7 +400,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     }
     // PSO 内部持有 VS/PS 引用 → 局部 shader 对象在此之后可安全释放。
     auto user_pso = create_pso(program.has_vertex ? user_vs.RawPtr() : vs_shader_.RawPtr(), user_ps,
-                               double_sided, shader_file.c_str());
+                               double_sided, transparent, shader_file.c_str());
     if (!user_pso)
     {
         return nullptr;

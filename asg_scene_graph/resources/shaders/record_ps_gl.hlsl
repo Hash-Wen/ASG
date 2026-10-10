@@ -142,5 +142,10 @@ float4 main(in AsgPSInput ps_input) : SV_Target
         shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
-    return float4(shaded + emissive, 1.0);
+    // v6 批次 1 步骤 2（BLEND 档）：仅 `alphaMode = BLEND`（z = 1）输出真 alpha（供 GL 的混合状态）；
+    // 其余恒 1.0 ⇒ 既有场景逐位不变（与 record.hlsl 同参同测）。
+    const float out_alpha = (ps_input.alpha_params.z > 0.5)
+                                ? base_sample.a * ps_input.alpha_params.y
+                                : 1.0;
+    return float4(shaded + emissive, out_alpha);
 }

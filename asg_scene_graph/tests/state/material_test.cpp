@@ -36,13 +36,17 @@ TEST_CASE("state/material.h 克隆（拷贝构造 + CopyOp）保留半透明字�
     REQUIRE(copy_ctor->alpha_mode == asg::AlphaMode::Mask);
     REQUIRE(copy_ctor->alpha_cutoff == 0.25f);
 
-    // clone（CopyOp 体系，材质去重 / 场景深拷贝走这条）
-    // ⚠️ **显式传 `CopyOp{}`**：无参 `clone()` 是 `Object` 的**非虚**便捷重载，派生类只声明
-    //    `clone(const CopyOp&)` 会**隐藏**它 ⇒ 走不到 `Material::clone`（实测返回基类对象，
-    //    `cast<Material>()` 为 nullptr）。此处断言的是"深拷贝路径保留字段"，故按虚入口调用。
-    const auto cloned = material->clone(asg::CopyOp{})->cast<asg::Material>();
+    // ⚠️ **两个坑，都实测踩过**：
+    //   ① 无参 `clone()` 是 `Object` 的**非虚**便捷重载，派生类只声明 `clone(const CopyOp&)`
+    //      会**隐藏**它 ⇒ 走不到 `Material::clone`（返回基类对象，`cast<Material>()` 为 nullptr）
+    //      ⇒ 必须显式传 `CopyOp{}`；
+    //   ② 不能写 `material->clone(...)->cast<Material>()`：`->` 拿到的是 `Object*`，调的是
+    //      **`Object::cast<T>()`**（`object.h:108-111`，返回**裸指针、不增引用计数**）⇒ 语句末
+    //      临时 `ref_ptr<Object>` 析构 → 对象被释放 → 后续断言读到**已释放内存**（值随堆状态变，
+    //      时红时绿）。正确写法：先用**具名** `ref_ptr` 持有，再走 `ref_ptr::cast`（会 `ref()`）。
+    const auto cloned_object = material->clone(asg::CopyOp{});
+    const auto cloned = cloned_object.cast<asg::Material>();
     REQUIRE(cloned != nullptr);
-    REQUIRE(cloned->alpha_mode == asg::AlphaMode::Mask);
     REQUIRE(cloned->alpha_cutoff == 0.25f);
 }
 

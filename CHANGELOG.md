@@ -14,6 +14,31 @@
 
 ---
 
+## [v6 C51] V6.1 批次 1 落地：半透明 BLEND 档（混合 + 透明队列排序）
+
+**日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §C.1 **V6.1 半透明**；评估页 `planning/alpha_blending.md` §5/§6。
+
+**变更**：
+- **PS 输出真 alpha**：4 份内置 PS 在 `alphaMode=BLEND` 时输出 `albedo.a * base_color_factor.a`；OPAQUE/MASK 仍恒 1.0（既有场景逐位不变）。
+- **PSO 透明维度**：
+  - 现代端：`pso_[双面2]×[透明2]`；透明档 = `BlendDesc`（SrcAlpha/InvSrcAlpha）+ **关深度写**；用户 PSO key 加 `transparent`。
+  - GL 端：`pso_[双面2]×[寻址3]×[透明2] = 12 份`；T1 缓存 key 加 `transparent`。
+- **两条路径 PSO 选择**：录制期据 `uses_alpha_blend()` 取 transparent 变体（含 T1 用户 shader 缓存）。
+- **顶点数据**：GL 端 `ATTRIB10` float2 → **float3**，顶点 stride 100 → **104**（+4 B/顶点）；缓存键含 blend flag；现代端 per-draw 槽 `g_alpha.z` 传 BLEND 开关。
+- **透明队列排序**：在 `record_traversal.cpp` 共享编排层加 `sort_transparent_to_back()` —— 不透明项保持原相对顺序，透明项按视空间距离**远→近**排列（四端 + 单多线程提交共享同一份结果）。
+- **判据 / 门禁**：
+  - 单测：`tests/state/material_test.cpp` 修复一处 `Object::cast` 裸指针误用（时红时绿）。
+  - GPU：`scene_diff` 新增 `alphablend` / `alphablend1` / `alphablendbase` 三联场景（三片半透明立方体沿视线前后错开、屏幕重叠）；注册 `gpu_alpha_blend`（四端一致） / `gpu_alpha_blend_identity`（alpha=1 BLEND 与不透明基线**逐位相同**） / `gpu_alpha_blend_diff`（alpha=0.5 与基线**不同**）。
+
+**关键取舍 / 边界**：
+- 透明档**关深度写**（否则排序再对也会因先画的片写深度而挡掉后面更远的透明片）；这是 BLEND 的常规做法。
+- 双面 + 关深度写 ⇒ 凸几何自重叠会出脏像素；判据场景用**单面立方体**（正面朝外，任意方位仍可见）规避。
+- 排序的"正确性"靠场景的重叠区肉眼可验；四端一致只能判"四端用同一顺序"（顺序错则四端同错）。机器判顺序需 CPU 参考色，记 backlog。
+
+**验收**：非 GPU 门禁 **17/17**、GPU 门禁 **37/37**（全量）。✅ V6.1 批次 1 **MASK + BLEND 全部完成**。
+
+---
+
 ## [v6 C50] V6.1 批次 1 落地：半透明 MASK 档（alphaMode / alphaCutoff）
 
 **日期**：2026-10-09 ｜ **依据**：`roadmap_v6.md` §C.1 **V6.1 半透明**；评估页 `planning/alpha_blending.md`。
