@@ -51,6 +51,16 @@ public:
     ref_ptr<Image> emissive_image;
     // 自发光系数（rgb 为辐照；a 保留为 1）。默认 0 = 不自发光（不改变既有画面）。
     vec4 emissive_factor{0.0f, 0.0f, 0.0f, 1.0f};
+    // **自发光强度**（glTF 2.1 扩展 `KHR_materials_emissive_strength` 的 `emissiveStrength`，
+    // **规范默认 1.0**；最终自发光 = 贴图 × `emissive_factor.rgb` × 本值，见规范）。
+    //
+    // ⚠️ **为什么单独存一个标量、而不是直接乘进 `emissive_factor`**：① glTF 落盘要求**两个
+    //    字段分开**（`emissiveFactor` 是核心键、强度是扩展键）⇒ 合并后无法无损写出；
+    //    ② 与 `metallic_factor` / `roughness_factor` 同款（系数与倍率分离），语义可读。
+    // ⚠️ **渲染层不单独接这个标量**：在 `backend/material_util.h::emissive_factor()` 里
+    //    **CPU 侧折进系数** ⇒ 两条路径（现代端 per-draw 槽 / GL 顶点折入）都走同一个取值口，
+    //    shader / 顶点布局 / 槽位 / 缓存键**全部零改动**（GL 端每多折一个 float = +4 B/顶点）。
+    float emissive_strength = 1.0f;
     // ---- PBR（v5 G2：glTF `pbrMetallicRoughness`）----------------------------
     // 金属度系数（glTF `metallicFactor`）。0 = 全电介质，1 = 完全金属。
     //

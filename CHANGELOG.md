@@ -14,6 +14,23 @@
 
 ---
 
+## [v6 C52] V6.8 批次 2 步骤 1：自发光强度（`KHR_materials_emissive_strength`）
+
+**日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §B.2 **V6.8**（2.1「合规必需」三件之一）；`target_format_mapping.md` §3.3 / §11.10。
+
+**变更**：
+- **数据层**：`Material::emissive_strength`（float，**默认 1.0 = 规范默认**）；拷贝构造 / 序列化 read/write / `compare`（材质去重键）四处同步。
+- **渲染层**：**零改动**——在两条路径**唯一的自发光取值口** `material_util.h::emissive_factor()` 里把强度**CPU 侧折进系数**（现代端 `draw_item.h` 与 GL 折入 `geometry_cache.cpp` 都调它）⇒ shader / 顶点布局 / per-draw 槽位 / 缓存键一行未动（GL 端每多折一个 float = +4 B/顶点，能省则省）。
+- **glTF 写**：材质级 `extensions.KHR_materials_emissive_strength.emissiveStrength`；**默认 1.0 不写**；越界（规范 `minimum: 0`，含 NaN）**不写并提示一次**（不产非法文件）；进 `extensionsUsed`（字母序：灯 → 强度 → 可见性）、**不进** `extensionsRequired`。本仓**第一个材质级扩展**（此前只有根级灯 / 节点级可见性）。
+- **glTF 读**：`build_material` 新增材质级扩展分支 + 扩展名入 `kSupportedExtensions`。
+- **桥**：assimp `AI_MATKEY_EMISSIVE_INTENSITY`（已核实本地 assimp 头文件存在），"取到才覆盖"。
+
+**判据**：单测（`[io][gltf]` 往返 + `[state]` 默认/克隆/compare）+ **官方 Khronos glTF-Validator**：新增 `gltf_external_validate_emissive`，`numErrors == 0`；非 GPU 门禁 **18/18**。
+
+**边界（如实记录）**：assimp 是否真把 glTF 的 `emissiveStrength` 映射到 `$mat.emissiveIntensity` **未实测**（仓内无带该扩展的资产）⇒ 取不到时按 1.0（正确且无副作用）；待真实资产出现再补桥侧往返断言（记 `audit/state/state_todo_list.md` P2-2）。
+
+---
+
 ## [v6 C51] V6.1 批次 1 落地：半透明 BLEND 档（混合 + 透明队列排序）
 
 **日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §C.1 **V6.1 半透明**；评估页 `planning/alpha_blending.md` §5/§6。

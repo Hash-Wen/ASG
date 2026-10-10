@@ -1419,6 +1419,95 @@ TEST_CASE("io/gltf.h 材质半透明：`alphaMode`/`alphaCutoff` 默认值不写
     cleanup(path);
 }
 
+// v6 批次 2 步骤 1「自发光强度」的 **glTF 面**判据（glTF **2.1 合规必需**扩展）：
+//   ① 默认值不写（强度 1.0 = 规范默认 ⇒ 不落 `extensions`、也不进 `extensionsUsed`）；
+//   ② 非默认值如实写 + 读回灌（往返保真，且 `emissiveFactor` **不被强度污染**——两者必须分开存）；
+//   ③ 越界值（规范 `minimum: 0`）**不写**（宁可丢倍率也不产非法文件，与灯的域校验同款）。
+//
+// 产物 `asg_gltf_emissive.gltf` 由 CTest 的 `gltf_external_validate_emissive` 交给
+// **官方 Khronos glTF-Validator** 判卷（第三方判据；见 tests/CMakeLists.txt）。
+TEST_CASE("io/gltf.h 材质自发光强度：KHR_materials_emissive_strength（默认值不写 + 往返）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_emissive.gltf");
+    cleanup(path);
+
+    // --- ① 默认（1.0）⇒ 不该出现任何扩展痕迹 ---------------------------------
+    {
+        auto material = asg::Material::create();
+        material->emissive_factor = asg::vec4{0.2f, 0.4f, 0.6f, 1.0f}; // 有自发光，但强度是默认
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE(doc["materials"].Size() == 1u);
+        REQUIRE_FALSE(doc["materials"][0].HasMember("extensions"));
+        REQUIRE_FALSE(doc.HasMember("extensionsUsed"));
+    }
+
+    // --- ② 越界（负值）⇒ 扩展不写（保产物合法，按规范默认 1.0 落盘）------------
+    {
+        auto material = asg::Material::create();
+        material->emissive_strength = -1.0f;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE_FALSE(doc["materials"][0].HasMember("extensions"));
+        REQUIRE_FALSE(doc.HasMember("extensionsUsed"));
+    }
+
+    // --- ③ 强度 2.5 ⇒ 写扩展 + 进 `extensionsUsed`，且往返保真 ------------------
+    // ⚠️ 本段**必须是最后一次写出**：CTest 的校验器用例判的就是落盘产物。
+    {
+        auto material = asg::Material::create();
+        material->emissive_factor = asg::vec4{0.2f, 0.4f, 0.6f, 1.0f};
+        material->emissive_strength = 2.5f;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+
+        // 声明：可忽略扩展 ⇒ 进 `extensionsUsed`、**不进** `extensionsRequired`
+        REQUIRE(doc.HasMember("extensionsUsed"));
+        REQUIRE(doc["extensionsUsed"].Size() == 1u);
+        REQUIRE(std::string(doc["extensionsUsed"][0].GetString()) == "KHR_materials_emissive_strength");
+        REQUIRE_FALSE(doc.HasMember("extensionsRequired"));
+
+        // 形态：材质级 `extensions.<扩展名>.emissiveStrength`
+        const auto& written = doc["materials"][0];
+        REQUIRE(written.HasMember("extensions"));
+        REQUIRE(written["extensions"].HasMember("KHR_materials_emissive_strength"));
+        const auto& strength = written["extensions"]["KHR_materials_emissive_strength"];
+        REQUIRE(strength.HasMember("emissiveStrength"));
+        REQUIRE(strength["emissiveStrength"].GetDouble() == 2.5); // 二进制精确
+        // 强度**不折进** `emissiveFactor`（两字段必须分开 ⇒ 否则无法无损往返）
+        // ⚠️ 先转回 float 再比：`0.4f` 不是二进制精确值，写成 double 是 0.4000000059604645
+        //    ⇒ 直接 `== 0.4` 必红（与 `alphaCutoff` 用 0.25 那种精确值不同）。
+        REQUIRE(static_cast<float>(written["emissiveFactor"][1].GetDouble()) == 0.4f);
+
+        // 往返
+        const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+        REQUIRE(reread != nullptr);
+        REQUIRE(reread->children().size() == 1u);
+        const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        REQUIRE(read_geometry->material != nullptr);
+        REQUIRE(read_geometry->material->emissive_strength == 2.5f);
+        REQUIRE(read_geometry->material->emissive_factor.g == 0.4f); // 系数未被污染
+    }
+
+    cleanup(path);
+}
+
 // 读侧的非规范取值：借**自家产物改一个串**（不手写 glTF 结构，避免与几何/缓冲约定耦合）。
 TEST_CASE("io/gltf.h 材质半透明：读侧未知 `alphaMode` 按 OPAQUE（不静默）", "[io][gltf]")
 {

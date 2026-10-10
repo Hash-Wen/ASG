@@ -75,6 +75,13 @@ constexpr float kHalfPi = 1.5707964f; // π/2：spot 外锥半角上限
 //   （`planning/target_format_mapping.md` §2.3）。
 constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 
+// --- `KHR_materials_emissive_strength`（v6 批次 2 步骤 1；glTF **2.1 合规必需**）--------------
+// 形态：材质级 `material.extensions.KHR_materials_emissive_strength.emissiveStrength`（number，
+// **规范默认 1.0**，minimum 0）⇒ 最终自发光 = 贴图 × `emissiveFactor` × 本值。
+// **默认值不写**（与 `doubleSided` / `alphaMode` 同款纪律）⇒ 产物里出现该扩展 = 强度真不是 1。
+// 与灯 / 可见性同款：进 `extensionsUsed`、**不进** `extensionsRequired`。
+constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
+
 // --- Data URI（`{Compat, Embedded}`：载荷 base64 内联 ⇒ 单文件自足、不产旁路 `.bin`）----------
 // 形态（**已用官方校验器 2.0.0-dev.3.10 实测**）：
 //   - 媒体类型 `application/octet-stream` 与 `application/gltf-buffer` **实测都判 0 error**
@@ -413,6 +420,8 @@ private:
     bool warned_texture_ = false;
     bool warned_shader_ = false;
     bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
+    bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
+    bool warned_emissive_strength_ = false; // 强度越界（规范 minimum 0）只提示一次
 };
 
 rapidjson::Value& Builder::array(const char* key)
@@ -759,6 +768,36 @@ int Builder::build_material(const Material& material)
         {
             value.AddMember("alphaCutoff",
                             rapidjson::Value(static_cast<double>(material.alpha_cutoff)), alloc());
+        }
+    }
+    // v6 批次 2 步骤 1：自发光强度（`KHR_materials_emissive_strength`，glTF **2.1 合规必需**）。
+    // **默认 1.0 不写**（与 `doubleSided` / `alphaMode` 同款纪律：产物里出现该扩展 = 强度真不是 1）。
+    // ⚠️ 取值域（规范 `minimum: 0`）：负值 / NaN **不写**并提示一次（与灯的域校验同款处理 ——
+    //    宁可丢这个倍率也不产非法文件；落在文件里的语义 = 规范默认 1.0）。
+    // ⚠️ 要在 `PushBack` **之前**写进 `value`：材质级没有 `node_extensions` 那样的合并 helper。
+    if (material.emissive_strength != 1.0f)
+    {
+        if (!(material.emissive_strength >= 0.0f)) // 反向判断同时拦住 NaN
+        {
+            if (!warned_emissive_strength_)
+            {
+                warn("write_gltf: 自发光强度 {} 非法（扩展 `{}` 要求 >= 0）⇒ 该扩展不写"
+                     "（按规范默认 1.0 落盘）",
+                     material.emissive_strength, kEmissiveStrengthExtension);
+                warned_emissive_strength_ = true;
+            }
+        }
+        else
+        {
+            rapidjson::Value strength(rapidjson::kObjectType);
+            strength.AddMember("emissiveStrength",
+                               rapidjson::Value(static_cast<double>(material.emissive_strength)),
+                               alloc());
+            rapidjson::Value extensions(rapidjson::kObjectType);
+            extensions.AddMember(rapidjson::Value(kEmissiveStrengthExtension, alloc()), strength,
+                                 alloc());
+            value.AddMember("extensions", extensions, alloc());
+            emissive_strength_used_ = true;
         }
     }
     add_extras(value, material);
@@ -1344,13 +1383,17 @@ bool Builder::build(const ref_ptr<Object>& root)
     //    能显示几何），按规范语义写进 required 会让"不支持该扩展的 viewer **必须拒绝整个
     //    文件**" ⇒ 反而更不可读。`GltfWriteOptions::extensions_required` 留给将来真正必需的
     //    扩展（当前无）。
-    // 顺序固定（灯 → 可见性，字母序）⇒ 同一场景两次导出逐字节一致。
-    if (!lights_.empty() || visibility_used_)
+    // 顺序固定（灯 → 强度 → 可见性，字母序）⇒ 同一场景两次导出逐字节一致。
+    if (!lights_.empty() || emissive_strength_used_ || visibility_used_)
     {
         rapidjson::Value used(rapidjson::kArrayType);
         if (!lights_.empty())
         {
             used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
+        }
+        if (emissive_strength_used_)
+        {
+            used.PushBack(rapidjson::Value(kEmissiveStrengthExtension, alloc()), alloc());
         }
         if (visibility_used_)
         {

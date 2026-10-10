@@ -10,7 +10,7 @@
 | 能力项 | 参照（glTF 2.0） | 现状 | 证据 | 门禁覆盖 |
 |---|---|---|---|---|
 | baseColor 贴图 + 系数 | `baseColorTexture` / `baseColorFactor` | ✅ | `include/asg/state/material.h:28,32`；序列化 `src/state/material.cpp:111-117,135-140` | `gpu_rg_*`（t0/t4）|
-| emissive 贴图 + 系数 | `emissiveTexture` / `emissiveFactor` | 🟡 **仅 RGB**（无 `KHR_materials_emissive_strength`） | `material.h:34,36`；`material.cpp:119-123` | `gpu_t1mr` |
+| emissive 贴图 + 系数 + **强度** | `emissiveTexture` / `emissiveFactor` / **扩展 `KHR_materials_emissive_strength`** | ✅ **已落地**（2026-10-10 C52：强度标量 + 材质级扩展写/读 + 官方校验器用例） | `material.h:53,55`；`material.cpp`；`io/gltf.cpp` / `io/gltf_read.cpp` | `gpu_t1mr` · `gltf_external_validate_emissive` |
 | metallic / roughness **系数** | `metallicFactor` / `roughnessFactor` | ✅ | `material.h:50,52`；`material.cpp:126-127` | `gpu_t1mr` + `gpu_t1_params_*` |
 | metallic-roughness **贴图**（G=roughness / B=metallic） | `metallicRoughnessTexture` | ✅ | `material.h:55`；桥候选型 `pls_data_bridge/src/assimp_reader_writer.cpp:169-170` | `gpu_t1mr`（真 MR 贴图唯一用例）|
 | doubleSided | `doubleSided` | ✅ | `material.h:67` → PSO CullMode（GL 走着色器层 `discard`，`gl_backend.md` §8.10） | 全部 `gpu_*`（`--views 6` 六方位）|

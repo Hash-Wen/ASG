@@ -46,7 +46,7 @@
 
 | # | 项 | 现状 | 前置 | 判据 |
 |---|---|---|---|---|
-| **V6.8** | **2.1「合规必需」三件**：`KHR_materials_emissive_strength` · `EXT_texture_webp` · `KHR_mesh_quantization` | 均未做（emissive **仅 RGB**；格式只有 PNG/RGBA8；无量化）⇒ §3.3 / §3.4 / §3.5 / §11.10~11.12 | 无（前两项便宜；第三项省带宽） | 官方校验器 `numErrors=0` + 往返；扩展进 `extensionsUsed`、**不进** `extensionsRequired`（同 C43 口径） |
+| **V6.8** | **2.1「合规必需」三件**：`KHR_materials_emissive_strength` · `EXT_texture_webp` · `KHR_mesh_quantization` | ✅ **① 已落地（2026-10-10，C52）**：`Material::emissive_strength` + 材质级扩展写/读 + 官方校验器用例（`gltf_external_validate_emissive`）。**②③ 仍待做**：webp ⇒ stb 不能写 webp，**需先定编码器来源**（vcpkg `libwebp`？）；quantization ⇒ 读写两侧都要动 accessor 组件类型/归一化，且当前**无消费者** | ② 需先出编码器来源评估（**不急着动代码**）；③ 出现真实资产需求再动 | 官方校验器 `numErrors=0` + 往返；扩展进 `extensionsUsed`、**不进** `extensionsRequired`（同 C43 口径） |
 | **V6.9** | **`normalTexture` / `occlusionTexture` 落盘** | 引擎侧无字段 ⇒ glTF 也出不来（`normalTexture` 全仓 0 命中） | **V6.2**（引擎侧先有字段） | 校验器 + 往返（`texCoord` 省略 = 默认 0）；与已有的三张贴图管线**复用**（第四/第五张是机械活） |
 | **V6.10** | **External Assets / 顶层 `files` / `Packaged` 容器 / GLB v3**（`TF13`） | `Packaged` 与 `GLB v3` 均**显式拒绝**（fail-closed）；`External` 自研外链与 2.1 形态**不同构**（§11.3） | 先定"虚拟文件系统 / 分页"的形态（是 2.1 的核心价值，但**先有消费者再做**） | 自包含包可被校验器读 + 往返；v3 容器头逐字节核对（规范 GLB 章未核） |
 | **V6.11** | **读侧补强**：`sparse` · `byteStride`（交错）· **多 primitive** · 非灯节点 TRS · accessor 新组件类型（`HALF_FLOAT`/`DOUBLE`/`INT64`…）· Non-Sequential Attributes | 全部 = **warn + 跳过**（fail-closed，`gltf_read.cpp` 逐条有警告） | **出现真实资产需求时按需**（无消费者不补） | 每项一条往返用例 + 校验器 |

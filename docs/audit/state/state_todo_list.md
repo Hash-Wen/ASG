@@ -32,8 +32,13 @@
 - 依据：`state_gaps.md` **G-3**。最独立最便宜（一张贴图 + PS 乘一项），视觉收益最小 ⇒ 排在最后。
 - ⚠️ 注意与"是否要 AO 通道合并进 MR 贴图"（glTF 允许 R=AO 共用一张）一起定，避免加两次字段。
 
-### P2-2 clearcoat / ior / specular / emissive 强度
+### P2-2 clearcoat / ior / specular / ~~emissive 强度~~
 - 依据：`state_gaps.md` **G-4**。处置 = `待定-评估`，触发条件 = **出现真实资产需求**（同 `backlog.md:114` 口径）。
+- ✅ **emissive 强度已落地**（2026-10-10，v6 批次 2 / `CHANGELOG` C52）——依据由"待定-评估"改为
+  **2.1 合规必需**（`target_format_mapping.md` §11.10）⇒ 不等真实资产，先补。**clearcoat / ior / specular 仍待定**。
+- ⚠️ **遗留验证债**：assimp 是否真把 glTF 的 `emissiveStrength` 映射到 `AI_MATKEY_EMISSIVE_INTENSITY`
+  **未实测**（仓内无带该扩展的资产可验）⇒ 桥当前"取到才覆盖"、取不到按 1.0（正确且无副作用）。
+  **触发**：出现带该扩展的真实资产时补一条桥侧往返断言。
 
 ## 关闭机制（同 `audit/core/README.md` §5）
 

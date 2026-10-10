@@ -212,6 +212,17 @@ public:
         {
             material->emissive_factor = asg::vec4{emissive.r, emissive.g, emissive.b, 1.0f};
         }
+        // v6 批次 2：自发光强度（glTF 2.1 `KHR_materials_emissive_strength` / assimp
+        // `AI_MATKEY_EMISSIVE_INTENSITY` = `$mat.emissiveIntensity`，**已在本地 assimp 头文件核实存在**）。
+        // **取到才覆盖**（缺省 1.0 = 规范默认）。
+        // ⚠️ **边界如实记录**：assimp 是否真把 glTF 的 `emissiveStrength` 映射到该键**未实测**
+        //    （仓内无带该扩展的资产可验）⇒ 取不到时静默按 1.0（正确且无副作用）；待出现真实
+        //    资产再补一条桥侧往返断言（记 `backlog.md`）。
+        float emissive_strength = 1.0f;
+        if (aiGetMaterialFloat(ai_mat, AI_MATKEY_EMISSIVE_INTENSITY, &emissive_strength) == AI_SUCCESS)
+        {
+            material->emissive_strength = emissive_strength;
+        }
 
         // v5 G2：PBR metallicRoughness（glTF `pbrMetallicRoughness`）。
         // **取到才覆盖**（缺省留给 `Material` 的构造默认值：metallic 0.0 / roughness 1.0 =

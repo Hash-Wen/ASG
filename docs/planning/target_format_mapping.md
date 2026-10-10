@@ -55,7 +55,7 @@
 |---|---|---|---|---|
 | 3.1 | **PBR 材质**：baseColor / metallic / roughness / normal / occlusion / emissive 贴图与 factor | ✅/🟡/❌ 混合 | **★扩展** `pbrMetallicRoughness` + `normalTexture` + `occlusionTexture` + `emissiveTexture` + `TANGENT` 属性 | glTF 2.0 即有；2.1 未变。⚠️ 缺口（`audit/state`）：**normal map 整链缺**（材质字段/桥/顶点 tangent/PS 采样全无）、**AO 缺**（PS 的 IBL 项直接相加**无遮蔽乘法**）。**✅ 纹理容器已落地（2026-09-25，C8）**：`baseColorTexture` / `emissiveTexture` / `metallicRoughnessTexture` 的 `images`/`samplers`/`textures`（写 + 读）；三容器形态（External 旁路 PNG / Embedded 图片 data URI / Binary `bufferView`+`mimeType`）+ 按源对象与 `{source,sampler}` 去重 + PNG 编解码（库内 `io/image_codec`，stb）；判据 = 官方校验器 `numErrors=0`（且独立解码出 `2×2 rgba 8bit`）+ 三容器**往返** ✓。⚠️ 仍**未**覆盖 `normalTexture` / `occlusionTexture`（其材质字段 / 顶点 `TANGENT` / AO 链本身缺，见"现状"列） |
 | 3.2 | 材质扩展：**clearcoat** / **ior** / **specular** | ❌ | **★扩展** `KHR_materials_clearcoat` / `KHR_materials_ior` / `KHR_materials_specular` | ⚠️ 现状：**F0 硬编码 0.04** ⇒ 无 ior/specular |
-| 3.3 | **emissive 强度（现仅 RGB，无强度）** | 🟡 | **▲晋升 `KHR_materials_emissive_strength`** | 2.1 合规必需 ⇒ 值得优先补 |
+| 3.3 | **emissive 强度** | ✅ **已落地（2026-10-10，C52）** | **▲晋升 `KHR_materials_emissive_strength`** | `Material::emissive_strength`（默认 1.0 = 规范默认）；渲染层在取值口 `material_util.h::emissive_factor()` **CPU 侧折进系数**（shader / 顶点布局 / 槽位零改动）；写侧**默认不写** + 越界不写；官方校验器 `numErrors=0` |
 | 3.4 | **纹理格式扩展（WebP）** | — | **▲晋升 `EXT_texture_webp`** | 2.1 合规必需 |
 | 3.5 | **网格量化** | — | **▲晋升 `KHR_mesh_quantization`** | 2.1 合规必需 ⇒ 省带宽 |
 | 3.6 | 纹理压缩（KTX2 / Basis） | — | **★扩展 `KHR_texture_basisu`** | 未晋升（2.1 未列） |
@@ -169,7 +169,7 @@
 | 11.7 | **Thumbnails**（内嵌/外链缩略图，无需 3D 引擎即可显示） | 资产库/浏览器 | 低优先 |
 | 11.8 | **64-bit GLB（binary format **v3**）**（4 GiB → **8 EiB**；**v2 保留**，导入器**必须同时支持 v2+v3**；v3 预留 chunk-encoding 字段） | 大场景/点云"必须分页"的紧迫性 | ★ 弱化分页刚需；⚠️ **写出器须能出 v2** 保最大兼容 |
 | 11.9 | **`KHR_node_visibility` 晋升合规必需**（扩展本体 = **Ratified**，2026-10-08 联网核实） | `Switch` / `Mask` 可见性剪枝（**机制 ✅ C42**） | **★ 优先**：余下只有**落盘** —— 写出 / 读入 `visible`（默认 `true` 不写、进 `extensionsUsed` 不进 `extensionsRequired`） |
-| 11.10 | **`KHR_materials_emissive_strength` 晋升合规必需** | `audit/state`：emissive **仅 RGB** | ★ 优先 |
+| 11.10 | **`KHR_materials_emissive_strength` 晋升合规必需** | ~~`audit/state`：emissive **仅 RGB**~~ ⇒ ✅ **已落地（2026-10-10，C52）** | ★ 优先 |
 | 11.11 | **`KHR_mesh_quantization` 晋升合规必需** | 未登记 | ★ 省带宽 |
 | 11.12 | **`EXT_texture_webp` 晋升合规必需** | 未登记 | ★ 纹理格式 |
 | 11.13 | **Non-Sequential Attributes**（TEXCOORD/COLOR 可非连续、可任意起始索引） | 多套 UV 表达 | 一般 |

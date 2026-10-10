@@ -69,9 +69,15 @@ constexpr const char* kLightsExtension = "KHR_lights_punctual";
 // ⇒ 清掉 `mask_visible` 位（语义 = 隐藏该节点及其整棵子树，与 asg 剪枝同义）。
 constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 
+// 自发光强度扩展（v6 批次 2 步骤 1，glTF **2.1 合规必需**）：
+// `material.extensions.KHR_materials_emissive_strength.emissiveStrength`（number，**默认 1.0**）
+// ⇒ 存进 `Material::emissive_strength`（渲染层在取值口折进系数，见 `material_util.h`）。
+constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
+
 // 本仓**已支持**（语义读得回来）的扩展名 —— `extensionsRequired` / `extensionsUsed` 的判定
 // 与提示都以此为准：required 含不支持的 ⇒ 拒绝读取；used 里不支持的 ⇒ 提示一次（几何仍照读）。
-constexpr const char* kSupportedExtensions[] = {kLightsExtension, kNodeVisibilityExtension};
+constexpr const char* kSupportedExtensions[] = {kLightsExtension, kNodeVisibilityExtension,
+                                                kEmissiveStrengthExtension};
 
 bool is_supported_extension(const char* name)
 {
@@ -655,6 +661,28 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     if (value.HasMember("emissiveTexture"))
     {
         material->emissive_image = texture_image(value["emissiveTexture"], "emissiveTexture");
+    }
+    // v6 批次 2 步骤 1：自发光强度（`KHR_materials_emissive_strength`，glTF **2.1 合规必需**）。
+    // 材质级扩展本侧此前**一处都没有**（只有根级灯、节点级可见性）⇒ 这里是第一个材质级分支。
+    // 缺省 / 类型不对 ⇒ 保持 `Material` 构造默认 1.0（= 规范默认）并提示一次（不静默吞外来文件）。
+    if (value.HasMember("extensions") && value["extensions"].IsObject())
+    {
+        const rapidjson::Value& extensions = value["extensions"];
+        if (extensions.HasMember(kEmissiveStrengthExtension))
+        {
+            const rapidjson::Value& strength = extensions[kEmissiveStrengthExtension];
+            if (strength.IsObject() && strength.HasMember("emissiveStrength")
+                && strength["emissiveStrength"].IsNumber())
+            {
+                material->emissive_strength =
+                    static_cast<float>(strength["emissiveStrength"].GetDouble());
+            }
+            else
+            {
+                warn("read_gltf: 材质 `{}` 扩展缺 `emissiveStrength` 数值 ⇒ 按默认（1.0）处理",
+                     kEmissiveStrengthExtension);
+            }
+        }
     }
     if (value.HasMember("doubleSided"))
     {

@@ -50,6 +50,33 @@ TEST_CASE("state/material.h 克隆（拷贝构造 + CopyOp）保留半透明字�
     REQUIRE(cloned->alpha_cutoff == 0.25f);
 }
 
+// v6 批次 2 步骤 1：自发光强度（glTF 2.1 `KHR_materials_emissive_strength`）的**数据面**三条：
+//   ① 默认 = **规范默认 1.0**（与 glTF 读侧"缺键即 1.0"一致 ⇒ 往返恒等）；
+//   ② 深拷贝（拷贝构造 + clone）都要带上新字段；
+//   ③ `compare` 覆盖（漏比 ⇒ 强度不同却共用材质 ⇒ 静默错渲染）。
+TEST_CASE("state/material.h 自发光强度：默认 1.0 + 克隆保留 + compare 覆盖", "[state]")
+{
+    const auto material = asg::Material::create();
+    REQUIRE(material->emissive_strength == 1.0f);
+
+    auto typed = asg::Material::create();
+    typed->emissive_factor = asg::vec4{0.2f, 0.4f, 0.6f, 1.0f};
+    typed->emissive_strength = 2.5f;
+
+    const auto copy_ctor = asg::Material::create(*typed);
+    REQUIRE(copy_ctor->emissive_strength == 2.5f);
+
+    const auto cloned_object = typed->clone(asg::CopyOp{});
+    const auto cloned = cloned_object.cast<asg::Material>();
+    REQUIRE(cloned != nullptr);
+    REQUIRE(cloned->emissive_strength == 2.5f);
+    // 强度**不折进**系数：两个字段必须分开存（glTF 落盘要分开写，见 material.h 字段注释）
+    REQUIRE(cloned->emissive_factor.g == 0.4f);
+
+    REQUIRE(material->compare(*typed) != 0);
+    REQUIRE(typed->compare(*material) != 0);
+}
+
 TEST_CASE("state/material.h compare 覆盖半透明字段（材质去重键）", "[state]")
 {
     const auto base = asg::Material::create();

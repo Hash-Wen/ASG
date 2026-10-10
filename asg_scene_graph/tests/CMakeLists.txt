@@ -122,12 +122,21 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_visibility.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-visibility
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑦自发光强度（`KHR_materials_emissive_strength`，glTF **2.1 合规必需**，v6 批次 2）：
+        # **材质级**扩展的第一个样本（此前只有根级灯 / 节点级可见性）⇒ 覆盖"扩展声明与实际
+        # 用法一致"这条在**材质**上的形态。
+        add_test(NAME gltf_external_validate_emissive
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_emissive.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-emissive
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
                              gltf_external_validate_textures
                              gltf_external_validate_embedded
                              gltf_external_validate_camera
                              gltf_external_validate_visibility
+                             gltf_external_validate_emissive
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

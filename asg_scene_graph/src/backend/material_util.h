@@ -42,9 +42,22 @@ inline const Image* emissive_image(const Geometry& geometry)
 }
 
 // 返回某几何的自发光系数（v4 F.2）：无 material 时为黑 0（不自发光，保持既有画面）。
+//
+// ⚠️ **已含强度**（v6 批次 2 步骤 1：glTF 2.1 `KHR_materials_emissive_strength`）：在**这里**把
+//    `emissive_strength` 乘进 rgb —— 本函数是两条路径**唯一的自发光取值口**（现代端
+//    `draw_item.h::fill_draw_item`、GL 端 `geometry_cache.cpp` 折入 ATTRIB6 都调它）⇒ 折在这里
+//    = 两条路径同时生效，而 shader / 顶点布局 / per-draw 槽位 / 缓存键**一行都不用改**
+//    （GL 端每多折一个 float 要 +4 B/顶点，能省则省）。`Material` 数据仍**分开存**两个字段
+//    （glTF 落盘需要），见 `material.h` 的字段注释。
 inline asg::vec4 emissive_factor(const Geometry& geometry)
 {
-    return geometry.material ? geometry.material->emissive_factor : asg::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    if (geometry.material == nullptr)
+    {
+        return asg::vec4{0.0f, 0.0f, 0.0f, 1.0f};
+    }
+    const asg::vec4 factor = geometry.material->emissive_factor;
+    const float strength = geometry.material->emissive_strength;
+    return asg::vec4{factor.x * strength, factor.y * strength, factor.z * strength, factor.w};
 }
 
 // 返回某几何的金属度系数（v5 G2 PBR）：无 material 时为 **0.0（电介质，安全默认）**。

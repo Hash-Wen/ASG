@@ -81,6 +81,7 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       base_color_factor(rhs.base_color_factor),
       emissive_image(copyop(rhs.emissive_image)),
       emissive_factor(rhs.emissive_factor),
+      emissive_strength(rhs.emissive_strength), // v6 批次 2：自发光强度（`KHR_materials_emissive_strength`）
       metallic_factor(rhs.metallic_factor),
       roughness_factor(rhs.roughness_factor),
       metallic_roughness_image(copyop(rhs.metallic_roughness_image)),
@@ -123,6 +124,8 @@ void Material::read(Input& input)
     input.read_value<float>("emissive_factor.g", emissive_factor.g);
     input.read_value<float>("emissive_factor.b", emissive_factor.b);
     input.read_value<float>("emissive_factor.a", emissive_factor.a);
+    // v6 批次 2：自发光强度（glTF 2.1 `KHR_materials_emissive_strength`；默认 1.0 = 规范默认）。
+    input.read_value<float>("emissive_strength", emissive_strength);
     // v5 G2：PBR metallicRoughness（MR 贴图 + 两个 factor）。
     metallic_roughness_image = input.read_object<Image>("metallic_roughness_image");
     input.read_value<float>("metallic_factor", metallic_factor);
@@ -148,6 +151,7 @@ void Material::write(Output& output) const
     output.write_value<float>("emissive_factor.g", emissive_factor.g);
     output.write_value<float>("emissive_factor.b", emissive_factor.b);
     output.write_value<float>("emissive_factor.a", emissive_factor.a);
+    output.write_value<float>("emissive_strength", emissive_strength);
     output.write_object("metallic_roughness_image", metallic_roughness_image.get());
     output.write_value<float>("metallic_factor", metallic_factor);
     output.write_value<float>("roughness_factor", roughness_factor);
@@ -182,6 +186,11 @@ int Material::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_vec4(emissive_factor, other.emissive_factor); r != 0)
+    {
+        return r;
+    }
+    // v6 批次 2：自发光强度参与比较（同为材质去重键的一部分 —— 漏比 ⇒ 强度不同却共用材质）。
+    if (int r = compare_float(emissive_strength, other.emissive_strength); r != 0)
     {
         return r;
     }
