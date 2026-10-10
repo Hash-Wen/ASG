@@ -79,6 +79,21 @@ WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 
 | 收益 | **兼容性**（外来资产用了 WebP 不会读不出来 —— Cesium / 3D Tiles 的常见形态） | **省体积**（当前**无消费者** ⇒ ≈0） |
 | 风险 | 低（解不出就回退 PNG） | 中（`extensionsRequired` ⇒ 不认识就整文件被拒） |
 
+### 5.1 ⚠️ 读侧的隐藏成本：本仓有**两条读路径**，且用户实际走的是**桥**那条
+
+| # | 路径 | 入口 | 贴图解码点 | 现状 |
+|---|---|---|---|---|
+| ① | **桥（assimp）** | `asg::read(path, Options{AssimpReaderWriter})` —— **`asg_examples/model_viewer/main.cpp:377-379` 走这条** | `asg_data_bridge/src/assimp_reader_writer.cpp:129`（内嵌 `*N` → `stbi_load_from_memory`）/ `:142`（外部文件 → `stbi_load`） | **无格式分支**（不读 `achFormatHint`、不嗅探魔数）⇒ WebP 读不到 |
+| ② | 库内读器 | `asg::read_gltf(path)`（`asg_scene_graph/src/io/gltf_read.cpp`） | `io/image_codec.cpp::decode_image`（stb 嗅探） | 同上 |
+
+只改 ② 的后果 = **"库内测试全绿、viewer 里贴图仍旧不显示"** —— 与本项目历史上 `DamagedHelmet`
+内嵌贴图漏支持（⇒ 主色系数变白 ⇒ **整个模型全白**）同款坑，桥的注释里就记着这件事（`assimp_reader_writer.cpp:81-83`）。
+
+桥侧还多一层**未实测**的不确定：**assimp 是否肯把 WebP 图带进 `aiScene::mTextures`**
+（它交出的是**文件字节** + `achFormatHint`，需自己解码）⇒ 若不带出，桥侧要另案处理。
+
+⇒ 读侧成本由"≈半天"上修为"**半天 ~ 1 天**"（多出来的就是桥侧这条 + 样本/判据的不确定性）。
+
 ## 6. 待拍板（`W1`~`W5`）
 
 | # | 问 | 选项 | **建议** |
