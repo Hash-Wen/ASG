@@ -220,6 +220,8 @@ bool TextureBank::rebuild(View& view)
     std::sort(emissive_keys.begin(), emissive_keys.end());
     std::vector<const void*> mr_keys = collect_mr_keys(view);
     std::sort(mr_keys.begin(), mr_keys.end());
+    std::vector<const void*> occlusion_keys = collect_occlusion_keys(view);
+    std::sort(occlusion_keys.begin(), occlusion_keys.end());
 
     if (!rebuild_bank("SceneTextureArray", base_keys, base_, /*srgb=*/true))
     {
@@ -231,6 +233,11 @@ bool TextureBank::rebuild(View& view)
     }
     // MR array 是**线性**（UNORM）——与上面两个 sRGB array 的关键差异。
     if (!rebuild_bank("SceneMrTextureArray", mr_keys, mr_, /*srgb=*/false))
+    {
+        return false;
+    }
+    // occlusion array 同为**线性**（R 通道遮蔽因子是数据，非颜色）。
+    if (!rebuild_bank("SceneOcclusionTextureArray", occlusion_keys, occlusion_, /*srgb=*/false))
     {
         return false;
     }
@@ -267,6 +274,11 @@ float TextureBank::resolve_emissive_slice(Geometry& geometry)
 float TextureBank::resolve_mr_slice(Geometry& geometry)
 {
     return resolve_slice(mr_, metallic_roughness_image(geometry));
+}
+
+float TextureBank::resolve_occlusion_slice(Geometry& geometry)
+{
+    return resolve_slice(occlusion_, occlusion_image(geometry));
 }
 
 } // namespace backend

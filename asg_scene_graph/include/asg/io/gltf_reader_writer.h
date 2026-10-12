@@ -15,11 +15,11 @@
 //   - 识别格式但解析失败 ⇒ `ParseError`（**透传**给调用方，**不回退**给其它插件 ——
 //     格式已识别却静默换读器会掩盖缺陷）。
 //
-// ⚠️ **写侧参数通道**（对抗审查 HIGH-002 的闭合口径 A）：`ReaderWriter::write`
-//    只带 `asg::Options`（io 运行配置），而 glTF 写出配置是独立的 `GltfWriteOptions`
-//    （profile / container / glb_version / images …，`gltf.h:138-147`）⇒ 由**本类成员**
-//    携带（`set_write_options`）。插件实例由调用方持有（`Options::add` 存 `ref_ptr`）
-//    ⇒ 不需要改 `ReaderWriter` 公共契约。
+// ⚠️ **参数通道**（对抗审查 HIGH-002 的闭合口径 A）：`ReaderWriter::read/write`
+//    只带 `asg::Options`（io 运行配置），而 glTF 的读写配置是独立结构
+//    （`GltfWriteOptions` / `GltfReadOptions`）⇒ 由**本类成员**携带
+//    （`set_write_options` / `set_read_options`）。插件实例由调用方持有
+//    （`Options::add` 存 `ref_ptr`）⇒ 不需要改 `ReaderWriter` 公共契约。
 // ---------------------------------------------------------------------------
 
 #include <asg/io/gltf.h>
@@ -39,6 +39,10 @@ public:
     void set_write_options(const GltfWriteOptions& options) { write_options_ = options; }
     const GltfWriteOptions& write_options() const noexcept { return write_options_; }
 
+    // 读侧配置（默认 = `GltfReadOptions{}` = 不补任何数据；同"写侧参数通道"口径）。
+    void set_read_options(const GltfReadOptions& options) { read_options_ = options; }
+    const GltfReadOptions& read_options() const noexcept { return read_options_; }
+
     // 读：`.gltf` / `.glb` → `read_gltf`。扩展名不符 ⇒ NotSupported；解析失败 ⇒ ParseError。
     Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options) const override;
 
@@ -51,6 +55,7 @@ protected:
 
 private:
     GltfWriteOptions write_options_{};
+    GltfReadOptions read_options_{};
 };
 
 } // namespace asg

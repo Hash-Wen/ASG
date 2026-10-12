@@ -82,6 +82,24 @@ inline const Image* metallic_roughness_image(const Geometry& geometry)
     return geometry.material ? geometry.material->metallic_roughness_image.get() : nullptr;
 }
 
+// 返回某几何的遮蔽贴图（v6 批次 3 步 1；glTF `occlusionTexture`，**R 通道**为遮蔽因子）：
+// 无 material / 无贴图 → nullptr（消费方兜底白纹理 ⇒ 采样 .r = 1 ⇒ 不遮蔽）。
+// ⚠️ 该贴图是**线性数据**（非颜色）⇒ 现代端 `ensure_srv_linear`、GL 端独立 UNORM array
+//    （与 MR 同款，不能与 base / emissive 的 sRGB array 合并）。
+inline const Image* occlusion_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->occlusion_image.get() : nullptr;
+}
+
+// 返回某几何的遮蔽**强度**（v6 批次 3 步 1；glTF `occlusionTexture.strength`，规范默认 1.0）：
+// 无 material → 1.0（= 不改变遮蔽项 ⇒ 与"没有 AO"等效）。
+// 消费：现代端写进 per-draw 槽的 `g_occlusion.x`（经 AsgPSInput 传给 PS）；GL 端折进顶点（GL 侧）。
+// **两条路径共用本函数**，勿各写一份（双轨漂移）。
+inline float occlusion_factor(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->occlusion_strength : 1.0f;
+}
+
 // 返回某几何的用户自定义 shader 参数（v4 F.4 收尾验证实例）：无 material 时为恒等 (1,1,1,1)。
 // 消费：现代端写进 per-draw 槽、GL 端折进顶点（见 draw_item.h / geometry_cache.cpp）——
 // 两条路径共用本函数，勿各写一份解析（双轨漂移）。

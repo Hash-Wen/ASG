@@ -29,4 +29,8 @@ struct AsgPSInput
     float3 alpha_params   : TEXCOORD9; // 半透明参数（折入 ATTRIB10；v6 批次 1：x = 有效 cutoff，
                                        //   y = 主色系数 alpha）。同本文件既有取舍：**不加
                                        //   nointerpolation**（折入属性一律插值；逐顶点同值 ⇒ 恒定）
+    float2 occlusion      : TEXCOORD10; // 遮蔽（折入 ATTRIB11，float2；v6 批次 3 步 1：x = occlusion
+                                        //   array slice，y = 遮蔽强度）。同本文件既有取舍：**不加
+                                        //   nointerpolation**。PS 用法：**环境 / 间接光项**乘
+                                        //   lerp(1, tex.r, y)（直接光不乘，glTF 语义）
 };

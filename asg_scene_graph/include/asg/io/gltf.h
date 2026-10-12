@@ -135,6 +135,22 @@ enum class GltfSharedSubtrees
     SplitFiles
 };
 
+// 缺 `NORMAL` 时的补法线策略（`GltfReadOptions::missing_normal`）
+enum class GltfNormalSource
+{
+    None,   // 不生成（默认：保持"不猜"）
+    Smooth, // **顶点法线**：面法线按面积加权累加到共享顶点 ⇒ 同一顶点一个法线（光滑着色）
+    Flat    // **面法线**：每个三角面一个法线 ⇒ 必须**拆点**成非索引几何（平面着色）
+};
+
+// glTF **读**侧选项（`read_gltf` 的第二个参数；与 `GltfWriteOptions` 对称）。
+// 默认值 = "最小读入"口径：不做任何数据补全，遇到读不动的构造就当读不动。
+struct GltfReadOptions
+{
+    // 缺 `NORMAL` 时的补法线策略（默认不生成）。
+    GltfNormalSource missing_normal = GltfNormalSource::None;
+};
+
 struct GltfWriteOptions
 {
     GltfProfile profile = GltfProfile::Compat;        // 默认：今天有人能读
@@ -157,25 +173,40 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
                         const GltfWriteOptions& options = {});
 
 // 读回（**"自身往返"判据的另一半**，`planning/gltf_export_modes.md` §8）：把产物重建为场景图。
-// 覆盖 = 写出器的覆盖面：`scenes` / `nodes`（`matrix` / `children` / `mesh`）· `meshes`（取首个
-// primitive）· `accessors` + `bufferViews`（FLOAT vec2/vec3、USHORT/UINT 索引）· `materials`
-// （PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_asg_kinds`）· **稳定身份**
+// 覆盖 = 写出器的覆盖面 **＋ 外来资产的最小必要面**：`scenes` / `nodes`（`matrix` **或 TRS**
+// / `children` / `mesh`）· `meshes`（**全部 primitive**：单 primitive ⇒ `Geometry`，多个 ⇒ 一层
+// `Group` 包住；`mode` = 5/6（STRIP/FAN）⇒ 按规范**精确三角面片化**为三角形列表，
+// 0~3（点 / 线）不是三角拓扑 ⇒ 该 primitive 跳过）· **多 `buffer`**（`bufferViews[].buffer`
+// 指向哪个载荷就用哪个）· `accessors` + `bufferViews`（**分量通用**：FLOAT / BYTE / UNSIGNED_BYTE /
+// SHORT / UNSIGNED_SHORT / UNSIGNED_INT × SCALAR·VEC2·VEC3·VEC4，含 `KHR_mesh_quantization` 的量化形态
+// 与 `normalized` **反量化**；`UNSIGNED_BYTE` 索引拓宽到 `uint16`、`VEC4` 属性取前三分量；`SCALAR`
+// 只用于索引 ⇒ FLOAT/归一化 SCALAR 拒绝；`byteStride` 缺省 = 紧凑、非 0 = 按间距递进 ⇒ **支持交错属性**；
+// **`sparse`** = 稠密基底（`bufferView` 可缺省 ⇒ 全零）+ 紧凑补丁，补丁索引越界 ⇒ 拒绝）·
+// `materials`（PBR 因子 + `doubleSided`）· `extras`（D94 通道 + 保留键 `_asg_kinds`）· **稳定身份**
 // （`extras._asg_uuid` ⇒ `Asset::set_uuid_text`，读出后**从 extras 移除**）。
 // 容器：`.gltf`（按 `buffers[0].uri` 解析：外部 `.bin` 相对**产物目录**；**Data URI**
 // （`data:...;base64,`）就地解码 ⇒ `{Compat, Embedded}` 的自足形态）与 `.glb`（**GLB v2** 的 BIN chunk）。
 // ⚠️ **派生字段不读回**：`shapes` / `boundingVolume` 由场景图**算出**、不是输入（往返判据里由重算覆盖）。
 // 已读：几何 / 材质 / `extras` / **灯**（`KHR_lights_punctual`：根级资源 + 节点 `light` 索引；
 //    节点 `translation` / `rotation` ⇒ 灯的 `position` / `direction`；资源是共享的 ⇒ 每个引用
-//    节点各 clone 一份）/ **相机**（核心 `cameras[]`：`perspective` 四参数经 `set_perspective`
-//    重建；节点 `matrix`（相机→世界）**乘回祖先变换**后反解成 `LookAt` 的 eye/center/up，
+//    节点各 clone 一份）/ **相机**（核心 `cameras[]`：`perspective` 经 `set_perspective` 重建；
+//    `aspectRatio` **可选**（规范：应由视口决定）⇒ 缺则用 1.0 占位 + 提示一次，绑定窗口后由
+//    `Camera::set_aspect_ratio` 按帧缓冲尺寸纠正；`zfar` 虽也可选，但其缺省语义是**无限远平面**
+//    （本引擎的 `perspective()` 表达不了）⇒ 缺则忽略该相机 —— 不硬造远平面；
+//    节点 `matrix`（相机→世界）**乘回祖先变换**后反解成 `LookAt` 的 eye/center/up，
 //    于是引擎侧的视图矩阵仍是**世界空间**的 —— 与写出器对称）/ **节点可见性**
 //    （`KHR_node_visibility.visible = false` ⇒ 清掉 `mask_visible` 位；`true` / 缺省 ⇒ 不动
 //    （规范默认值）；非布尔 / 缺 `visible` ⇒ warn + 按可见处理）。
-// ⚠️ 未读：**动画 / 蒙皮 / morph** · 其它扩展；`sparse` / `byteStride` /
-//    非 0 号 buffer / 多 primitive ⇒ **warn + 跳过**（fail-closed，不猜）；
-//    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）；非灯节点的
-//    `translation` / `rotation` / `scale` ⇒ warn + 忽略（当前只读 `matrix`）。
+// 变换：`matrix` 与 TRS（`translation` / `rotation` / `scale`）**二选一**（同时出现 ⇒ 按 `matrix` +
+//    warn）；TRS 按规范合成 **M = T · R · S**（非单位四元数先归一）—— 与写出器同口径（写出器只出
+//    `matrix`，自身往返不受影响）。
+// ⚠️ 未读：**动画 / 蒙皮 / morph** · `TANGENT` / `TEXCOORD_1`（无对应字段）· 其它扩展；
+//    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）。
 // 返回根节点；失败（文件/JSON/容器/版本不符）返回 nullptr + warn。
-ASG_API ref_ptr<Object> read_gltf(const Path& filename);
+// `options` 见 `GltfReadOptions`（默认 = 不补任何数据）。
+// ⚠️ 插件通道（`asg::read` ⇒ `GltfReaderWriter`）：`ReaderWriter::read` 只带 `asg::Options`
+//    （io 运行配置），故读侧配置由**插件成员**携带（`GltfReaderWriter::set_read_options`）——
+//    与写侧的 `set_write_options` 同一口径（对抗审查 HIGH-002 的闭合方案）。
+ASG_API ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options = {});
 
 } // namespace asg

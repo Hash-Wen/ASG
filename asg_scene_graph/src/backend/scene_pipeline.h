@@ -73,17 +73,19 @@ public:
     // 惰性建 PSO + MVP 缓冲（幂等；中途失败释放全部关键资源以便重试）。
     bool create();
 
-    // texture array 就绪后为全部 SRB 重建绑定（base / emissive / mr 三个 array SRV + MVP buffer
-    // + IBL 三张全局图）。
+    // texture array 就绪后为全部 SRB 重建绑定（base / emissive / mr / occlusion 四个 array SRV +
+    // MVP buffer + IBL 三张全局图）。
     // v4 F.2b：emissive array 为空时用 base 兜底（无自发光几何的 slice 指向白层，不影响画面）。
     // v5 G2 收尾：mr array 同理——无 MR 贴图的几何其 slice 指向白层（采样 (1,1) → 零扰动）。
+    // v6 批次 3 步 1：occlusion array 同理——无遮蔽贴图的几何其 slice 指向白层（.r = 1 → 零扰动）。
     //
     // v5 G3（IBL）：三张图**不是 array、不折顶点**——它们是独立的 `TextureCube`/`Texture2D`，
     // 全局唯一、整帧不变。GL 端的约束是"不能 per-draw 换纹理"，而这组资源根本不需要 per-draw
     // 切换 ⇒ 挂在**帧级 SRB**（本函数）上即可，与三个 array 同一条路径、同样安全。
     // 采样器走 PSO 的 immutable 表（DG 按 `<纹理名>_sampler` 自动关联），故不在本函数绑定。
     bool bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
-                      Diligent::ITextureView* mr_srv, Diligent::ITextureView* ibl_irradiance_srv,
+                      Diligent::ITextureView* mr_srv, Diligent::ITextureView* occlusion_srv,
+                      Diligent::ITextureView* ibl_irradiance_srv,
                       Diligent::ITextureView* ibl_prefiltered_srv, Diligent::ITextureView* ibl_brdf_srv);
 
     // ---------------------------------------------------------------------
@@ -132,11 +134,17 @@ public:
         return UserShaderState::NotRequested;
     }
 
-    // 取「录制路径 × 阵列寻址变体」对应的 SRB（越界返回 nullptr；index 0 = 单线程路径）。
+    // 取本次 draw 所用 PSO 对应的 SRB（越界/未建返回 nullptr；index 0 = 单线程路径）。
     // ⚠️ 必须与本次 draw 所用 PSO **同寻址变体**：immutable sampler 的描述是 DG **资源签名**的
     // 组成部分，变体之间签名不同 ⇒ 拿别的变体的 SRB 去 draw 会触发 DG 的 SRB 兼容性断言
     //（2026-09-15 实测）。展平规则：path_index * k_pso_address_variants + pso_address_variant(address)。
-    Diligent::IShaderResourceBinding* srb(size_t path_index, asg::AddressMode address) const noexcept;
+    // v6 批次 3 步 1：**加 PSO 维度**。SRB 由 PSO 签名创建，而 T1 的 GL 包装 PS 只引用 ABI 里的
+    // 资源（base/emissive/MR/IBL）—— 遮蔽**不进 T1 ABI**（D82）⇒ DG 把 `g_occlusion_tex` 从
+    // T1 PSO 里剔除 ⇒ 用主 PSO 建的 SRB 去 draw T1 会触发 DG 的 `DvpVerifySRBCompatibility`
+    // 断言（2026-10-12 实测：`gpu_t1`/`gpu_t1_mt`/`gpu_t1_params_set` 全红）。故 T1 的每个 PSO
+    // 各持**自己的一套 SRB**（`t1_srbs_`），与现代端 `material_srb(pso, ...)` 的 PSO-keyed 设计对齐。
+    Diligent::IShaderResourceBinding* srb(size_t path_index, asg::AddressMode address,
+                                          Diligent::IPipelineState* pso) const noexcept;
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     // E.4 灯光参数 uniform（DYNAMIC，每帧每录制 ctx Map 一次；帧粒度，GL 安全）。
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
@@ -164,6 +172,28 @@ private:
              Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
         t1_psos_;
     std::set<std::string> rejected_shaders_;
+    // 为一个 PSO 建该签名下的一套 SRB（每录制路径一套）。**容忍变量缺失**：主 PSO 变量齐全，
+    // 而 T1 的 GL 包装 PS 只引用 ABI 内资源（D82：遮蔽不进 ABI）⇒ 其 PSO 签名不含
+    // `g_occlusion_tex`，强行绑定会建出与 PSO 不符的 SRB（DG 断言，2026-10-12 实测）。
+    bool build_srbs_for_pso(
+        Diligent::IPipelineState* pso, size_t path_count,
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>& out);
+
+    // `bind_texture` 绑过的 SRV（T1 的 PSO 可能在绑贴图**之前**（预热期）或之后创建，建其 SRB
+    // 时需复用同一批视图）。
+    Diligent::ITextureView* base_srv_ = nullptr;
+    Diligent::ITextureView* emissive_srv_ = nullptr;
+    Diligent::ITextureView* mr_srv_ = nullptr;
+    Diligent::ITextureView* occlusion_srv_ = nullptr;
+    Diligent::ITextureView* ibl_irradiance_srv_ = nullptr;
+    Diligent::ITextureView* ibl_prefiltered_srv_ = nullptr;
+    Diligent::ITextureView* ibl_brdf_srv_ = nullptr;
+
+    // T1 PSO 的 SRB：key = PSO（其 cache key 已含寻址变体 ⇒ 这里只需每录制路径一套，不再乘变体）。
+    std::map<Diligent::IPipelineState*,
+             std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>>
+        t1_srbs_;
+
     // 每录制路径一个 SRB（索引 0 = 单线程/immediate；其余对应 worker deferred）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> srbs_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;

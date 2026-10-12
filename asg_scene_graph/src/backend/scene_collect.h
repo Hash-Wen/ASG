@@ -269,6 +269,30 @@ inline std::vector<const void*> collect_mr_keys(View& view)
     return keys;
 }
 
+// 遍历场景收集所有 Geometry 的**遮蔽贴图**（occlusion，v6 批次 3 步 1；去重、供排序）。
+// 与 collect_mr_keys 同形——TextureBank 的第四个 array 用（线性 UNORM，R 通道为遮蔽因子）。
+inline std::vector<const void*> collect_occlusion_keys(View& view)
+{
+    std::vector<const void*> keys;
+    GeometryCollector collector;
+    collector.handler = [](Geometry& geometry, void* user) {
+        auto* vec = static_cast<std::vector<const void*>*>(user);
+        const Image* img = occlusion_image(geometry);
+        if (!img || !img->data || !img->data->data_available())
+        {
+            return;
+        }
+        const void* key = img->data.get();
+        if (std::find(vec->begin(), vec->end(), key) == vec->end())
+        {
+            vec->push_back(key);
+        }
+    };
+    collector.user = &keys;
+    view.accept(collector);
+    return keys;
+}
+
 // 遍历场景收集所有 Geometry 的**自发光**贴图像素数据指针（v4 F.2b；去重、供排序）。
 inline std::vector<const void*> collect_emissive_keys(View& view)
 {

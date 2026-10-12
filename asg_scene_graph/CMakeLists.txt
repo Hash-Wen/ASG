@@ -104,7 +104,7 @@ endif()
 # ---------------------------------------------------------------------------
 # shader 契约资产（`resources/shaders/`，随库安装到 `share/asg/shaders`）
 # ---------------------------------------------------------------------------
-# 运行期从 **exe 同目录** shaders/ 读取（见 src/backend/scene_pipeline.cpp
+# 运行期从 **exe 同目录** shaders/ 读取（见 src/backend/shader_loader.cpp
 # resolve_shader_file），也可用环境变量 ASG_SHADER_PATH 覆盖：改 shader 无需重编 C++。
 # 源目录经 ASG_SHADER_SOURCE_DIR 暴露（可覆盖）：examples/ 或 asg_verification/ 这类下游只读该变量，
 # 拆仓后改由**包**分发（`asg_SHADER_DIR`，见 cmake/asg-config.cmake.in）并覆盖之即可。

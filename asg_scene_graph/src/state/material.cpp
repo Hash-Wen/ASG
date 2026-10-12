@@ -85,6 +85,8 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       metallic_factor(rhs.metallic_factor),
       roughness_factor(rhs.roughness_factor),
       metallic_roughness_image(copyop(rhs.metallic_roughness_image)),
+      occlusion_image(copyop(rhs.occlusion_image)),           // v6 批次 3 步 1：遮蔽贴图（occlusionTexture）
+      occlusion_strength(rhs.occlusion_strength),             // v6 批次 3 步 1：遮蔽强度（默认 1.0）
       double_sided(rhs.double_sided),
       alpha_mode(rhs.alpha_mode),
       alpha_cutoff(rhs.alpha_cutoff),
@@ -130,6 +132,9 @@ void Material::read(Input& input)
     metallic_roughness_image = input.read_object<Image>("metallic_roughness_image");
     input.read_value<float>("metallic_factor", metallic_factor);
     input.read_value<float>("roughness_factor", roughness_factor);
+    // v6 批次 3 步 1：遮蔽（glTF `occlusionTexture` 的贴图 + `strength`；默认强度 1.0 = 规范默认）。
+    occlusion_image = input.read_object<Image>("occlusion_image");
+    input.read_value<float>("occlusion_strength", occlusion_strength);
     input.read_value<bool>("double_sided", double_sided);
     // v6 批次 1：半透明（枚举走 uint32_t 通道，与 Sampler 的 address_mode 同一写法）。
     input.read_value<uint32_t>("alpha_mode", alpha_mode);
@@ -155,6 +160,8 @@ void Material::write(Output& output) const
     output.write_object("metallic_roughness_image", metallic_roughness_image.get());
     output.write_value<float>("metallic_factor", metallic_factor);
     output.write_value<float>("roughness_factor", roughness_factor);
+    output.write_object("occlusion_image", occlusion_image.get());
+    output.write_value<float>("occlusion_strength", occlusion_strength);
     output.write_value<bool>("double_sided", double_sided);
     output.write_value<uint32_t>("alpha_mode", alpha_mode);
     output.write_value<float>("alpha_cutoff", alpha_cutoff);
@@ -205,6 +212,16 @@ int Material::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_float(roughness_factor, other.roughness_factor); r != 0)
+    {
+        return r;
+    }
+    // v6 批次 3 步 1：遮蔽参与比较（同 shader_params 的理由：漏比 → 材质去重键相同而遮蔽
+    // 不同 → 静默错渲染）。
+    if (int r = compare_material_object(occlusion_image, other.occlusion_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(occlusion_strength, other.occlusion_strength); r != 0)
     {
         return r;
     }

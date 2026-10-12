@@ -221,8 +221,9 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             return false;
         }
         if (!pipeline_->bind_texture(texture_bank_->srv(), texture_bank_->emissive_srv(),
-                                     texture_bank_->mr_srv(), ibl_cache_->irradiance_srv(),
-                                     ibl_cache_->prefiltered_srv(), ibl_cache_->brdf_lut_srv()))
+                                     texture_bank_->mr_srv(), texture_bank_->occlusion_srv(),
+                                     ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
+                                     ibl_cache_->brdf_lut_srv()))
         {
             return false;
         }
@@ -352,7 +353,8 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
                 current_pso = want;
             }
             // SRB 必须与 PSO **同寻址变体**：immutable sampler 参与 DG 资源签名，跨变体用会断言。
-            draw_geometry(input.context, pipeline_->srb(0, address), draw_item);
+            // 并须与 PSO **同签名**：`want` 可能是 T1 的 PSO ⇒ 取它自己的 SRB（见 `srb()` 说明）。
+            draw_geometry(input.context, pipeline_->srb(0, address, want), draw_item);
         }
     }
 
@@ -387,15 +389,17 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
     const auto vertex_count = geometry.vertex_array->value_count();
 
     // slice 层号来自 TextureBank（无贴图走白层，新贴图置 dirty 下帧重建）；v4 F.2b 起
-    // 主色与自发光各一个 array、各一个 slice；v5 G2 收尾再加 MR array 的 slice，均折进顶点。
+    // 主色与自发光各一个 array、各一个 slice；v5 G2 收尾再加 MR array 的 slice；
+    // v6 批次 3 步 1 再加遮蔽 array 的 slice——均折进顶点。
     const float base_slice = texture_bank_->resolve_base_slice(geometry);
     const float emissive_slice = texture_bank_->resolve_emissive_slice(geometry);
     const float mr_slice = texture_bank_->resolve_mr_slice(geometry);
+    const float occlusion_slice = texture_bank_->resolve_occlusion_slice(geometry);
 
-    // interleaved 顶点缓冲（pos+uv+color+normal+三个 slice+emissive+params+pbr 单 buffer）：
+    // interleaved 顶点缓冲（pos+uv+color+normal+四个 slice+emissive+params+pbr+alpha+遮蔽 单 buffer）：
     // 世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
-    IBuffer* vertex_buffer =
-        geometry_cache_->ensure_interleaved(geometry, base_slice, emissive_slice, mr_slice, draw_item.world);
+    IBuffer* vertex_buffer = geometry_cache_->ensure_interleaved(
+        geometry, base_slice, emissive_slice, mr_slice, occlusion_slice, draw_item.world);
     if (vertex_buffer == nullptr)
     {
         return false;
@@ -459,6 +463,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
         geometry_cache_->ensure_interleaved(*geometry, texture_bank_->resolve_base_slice(*geometry),
                                             texture_bank_->resolve_emissive_slice(*geometry),
                                             texture_bank_->resolve_mr_slice(*geometry),
+                                            texture_bank_->resolve_occlusion_slice(*geometry),
                                             draw_items[i].world);
         if (geometry->indices && geometry->indices->data_available())
         {
@@ -544,8 +549,9 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
                 worker_ctx->SetPipelineState(want);
                 current_pso = want;
             }
-            // SRB 与 PSO **同寻址变体**（immutable sampler 参与 DG 资源签名）。
-            draw_geometry(worker_ctx, pipeline_->srb(w, address), draw_items[i]);
+            // SRB 与 PSO **同寻址变体**（immutable sampler 参与 DG 资源签名）+ **同签名**
+            //（`want` 可能是 T1 的 PSO ⇒ 取它自己的 SRB）。
+            draw_geometry(worker_ctx, pipeline_->srb(w, address, want), draw_items[i]);
         }
         worker_ctx->FinishCommandList(&lists[w]);
     };

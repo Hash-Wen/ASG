@@ -59,7 +59,7 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
 
 Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
                                                      float emissive_slice, float mr_slice,
-                                                     const asg::mat4& world)
+                                                     float occlusion_slice, const asg::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -87,6 +87,14 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     if (mr_img != nullptr && mr_img->data && mr_img->data->data_available())
     {
         mr_image_key = mr_img->data.get();
+    }
+    // v6 批次 3 步 1：遮蔽贴图来源（决定 occlusion slice 是否有效，且参与缓存键——同一几何换
+    // 遮蔽贴图须重打顶点，与 MR 同口径）。
+    const void* occlusion_image_key = nullptr;
+    const Image* occlusion_img = occlusion_image(geometry);
+    if (occlusion_img != nullptr && occlusion_img->data && occlusion_img->data->data_available())
+    {
+        occlusion_image_key = occlusion_img->data.get();
     }
     const asg::vec4 emissive_value = emissive_factor(geometry);
     const float emissive_rgb[3] = {emissive_value.x, emissive_value.y, emissive_value.z};
@@ -145,6 +153,11 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     const float blend_flag = uses_alpha_blend(geometry) ? 1.0f : 0.0f;
     const std::array<std::uint32_t, 3> alpha_key{bits_of(alpha_cutoff), bits_of(factor.w),
                                                  bits_of(blend_flag)};
+    // v6 批次 3 步 1：遮蔽强度折入顶点（ATTRIB11.y），同样按值入键（同几何改 occlusionStrength
+    // 须重打顶点）。slice 不入值键——它由贴图指针（已在键里）与 array 层序决定，array 重建时
+    // invalidate_vertex_buffers() 已整体作废（同 base/emissive/mr 口径）。
+    const float occlusion_strength = occlusion_factor(geometry);
+    const std::array<std::uint32_t, 1> occlusion_key{bits_of(occlusion_strength)};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
@@ -153,12 +166,14 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
                                     image_key,
                                     emissive_image_key,
                                     mr_image_key,
+                                    occlusion_image_key,
                                     world_key,
                                     factor_key,
                                     emissive_key,
                                     params_key,
                                     pbr_key,
-                                    alpha_key}];
+                                    alpha_key,
+                                    occlusion_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -263,6 +278,12 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
             out_alpha[0] = alpha_cutoff;
             out_alpha[1] = factor.w;
             out_alpha[2] = blend_flag;
+            // v6 批次 3 步 1：遮蔽（ATTRIB11，float2）——x = array slice（无贴图 = 白层 ⇒ 采样
+            // .r = 1），y = 遮蔽强度（规范默认 1.0）。PS 只乘环境 / 间接光项（glTF 语义；
+            // 对齐现代端 record.hlsl:167-170）。
+            auto* out_occlusion = reinterpret_cast<float*>(dst + asg::k_occlusion_offset);
+            out_occlusion[0] = occlusion_slice;
+            out_occlusion[1] = occlusion_strength;
         }
 
         Diligent::BufferDesc bd;

@@ -42,6 +42,7 @@ cbuffer DrawItem
     float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
     float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
                            //   y = 主色系数 alpha，z = BLEND 开关（1 ⇒ 输出真 alpha，w 保留）
+    float4   g_occlusion;  // 遮蔽（v6 批次 3 步 1）：x = 强度（glTF `occlusionTexture.strength`；yzw 备用）
 };
 
 struct VSInput
@@ -71,6 +72,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.mr = g_pbr.xy;
     // v6 批次 1：半透明参数（有效 cutoff + 主色系数 alpha + BLEND 开关）随接口传给 PS（同 走甲 惯例）。
     ps_output.alpha_params = g_alpha.xyz;
+    // v6 批次 3 步 1：遮蔽强度（per-draw 常量）随接口传给 PS（同 走甲 惯例）。
+    ps_output.occlusion = g_occlusion.x;
     return ps_output;
 }
 
@@ -84,6 +87,9 @@ SamplerState g_emissive_sampler;
 // v5 G2 收尾：MR 贴图（线性数据，非 sRGB）——G = roughness，B = metallic。
 Texture2D    g_mr_tex;
 SamplerState g_mr_sampler;
+// v6 批次 3 步 1：遮蔽贴图（线性数据，非 sRGB）—— **R 通道**为遮蔽因子（无贴图绑白纹理）。
+Texture2D    g_occlusion_tex;
+SamplerState g_occlusion_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
 // ⚠️ **ABI 冻结面**：asg_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
@@ -153,7 +159,20 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo` —— 常量意味着
     // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 asg_ibl.hlsli）。
     // ⚠️ 与 asg_abi.hlsli::asg_pbr / record_ps_gl.hlsl **必须逐式一致**（T1 复刻靠逐位对拍）。
-    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+    // v6 批次 3 步 1（遮蔽 / glTF `occlusionTexture`）：**只乘环境 / 间接光项**（直接光不乘，
+    // glTF 语义）。无贴图绑白纹理 ⇒ `.r = 1` ⇒ `mix(1, 1, s) == 1`（浮点精确）⇒ 既有画面逐位不变。
+    // ⚠️ 与 `asg_abi.hlsli::asg_pbr` 的**逐式一致**仅在"无 AO 贴图"时成立（那时乘 1）——
+    //     T1 不暴露遮蔽贴图（决策 N4 / D82），故 ABI 侧**不**加这一乘：带 AO 贴图的资产只在内置
+    //     材质下生效。
+    // ⚠️ 由此，**带 AO 贴图的资产不能直接进 `t1` / `t1mr` 逐位对拍**（内置乘、复刻不乘 ⇒ 必不同）：
+    //     ToyCar 的 glTF **自带** `occlusionTexture`（`ToyCar.gltf:526`），故 `scene_diff --scene t1mr`
+    //     在**构建期**把遮蔽贴图中性化（`clear_occlusion_rec`，见 tools/scene_diff/main.cpp）——
+    //     两侧都不乘（`.r = 1`）⇒ 逐位对拍只测 MR 真贴图那**一个**变量。遮蔽自身的整链判据在
+    //     `--scene ao` / `aobase`（配 `--expect-replica differ`）。
+    const float occlusion_sample = g_occlusion_tex.Sample(g_occlusion_sampler, ps_input.uv).r;
+    // ⚠️ HLSL 里是 `lerp`（`mix` 是 GLSL 名 —— HLSL 编译器直接报 `no matching overloaded function`）。
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz)
+                    * lerp(1.0, occlusion_sample, ps_input.occlusion);
 
     // ⚠️ 下列三段与 T1 ABI（`asg_abi.hlsli::asg_pbr`）**必须逐式一致** —— 「T1 复刻内置」靠
     //    逐位对拍判定（`scene_diff --scene t1 / t1mr`，四端 max=0）。改这里须同步改 ABI 两处实现。

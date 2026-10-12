@@ -51,7 +51,7 @@ namespace
 class PsoSamplerTables
 {
 public:
-    static constexpr unsigned k_material_arrays = 3; // base / emissive / mr
+    static constexpr unsigned k_material_arrays = 4; // base / emissive / mr / occlusion
     static constexpr unsigned k_ibl_images = 3;      // irradiance / prefiltered / brdf
     static constexpr unsigned k_per_row = k_material_arrays + k_ibl_images;
 
@@ -62,7 +62,8 @@ public:
     {
         const char* const material_names[k_material_arrays] = {shader_contract::k_gl_base_tex_array,
                                                                shader_contract::k_emissive_tex,
-                                                               shader_contract::k_mr_tex};
+                                                               shader_contract::k_mr_tex,
+                                                               shader_contract::k_occlusion_tex};
         const char* const ibl_names[k_ibl_images] = {shader_contract::k_ibl_irradiance,
                                                      shader_contract::k_ibl_prefiltered,
                                                      shader_contract::k_ibl_brdf};
@@ -111,9 +112,18 @@ ScenePipeline::ScenePipeline(Diligent::IRenderDevice* device, const RenderTarget
 
 ScenePipeline::~ScenePipeline() = default;
 
-Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t path_index,
-                                                    asg::AddressMode address) const noexcept
+Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t path_index, asg::AddressMode address,
+                                                    Diligent::IPipelineState* pso) const noexcept
 {
+    // T1 的 PSO 各持一套自己的 SRB（签名与主 PSO 不同，见头文件说明）；命中即用它。
+    if (pso != nullptr)
+    {
+        const auto it = t1_srbs_.find(pso);
+        if (it != t1_srbs_.end())
+        {
+            return (path_index < it->second.size()) ? it->second[path_index] : nullptr;
+        }
+    }
     const size_t index = path_index * k_pso_address_variants + pso_address_variant(address);
     return (index < srbs_.size()) ? srbs_[index] : nullptr;
 }
@@ -213,9 +223,10 @@ bool ScenePipeline::create()
     // ATTRIB6 = 自发光系数（v4 F.2b）；ATTRIB7 = 自定义参数（v4 F.4 收尾验证实例）；
     // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）；
     // ATTRIB10 = 半透明参数（float3；v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 alpha，
-    // z = BLEND 开关）。
-    // AUTO offset 依序得 stride=100、offset=0/12/20/32/44/48/52/64/80/88/92，
-    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=100）严格一致。
+    // z = BLEND 开关）；ATTRIB11 = 遮蔽（float2；v6 批次 3 步 1：x = occlusion array slice，
+    // y = 遮蔽强度——两值合并为一个属性，见 vertex_layout.h）。
+    // AUTO offset 依序得 stride=112、offset=0/12/20/32/44/48/52/64/80/88/92/104，
+    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=112）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
     static const Diligent::LayoutElement layout_elements[] = {
         Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
@@ -229,6 +240,8 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{8, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{9, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{10, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+        // v6 批次 3 步 1：遮蔽（slice + 强度合并为 float2，stride 104 → 112）。
+        Diligent::LayoutElement{11, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：
@@ -255,6 +268,9 @@ bool ScenePipeline::create()
         // v5 G2 收尾：MR 贴图 array（**线性 UNORM** array；同样单 SRB 一次性绑定）。
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v6 批次 3 步 1：遮蔽贴图 array（**线性 UNORM**；同 MR，单 SRB 一次性绑定）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v5 G3：IBL 三张全局图。**不是 array、不折顶点**——独立 TextureCube/Texture2D，
         // 整帧不变 ⇒ 单 SRB 一次性绑定即可（GL 的"不按 draw 重放"约束对它无影响）。
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance,
@@ -274,7 +290,7 @@ bool ScenePipeline::create()
     pso_ci.PSODesc.Name = "RecordTraversal PSO";
     pso_ci.PSODesc.ResourceLayout.Variables = variables;
     pso_ci.PSODesc.ResourceLayout.NumVariables =
-        sizeof(variables) / sizeof(variables[0]); // 7 帧粒度/array + 3 IBL（v5 G3）
+        sizeof(variables) / sizeof(variables[0]); // 3 帧粒度 + 4 材质 array + 3 IBL（v6 批次 3 步 1）
     // ImmutableSamplers / NumImmutableSamplers **随寻址模式**逐份装配（见下方创建循环）：
     // 计数取 PsoSamplerTables::k_per_row（= 3 材质阵列 + 3 IBL），与表结构同源、不会漂移
     // （v5 G3 起从硬编码 3 改为结构性推导：加一条忘改计数 = "采样器悄悄没生效"的典型）。
@@ -503,84 +519,144 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     }
     auto& stored = t1_psos_[cache_key];
     stored = std::move(new_pso);
+    // v6 批次 3 步 1：为该 T1 PSO **立即建一套属于自己的 SRB**（签名与主 PSO 不同，不能复用
+    // `srbs_`）。SRV 可能尚未绑定（T1 PSO 在预热期创建）—— 那时跳过，等 `bind_texture` 统一建。
+    if (base_srv_ != nullptr)
+    {
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> one;
+        if (build_srbs_for_pso(stored, num_srbs_, one))
+        {
+            t1_srbs_[stored] = std::move(one);
+        }
+    }
     asg::info("[gl] user shader '{}' → T1：契约 ABI（内置 GL VS + asg 包装 PS）", shader_file);
     return stored;
 }
 
 bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
-                                 Diligent::ITextureView* mr_srv,
+                                 Diligent::ITextureView* mr_srv, Diligent::ITextureView* occlusion_srv,
                                  Diligent::ITextureView* ibl_irradiance_srv,
                                  Diligent::ITextureView* ibl_prefiltered_srv,
                                  Diligent::ITextureView* ibl_brdf_srv)
 {
-    if (base_srv == nullptr || emissive_srv == nullptr || mr_srv == nullptr || !pso_ || !mvp_buffer_)
+    if (base_srv == nullptr || emissive_srv == nullptr || mr_srv == nullptr || occlusion_srv == nullptr ||
+        !pso_ || !mvp_buffer_)
     {
         return false;
     }
 
-    // 重建全部 SRB（texture array 层序/资源可能已变）。每路径（单线程 + 各 worker）×
+    // 存下本批 SRV：T1 的 PSO 可能在绑贴图**之前**创建（预热期），其 SRB 需要在创建时或本函数
+    // 里拿到同一批视图（`t1_pso_for` 也读这些成员）。
+    base_srv_ = base_srv;
+    emissive_srv_ = emissive_srv;
+    mr_srv_ = mr_srv;
+    occlusion_srv_ = occlusion_srv;
+    ibl_irradiance_srv_ = ibl_irradiance_srv;
+    ibl_prefiltered_srv_ = ibl_prefiltered_srv;
+    ibl_brdf_srv_ = ibl_brdf_srv;
+
+    // 重建主 SRB（texture array 层序/资源可能已变）。每路径（单线程 + 各 worker）×
     // 每**阵列寻址变体**一套：变量状态互不共享，worker 并行录制安全。
     srbs_.clear();
     srbs_.reserve(num_srbs_ * k_pso_address_variants);
-    for (size_t slot = 0; slot < num_srbs_ * k_pso_address_variants; ++slot)
+    for (unsigned variant = 0; variant < k_pso_address_variants; ++variant)
     {
         // **逐变体建 SRB**：immutable sampler 的描述是 DG 资源签名的组成部分，变体间签名不同
         // ⇒ SRB 必须与 draw 时所用 PSO 同变体（否则 DG 断言 SRB 不兼容，2026-09-15 实测）。
         // 剔除维度不进签名，故 PSO 取 `pso_[0][variant]`（单面那份）即可覆盖两档剔除。
-        const unsigned variant = static_cast<unsigned>(slot % k_pso_address_variants);
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> one;
+        if (!build_srbs_for_pso(pso_[0][variant][0], num_srbs_, one))
+        {
+            return false;
+        }
+        for (auto& binding : one)
+        {
+            srbs_.push_back(std::move(binding));
+        }
+    }
+
+    // T1：**每个已建的 T1 PSO 各一套 SRB**（其签名不含遮蔽等 ABI 外资源，不能复用主 `srbs_`）。
+    t1_srbs_.clear();
+    for (const auto& entry : t1_psos_)
+    {
+        if (entry.second == nullptr)
+        {
+            continue;
+        }
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> one;
+        if (!build_srbs_for_pso(entry.second.RawPtr(), num_srbs_, one))
+        {
+            return false;
+        }
+        t1_srbs_[entry.second.RawPtr()] = std::move(one);
+    }
+    return true;
+}
+
+bool ScenePipeline::build_srbs_for_pso(
+    Diligent::IPipelineState* pso, size_t path_count,
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>& out)
+{
+    out.clear();
+    out.reserve(path_count);
+    for (size_t p = 0; p < path_count; ++p)
+    {
         Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> new_srb;
-        pso_[0][variant][0]->CreateShaderResourceBinding(&new_srb, true);
+        pso->CreateShaderResourceBinding(&new_srb, true);
         if (!new_srb)
         {
             return false;
         }
+        // 变量按 **PSO 签名**取：主 PSO 变量齐全；T1 PSO 的遮蔽变量不存在（D82：AO 不进 ABI）
+        // ⇒ **跳过而非失败**（这一条正是 2026-10-12 `gpu_t1*` 全红的根因）。
+        const auto get = [&new_srb](Diligent::SHADER_TYPE stage, const char* name) {
+            return new_srb->GetVariableByName(stage, name);
+        };
         Diligent::IShaderResourceVariable* mvp_var =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
+            get(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
         Diligent::IShaderResourceVariable* light_var =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
-        Diligent::IShaderResourceVariable* light_array_var =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array);
+            get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
         Diligent::IShaderResourceVariable* tex_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_gl_base_tex_array);
-        Diligent::IShaderResourceVariable* emissive_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex);
-        Diligent::IShaderResourceVariable* mr_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex);
-        // v5 G3：IBL 三张全局图（**容忍缺失**：未使用 IBL 的 shader 会被编译器剔除这些资源）。
-        Diligent::IShaderResourceVariable* ibl_irradiance_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance);
-        Diligent::IShaderResourceVariable* ibl_prefiltered_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered);
-        Diligent::IShaderResourceVariable* ibl_brdf_v =
-            new_srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf);
-        if (mvp_var == nullptr || light_var == nullptr || tex_v == nullptr || emissive_v == nullptr ||
-            mr_v == nullptr)
+            get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_gl_base_tex_array);
+        // 三个**必需**变量：MVP / 灯光参数（帧粒度共性）+ 基色数组（任何材质的 PS 都要）。
+        if (mvp_var == nullptr || light_var == nullptr || tex_v == nullptr)
         {
             return false;
         }
         mvp_var->Set(mvp_buffer_);
         light_var->Set(light_buffer_);
-        if (light_array_var != nullptr)
+        tex_v->Set(base_srv_);
+        // 其余**存在才绑**：T1 的 ABI 包装可能不引用其中几项（遮蔽；亦含被编译器剔除的 IBL）。
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array); v != nullptr)
         {
-            light_array_var->Set(light_array_buffer_);
+            v->Set(light_array_buffer_);
         }
-        tex_v->Set(base_srv);
-        emissive_v->Set(emissive_srv);
-        mr_v->Set(mr_srv);
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex); v != nullptr)
+        {
+            v->Set(emissive_srv_);
+        }
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex); v != nullptr)
+        {
+            v->Set(mr_srv_);
+        }
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex); v != nullptr)
+        {
+            v->Set(occlusion_srv_);
+        }
         // IBL：三张图整帧不变，绑一次即长期有效（采样器在 PSO 的 immutable 表里，不在此绑定）。
-        if (ibl_irradiance_v != nullptr)
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance); v != nullptr)
         {
-            ibl_irradiance_v->Set(ibl_irradiance_srv);
+            v->Set(ibl_irradiance_srv_);
         }
-        if (ibl_prefiltered_v != nullptr)
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered); v != nullptr)
         {
-            ibl_prefiltered_v->Set(ibl_prefiltered_srv);
+            v->Set(ibl_prefiltered_srv_);
         }
-        if (ibl_brdf_v != nullptr)
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf); v != nullptr)
         {
-            ibl_brdf_v->Set(ibl_brdf_srv);
+            v->Set(ibl_brdf_srv_);
         }
-        srbs_.push_back(std::move(new_srb));
+        out.push_back(std::move(new_srb));
     }
     return true;
 }

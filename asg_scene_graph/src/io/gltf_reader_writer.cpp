@@ -22,7 +22,7 @@ Result<ref_ptr<Object>> GltfReaderWriter::read(const Path& filename, ref_ptr<con
 
     // ② 命中 ⇒ 原生读器。**失败即 ParseError，不回退**：格式已识别却静默换读器会掩盖缺陷
     //    （桥的白名单已移除 .gltf/.glb ⇒ 这里失败就是真失败，必须显式暴露）。
-    auto object = read_gltf(filename);
+    auto object = read_gltf(filename, read_options_);
     if (!object)
     {
         return Status(StatusCode::ParseError, "read_gltf failed: '" + filename.string() + "'");

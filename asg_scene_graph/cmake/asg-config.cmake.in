@@ -23,7 +23,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/asgTargets.cmake")
 
 # shader 契约资产目录（install 时由顶层 CMakeLists.txt 来自 resources/shaders/）。
 # 使用方把它部署到自己的运行目录 shaders/（运行期按 **exe 同目录** 解析，见
-# src/backend/scene_pipeline.cpp resolve_shader_file），例如：
+# src/backend/shader_loader.cpp resolve_shader_file），例如：
 #   add_custom_command(TARGET app POST_BUILD
 #       COMMAND ${CMAKE_COMMAND} -E copy_directory ${asg_SHADER_DIR} $<TARGET_FILE_DIR:app>/shaders)
 set_and_check(asg_SHADER_DIR "${PACKAGE_PREFIX_DIR}/share/asg/shaders")

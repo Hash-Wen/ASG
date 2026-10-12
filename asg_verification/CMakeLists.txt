@@ -85,9 +85,17 @@ endfunction()
 #
 # **V5.2.4 定案（2026-10-08）**：资产**随本仓** `assets/`（`ToyCar` + `female02`）—— 消费仓自带、
 # 零跨仓路径；桥仓不再持资产（回归纯代码）。**缺失即跳过依赖它的用例并打印原因**（不静默）。
+#
+# **v6 批次 3 步 1（2026-10-12）加 `FlightHelmet`** —— 遮蔽（`occlusionTexture`）的**真实资产**档。
+# 选它的理由：① **CC0**（许可最干净，无名义务）；② **5 个材质全带 AO**（`occlusionRoughnessMetallic`
+# 图的 **R 通道** = 遮蔽，G/B = roughness/metallic，glTF 标准打包）；③ AO 在皮革/织物缝隙处**肉眼明显**
+# （对照：ToyCar 虽有 AO 但实测 mean 仅差 0.08/255，弱到不可见）。无 emissive（本档不需要）。
+# 对照 **DamagedHelmet**：许可含 **CC-BY-NC** ⇒ **不入仓**，走 `ASG_VERIFICATION_HIFI_MODEL` 外部路径。
+# ⚠️ 入库受 `asset_tracking_audit`（`cmake/check_assets_tracked.cmake`）约束：被 CMakeLists 引用的
+#    源码树文件必须在 `git ls-files` 内 ⇒ 新增资产**须随提交一起入库**，否则审计判失败（不静默）。
 # ---------------------------------------------------------------------------
 set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    CACHE PATH "验证资产根（含 ToyCar、female02）；缺失则跳过依赖它的用例")
+    CACHE PATH "验证资产根（含 ToyCar、female02、FlightHelmet）；缺失则跳过依赖它的用例")
 
 # 可选：**高细节外部资产**（**不进仓**）—— 例如 Khronos DamagedHelmet（2048²、全通道；因许可含
 # CC-BY-NC 条款故不提交进仓）。设了就多注册一条 `gpu_hifi` 作为**高分辨率压力档**。
@@ -346,6 +354,29 @@ if(BUILD_TESTING)
     gpu_case(gpu_alpha_blend_identity --scene alphablend1 --out ${_scene_diff_out}/alpha-blend1)
     gpu_case(gpu_alpha_blend_diff --scene alphablend --expect-replica differ
             --out ${_scene_diff_out}/alpha-blend-diff)
+
+    # 步骤 1（遮蔽 / occlusionTexture，v6 批次 3）：三块面板挂**程序化遮蔽贴图**（R = 0 全遮蔽），
+    #   基线同几何 / 相机 / 灯光但不挂 ⇒ 两版**必须不同**。
+    #   这是唯一能抓住「遮蔽在四端**共同静默失效**」的判据 —— 那种情况下跨端依旧一致、
+    #   既有全部场景都会绿（见 docs/planning/normal_ao.md §7 判据 ②）。
+    #   `--env-intensity 1`：遮蔽只作用在环境 / 间接光项上，抬高空项占比 ⇒ 判据更稳。
+    gpu_case(gpu_ao_diff --scene ao --env-intensity 1 --expect-replica differ
+            --out ${_scene_diff_out}/ao-diff)
+
+    # 遮蔽的**真实资产档**（v6 批次 3 步 1）：FlightHelmet（**CC0**，5 材质全带 AO）——
+    #   覆盖"遮蔽贴图经 glTF 读入 → 材质字段 → 现代端独立纹理 / GL 端第 4 条 array + ATTRIB11 折入
+    #   → PS 乘环境项"的**端到端真实资产路径**（与 `gpu_ao_diff` 分工：那边用程序化 R=0 贴图判
+    #   "遮蔽是否生效"，这边判"真实资产四端一致"；两者互补，缺一不可）。
+    #   ⚠️ 本档 AO 效果弱于程序化档（FlightHelmet 遮蔽图平均偏亮），故**不加** `--expect-replica differ`
+    #      —— 差异量不足以做稳定断言（真实资产做 A/B 需"剥掉遮蔽"的副本，记 backlog）。
+    #   资产缺失 ⇒ 跳过并打印原因，不静默变绿。
+    set(_asg_ao_asset "${ASG_VERIFICATION_ASSET_DIR}/FlightHelmet/glTF/FlightHelmet.gltf")
+    if(EXISTS "${_asg_ao_asset}")
+        gpu_case(gpu_ao_asset --scene toycar --model "${_asg_ao_asset}"
+                 --out ${_scene_diff_out}/ao-asset)
+    else()
+        message(STATUS "验证资产缺失 ⇒ 跳过 gpu_ao_asset（${_asg_ao_asset}）")
+    endif()
 
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。

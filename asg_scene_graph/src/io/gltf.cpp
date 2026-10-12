@@ -422,6 +422,7 @@ private:
     bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
     bool warned_emissive_strength_ = false; // 强度越界（规范 minimum 0）只提示一次
+    bool warned_occlusion_strength_ = false; // v6 批次 3 步 1：遮蔽强度越界（minimum 0）只提示一次
 };
 
 rapidjson::Value& Builder::array(const char* key)
@@ -701,6 +702,7 @@ int Builder::build_material(const Material& material)
     const int base_color_texture = texture_of(material.base_color_image);
     const int mr_texture = texture_of(material.metallic_roughness_image);
     const int emissive_texture = texture_of(material.emissive_image);
+    const int occlusion_texture = texture_of(material.occlusion_image); // v6 批次 3 步 1
     if (!warned_shader_ && !material.shader.empty())
     {
         warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
@@ -748,6 +750,34 @@ int Builder::build_material(const Material& material)
         rapidjson::Value info(rapidjson::kObjectType);
         info.AddMember("index", rapidjson::Value(emissive_texture), alloc());
         value.AddMember("emissiveTexture", info, alloc());
+    }
+    // v6 批次 3 步 1：遮蔽贴图（glTF `occlusionTexture`，**核心键**）。`strength`（规范 `minimum: 0`）
+    // 挂在 `occlusionTexture` **内部** ⇒ **只能随贴图落盘**；无贴图时该键整体不存在（强度无处声明 ⇒ 不写）。
+    // **默认 1.0 不写**（同 `doubleSided` / `alphaMode` / `emissiveStrength` 的"逐字节确定 + 产物简洁"纪律）。
+    // 非法值（< 0 / NaN）⇒ 只写 `index`、不写 `strength` 并提示一次（宁可丢倍率也不产非法文件）。
+    if (occlusion_texture >= 0)
+    {
+        rapidjson::Value info(rapidjson::kObjectType);
+        info.AddMember("index", rapidjson::Value(occlusion_texture), alloc());
+        if (material.occlusion_strength != 1.0f)
+        {
+            if (!(material.occlusion_strength >= 0.0f)) // 反向判断同时拦住 NaN
+            {
+                if (!warned_occlusion_strength_)
+                {
+                    warn("write_gltf: 遮蔽强度 {} 非法（规范要求 >= 0）⇒ 不写 `strength`"
+                         "（按规范默认 1.0 落盘）",
+                         material.occlusion_strength);
+                    warned_occlusion_strength_ = true;
+                }
+            }
+            else
+            {
+                info.AddMember("strength",
+                               rapidjson::Value(static_cast<double>(material.occlusion_strength)), alloc());
+            }
+        }
+        value.AddMember("occlusionTexture", info, alloc());
     }
     if (material.double_sided)
     {

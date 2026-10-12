@@ -2,7 +2,11 @@
 // glTF 读入（"自身往返"判据的另一半，D90 / planning/gltf_export_modes.md §8）
 //
 // 定位：把**写出器产出的**东西重建为场景图（对称面见 gltf.h 的 `read_gltf` 注释）。
-// 覆盖 = 写出器的覆盖面；**不猜**：遇到超出覆盖面的构造一律 warn + 跳过/失败（fail-closed）。
+// 覆盖 = 写出器的覆盖面 **＋ 外来资产的最小必要面**（`byteStride` 含交错、非灯节点 TRS、
+// `primitive.mode` 校验 —— C54；多 `buffer`、多 `primitive` —— C55；相机 `aspectRatio` 可选 —— C56；
+// accessor 分量通用（量化反量化 / `UNSIGNED_BYTE` 索引 / `VEC4` 取前三）与 `sparse` —— C57；
+// 均由桥在 glTF 路径出局后的真实资产告警 / 规范差异驱动）；
+// **不猜**：遇到超出覆盖面的构造一律 warn + 跳过/失败（fail-closed）。
 //
 // 与写出器的共享契约（改一侧必须同步另一侧）：
 //   - GLB 容器：12 B 头 + JSON chunk（**空格**补齐）+ BIN chunk（**0** 补齐）
@@ -29,7 +33,8 @@
 #include "image_codec.h" // 图片字节 → `Image`（与写侧同一份实现）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
-#include <asg/maths/quat.h> // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）
+#include <asg/maths/quat.h>       // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）；节点 TRS 的旋转
+#include <asg/maths/transform.h>  // 节点 TRS ⇒ 局部矩阵（`translate` / `rotate` / `scale`）
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
 #include <asg/state/material.h>
@@ -38,6 +43,7 @@
 
 #include <rapidjson/document.h>
 
+#include <algorithm> // 归一化反量化的 `std::max`（有符号分量下钳到 −1）
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -58,9 +64,19 @@ constexpr std::uint32_t kGlbVersion2 = 2u;
 constexpr std::uint32_t kGlbChunkJson = 0x4E4F534Au; // 'JSON'
 constexpr std::uint32_t kGlbChunkBin = 0x004E4942u;  // 'BIN\0'
 
+constexpr int kComponentByte = 5120;          // BYTE（量化）
+constexpr int kComponentUnsignedByte = 5121;  // UNSIGNED_BYTE（量化 / 顶点色）
+constexpr int kComponentShort = 5122;         // SHORT（量化）
 constexpr int kComponentFloat = 5126;         // FLOAT
 constexpr int kComponentUnsignedShort = 5123; // UNSIGNED_SHORT
 constexpr int kComponentUnsignedInt = 5125;   // UNSIGNED_INT
+
+// `primitive.mode`（G6）：规范默认 4 = TRIANGLES。本引擎的绘制路径只认三角形：
+//   - 5 = TRIANGLE_STRIP / 6 = TRIANGLE_FAN ⇒ 按规范**精确三角面片化**（无损变换，不是猜拓扑）；
+//   - 0~3（POINTS / LINES / LINE_LOOP / LINE_STRIP）不是三角拓扑 ⇒ 跳过（fail-closed）。
+constexpr int kPrimitiveModeTriangles = 4;
+constexpr int kPrimitiveModeTriangleStrip = 5;
+constexpr int kPrimitiveModeTriangleFan = 6;
 
 // 灯扩展（与写出器同名同义 —— 契约两侧必须同步；形态与取值域见 `io/gltf.cpp` 常量区注释）
 constexpr const char* kLightsExtension = "KHR_lights_punctual";
@@ -178,13 +194,179 @@ bool load_container(const Path& filename, std::string& json_text, std::vector<st
     return have_json;
 }
 
+// 读 `object[key]` 的 n 个浮点分量（缺键 / 非数组 / 长度不符 / 含非数 ⇒ false，`out` 不动）。
+bool read_components(const rapidjson::Value& object, const char* key, float* out, rapidjson::SizeType n)
+{
+    if (!object.HasMember(key) || !object[key].IsArray() || object[key].Size() != n)
+    {
+        return false;
+    }
+    for (rapidjson::SizeType i = 0; i < n; ++i)
+    {
+        if (!object[key][i].IsNumber())
+        {
+            return false;
+        }
+        out[i] = static_cast<float>(object[key][i].GetDouble());
+    }
+    return true;
+}
+
+// 分量布局（G8）：把 accessor 的 `componentType` / `type` / `normalized` 归一成"一个元素怎么读"。
+// 覆盖核心规范允许的属性类型 + `KHR_mesh_quantization` 的量化形态（BYTE / SHORT 系）。
+// 归一化整数按规范**反量化**成 float（`max(c / (2^(b-1) - 1), -1)` / `c / (2^b - 1)`）——
+// 本引擎的顶点属性一律是 float 数组，故"能读进来"是唯一诉求（量化省内存的收益读侧拿不到）。
+struct ElementLayout
+{
+    std::size_t component_count = 0u; // 1 / 2 / 3 / 4
+    std::size_t component_size = 0u;  // 1 / 2 / 4
+    bool is_float = false;
+    bool normalized = false;
+};
+
+bool element_layout(int component, const std::string& type, bool normalized, ElementLayout& out)
+{
+    std::size_t component_size = 0u;
+    bool is_float = false;
+    switch (component)
+    {
+    case kComponentFloat: component_size = 4u; is_float = true; break;
+    case kComponentByte:
+    case kComponentUnsignedByte: component_size = 1u; break;
+    case kComponentShort:
+    case kComponentUnsignedShort: component_size = 2u; break;
+    case kComponentUnsignedInt: component_size = 4u; break;
+    default: return false;
+    }
+
+    std::size_t component_count = 0u;
+    if (type == "SCALAR")
+    {
+        component_count = 1u;
+    }
+    else if (type == "VEC2")
+    {
+        component_count = 2u;
+    }
+    else if (type == "VEC3")
+    {
+        component_count = 3u;
+    }
+    else if (type == "VEC4")
+    {
+        component_count = 4u;
+    }
+    else
+    {
+        return false;
+    }
+
+    out.component_size = component_size;
+    out.component_count = component_count;
+    out.is_float = is_float;
+    out.normalized = normalized && !is_float; // `normalized` 只对整数分量有意义
+    return true;
+}
+
+// 读一个整数分量（索引 / 非归一化整数）—— 按位取原值，不做符号解释。
+std::uint32_t read_uint_component(const std::uint8_t* p, int component)
+{
+    if (component == kComponentByte || component == kComponentUnsignedByte)
+    {
+        std::uint8_t value = 0u;
+        std::memcpy(&value, p, sizeof(value));
+        return value;
+    }
+    if (component == kComponentShort || component == kComponentUnsignedShort)
+    {
+        std::uint16_t value = 0u;
+        std::memcpy(&value, p, sizeof(value));
+        return value;
+    }
+    std::uint32_t value = 0u;
+    std::memcpy(&value, p, sizeof(value));
+    return value;
+}
+
+// 读一个元素为 float 分量（含归一化反量化；非归一化整数按原值取）。
+void read_element_float(const std::uint8_t* element, const ElementLayout& layout, int component, float* out)
+{
+    for (std::size_t c = 0; c < layout.component_count; ++c)
+    {
+        const std::uint8_t* p = element + c * layout.component_size;
+        double value = 0.0;
+        if (component == kComponentFloat)
+        {
+            float raw = 0.0f;
+            std::memcpy(&raw, p, sizeof(raw));
+            value = static_cast<double>(raw);
+        }
+        else if (component == kComponentByte)
+        {
+            std::int8_t raw = 0;
+            std::memcpy(&raw, p, sizeof(raw));
+            value = static_cast<double>(raw);
+            if (layout.normalized)
+            {
+                value = std::max(value / 127.0, -1.0);
+            }
+        }
+        else if (component == kComponentUnsignedByte)
+        {
+            std::uint8_t raw = 0u;
+            std::memcpy(&raw, p, sizeof(raw));
+            value = static_cast<double>(raw);
+            if (layout.normalized)
+            {
+                value /= 255.0;
+            }
+        }
+        else if (component == kComponentShort)
+        {
+            std::int16_t raw = 0;
+            std::memcpy(&raw, p, sizeof(raw));
+            value = static_cast<double>(raw);
+            if (layout.normalized)
+            {
+                value = std::max(value / 32767.0, -1.0);
+            }
+        }
+        else if (component == kComponentUnsignedShort)
+        {
+            std::uint16_t raw = 0u;
+            std::memcpy(&raw, p, sizeof(raw));
+            value = static_cast<double>(raw);
+            if (layout.normalized)
+            {
+                value /= 65535.0;
+            }
+        }
+        else
+        {
+            value = static_cast<double>(read_uint_component(p, component));
+        }
+        out[c] = static_cast<float>(value);
+    }
+}
+
+// `build_accessor` 的落点形态（决定数组类型，也决定 `sparse` 补丁怎么写）
+enum class AccessorTarget
+{
+    Vec2,   // `TEXCOORD_*` ⇒ `Vec2Array`
+    Vec3,   // `POSITION` / `NORMAL` / `COLOR_*` ⇒ `Vec3Array`（`VEC4` 取前三分量）
+    UInt16, // 索引（`UNSIGNED_BYTE` / `UNSIGNED_SHORT` ⇒ 拓宽到 `uint16`）
+    UInt32  // 索引（`UNSIGNED_INT`）
+};
+
 class Reader
 {
 public:
-    Reader(rapidjson::Document doc, std::vector<std::uint8_t> bin, Path dir) :
+    Reader(rapidjson::Document doc, std::vector<std::vector<std::uint8_t>> buffers, Path dir,
+           GltfReadOptions options) :
         doc_(std::move(doc)),
-        bin_(std::move(bin)),
-        dir_(std::move(dir))
+        buffers_(std::move(buffers)),
+        dir_(std::move(dir)),
+        options_(options)
     {
     }
 
@@ -192,7 +374,28 @@ public:
 
 private:
     ref_ptr<Data> build_accessor(rapidjson::SizeType index);
-    ref_ptr<Geometry> build_mesh(rapidjson::SizeType index);
+    // 解析 `bufferViews[i]` 里"从 `extra` 起、`length` 字节"的区段（G7 多 buffer + 越界判定；
+    // 判定式刻意避免溢出：先验视图落在载荷内，再验区段落在视图内）。
+    bool view_region(rapidjson::SizeType view_index, std::size_t extra, std::size_t length,
+                     const std::uint8_t*& out, rapidjson::SizeType accessor_index);
+    // G9 `sparse`：`indices`（`UNSIGNED_BYTE`/`SHORT`/`INT`）与 `values`（accessor 自身的
+    // componentType/type）各自**紧凑**存放、无 stride；补丁索引越界 ⇒ false（fail-closed）。
+    bool apply_sparse(const rapidjson::Value& accessor, rapidjson::SizeType index, const ElementLayout& layout,
+                      int component, Data& target, AccessorTarget target_kind, std::size_t count);
+    // `meshes[i].primitives[j]` ⇒ 一个 `Geometry`（属性 / 索引 / 材质；失败 ⇒ nullptr 已 warn）。
+    ref_ptr<Geometry> build_primitive(const rapidjson::Value& mesh, rapidjson::SizeType primitive_index,
+                                      rapidjson::SizeType mesh_index);
+    // 顶点序号序列：有索引 ⇒ 索引值；无索引（非索引几何）⇒ `0..vertex_count-1`。
+    std::vector<std::uint32_t> vertex_sequence(const Geometry& geometry) const;
+    // `mode` = 5（TRIANGLE_STRIP）/ 6（TRIANGLE_FAN）⇒ 三角形列表（绕序按规范交替）；
+    // 无损精确变换 ⇒ 失败只可能是"退化输入"（顶点不足 3 个）。
+    bool triangulate_primitive(Geometry& geometry, int mode, rapidjson::SizeType mesh_index,
+                               rapidjson::SizeType primitive_index);
+    // 缺 `NORMAL` 时的补法线（`GltfReadOptions::missing_normal`；`Smooth` 顶点法线 / `Flat` 拆点面法线）。
+    bool generate_normals(Geometry& geometry, rapidjson::SizeType mesh_index, rapidjson::SizeType primitive_index);
+    // `meshes[i]` ⇒ 单 primitive 时直接是 `Geometry`（写出器唯一形态，节点树与往返不变）；
+    // 多 primitive（G7）时包一层 `Group`（`Geometry` 是叶子 ⇒ 挂不了兄弟）。
+    ref_ptr<Node> build_mesh(rapidjson::SizeType index);
     ref_ptr<Material> build_material(rapidjson::SizeType index);
     // `images[index]` ⇒ `Image`（三种承载：外部 `uri` 文件 / 图片自己的 data URI /
     // `bufferView` + `mimeType`（**必填**，实测缺它校验器报 2 error））；坏索引 / 解码失败 ⇒ nullptr。
@@ -200,6 +403,10 @@ private:
     // `samplers[index]` ⇒ `Sampler`（**枚举白名单**校验 —— 实测校验器不把关这些枚举）。
     ref_ptr<Sampler> sampler_at(rapidjson::SizeType index);
     ref_ptr<Node> build_node(rapidjson::SizeType index);
+    // 节点的**局部**变换：规范里 `matrix` 与 TRS（`translation` / `rotation` / `scale`）二选一。
+    // 写出器只出 `matrix`（自身往返恒等），但外来资产普遍用 TRS（ToyCar 全 TRS）⇒ 读侧按规范
+    // 合成 M = T · R · S（列主序）。字段非法 ⇒ 该分量按默认值 + warn，不中断整棵树。
+    void local_matrix(const rapidjson::Value& value, rapidjson::SizeType index, mat4& out);
     // 根级 `extensions.KHR_lights_punctual.lights[]` ⇒ 灯**模板**。
     // 灯资源是**共享**的（多个节点可引用同一盏）⇒ 每个引用节点各 clone 一份：
     // 本引擎的 `Light` 是场景图**节点**（单父），不可能一处挂两处。
@@ -213,10 +420,12 @@ private:
     void apply_extras(Asset& asset, const rapidjson::Value& object);
 
     rapidjson::Document doc_;
-    std::vector<std::uint8_t> bin_;
+    // `buffers[]` 的载荷（索引与文件一一对应；各自来自 Data URI / 外部文件 / GLB BIN chunk）。
+    std::vector<std::vector<std::uint8_t>> buffers_;
     Path dir_;
+    GltfReadOptions options_; // 读侧选项（三角面片化 / 缺法线策略）
     std::vector<ref_ptr<Material>> materials_;
-    std::vector<ref_ptr<Geometry>> meshes_;
+    std::vector<ref_ptr<Node>> meshes_; // `meshes[i]` ⇒ 单 primitive 是 `Geometry`、多个是 `Group`
     std::vector<ref_ptr<Node>> nodes_;
     std::vector<ref_ptr<Light>> lights_; // 灯模板（索引与文件里 `lights[]` 一一对应）
     std::vector<ref_ptr<Camera>> cameras_; // 相机模板（索引与文件里 `cameras[]` 一一对应）
@@ -227,9 +436,202 @@ private:
     // 遍历期的祖先世界变换：相机的视图矩阵是**世界空间**的，而文件里的 `matrix` 是**局部**的
     // ⇒ 要把祖先乘回去；同时写出器也是按同一口径除去祖先的（两侧对称，往返才逐字节一致）。
     mat4 ancestor_world_;
-    std::vector<std::uint8_t> building_; // 防环：1 = 正在建
-    bool warned_trs_ = false;            // 非灯节点的 TRS 只提示一次（避免外来文件刷屏）
+    std::vector<std::uint8_t> building_;      // 防环：1 = 正在建
+    bool warned_aspect_ = false;              // 缺 `aspectRatio` 只提示一次（ToyCar 有 8 个相机，别刷屏）
+    bool warned_vec4_attribute_ = false;      // `VEC4` 属性只提示一次（alpha 无处存放）
+    bool warned_degenerate_normal_ = false;   // 退化面（法线无定义）只提示一次
+    bool warned_missing_normal_generated_ = false; // "补了法线"只提示一次（提醒这是配置行为）
 };
+
+void Reader::local_matrix(const rapidjson::Value& value, rapidjson::SizeType index, mat4& out)
+{
+    out = mat4(); // 恒等：`matrix` 与 TRS 都缺省 ⇒ 无变换
+    if (value.HasMember("matrix"))
+    {
+        // 规范：`matrix` 与 TRS 互斥；同时出现时按 `matrix`（数值更直接）
+        if (value.HasMember("translation") || value.HasMember("rotation") || value.HasMember("scale"))
+        {
+            warn("read_gltf: 节点 {} 同时带 `matrix` 与 TRS（规范二选一）⇒ 按 `matrix`", index);
+        }
+        float values[16] = {};
+        if (!read_components(value, "matrix", values, 16u))
+        {
+            warn("read_gltf: 节点 {} 的 `matrix` 不是 16 个数 ⇒ 按单位变换处理", index);
+            return;
+        }
+        std::memcpy(&out, values, sizeof(values));
+        return;
+    }
+
+    // M = T · R · S（列主序）：先缩放、再旋转、最后平移 —— 与 glTF 规范一致
+    float t[3] = {0.0f, 0.0f, 0.0f};
+    float r[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float s[3] = {1.0f, 1.0f, 1.0f};
+    if (value.HasMember("translation") && !read_components(value, "translation", t, 3u))
+    {
+        warn("read_gltf: 节点 {} 的 `translation` 不是 3 个数 ⇒ 按 (0, 0, 0) 处理", index);
+    }
+    if (value.HasMember("rotation") && !read_components(value, "rotation", r, 4u))
+    {
+        warn("read_gltf: 节点 {} 的 `rotation` 不是 4 个数 ⇒ 按无旋转处理", index);
+    }
+    if (value.HasMember("scale") && !read_components(value, "scale", s, 3u))
+    {
+        warn("read_gltf: 节点 {} 的 `scale` 不是 3 个数 ⇒ 按 (1, 1, 1) 处理", index);
+    }
+    quat rotation(r[0], r[1], r[2], r[3]);
+    const float norm = length(rotation);
+    if (norm > 0.0f && norm != 1.0f)
+    {
+        // 规范要求单位四元数；非单位（外来文件常见）先归一，否则 `rotate()` 会带进缩放
+        rotation = quat(r[0] / norm, r[1] / norm, r[2] / norm, r[3] / norm);
+    }
+    out = translate(vec3(t[0], t[1], t[2])) * rotate(rotation) * scale(vec3(s[0], s[1], s[2]));
+}
+
+bool Reader::view_region(rapidjson::SizeType view_index, std::size_t extra, std::size_t length,
+                         const std::uint8_t*& out, rapidjson::SizeType accessor_index)
+{
+    if (!doc_.HasMember("bufferViews") || view_index >= doc_["bufferViews"].Size())
+    {
+        warn("read_gltf: accessor {} 的 bufferView 索引 {} 越界", accessor_index, view_index);
+        return false;
+    }
+    const rapidjson::Value& view = doc_["bufferViews"][view_index];
+    if (!view.IsObject())
+    {
+        warn("read_gltf: accessor {} 的 bufferView {} 不是对象", accessor_index, view_index);
+        return false;
+    }
+    // 多 buffer（G7）：`bufferViews[].buffer` 指向哪个载荷就用哪个（缺省 = 0 号）
+    const rapidjson::SizeType buffer_index = view.HasMember("buffer") ? view["buffer"].GetUint() : 0u;
+    if (buffer_index >= buffers_.size())
+    {
+        warn("read_gltf: accessor {} 的 bufferView 指向越界的 buffer {}（文件里共 {} 个）",
+             accessor_index,
+             buffer_index,
+             buffers_.size());
+        return false;
+    }
+    const std::vector<std::uint8_t>& buffer = buffers_[buffer_index];
+    const std::size_t view_start = view.HasMember("byteOffset") ? view["byteOffset"].GetUint64() : 0u;
+    const std::size_t view_length =
+        view.HasMember("byteLength") ? view["byteLength"].GetUint64() : buffer.size();
+    // 两级判定，写法刻意避免 uint64 加法回绕（`view_start` 来自文件，可能极大）
+    if (view_start > buffer.size() || view_length > buffer.size() - view_start)
+    {
+        warn("read_gltf: accessor {} 的 bufferView {} 超出载荷（{} + {} > {}）",
+             accessor_index,
+             view_index,
+             view_start,
+             view_length,
+             buffer.size());
+        return false;
+    }
+    if (extra > view_length || length > view_length - extra)
+    {
+        warn("read_gltf: accessor {} 越界（bufferView {}：偏移 {} + 需要 {} > 视图长度 {}）",
+             accessor_index,
+             view_index,
+             extra,
+             length,
+             view_length);
+        return false;
+    }
+    out = buffer.data() + view_start + extra;
+    return true;
+}
+
+bool Reader::apply_sparse(const rapidjson::Value& accessor, rapidjson::SizeType index, const ElementLayout& layout,
+                          int component, Data& target, AccessorTarget target_kind, std::size_t count)
+{
+    const rapidjson::Value& sparse = accessor["sparse"];
+    if (!sparse.IsObject() || !sparse.HasMember("count") || !sparse["count"].IsUint()
+        || !sparse.HasMember("indices") || !sparse["indices"].IsObject() || !sparse.HasMember("values")
+        || !sparse["values"].IsObject())
+    {
+        warn("read_gltf: accessor {} 的 `sparse` 结构不完整 ⇒ 拒绝", index);
+        return false;
+    }
+    const rapidjson::Value& indices = sparse["indices"];
+    const rapidjson::Value& values = sparse["values"];
+    if (!indices.HasMember("bufferView") || !indices["bufferView"].IsUint()
+        || !indices.HasMember("componentType") || !indices["componentType"].IsInt()
+        || !values.HasMember("bufferView") || !values["bufferView"].IsUint())
+    {
+        warn("read_gltf: accessor {} 的 `sparse.indices` / `sparse.values` 缺字段 ⇒ 拒绝", index);
+        return false;
+    }
+    const int index_component = indices["componentType"].GetInt();
+    if (index_component != kComponentUnsignedByte && index_component != kComponentUnsignedShort
+        && index_component != kComponentUnsignedInt)
+    {
+        warn("read_gltf: accessor {} 的 `sparse.indices.componentType` = {} 非法"
+             "（只允许 UNSIGNED_BYTE / UNSIGNED_SHORT / UNSIGNED_INT）",
+             index,
+             index_component);
+        return false;
+    }
+    const std::size_t patch_count = sparse["count"].GetUint();
+    const std::size_t index_size = index_component == kComponentUnsignedByte ? 1u
+                                   : index_component == kComponentUnsignedShort ? 2u
+                                                                               : 4u;
+    const std::size_t value_size = layout.component_count * layout.component_size;
+    const std::size_t index_extra =
+        indices.HasMember("byteOffset") ? indices["byteOffset"].GetUint64() : 0u;
+    const std::size_t value_extra =
+        values.HasMember("byteOffset") ? values["byteOffset"].GetUint64() : 0u;
+
+    const std::uint8_t* index_base = nullptr;
+    const std::uint8_t* value_base = nullptr;
+    // `sparse` 的 `indices` / `values` 一律**紧凑**存放（无 `byteStride` 可言）
+    if (!view_region(indices["bufferView"].GetUint(), index_extra, patch_count * index_size, index_base, index))
+    {
+        return false;
+    }
+    if (!view_region(values["bufferView"].GetUint(), value_extra, patch_count * value_size, value_base, index))
+    {
+        return false;
+    }
+
+    for (std::size_t p = 0; p < patch_count; ++p)
+    {
+        const std::uint32_t element = read_uint_component(index_base + p * index_size, index_component);
+        if (element >= count)
+        {
+            warn("read_gltf: accessor {} 的 `sparse` 补丁索引 {} 越界（count={}）⇒ 拒绝",
+                 index,
+                 element,
+                 count);
+            return false;
+        }
+        const std::uint8_t* source = value_base + p * value_size;
+        if (target_kind == AccessorTarget::UInt32)
+        {
+            (*static_cast<UIntArray*>(&target))[element] = read_uint_component(source, component);
+        }
+        else if (target_kind == AccessorTarget::UInt16)
+        {
+            (*static_cast<UShortArray*>(&target))[element] =
+                static_cast<std::uint16_t>(read_uint_component(source, component));
+        }
+        else
+        {
+            float patch_values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            read_element_float(source, layout, component, patch_values);
+            if (target_kind == AccessorTarget::Vec2)
+            {
+                (*static_cast<Vec2Array*>(&target))[element] = vec2(patch_values[0], patch_values[1]);
+            }
+            else
+            {
+                (*static_cast<Vec3Array*>(&target))[element] =
+                    vec3(patch_values[0], patch_values[1], patch_values[2]);
+            }
+        }
+    }
+    return true;
+}
 
 ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
 {
@@ -239,122 +641,158 @@ ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
         return nullptr;
     }
     const rapidjson::Value& accessor = doc_["accessors"][index];
-    if (!accessor.HasMember("componentType") || !accessor.HasMember("type")
-        || !accessor.HasMember("count"))
+    if (!accessor.IsObject() || !accessor.HasMember("componentType") || !accessor["componentType"].IsInt()
+        || !accessor.HasMember("type") || !accessor["type"].IsString() || !accessor.HasMember("count")
+        || !accessor["count"].IsUint())
     {
-        warn("read_gltf: accessor {} 缺 componentType / type / count", index);
+        warn("read_gltf: accessor {} 缺 `componentType` / `type` / `count`", index);
         return nullptr;
     }
     const int component = accessor["componentType"].GetInt();
     const std::string type = accessor["type"].GetString();
-    const std::size_t count = accessor["count"].GetUint64();
+    const std::size_t count = accessor["count"].GetUint();
     if (count == 0u)
     {
-        return nullptr;
-    }
-    if (!accessor.HasMember("bufferView"))
-    {
-        warn("read_gltf: accessor {} 无 bufferView（sparse 等形态不支持）", index);
-        return nullptr;
-    }
-    const rapidjson::SizeType view_index = accessor["bufferView"].GetUint();
-    if (!doc_.HasMember("bufferViews") || view_index >= doc_["bufferViews"].Size())
-    {
-        warn("read_gltf: accessor {} 的 bufferView 索引越界", index);
-        return nullptr;
-    }
-    const rapidjson::Value& view = doc_["bufferViews"][view_index];
-    if (view.HasMember("buffer") && view["buffer"].GetUint64() != 0u)
-    {
-        warn("read_gltf: 只支持单一 buffer（该 bufferView 指向 {}）", view["buffer"].GetUint64());
-        return nullptr;
-    }
-    if (view.HasMember("byteStride") && view["byteStride"].GetUint64() != 0u)
-    {
-        warn("read_gltf: 不支持 byteStride（只支持紧凑排列）");
+        warn("read_gltf: accessor {} 的 `count` 为 0 ⇒ 拒绝", index);
         return nullptr;
     }
 
-    std::size_t offset = view.HasMember("byteOffset") ? view["byteOffset"].GetUint64() : 0u;
-    if (accessor.HasMember("byteOffset"))
+    // 分量布局（G8）：核心规范的类型 + `KHR_mesh_quantization` 的量化形态（含归一化反量化）
+    const bool normalized =
+        accessor.HasMember("normalized") && accessor["normalized"].IsBool() && accessor["normalized"].GetBool();
+    ElementLayout layout;
+    if (!element_layout(component, type, normalized, layout))
     {
-        offset += accessor["byteOffset"].GetUint64();
+        warn("read_gltf: accessor {} 的组合不受支持（componentType={} type='{}'）", index, component, type);
+        return nullptr;
     }
-    const std::size_t view_length =
-        view.HasMember("byteLength") ? view["byteLength"].GetUint64() : bin_.size();
-
-    // 只支持写出器会产出的四组组合；其余 fail-closed（不猜）
-    if (component == kComponentFloat && type == "VEC3")
+    // `SCALAR` 在本引擎只用于**索引** ⇒ 必须是整数分量（FLOAT / 归一化 SCALAR 一律拒绝，不猜）
+    if (layout.component_count == 1u && (layout.is_float || layout.normalized))
     {
-        const std::size_t need = count * 12u;
-        if (offset + need > bin_.size() || need > view_length)
-        {
-            warn("read_gltf: accessor {} 越界（需要 {} 字节）", index, need);
-            return nullptr;
-        }
-        auto array = Vec3Array::create(count);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            float values[3] = {0.0f, 0.0f, 0.0f};
-            std::memcpy(values, bin_.data() + offset + i * 12u, sizeof(values));
-            (*array)[i] = vec3(values[0], values[1], values[2]);
-        }
-        return array;
+        warn("read_gltf: accessor {} 是 FLOAT / 归一化 SCALAR（本引擎只用 SCALAR 表索引）⇒ 拒绝", index);
+        return nullptr;
     }
-    if (component == kComponentFloat && type == "VEC2")
+    if (layout.component_count == 4u && warned_vec4_attribute_ == false)
     {
-        const std::size_t need = count * 8u;
-        if (offset + need > bin_.size() || need > view_length)
-        {
-            warn("read_gltf: accessor {} 越界（需要 {} 字节）", index, need);
-            return nullptr;
-        }
-        auto array = Vec2Array::create(count);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            float values[2] = {0.0f, 0.0f};
-            std::memcpy(values, bin_.data() + offset + i * 8u, sizeof(values));
-            (*array)[i] = vec2(values[0], values[1]);
-        }
-        return array;
-    }
-    if (component == kComponentUnsignedShort && type == "SCALAR")
-    {
-        const std::size_t need = count * 2u;
-        if (offset + need > bin_.size() || need > view_length)
-        {
-            warn("read_gltf: accessor {} 越界（需要 {} 字节）", index, need);
-            return nullptr;
-        }
-        auto array = UShortArray::create(count);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            std::uint16_t value = 0u;
-            std::memcpy(&value, bin_.data() + offset + i * 2u, sizeof(value));
-            (*array)[i] = value;
-        }
-        return array;
-    }
-    if (component == kComponentUnsignedInt && type == "SCALAR")
-    {
-        const std::size_t need = count * 4u;
-        if (offset + need > bin_.size() || need > view_length)
-        {
-            warn("read_gltf: accessor {} 越界（需要 {} 字节）", index, need);
-            return nullptr;
-        }
-        auto array = UIntArray::create(count);
-        for (std::size_t i = 0; i < count; ++i)
-        {
-            std::uint32_t value = 0u;
-            std::memcpy(&value, bin_.data() + offset + i * 4u, sizeof(value));
-            (*array)[i] = value;
-        }
-        return array;
+        // `VEC4` 只可能来自 `COLOR_0`（`TANGENT` 未落字段）⇒ 落点是 `Vec3Array`，alpha 无处存放
+        warn("read_gltf: accessor {} 是 VEC4 ⇒ 只取前三分量（顶点色 alpha 本引擎无处存放；"
+             "本提示只出现一次）",
+             index);
+        warned_vec4_attribute_ = true;
     }
 
-    warn("read_gltf: 不支持的 accessor 组合（componentType={} type='{}'）", component, type);
-    return nullptr;
+    const std::size_t element = layout.component_count * layout.component_size;
+    const AccessorTarget target = type == "VEC2"                ? AccessorTarget::Vec2
+                                  : type != "SCALAR"            ? AccessorTarget::Vec3
+                                  : component == kComponentUnsignedInt ? AccessorTarget::UInt32
+                                                                       : AccessorTarget::UInt16;
+
+    // 基底：`bufferView` **可缺省**（G9 的 `sparse` 合法形态 ⇒ 全零基底，再由补丁覆盖）
+    const std::uint8_t* base = nullptr;
+    std::size_t stride = element;
+    if (accessor.HasMember("bufferView"))
+    {
+        if (!accessor["bufferView"].IsUint())
+        {
+            warn("read_gltf: accessor {} 的 `bufferView` 不是无符号整数", index);
+            return nullptr;
+        }
+        const rapidjson::SizeType view_index = accessor["bufferView"].GetUint();
+        if (!doc_.HasMember("bufferViews") || view_index >= doc_["bufferViews"].Size())
+        {
+            warn("read_gltf: accessor {} 的 bufferView 索引 {} 越界", index, view_index);
+            return nullptr;
+        }
+        const rapidjson::Value& view = doc_["bufferViews"][view_index];
+        // `byteStride`（G1）：顶点属性视图规范要求显式给间距；缺省 / 0 = 紧凑（间距 = 元素大小）
+        const std::size_t stride_raw = view.HasMember("byteStride") ? view["byteStride"].GetUint64() : 0u;
+        stride = stride_raw != 0u ? stride_raw : element;
+        if (stride < element)
+        {
+            warn("read_gltf: accessor {} 的 byteStride {} 小于元素大小 {} ⇒ 已拒绝", index, stride, element);
+            return nullptr;
+        }
+        const std::size_t byte_offset =
+            accessor.HasMember("byteOffset") ? accessor["byteOffset"].GetUint64() : 0u;
+        // 真正用到的尾字节 = 末元素起点 + 该元素大小（交错时按 stride 递进，不是 count × 元素大小）
+        if (!view_region(view_index, byte_offset, (count - 1u) * stride + element, base, index))
+        {
+            return nullptr;
+        }
+    }
+    else if (!accessor.HasMember("sparse"))
+    {
+        warn("read_gltf: accessor {} 既无 `bufferView` 也无 `sparse` ⇒ 拒绝", index);
+        return nullptr;
+    }
+
+    // 落点：顶点属性 ⇒ float 数组（`VEC4` 取前三分量）；索引 ⇒ 整数数组（`UNSIGNED_BYTE` 拓宽到 `uint16`）
+    const auto container = static_cast<std::uint32_t>(count);
+    if (target == AccessorTarget::Vec2)
+    {
+        auto array = Vec2Array::create(container, vec2(0.0f, 0.0f));
+        if (base != nullptr)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                float values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                read_element_float(base + i * stride, layout, component, values);
+                (*array)[i] = vec2(values[0], values[1]);
+            }
+        }
+        if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
+        {
+            return nullptr;
+        }
+        return array;
+    }
+    if (target == AccessorTarget::Vec3)
+    {
+        auto array = Vec3Array::create(container, vec3(0.0f, 0.0f, 0.0f));
+        if (base != nullptr)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                float values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                read_element_float(base + i * stride, layout, component, values);
+                (*array)[i] = vec3(values[0], values[1], values[2]);
+            }
+        }
+        if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
+        {
+            return nullptr;
+        }
+        return array;
+    }
+    if (target == AccessorTarget::UInt32)
+    {
+        auto array = UIntArray::create(container, 0u);
+        if (base != nullptr)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                (*array)[i] = read_uint_component(base + i * stride, component);
+            }
+        }
+        if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
+        {
+            return nullptr;
+        }
+        return array;
+    }
+    auto array = UShortArray::create(container, static_cast<std::uint16_t>(0u));
+    if (base != nullptr)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            (*array)[i] = static_cast<std::uint16_t>(read_uint_component(base + i * stride, component));
+        }
+    }
+    if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
+    {
+        return nullptr;
+    }
+    return array;
 }
 
 void Reader::apply_extras(Asset& asset, const rapidjson::Value& object)
@@ -449,19 +887,28 @@ ref_ptr<Image> Reader::image_at(rapidjson::SizeType index)
             return nullptr;
         }
         const rapidjson::Value& view = doc_["bufferViews"][view_index];
+        const rapidjson::SizeType buffer_index = view.HasMember("buffer") ? view["buffer"].GetUint() : 0u;
+        if (buffer_index >= buffers_.size())
+        {
+            warn("read_gltf: images[{}] 的 bufferView 指向越界的 buffer {} ⇒ 该贴图已跳过",
+                 index,
+                 buffer_index);
+            return nullptr;
+        }
+        const std::vector<std::uint8_t>& buffer = buffers_[buffer_index];
         const std::uint64_t offset =
             view.HasMember("byteOffset") ? view["byteOffset"].GetUint64() : 0u;
         const std::uint64_t length = view["byteLength"].GetUint64();
-        if (offset + length > bin_.size())
+        if (offset + length > buffer.size())
         {
             warn("read_gltf: images[{}] 的 bufferView 超出 buffer（{} + {} > {}）⇒ 该贴图已跳过",
                  index,
                  offset,
                  length,
-                 bin_.size());
+                 buffer.size());
             return nullptr;
         }
-        const auto first = bin_.begin() + static_cast<std::ptrdiff_t>(offset);
+        const auto first = buffer.begin() + static_cast<std::ptrdiff_t>(offset);
         bytes.assign(first, first + static_cast<std::ptrdiff_t>(length));
     }
     else
@@ -662,6 +1109,29 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     {
         material->emissive_image = texture_image(value["emissiveTexture"], "emissiveTexture");
     }
+    // v6 批次 3 步 1：遮蔽贴图（glTF `occlusionTexture`，**核心键**、非扩展）—— `R` 通道为遮蔽因子。
+    // 缺省 ⇒ 保持 `Material` 构造默认（无贴图 + 强度 1.0 = 规范默认）。
+    // `strength`（规范 `minimum: 0`）非法 / NaN ⇒ **不采用**并提示（不静默吃非法值，同 `emissiveStrength` 域校验）。
+    if (value.HasMember("occlusionTexture"))
+    {
+        const rapidjson::Value& occlusion = value["occlusionTexture"];
+        material->occlusion_image = texture_image(occlusion, "occlusionTexture");
+        if (occlusion.IsObject() && occlusion.HasMember("strength") && occlusion["strength"].IsNumber())
+        {
+            const double strength = occlusion["strength"].GetDouble();
+            if (strength >= 0.0) // 反向判断同时拦住 NaN
+            {
+                material->occlusion_strength = static_cast<float>(strength);
+            }
+            else
+            {
+                warn("read_gltf: materials[{}] 的 occlusionTexture.strength = {} 非法（规范 minimum 0）"
+                     "⇒ 按默认 1.0 处理",
+                     index,
+                     strength);
+            }
+        }
+    }
     // v6 批次 2 步骤 1：自发光强度（`KHR_materials_emissive_strength`，glTF **2.1 合规必需**）。
     // 材质级扩展本侧此前**一处都没有**（只有根级灯、节点级可见性）⇒ 这里是第一个材质级分支。
     // 缺省 / 类型不对 ⇒ 保持 `Material` 构造默认 1.0（= 规范默认）并提示一次（不静默吞外来文件）。
@@ -717,40 +1187,41 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     return material;
 }
 
-ref_ptr<Geometry> Reader::build_mesh(rapidjson::SizeType index)
+ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjson::SizeType primitive_index,
+                                         rapidjson::SizeType mesh_index)
 {
-    if (index < meshes_.size() && meshes_[index] != nullptr)
+    const rapidjson::Value& primitive = mesh["primitives"][primitive_index];
+    if (!primitive.IsObject())
     {
-        return meshes_[index];
-    }
-    if (!doc_.HasMember("meshes") || index >= doc_["meshes"].Size())
-    {
-        warn("read_gltf: mesh 索引 {} 越界", index);
+        warn("read_gltf: mesh {} 的 primitive {} 不是对象 ⇒ 已跳过", mesh_index, primitive_index);
         return nullptr;
     }
-    const rapidjson::Value& mesh = doc_["meshes"][index];
-    if (!mesh.HasMember("primitives") || !mesh["primitives"].IsArray()
-        || mesh["primitives"].Size() == 0u)
+    // `mode`（G6）：缺省 = 4（TRIANGLES）。
+    //   5 = TRIANGLE_STRIP / 6 = TRIANGLE_FAN ⇒ 按规范**精确三角面片化**（无损变换，不是猜拓扑）；
+    //   0~3（点 / 线）不是三角拓扑 ⇒ 跳过（不按三角形错连）。
+    const int mode = primitive.HasMember("mode") && primitive["mode"].IsInt()
+                         ? primitive["mode"].GetInt()
+                         : kPrimitiveModeTriangles;
+    const bool needs_triangulation =
+        mode == kPrimitiveModeTriangleStrip || mode == kPrimitiveModeTriangleFan;
+    if (mode != kPrimitiveModeTriangles && !needs_triangulation)
     {
-        warn("read_gltf: mesh {} 无 primitives", index);
+        warn("read_gltf: mesh {} 的 primitive {} 的 mode = {} 不是三角拓扑（本引擎只读 4 = TRIANGLES，"
+             "5/6 = STRIP/FAN 会被精确三角面片化）⇒ 已跳过（不按三角形错连）",
+             mesh_index,
+             primitive_index,
+             mode);
         return nullptr;
     }
-    if (mesh["primitives"].Size() > 1u)
-    {
-        warn("read_gltf: mesh {} 有 {} 个 primitive ⇒ 只读第一个（写出器只产单 primitive）",
-             index, mesh["primitives"].Size());
-    }
-
-    const rapidjson::Value& primitive = mesh["primitives"][0];
     if (!primitive.HasMember("attributes") || !primitive["attributes"].IsObject())
     {
-        warn("read_gltf: mesh {} 的 primitive 缺 attributes", index);
+        warn("read_gltf: mesh {} 的 primitive {} 缺 attributes ⇒ 已跳过", mesh_index, primitive_index);
         return nullptr;
     }
     const rapidjson::Value& attributes = primitive["attributes"];
     if (!attributes.HasMember("POSITION"))
     {
-        warn("read_gltf: mesh {} 的 primitive 无 POSITION", index);
+        warn("read_gltf: mesh {} 的 primitive {} 无 POSITION ⇒ 已跳过", mesh_index, primitive_index);
         return nullptr;
     }
 
@@ -758,7 +1229,9 @@ ref_ptr<Geometry> Reader::build_mesh(rapidjson::SizeType index)
     geometry->vertex_array = build_accessor(attributes["POSITION"].GetUint());
     if (geometry->vertex_array == nullptr)
     {
-        warn("read_gltf: mesh {} 的 POSITION 读取失败", index);
+        warn("read_gltf: mesh {} 的 primitive {} 的 POSITION 读取失败 ⇒ 已跳过",
+             mesh_index,
+             primitive_index);
         return nullptr;
     }
     if (attributes.HasMember("NORMAL"))
@@ -781,11 +1254,301 @@ ref_ptr<Geometry> Reader::build_mesh(rapidjson::SizeType index)
     {
         geometry->material = build_material(primitive["material"].GetUint());
     }
-    // ⚠️ 对称约定：写出器把**几何**的 extras 挂在 `mesh` 上（不是 node）
-    apply_extras(*geometry, mesh);
-
-    meshes_[index] = geometry;
+    // 三角面片化（`mode` = 5 / 6 且配置已开）—— 必须在补法线**之前**：补法线按三角形列表求面法线
+    if (needs_triangulation && !triangulate_primitive(*geometry, mode, mesh_index, primitive_index))
+    {
+        return nullptr;
+    }
+    // 缺 `NORMAL` 的补法线（默认不生成 ⇒ 不改既有行为）
+    if (geometry->normal_array == nullptr && options_.missing_normal != GltfNormalSource::None
+        && !generate_normals(*geometry, mesh_index, primitive_index))
+    {
+        return nullptr;
+    }
     return geometry;
+}
+
+std::vector<std::uint32_t> Reader::vertex_sequence(const Geometry& geometry) const
+{
+    std::vector<std::uint32_t> sequence;
+    if (const auto ushort_indices = geometry.indices.cast<UShortArray>(); ushort_indices != nullptr)
+    {
+        sequence.resize(ushort_indices->size());
+        for (std::size_t i = 0; i < ushort_indices->size(); ++i)
+        {
+            sequence[i] = (*ushort_indices)[i];
+        }
+        return sequence;
+    }
+    if (const auto uint_indices = geometry.indices.cast<UIntArray>(); uint_indices != nullptr)
+    {
+        sequence.resize(uint_indices->size());
+        for (std::size_t i = 0; i < uint_indices->size(); ++i)
+        {
+            sequence[i] = (*uint_indices)[i];
+        }
+        return sequence;
+    }
+    // 非索引几何：顶点本身就是序列（`Draw` 路径，见 `modern_path.cpp` / `gl_compat_path.cpp`）
+    const std::size_t count = geometry.vertex_array != nullptr ? geometry.vertex_array->value_count() : 0u;
+    sequence.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        sequence[i] = static_cast<std::uint32_t>(i);
+    }
+    return sequence;
+}
+
+bool Reader::triangulate_primitive(Geometry& geometry, int mode, rapidjson::SizeType mesh_index,
+                                   rapidjson::SizeType primitive_index)
+{
+    const std::vector<std::uint32_t> sequence = vertex_sequence(geometry);
+    if (sequence.size() < 3u)
+    {
+        warn("read_gltf: mesh {} 的 primitive {} 是 mode = {} 但顶点 / 索引不足 3 个 ⇒ 已跳过",
+             mesh_index,
+             primitive_index,
+             mode);
+        return false;
+    }
+
+    // 三角形绕序（规范）：扇形恒为 (0, i+1, i+2)；条带的绕序**逐面交替** —— 奇数项要换前两点。
+    const std::size_t triangle_count = sequence.size() - 2u;
+    std::vector<std::uint32_t> triangles(triangle_count * 3u);
+    for (std::size_t i = 0; i < triangle_count; ++i)
+    {
+        const bool flip = mode == kPrimitiveModeTriangleStrip && (i % 2u) == 1u;
+        triangles[i * 3u] = flip ? sequence[i + 1u] : (mode == kPrimitiveModeTriangleFan ? sequence[0] : sequence[i]);
+        triangles[i * 3u + 1u] = flip ? sequence[i] : sequence[i + 1u];
+        triangles[i * 3u + 2u] = sequence[i + 2u];
+    }
+
+    // 索引宽度：能塞进 `uint16` 就用 `uint16`（与写出器 / 绘制路径的宽度判定一致）
+    const std::uint32_t max_index =
+        *std::max_element(triangles.begin(), triangles.end());
+    const auto count = static_cast<std::uint32_t>(triangles.size());
+    if (max_index <= 0xFFFFu)
+    {
+        auto array = UShortArray::create(count);
+        for (std::size_t i = 0; i < triangles.size(); ++i)
+        {
+            (*array)[i] = static_cast<std::uint16_t>(triangles[i]);
+        }
+        geometry.indices = array;
+    }
+    else
+    {
+        auto array = UIntArray::create(count);
+        for (std::size_t i = 0; i < triangles.size(); ++i)
+        {
+            (*array)[i] = triangles[i];
+        }
+        geometry.indices = array;
+    }
+    return true;
+}
+
+bool Reader::generate_normals(Geometry& geometry, rapidjson::SizeType mesh_index,
+                              rapidjson::SizeType primitive_index)
+{
+    const auto positions = geometry.vertex_array.cast<Vec3Array>();
+    if (positions == nullptr || !positions->data_available())
+    {
+        warn("read_gltf: mesh {} 的 primitive {} 补法线失败（POSITION 不是 vec3 数组）", mesh_index,
+             primitive_index);
+        return false;
+    }
+    const std::size_t vertex_count = positions->size();
+    const std::vector<std::uint32_t> sequence = vertex_sequence(geometry);
+    const std::size_t triangle_count = sequence.size() / 3u;
+    if (triangle_count == 0u)
+    {
+        warn("read_gltf: mesh {} 的 primitive {} 补法线失败（没有完整三角面）⇒ 已跳过", mesh_index,
+             primitive_index);
+        return false;
+    }
+    if (warned_missing_normal_generated_ == false)
+    {
+        warn("read_gltf: 按 `GltfReadOptions::missing_normal`（{}）为缺 NORMAL 的几何补了法线"
+             "（本提示只出现一次）",
+             options_.missing_normal == GltfNormalSource::Flat ? "面法线（拆点）" : "顶点法线（光滑）");
+        warned_missing_normal_generated_ = true;
+    }
+
+    // 逐面法线（`cross` 的模 = 2 × 面积 ⇒ 累加即**面积加权**）
+    std::vector<vec3> face_normals(triangle_count, vec3(0.0f, 0.0f, 1.0f));
+    std::size_t degenerate = 0u;
+    for (std::size_t t = 0; t < triangle_count; ++t)
+    {
+        const std::uint32_t a = sequence[t * 3u];
+        const std::uint32_t b = sequence[t * 3u + 1u];
+        const std::uint32_t c = sequence[t * 3u + 2u];
+        if (a >= vertex_count || b >= vertex_count || c >= vertex_count)
+        {
+            ++degenerate;
+            continue;
+        }
+        const vec3 face = cross((*positions)[b] - (*positions)[a], (*positions)[c] - (*positions)[a]);
+        const float area2 = length(face);
+        if (area2 <= 1e-12f)
+        {
+            ++degenerate; // 退化面：法线无定义 ⇒ 保留占位 (0, 0, 1)
+            continue;
+        }
+        face_normals[t] = face * (1.0f / area2);
+    }
+    if (degenerate > 0u && warned_degenerate_normal_ == false)
+    {
+        warn("read_gltf: 补法线时遇到 {} 个退化三角面（面积 ≈ 0 或索引越界）⇒ 其法线按 (0, 0, 1) 占位"
+             "（本提示只出现一次）",
+             degenerate);
+        warned_degenerate_normal_ = true;
+    }
+
+    if (options_.missing_normal == GltfNormalSource::Flat)
+    {
+        // **面法线**：每个三角面一个法线 ⇒ 必须拆点（`float3 normal` 是逐顶点属性，没有"平面着色"开关）
+        const std::size_t flat_count = triangle_count * 3u;
+        auto flat_positions = Vec3Array::create(static_cast<std::uint32_t>(flat_count));
+        auto flat_normals = Vec3Array::create(static_cast<std::uint32_t>(flat_count));
+        const auto source_uvs = geometry.tex_coord_array.cast<Vec2Array>();
+        const auto source_colors = geometry.color_array.cast<Vec3Array>();
+        auto flat_uvs = source_uvs != nullptr ? Vec2Array::create(static_cast<std::uint32_t>(flat_count))
+                                              : ref_ptr<Vec2Array>();
+        auto flat_colors = source_colors != nullptr ? Vec3Array::create(static_cast<std::uint32_t>(flat_count))
+                                                    : ref_ptr<Vec3Array>();
+        for (std::size_t t = 0; t < triangle_count; ++t)
+        {
+            for (std::size_t k = 0; k < 3u; ++k)
+            {
+                const std::uint32_t src = sequence[t * 3u + k];
+                const std::size_t dst = t * 3u + k;
+                (*flat_positions)[dst] = src < vertex_count ? (*positions)[src] : vec3(0.0f, 0.0f, 0.0f);
+                (*flat_normals)[dst] = face_normals[t];
+                if (flat_uvs != nullptr && src < source_uvs->size())
+                {
+                    (*flat_uvs)[dst] = (*source_uvs)[src];
+                }
+                if (flat_colors != nullptr && src < source_colors->size())
+                {
+                    (*flat_colors)[dst] = (*source_colors)[src];
+                }
+            }
+        }
+        geometry.vertex_array = flat_positions;
+        geometry.normal_array = flat_normals;
+        geometry.tex_coord_array = flat_uvs;
+        geometry.color_array = flat_colors;
+        geometry.indices = nullptr; // 拆点后即连续三角形 ⇒ 非索引几何（两条绘制路径都支持 `Draw`）
+        return true;
+    }
+
+    // **顶点法线**：把逐面法线累加到共享顶点上（面积加权）再归一 —— 顶点数不变
+    std::vector<vec3> accumulated(vertex_count, vec3(0.0f, 0.0f, 0.0f));
+    for (std::size_t t = 0; t < triangle_count; ++t)
+    {
+        const vec3 weighted = face_normals[t];
+        for (std::size_t k = 0; k < 3u; ++k)
+        {
+            const std::uint32_t v = sequence[t * 3u + k];
+            if (v < vertex_count)
+            {
+                accumulated[v] += weighted;
+            }
+        }
+    }
+    auto smooth_normals = Vec3Array::create(static_cast<std::uint32_t>(vertex_count), vec3(0.0f, 0.0f, 1.0f));
+    std::size_t zero_sum = 0u;
+    for (std::size_t i = 0; i < vertex_count; ++i)
+    {
+        const float len = length(accumulated[i]);
+        if (len > 1e-12f)
+        {
+            (*smooth_normals)[i] = accumulated[i] * (1.0f / len);
+        }
+        else
+        {
+            ++zero_sum; // 孤立 / 全退化顶点：无面法线可累 ⇒ 保留占位 (0, 0, 1)
+        }
+    }
+    if (zero_sum > 0u && warned_degenerate_normal_ == false)
+    {
+        warn("read_gltf: 补顶点法线时有 {} 个顶点的面法线累加为零（孤立 / 全退化）⇒ 按 (0, 0, 1) 占位"
+             "（本提示只出现一次）",
+             zero_sum);
+        warned_degenerate_normal_ = true;
+    }
+    geometry.normal_array = smooth_normals;
+    return true;
+}
+
+ref_ptr<Node> Reader::build_mesh(rapidjson::SizeType index)
+{
+    if (index < meshes_.size() && meshes_[index] != nullptr)
+    {
+        return meshes_[index];
+    }
+    if (!doc_.HasMember("meshes") || index >= doc_["meshes"].Size())
+    {
+        warn("read_gltf: mesh 索引 {} 越界", index);
+        return nullptr;
+    }
+    const rapidjson::Value& mesh = doc_["meshes"][index];
+    if (!mesh.HasMember("primitives") || !mesh["primitives"].IsArray()
+        || mesh["primitives"].Size() == 0u)
+    {
+        warn("read_gltf: mesh {} 无 primitives", index);
+        return nullptr;
+    }
+
+    // 多 primitive（G7）：glTF 的 mesh 是**按材质切分**的一组 primitive（各自有属性集 / 索引 /
+    // 材质）⇒ 每个 primitive 建一个 `Geometry`；> 1 时包一层 `Group`（`Geometry` 是叶子，挂不了
+    // 兄弟）。单 primitive（写出器唯一形态）⇒ 直接返回 `Geometry` ⇒ 节点树与逐字节往返**不变**。
+    const rapidjson::SizeType primitive_count = mesh["primitives"].Size();
+    std::vector<ref_ptr<Geometry>> geometries;
+    geometries.reserve(primitive_count);
+    for (rapidjson::SizeType p = 0; p < primitive_count; ++p)
+    {
+        if (auto geometry = build_primitive(mesh, p, index); geometry != nullptr)
+        {
+            geometries.push_back(geometry);
+        }
+    }
+    if (geometries.empty())
+    {
+        warn("read_gltf: mesh {} 的 {} 个 primitive 全都没读出来 ⇒ 该 mesh 已跳过", index,
+             primitive_count);
+        return nullptr;
+    }
+
+    // ⚠️ 对称约定：写出器把**几何**的 extras 挂在 `mesh` 上（不是 node）⇒ 只有"1 mesh ↔ 1 geometry"
+    //    才有 1:1 落点；多 primitive 下**无落点**（不猜挂在哪个 primitive 上）⇒ 提示一次并丢弃。
+    if (primitive_count == 1u)
+    {
+        apply_extras(*geometries[0], mesh);
+    }
+    else if (mesh.HasMember("extras"))
+    {
+        warn("read_gltf: mesh {} 有 {} 个 primitive，其 `extras` 无 1:1 落点 ⇒ 已忽略", index,
+             primitive_count);
+    }
+
+    ref_ptr<Node> result;
+    if (primitive_count == 1u)
+    {
+        result = geometries[0];
+    }
+    else
+    {
+        auto group = Group::create();
+        for (const ref_ptr<Geometry>& geometry : geometries)
+        {
+            group->add_child(geometry);
+        }
+        result = group;
+    }
+    meshes_[index] = result;
+    return result;
 }
 
 void Reader::build_lights()
@@ -904,22 +1667,51 @@ void Reader::build_cameras()
             continue;
         }
         const rapidjson::Value& p = value["perspective"];
-        // 规范里 `yfov` / `znear` 必填，`aspectRatio` / `zfar` 可选；但本引擎的 `perspective()`
-        // 四参数都是**确定值** ⇒ 缺任一就跳过（不猜"默认宽高比"或"无限远平面"）
+        // 规范：`yfov` + `znear` **必填**，`aspectRatio` + `zfar` **可选**（G4）。
+        //   - 缺 `aspectRatio` ⇒ 规范说应由**视口**决定 ⇒ 用 1.0 占位 + 提示一次；这不是"猜"：
+        //     引擎已有对应机制（`Camera::set_aspect_ratio`，窗口 / View 绑定后按帧缓冲尺寸重算
+        //     投影）⇒ 占位值有确定的覆盖路径。实测真实资产 ToyCar 的 8 个相机**全缺**该键。
+        //   - 缺 `zfar` ⇒ 规范要求用**无限远平面**，而 `maths::perspective()` 表达不了
+        //     （`z_far = ∞` 会算出 NaN，写出器还会把 `inf` 写进 JSON = 非法文件）⇒ 保持
+        //     fail-closed（忽略该相机），不硬造远平面。
+        // 取值域（规范：`yfov` > 0、`znear` > 0、`zfar` > `znear`）越界 ⇒ 同忽略（否则会静默
+        // 产出一个退化投影矩阵）。
         if (!p.HasMember("yfov") || !p["yfov"].IsNumber() || !p.HasMember("znear") || !p["znear"].IsNumber()
-            || !p.HasMember("aspectRatio") || !p["aspectRatio"].IsNumber() || !p.HasMember("zfar")
-            || !p["zfar"].IsNumber())
+            || !p.HasMember("zfar") || !p["zfar"].IsNumber())
         {
-            warn("read_gltf: 相机 {} 的 `yfov`/`aspectRatio`/`znear`/`zfar` 不全（后两者规范里可选，"
-                 "但本引擎的投影构造需要确定值）⇒ 已忽略",
+            warn("read_gltf: 相机 {} 缺 `yfov`/`znear`/`zfar` 之一（前两者规范必填；`zfar` 可选但缺省"
+                 "意味着无限远平面，本引擎的投影构造表达不了）⇒ 已忽略",
                  i);
             continue;
         }
+        const float yfov = static_cast<float>(p["yfov"].GetDouble());
+        const float znear = static_cast<float>(p["znear"].GetDouble());
+        const float zfar = static_cast<float>(p["zfar"].GetDouble());
+        if (!(yfov > 0.0f) || !(znear > 0.0f) || !(zfar > znear))
+        {
+            warn("read_gltf: 相机 {} 的 `yfov`/`znear`/`zfar` 越界（yfov={} znear={} zfar={}；规范要求"
+                 " yfov > 0、znear > 0、zfar > znear）⇒ 已忽略",
+                 i,
+                 yfov,
+                 znear,
+                 zfar);
+            continue;
+        }
+        float aspect = 1.0f; // 缺 `aspectRatio` 的占位值（待视口纠正）
+        if (p.HasMember("aspectRatio") && p["aspectRatio"].IsNumber() && p["aspectRatio"].GetDouble() > 0.0)
+        {
+            aspect = static_cast<float>(p["aspectRatio"].GetDouble());
+        }
+        else if (warned_aspect_ == false)
+        {
+            warn("read_gltf: 相机 {} 缺（或非正）`aspectRatio` —— 规范里该键可选、应由视口决定 ⇒ 暂用 "
+                 "1.0 占位；绑定窗口 / View 后 `Camera::set_aspect_ratio` 会按帧缓冲尺寸重算投影"
+                 "（本提示只出现一次）",
+                 i);
+            warned_aspect_ = true;
+        }
         auto camera = Camera::create();
-        camera->set_perspective(static_cast<float>(p["yfov"].GetDouble()),
-                                static_cast<float>(p["aspectRatio"].GetDouble()),
-                                static_cast<float>(p["znear"].GetDouble()),
-                                static_cast<float>(p["zfar"].GetDouble()));
+        camera->set_perspective(yfov, aspect, znear, zfar);
         cameras_[i] = camera;
     }
 }
@@ -1003,21 +1795,11 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         }
         else
         {
-            // 节点 `matrix` = **相机→世界**（写出器口径，对齐 glTF：相机看本地 −Z）⇒ 引擎的视图矩阵是
-            // **世界空间**（world→view）⇒ 先把祖先乘回去得世界矩阵，再由 eye/center/up 三要素表达。
+            // 节点局部变换（`matrix` 或 TRS）= **相机→世界**（写出器口径，对齐 glTF：相机看本地 −Z）
+            // ⇒ 引擎的视图矩阵是**世界空间**（world→view）⇒ 先把祖先乘回去得世界矩阵，再由
+            // eye/center/up 三要素表达。
             mat4 local;
-            if (value.HasMember("matrix") && value["matrix"].IsArray() && value["matrix"].Size() == 16u)
-            {
-                auto* out = reinterpret_cast<float*>(&local);
-                for (rapidjson::SizeType m = 0; m < 16u; ++m)
-                {
-                    out[m] = static_cast<float>(value["matrix"][m].GetDouble());
-                }
-            }
-            else if (value.HasMember("matrix"))
-            {
-                warn("read_gltf: 相机节点 {} 的 `matrix` 不是 16 个数 ⇒ 按「相机在原点看 −Z」处理", index);
-            }
+            local_matrix(value, index, local);
             const mat4 world = ancestor_world_ * local;
             const vec3 eye(world[3][0], world[3][1], world[3][2]);
             const vec3 backward(world[2][0], world[2][1], world[2][2]); // 本地 +Z 在世界里的方向
@@ -1106,27 +1888,18 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
             node = light;
         }
     }
-    else if (value.HasMember("matrix"))
+    else if (value.HasMember("matrix") || value.HasMember("translation") || value.HasMember("rotation")
+             || value.HasMember("scale"))
     {
+        // 变换形态：`matrix` 或 TRS（二选一，见 local_matrix）。两者都缺 ⇒ 不建变换节点。
         auto transform = MatrixTransform::create();
-        if (value["matrix"].IsArray() && value["matrix"].Size() == 16u)
-        {
-            auto* out = reinterpret_cast<float*>(&transform->matrix);
-            for (rapidjson::SizeType i = 0; i < 16u; ++i)
-            {
-                out[i] = static_cast<float>(value["matrix"][i].GetDouble());
-            }
-        }
-        else
-        {
-            warn("read_gltf: node {} 的 matrix 不是 16 个数 ⇒ 按单位变换处理", index);
-        }
+        local_matrix(value, index, transform->matrix);
         node = transform;
         group = transform;
 
         if (value.HasMember("mesh"))
         {
-            // 规范允许 node 同时有 matrix 与 mesh（写出器自己不出这种形态）⇒ 几何挂到该变换之下
+            // 规范允许 node 同时有变换与 mesh（写出器自己不出这种形态）⇒ 几何挂到该变换之下
             if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr)
             {
                 transform->add_child(geometry);
@@ -1144,17 +1917,6 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         group = plain;
     }
 
-    // ⚠️ 读侧只认 `matrix`：**非灯**节点的 `translation` / `rotation` / `scale` 不读（写出器也
-    //    只出 `matrix`）⇒ 有则提示一次，避免"静默丢变换"（外来文件常见 TRS 形态）。
-    if (warned_trs_ == false && dynamic_cast<const Light*>(node.get()) == nullptr
-        && (value.HasMember("translation") || value.HasMember("rotation") || value.HasMember("scale")))
-    {
-        warn("read_gltf: 节点 {} 用了 TRS（translation/rotation/scale）—— 当前只读 `matrix` ⇒ 已忽略"
-             "（灯节点除外：灯的 TRS 就是它的位置 / 朝向）",
-             index);
-        warned_trs_ = true;
-    }
-
     if (node == nullptr)
     {
         building_[index] = 0u;
@@ -1169,18 +1931,11 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         }
         else
         {
-            // 祖先世界变换累积：相机视图矩阵要用它把**局部** `matrix` 还原成**世界**矩阵
-            //（`matrix` 缺省即恒等 ⇒ 值不变）。
+            // 祖先世界变换累积：相机视图矩阵要用它把**局部**变换还原成**世界**矩阵
+            //（变换缺省即恒等 ⇒ 值不变）。
             const mat4 saved_ancestor = ancestor_world_;
             mat4 local;
-            if (value.HasMember("matrix") && value["matrix"].IsArray() && value["matrix"].Size() == 16u)
-            {
-                auto* out = reinterpret_cast<float*>(&local);
-                for (rapidjson::SizeType m = 0; m < 16u; ++m)
-                {
-                    out[m] = static_cast<float>(value["matrix"][m].GetDouble());
-                }
-            }
+            local_matrix(value, index, local);
             ancestor_world_ = saved_ancestor * local;
             for (const auto& child : value["children"].GetArray())
             {
@@ -1288,7 +2043,7 @@ ref_ptr<Object> Reader::build()
 
 } // namespace
 
-ref_ptr<Object> read_gltf(const Path& filename)
+ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options)
 {
     std::string json_text;
     std::vector<std::uint8_t> bin_chunk;
@@ -1346,68 +2101,81 @@ ref_ptr<Object> read_gltf(const Path& filename)
         }
     }
 
-    // 二进制载荷：`buffers[0].uri` 有 ⇒ **Data URI**（内联）或外部文件（相对**产物目录**）；
-    // 无 ⇒ GLB 的 BIN chunk（规范：无 `uri` ⇒ GLB MUST 含一个 BIN chunk）
-    std::vector<std::uint8_t> bin;
+    // 二进制载荷（G7：**多 buffer** 逐个解析，索引与 `buffers[]` 一一对应）：
+    //   `uri` 有 ⇒ **Data URI**（内联）或外部文件（相对**产物目录**）；
+    //   `uri` 无 ⇒ GLB 的 BIN chunk —— 按规范只有 0 号 buffer 可以这样（GLB MUST 恰好一个 buffer）。
+    std::vector<std::vector<std::uint8_t>> buffers;
     if (doc.HasMember("buffers") && doc["buffers"].IsArray() && doc["buffers"].Size() > 0u)
     {
-        const rapidjson::Value& buffer = doc["buffers"][0];
-        if (buffer.HasMember("uri"))
+        const rapidjson::Value& list = doc["buffers"];
+        buffers.assign(list.Size(), {});
+        for (rapidjson::SizeType i = 0; i < list.Size(); ++i)
         {
-            if (!buffer["uri"].IsString())
+            const rapidjson::Value& buffer = list[i];
+            std::vector<std::uint8_t>& payload = buffers[i];
+            if (buffer.HasMember("uri"))
             {
-                warn("read_gltf: `buffers[0].uri` 不是字符串");
-                return nullptr;
+                if (!buffer["uri"].IsString())
+                {
+                    warn("read_gltf: `buffers[{}].uri` 不是字符串", i);
+                    return nullptr;
+                }
+                const std::string uri = buffer["uri"].GetString();
+                if (uri.rfind(kDataUriPrefix, 0) == 0)
+                {
+                    // `{Compat, Embedded}`：`data:[<mime>];base64,<载荷>`。
+                    // ⚠️ 只读 `;base64,` 形态 —— 我们只产这一种；百分号编码的 data URI 虽合法但不读
+                    //   （fail-closed，不猜）。媒体类型不校验（`application/octet-stream` 与
+                    //   `application/gltf-buffer` 实测都被官方校验器接受）。
+                    const std::size_t marker = uri.find(kBase64Marker);
+                    if (marker == std::string::npos)
+                    {
+                        warn("read_gltf: `buffers[{}].uri` 是 Data URI 但缺 `{}` 标记 ⇒ 拒绝读取",
+                             i,
+                             kBase64Marker);
+                        return nullptr;
+                    }
+                    const std::size_t offset = marker + std::strlen(kBase64Marker);
+                    if (!detail::base64_decode(uri.data() + offset, uri.size() - offset, payload))
+                    {
+                        warn("read_gltf: `buffers[{}].uri` 的 base64 载荷不合法"
+                             "（长度 / 字符表 / 填充位）⇒ 拒绝读取",
+                             i);
+                        return nullptr;
+                    }
+                }
+                else
+                {
+                    const Path bin_path = file_path(filename) / Path(uri);
+                    if (!read_file_bytes(bin_path, payload))
+                    {
+                        return nullptr;
+                    }
+                }
             }
-            const std::string uri = buffer["uri"].GetString();
-            if (uri.rfind(kDataUriPrefix, 0) == 0)
+            else if (i == 0u && !bin_chunk.empty())
             {
-                // `{Compat, Embedded}`：`data:[<mime>];base64,<载荷>`。
-                // ⚠️ 只读 `;base64,` 形态 —— 我们只产这一种；百分号编码的 data URI 虽合法但不读
-                //   （fail-closed，不猜）。媒体类型不校验（`application/octet-stream` 与
-                //   `application/gltf-buffer` 实测都被官方校验器接受）。
-                const std::size_t marker = uri.find(kBase64Marker);
-                if (marker == std::string::npos)
-                {
-                    warn("read_gltf: `buffers[0].uri` 是 Data URI 但缺 `{}` 标记 ⇒ 拒绝读取",
-                         kBase64Marker);
-                    return nullptr;
-                }
-                const std::size_t payload = marker + std::strlen(kBase64Marker);
-                if (!detail::base64_decode(uri.data() + payload, uri.size() - payload, bin))
-                {
-                    warn("read_gltf: `buffers[0].uri` 的 base64 载荷不合法（长度 / 字符表 / 填充位）"
-                         "⇒ 拒绝读取");
-                    return nullptr;
-                }
+                payload = std::move(bin_chunk);
             }
             else
             {
-                const Path bin_path = file_path(filename) / Path(uri);
-                if (!read_file_bytes(bin_path, bin))
-                {
-                    return nullptr;
-                }
+                warn("read_gltf: `buffers[{}]` 无 `uri`（只有 GLB 的 0 号 buffer 可用 BIN chunk）"
+                     "⇒ 拒绝读取",
+                     i);
+                return nullptr;
             }
-        }
-        else if (!bin_chunk.empty())
-        {
-            bin = std::move(bin_chunk);
-        }
-        else
-        {
-            warn("read_gltf: `buffers[0]` 无 `uri` 但文件里没有 GLB BIN chunk");
-            return nullptr;
-        }
-        if (buffer.HasMember("byteLength") && buffer["byteLength"].GetUint64() > bin.size())
-        {
-            warn("read_gltf: `buffers[0].byteLength`（{}）超出实际载荷（{}）",
-                 buffer["byteLength"].GetUint64(), bin.size());
-            return nullptr;
+            if (buffer.HasMember("byteLength") && buffer["byteLength"].GetUint64() > payload.size())
+            {
+                warn("read_gltf: `buffers[{}].byteLength`（{}）超出实际载荷（{}）",
+                     i,
+                     buffer["byteLength"].GetUint64(),
+                     payload.size());
+                return nullptr;
+            }
         }
     }
 
-    Reader reader(std::move(doc), std::move(bin), file_path(filename));
+    Reader reader(std::move(doc), std::move(buffers), file_path(filename), options);
     return reader.build();
 }
 

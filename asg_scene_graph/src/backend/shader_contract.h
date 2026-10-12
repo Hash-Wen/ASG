@@ -49,6 +49,12 @@ inline constexpr const char* k_mr_tex = "g_mr_tex";
 inline constexpr const char* k_base_sampler = "g_base_sampler";
 inline constexpr const char* k_emissive_sampler = "g_emissive_sampler";
 inline constexpr const char* k_mr_sampler = "g_mr_sampler";
+// v6 批次 3 步 1：遮蔽贴图（glTF `occlusionTexture`，**R 通道**；**线性**数据，与 MR 同款）。
+// 现代端：独立纹理 + per-material 采样器（同 MR 的通道形态）；GL 端：独立 UNORM array + slice。
+// ⚠️ **不进 `validate_contract` 的 `required` 名单**（同 `k_mr_tex` 的处理）：T2 用户 PS 可以不用它，
+//    强制要求会拒绝既有 T2 源；内置 PS 自行声明 ⇒ 反射里存在 ⇒ 绑定生效。
+inline constexpr const char* k_occlusion_tex = "g_occlusion_tex";
+inline constexpr const char* k_occlusion_sampler = "g_occlusion_sampler";
 
 // GL 端：Texture2DArray + immutable sampler（主色 array 名为 g_tex；自发光 array 复用
 // k_emissive_tex 同名，但类型为 Texture2DArray；MR array 复用 k_mr_tex 同名，类型 Texture2DArray）。
@@ -104,7 +110,7 @@ inline constexpr const char* k_sky_sampler = "g_sky_sampler";
 inline constexpr const char* k_attrib_semantic_prefix = "ATTRIB";
 
 inline constexpr std::size_t k_modern_attribute_count = 4; // pos/uv/color/normal
-inline constexpr std::size_t k_gl_attribute_count = 10;    // + slice/emissive_slice/emissive/params/pbr/mr_slice（v5 G2）
+inline constexpr std::size_t k_gl_attribute_count = 12;    // ATTRIB0..11：pos/uv/color/normal + slice/emissive_slice/emissive/params/pbr/mr_slice/alpha_params/occlusion（v6 批次 3 步 1）
 inline constexpr std::size_t k_max_layout_elements = 16;   // DG 硬编码上限（InputLayout.h:40）
 
 // ---------------------------------------------------------------------------

@@ -30,6 +30,7 @@
 #include <asg/io/gltf.h>
 
 #include <asg/app/camera.h>    // 相机节点（`cameras[]` 用例）
+#include <asg/core/array.h>    // 读侧顶点数组断言（`Vec3Array` / `Vec2Array` / `UShortArray`）
 #include <asg/core/asset.h>    // 稳定身份 `uuid`（`{Native,External}` 用例）
 #include <asg/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
 #include <asg/nodes/geometry.h>
@@ -1508,6 +1509,103 @@ TEST_CASE("io/gltf.h 材质自发光强度：KHR_materials_emissive_strength（�
     cleanup(path);
 }
 
+// v6 批次 3 步 1「遮蔽贴图」的 **glTF 面**判据（`occlusionTexture` = glTF **核心键**、**非扩展**）：
+//   ① 无贴图 ⇒ 不写 `occlusionTexture`（强度**只能随贴图落盘** ⇒ 无贴图时无处声明，不产空键）；
+//   ② 非法强度（规范 `minimum: 0`）⇒ 写 `index` 但**不写** `strength`（宁可丢倍率也不产非法文件）；
+//   ③ 贴图 + 非默认强度 ⇒ `occlusionTexture.{index,strength}` 如实写 + 读回灌（往返保真）。
+//
+// 产物 `asg_gltf_occlusion.gltf` 由 CTest 的 `gltf_external_validate_occlusion` 交给
+// **官方 Khronos glTF-Validator** 判卷（第三方判据；见 tests/CMakeLists.txt）。
+TEST_CASE("io/gltf.h 材质遮蔽贴图：occlusionTexture（无贴图不写 + 越界不写 strength + 往返）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_occlusion.gltf");
+    const auto bin_path = temp_path("asg_gltf_occlusion.bin");
+    const auto png_path = temp_path("asg_gltf_occlusion_tex0.png");
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+
+    // 2×2 RGBA8 遮蔽贴图（R 通道 = 遮蔽因子；与上面纹理用例同款裸字节填充）。
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            bytes[i * 4u + 0] = 128u; // R = 遮蔽
+            bytes[i * 4u + 1] = 255u;
+            bytes[i * 4u + 2] = 255u;
+            bytes[i * 4u + 3] = 255u;
+        }
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM
+    auto image = asg::Image::create(pixels);
+
+    // --- ① 无贴图 ⇒ 不写 `occlusionTexture` -----------------------------------
+    {
+        auto material = asg::Material::create();
+        material->occlusion_strength = 0.5f; // 无贴图 ⇒ 该强度无落点（不写键、也不造空对象）
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE_FALSE(doc["materials"][0].HasMember("occlusionTexture"));
+    }
+
+    // --- ② 非法强度（负值）⇒ 写 `index`、不写 `strength` ------------------------
+    {
+        auto material = asg::Material::create();
+        material->occlusion_image = image;
+        material->occlusion_strength = -1.0f;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE(doc["materials"][0].HasMember("occlusionTexture"));
+        REQUIRE(doc["materials"][0]["occlusionTexture"].HasMember("index"));
+        REQUIRE_FALSE(doc["materials"][0]["occlusionTexture"].HasMember("strength"));
+    }
+
+    // --- ③ 贴图 + 强度 0.25 ⇒ 如实写 + 往返保真 --------------------------------
+    // ⚠️ 本段**必须是最后一次写出**：CTest 的校验器用例判的就是落盘产物。
+    {
+        auto material = asg::Material::create();
+        material->occlusion_image = image;
+        material->occlusion_strength = 0.25f; // 二进制精确 ⇒ 可直接比
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        const auto& occlusion = doc["materials"][0]["occlusionTexture"];
+        REQUIRE(occlusion.HasMember("index"));
+        REQUIRE(occlusion["index"].GetInt() == 0);
+        REQUIRE(occlusion.HasMember("strength"));
+        REQUIRE(occlusion["strength"].GetDouble() == 0.25); // 二进制精确
+
+        // 往返
+        const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+        REQUIRE(reread != nullptr);
+        REQUIRE(reread->children().size() == 1u);
+        const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        REQUIRE(read_geometry->material != nullptr);
+        REQUIRE(read_geometry->material->occlusion_image != nullptr);
+        REQUIRE(read_geometry->material->occlusion_strength == 0.25f);
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+}
+
 // 读侧的非规范取值：借**自家产物改一个串**（不手写 glTF 结构，避免与几何/缓冲约定耦合）。
 TEST_CASE("io/gltf.h 材质半透明：读侧未知 `alphaMode` 按 OPAQUE（不静默）", "[io][gltf]")
 {
@@ -1545,4 +1643,725 @@ TEST_CASE("io/gltf.h 材质半透明：读侧未知 `alphaMode` 按 OPAQUE（不
     REQUIRE(read_geometry->material->alpha_cutoff == 0.75f);
 
     cleanup(path);
+}
+
+// ---------------------------------------------------------------------------
+// 原生读器（桥出局后，见 `.ai_scratch/gltf_native/red_list.md`）的三条真实缺口：
+//   G1 `byteStride`：**顶点属性**视图规范要求显式给元素间距（ToyCar 给的就是紧凑 12 / 8）
+//      ⇒ 既认"恰等于元素大小"，也认**交错**（间距 > 元素大小）；越界按"末元素 + 元素大小"判。
+//   G2 非灯节点 TRS：`translation` / `rotation` / `scale` 合成 M = T · R · S（列主序）。
+//   G6 `primitive.mode`：非 4（TRIANGLES）⇒ **fail-closed**（绝不按三角形错连几何）。
+// 缓冲用**外部 `.bin`**（不手写 base64）：字节布局按偏移显式写出，判据才可逐条核对。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 读侧缺口：byteStride（紧凑 + 交错）/ 非灯 TRS / primitive.mode", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_stride.gltf");
+    const auto bin_path = temp_path("asg_gltf_stride.bin");
+    cleanup(path);
+    cleanup(bin_path);
+
+    // 缓冲布局（128 B）：
+    //   [ 0, 36) POSITION   3 × VEC3 float，视图 `byteStride` = 12（紧凑 + 显式间距）
+    //   [36, 60) TEXCOORD_0 3 × VEC2 float，视图 `byteStride` = 8
+    //   [60, 66) indices    3 × UNSIGNED_SHORT
+    //   [68,128) 交错       3 × 20 B（pos 12 + uv 8），视图 `byteStride` = 20
+    std::vector<std::uint8_t> bin(128u, 0u);
+    const auto put_floats = [&bin](std::size_t offset, const std::vector<float>& values) {
+        for (std::size_t i = 0u; i < values.size(); ++i)
+        {
+            std::memcpy(bin.data() + offset + i * sizeof(float), &values[i], sizeof(float));
+        }
+    };
+    put_floats(0u, {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f}); // 三角形
+    put_floats(36u, {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f});
+    const std::uint16_t index_values[3] = {0u, 1u, 2u};
+    std::memcpy(bin.data() + 60u, index_values, sizeof(index_values));
+    put_floats(68u, {10.0f, 0.0f, 0.0f, 0.1f, 0.2f,   // 交错顶点 0
+                     11.0f, 0.0f, 0.0f, 0.3f, 0.4f,   // 交错顶点 1
+                     10.0f, 1.0f, 0.0f, 0.5f, 0.6f}); // 交错顶点 2
+    {
+        std::ofstream out(bin_path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+    }
+
+    // mesh0 = 紧凑（12 / 8）+ 节点 TRS；mesh1 = 交错（20）
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+               R"("nodes":[)"
+               R"({"mesh":0,"translation":[1,2,3],)"
+               R"("rotation":[0,0,0.70710678118654752,0.70710678118654752],"scale":[2,2,2]},)"
+               R"({"mesh":1}],)"
+               R"("buffers":[{"uri":"asg_gltf_stride.bin","byteLength":128}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":36,"byteStride":12},)"
+               R"({"buffer":0,"byteOffset":36,"byteLength":24,"byteStride":8},)"
+               R"({"buffer":0,"byteOffset":60,"byteLength":6},)"
+               R"({"buffer":0,"byteOffset":68,"byteLength":60,"byteStride":20}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":3},)"
+               R"({"bufferView":1,"componentType":5126,"type":"VEC2","count":3},)"
+               R"({"bufferView":2,"componentType":5123,"type":"SCALAR","count":3},)"
+               R"({"bufferView":3,"byteOffset":0,"componentType":5126,"type":"VEC3","count":3},)"
+               R"({"bufferView":3,"byteOffset":12,"componentType":5126,"type":"VEC2","count":3}],)"
+               R"("meshes":[)"
+               R"({"primitives":[{"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2,"mode":4}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":3,"TEXCOORD_0":4},"indices":2}]}]})";
+    }
+
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 2u);
+
+    // G2：T=(1,2,3) · R=绕 Z 90° · S=2 ⇒ M 的三列 = R·S 的列，平移在第 4 列（列主序）
+    const auto transform = root->children()[0].cast<asg::MatrixTransform>();
+    REQUIRE(transform != nullptr);
+    const auto* m = reinterpret_cast<const float*>(&transform->matrix);
+    REQUIRE(std::abs(m[0] - 0.0f) < 1e-5f);  // R·S·e_x = 2·(0,1,0)
+    REQUIRE(std::abs(m[1] - 2.0f) < 1e-5f);
+    REQUIRE(std::abs(m[4] + 2.0f) < 1e-5f);  // R·S·e_y = 2·(-1,0,0)
+    REQUIRE(std::abs(m[5] - 0.0f) < 1e-5f);
+    REQUIRE(std::abs(m[10] - 2.0f) < 1e-5f); // R·S·e_z = (0,0,2)
+    REQUIRE(std::abs(m[12] - 1.0f) < 1e-5f); // 平移
+    REQUIRE(std::abs(m[13] - 2.0f) < 1e-5f);
+    REQUIRE(std::abs(m[14] - 3.0f) < 1e-5f);
+
+    // G1 ①：紧凑 + 显式 byteStride（12 / 8）—— 间距恰等于元素大小
+    REQUIRE(transform->children().size() == 1u);
+    const auto compact = transform->children()[0].cast<asg::Geometry>();
+    REQUIRE(compact != nullptr);
+    const auto positions = compact->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(positions != nullptr);
+    REQUIRE(positions->size() == 3u);
+    REQUIRE((*positions)[1].x == 1.0f);
+    REQUIRE((*positions)[2].y == 1.0f);
+    const auto uvs = compact->tex_coord_array.cast<asg::Vec2Array>();
+    REQUIRE(uvs != nullptr);
+    REQUIRE((*uvs)[2].y == 1.0f);
+    const auto indices = compact->indices.cast<asg::UShortArray>();
+    REQUIRE(indices != nullptr);
+    REQUIRE((*indices)[2] == 2u);
+
+    // G1 ②：交错（byteStride 20 > 元素大小 12 / 8）—— 逐元素按 stride 递进、按 accessor 偏移取
+    const auto interleaved = root->children()[1].cast<asg::Geometry>();
+    REQUIRE(interleaved != nullptr);
+    const auto stride_positions = interleaved->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(stride_positions != nullptr);
+    REQUIRE(stride_positions->size() == 3u);
+    REQUIRE((*stride_positions)[0].x == 10.0f);
+    REQUIRE((*stride_positions)[1].x == 11.0f); // 第 2 个元素 = 基址 + 1 × stride
+    REQUIRE((*stride_positions)[2].y == 1.0f);
+    const auto stride_uvs = interleaved->tex_coord_array.cast<asg::Vec2Array>();
+    REQUIRE(stride_uvs != nullptr);
+    REQUIRE(std::abs((*stride_uvs)[2].x - 0.5f) < 1e-6f); // accessor.byteOffset = 12 起
+    REQUIRE(std::abs((*stride_uvs)[2].y - 0.6f) < 1e-6f);
+
+    cleanup(path);
+    cleanup(bin_path);
+
+    // G6：`mode` = 1（LINES）**不是三角拓扑** ⇒ 该 mesh 跳过 ⇒ 唯一根节点建不出 ⇒ nullptr
+    //     （对照：`mode` = 5/6（STRIP/FAN）会被**精确三角面片化** —— 见下面「三角面片化」用例）
+    const auto mode_path = temp_path("asg_gltf_mode.gltf");
+    cleanup(mode_path);
+    {
+        std::ofstream out(mode_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"mode":1}]}]})";
+    }
+    REQUIRE(asg::read_gltf(mode_path.string()) == nullptr);
+    cleanup(mode_path);
+}
+
+// ---------------------------------------------------------------------------
+// G7 多 buffer / 多 primitive（同上清单）：
+//   - 多 buffer：`bufferViews[].buffer` 指向哪个载荷就用哪个（各 buffer 的 `uri` 独立解析）；
+//   - 多 primitive：glTF 的 mesh 是**按材质切分**的一组 primitive ⇒ 每个建一个 `Geometry`，
+//     > 1 时包一层 `Group`；**单 primitive 形态节点树不变**（写出器唯一形态 ⇒ 往返不受影响）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 读侧缺口：多 buffer / 多 primitive", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_multi.gltf");
+    const auto bin_a = temp_path("asg_gltf_multi_a.bin");
+    const auto bin_b = temp_path("asg_gltf_multi_b.bin");
+    cleanup(path);
+    cleanup(bin_a);
+    cleanup(bin_b);
+
+    // 两个 36 B 载荷：三角形 A（x 起点 0）与三角形 B（x 起点 5）—— 值不同才能证明"取对了 buffer"
+    const auto write_triangle = [](const std::filesystem::path& file, const std::vector<float>& values) {
+        std::vector<std::uint8_t> bytes(values.size() * sizeof(float));
+        std::memcpy(bytes.data(), values.data(), bytes.size());
+        std::ofstream out(file, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    write_triangle(bin_a, {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f});
+    write_triangle(bin_b, {5.0f, 0.0f, 0.0f, 6.0f, 0.0f, 0.0f, 5.0f, 1.0f, 0.0f});
+
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        // mesh0 = 两个 primitive（**跨 buffer**）；mesh1 = 单 primitive（buffer 1）
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+               R"("nodes":[{"mesh":0},{"mesh":1}],)"
+               R"("buffers":[)"
+               R"({"uri":"asg_gltf_multi_a.bin","byteLength":36},)"
+               R"({"uri":"asg_gltf_multi_b.bin","byteLength":36}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":36,"byteStride":12},)"
+               R"({"buffer":1,"byteOffset":0,"byteLength":36,"byteStride":12}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":3},)"
+               R"({"bufferView":1,"componentType":5126,"type":"VEC3","count":3}],)"
+               R"("meshes":[)"
+               R"({"primitives":[{"attributes":{"POSITION":0}},{"attributes":{"POSITION":1}}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":1}}]}]})";
+    }
+
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 2u);
+
+    // 多 primitive ⇒ 一层 `Group` 包住两个 `Geometry`，顺序与文件一致
+    const auto multi = root->children()[0].cast<asg::Group>();
+    REQUIRE(multi != nullptr);
+    REQUIRE(multi->children().size() == 2u);
+    const auto first = multi->children()[0].cast<asg::Geometry>();
+    REQUIRE(first != nullptr);
+    const auto first_positions = first->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(first_positions != nullptr);
+    REQUIRE((*first_positions)[1].x == 1.0f); // 来自 buffer 0（三角形 A）
+    const auto second = multi->children()[1].cast<asg::Geometry>();
+    REQUIRE(second != nullptr);
+    const auto second_positions = second->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(second_positions != nullptr);
+    REQUIRE((*second_positions)[0].x == 5.0f); // 来自 buffer 1（三角形 B）
+    REQUIRE((*second_positions)[1].x == 6.0f);
+
+    // 单 primitive ⇒ 仍是 `Geometry`（不额外包 `Group` ⇒ 自身往返的节点树不变）
+    const auto single = root->children()[1].cast<asg::Geometry>();
+    REQUIRE(single != nullptr);
+    const auto single_positions = single->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(single_positions != nullptr);
+    REQUIRE((*single_positions)[0].x == 5.0f);
+
+    // fail-closed：`bufferViews[].buffer` 越界 ⇒ 该 accessor 读不出 ⇒ 该 mesh 整体跳过 ⇒ nullptr
+    //（⚠️ 放在 cleanup 之前：该文件的 buffer `uri` 还要读得到 `bin_a`，否则失败原因就不是"越界"了）
+    const auto bad_path = temp_path("asg_gltf_bad_buffer.gltf");
+    cleanup(bad_path);
+    {
+        std::ofstream out(bad_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("buffers":[{"uri":"asg_gltf_multi_a.bin","byteLength":36}],)"
+               R"("bufferViews":[{"buffer":9,"byteOffset":0,"byteLength":36,"byteStride":12}],)"
+               R"("accessors":[{"bufferView":0,"componentType":5126,"type":"VEC3","count":3}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]})";
+    }
+    REQUIRE(asg::read_gltf(bad_path.string()) == nullptr);
+
+    cleanup(path);
+    cleanup(bin_a);
+    cleanup(bin_b);
+    cleanup(bad_path);
+}
+
+// ---------------------------------------------------------------------------
+// G4 相机可选字段（同上清单）：规范里 `yfov` + `znear` 必填，`aspectRatio` / `zfar` 可选。
+//   缺 `aspectRatio` ⇒ 规范说应由**视口**决定 ⇒ 1.0 占位（绑定窗口后 `Camera::set_aspect_ratio`
+//     自动纠正）；实测真实资产 ToyCar 的 **8 个相机全缺这一键** ⇒ 修前它们**一个都读不回来**。
+//   缺 `zfar` ⇒ 规范要求无限远平面，本引擎 `perspective()` 表达不了 ⇒ 仍 fail-closed（忽略该相机）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 读侧缺口：相机 `aspectRatio` 可选 / `zfar` 仍必填", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_camera_optional.gltf");
+    cleanup(path);
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        // 相机 0：缺 `aspectRatio`（ToyCar 形态）⇒ 应读回，aspect = 1.0 占位
+        // 相机 1：缺 `zfar` ⇒ 应忽略（节点退化为空 `Group`，而不是被当成相机）
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+               R"("nodes":[{"camera":0},{"camera":1}],)"
+               R"("cameras":[)"
+               R"({"type":"perspective","perspective":{"yfov":0.9,"znear":0.001,"zfar":2}},)"
+               R"({"type":"perspective","perspective":{"yfov":0.9,"znear":0.001}}]})";
+    }
+
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 2u);
+    const auto camera = root->children()[0].cast<asg::Camera>();
+    REQUIRE(camera != nullptr);
+    REQUIRE(camera->aspect_ratio() == 1.0f); // 占位值（待视口纠正）
+    REQUIRE(root->children()[1].cast<asg::Camera>() == nullptr);
+
+    cleanup(path);
+
+    // 取值域守卫：`zfar <= znear`（规范要求 zfar > znear）⇒ 忽略，不产出退化投影矩阵
+    const auto degenerate_path = temp_path("asg_gltf_camera_degenerate.gltf");
+    cleanup(degenerate_path);
+    {
+        std::ofstream out(degenerate_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"camera":0}],)"
+               R"("cameras":[{"type":"perspective",)"
+               R"("perspective":{"yfov":0.9,"aspectRatio":1.5,"znear":1,"zfar":1}}]})";
+    }
+    REQUIRE(asg::read_gltf(degenerate_path.string()).cast<asg::Camera>() == nullptr);
+    cleanup(degenerate_path);
+}
+
+// ---------------------------------------------------------------------------
+// G8 分量类型（`.ai_scratch/gltf_native/red_list.md`）：此前只认 4 组组合
+//（FLOAT VEC3 / FLOAT VEC2 / USHORT SCALAR / UINT SCALAR），其余一律 warn + 丢属性。
+// 现在按"元素布局"通用读取：核心规范允许的类型 + `KHR_mesh_quantization` 的量化形态，
+// **归一化整数按规范反量化**成 float（本引擎的顶点属性一律 float 数组）。
+//   - 归一化 `UNSIGNED_BYTE` VEC4 顶点色 ⇒ ÷255；归一化 `SHORT` VEC3 法线 ⇒ ÷32767（有符号钳 −1）；
+//   - `UNSIGNED_BYTE` 索引 ⇒ 拓宽到 `uint16`；
+//   - `VEC4` 浮点顶点色 ⇒ 只取前三分量（`float3 color` 无处放 alpha）；
+//   - 不受支持的组合 / `FLOAT SCALAR` ⇒ fail-closed。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 读侧缺口：accessor 分量类型（量化解量化 / UBYTE 索引 / VEC4 顶点色）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_component.gltf");
+    const auto bin_path = temp_path("asg_gltf_component.bin");
+    cleanup(path);
+    cleanup(bin_path);
+
+    // 缓冲布局（120 B）：
+    //   [ 0, 36) POSITION  3 × FLOAT VEC3（stride 12）
+    //   [36, 48) COLOR_0   3 × UNSIGNED_BYTE VEC4 **归一化**（stride 4）
+    //   [48, 66) NORMAL    3 × SHORT VEC3 **归一化**（stride 6）
+    //   [66, 69) indices   3 × UNSIGNED_BYTE
+    //   [72,120) COLOR_0   3 × FLOAT VEC4（stride 16）
+    std::vector<std::uint8_t> bin(120u, 0u);
+    const auto put_floats = [&bin](std::size_t offset, const std::vector<float>& values) {
+        for (std::size_t i = 0u; i < values.size(); ++i)
+        {
+            std::memcpy(bin.data() + offset + i * sizeof(float), &values[i], sizeof(float));
+        }
+    };
+    put_floats(0u, {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f});
+    const std::uint8_t colors[12] = {255u, 0u,   0u,   255u,  // ⇒ (1, 0, 0)
+                                     0u,   255u, 0u,   255u,  // ⇒ (0, 1, 0)
+                                     0u,   0u,   255u, 255u}; // ⇒ (0, 0, 1)
+    std::memcpy(bin.data() + 36u, colors, sizeof(colors));
+    const std::int16_t normals[9] = {32767, 0, 0, 0, -32767, 0, 0, 0, 16384}; // ⇒ (1,0,0) / (0,−1,0) / (0,0,0.5)
+    std::memcpy(bin.data() + 48u, normals, sizeof(normals));
+    const std::uint8_t indices[3] = {0u, 1u, 2u};
+    std::memcpy(bin.data() + 66u, indices, sizeof(indices));
+    put_floats(72u, {0.5f, 0.25f, 0.125f, 0.75f, 0.5f, 0.25f, 0.125f, 0.75f, 0.5f, 0.25f, 0.125f, 0.75f});
+    {
+        std::ofstream out(bin_path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+    }
+
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+               R"("nodes":[{"mesh":0},{"mesh":1}],)"
+               R"("buffers":[{"uri":"asg_gltf_component.bin","byteLength":120}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":36,"byteStride":12},)"
+               R"({"buffer":0,"byteOffset":36,"byteLength":12,"byteStride":4},)"
+               R"({"buffer":0,"byteOffset":48,"byteLength":18,"byteStride":6},)"
+               R"({"buffer":0,"byteOffset":66,"byteLength":3},)"
+               R"({"buffer":0,"byteOffset":72,"byteLength":48,"byteStride":16}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":3},)"
+               R"({"bufferView":1,"componentType":5121,"type":"VEC4","count":3,"normalized":true},)"
+               R"({"bufferView":2,"componentType":5122,"type":"VEC3","count":3,"normalized":true},)"
+               R"({"bufferView":3,"componentType":5121,"type":"SCALAR","count":3},)"
+               R"({"bufferView":4,"componentType":5126,"type":"VEC4","count":3}],)"
+               R"("meshes":[)"
+               R"({"primitives":[{"attributes":{"POSITION":0,"COLOR_0":1,"NORMAL":2},"indices":3}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":0,"COLOR_0":4}}]}]})";
+    }
+
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 2u);
+
+    const auto lit = root->children()[0].cast<asg::Geometry>();
+    REQUIRE(lit != nullptr);
+    // 归一化 UNSIGNED_BYTE VEC4 ⇒ 前三分量 ÷255
+    const auto lit_colors = lit->color_array.cast<asg::Vec3Array>();
+    REQUIRE(lit_colors != nullptr);
+    REQUIRE((*lit_colors)[0].x == 1.0f);
+    REQUIRE((*lit_colors)[1].y == 1.0f);
+    REQUIRE((*lit_colors)[2].z == 1.0f);
+    // 归一化 SHORT VEC3 ⇒ ÷32767（有符号）
+    const auto lit_normals = lit->normal_array.cast<asg::Vec3Array>();
+    REQUIRE(lit_normals != nullptr);
+    REQUIRE((*lit_normals)[0].x == 1.0f);
+    REQUIRE((*lit_normals)[1].y == -1.0f);
+    REQUIRE(std::abs((*lit_normals)[2].z - 16384.0f / 32767.0f) < 1e-6f); // 16384/32767 ≈ 0.5000153
+    // UNSIGNED_BYTE 索引 ⇒ 拓宽到 uint16
+    const auto lit_indices = lit->indices.cast<asg::UShortArray>();
+    REQUIRE(lit_indices != nullptr);
+    REQUIRE((*lit_indices)[2] == 2u);
+
+    // VEC4 浮点顶点色 ⇒ 只取前三分量（alpha 无处存放）
+    const auto plain = root->children()[1].cast<asg::Geometry>();
+    REQUIRE(plain != nullptr);
+    const auto plain_colors = plain->color_array.cast<asg::Vec3Array>();
+    REQUIRE(plain_colors != nullptr);
+    REQUIRE((*plain_colors)[0].x == 0.5f);
+    REQUIRE((*plain_colors)[0].y == 0.25f);
+    REQUIRE((*plain_colors)[0].z == 0.125f);
+
+    cleanup(path);
+    cleanup(bin_path);
+
+    // fail-closed：不受支持的组合（`MAT3`）与"本引擎只拿 SCALAR 表索引"（FLOAT SCALAR）
+    //   两者都在解析 bufferView 之前就被拒 ⇒ 不需要任何缓冲定义
+    const auto unsupported_path = temp_path("asg_gltf_unsupported.gltf");
+    cleanup(unsupported_path);
+    {
+        std::ofstream out(unsupported_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+               R"("accessors":[{"componentType":5126,"type":"MAT3","count":1}]})";
+    }
+    REQUIRE(asg::read_gltf(unsupported_path.string()) == nullptr);
+    cleanup(unsupported_path);
+
+    const auto float_scalar_path = temp_path("asg_gltf_float_scalar.gltf");
+    cleanup(float_scalar_path);
+    {
+        std::ofstream out(float_scalar_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],)"
+               R"("accessors":[{"componentType":5126,"type":"SCALAR","count":3,"bufferView":0}]})";
+    }
+    REQUIRE(asg::read_gltf(float_scalar_path.string()) == nullptr);
+    cleanup(float_scalar_path);
+}
+
+// ---------------------------------------------------------------------------
+// G9 `sparse`：此前满文件 `warn + 整 mesh 失败`。规范里 `sparse` 是"在**稠密基底**之上打补丁"，
+// 且 accessor 的 `bufferView` **可缺省**（⇒ 全零基底）。`indices` / `values` 各自**紧凑**、无 stride。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 读侧缺口：accessor `sparse`（有基底 / 无基底 / 越界补丁 fail-closed）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_sparse.gltf");
+    const auto bin_path = temp_path("asg_gltf_sparse.bin");
+    cleanup(path);
+    cleanup(bin_path);
+
+    // 缓冲布局（96 B）：
+    //   [ 0, 36) 基底 POSITION 3 × FLOAT VEC3（stride 12）= (0,0,0) (1,0,0) (0,1,0)
+    //   [36, 48) 补丁值 ×1 VEC3 = (9,9,9)（无 stride）
+    //   [48, 52) 补丁索引 UNSIGNED_BYTE = [1]
+    //   [52, 56) 补丁索引 UNSIGNED_SHORT = [0, 2]
+    //   [56, 92) 补丁值 ×3 VEC3 = (1,1,1) (0,0,0) (3,3,3)
+    //   [92, 96) 补丁索引 UNSIGNED_BYTE = [5, 1, 2]（5 越界 ⇒ 负例用）
+    std::vector<std::uint8_t> bin(96u, 0u);
+    const auto put_floats = [&bin](std::size_t offset, const std::vector<float>& values) {
+        for (std::size_t i = 0u; i < values.size(); ++i)
+        {
+            std::memcpy(bin.data() + offset + i * sizeof(float), &values[i], sizeof(float));
+        }
+    };
+    put_floats(0u, {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f});
+    put_floats(36u, {9.0f, 9.0f, 9.0f});
+    bin[48] = 1u;
+    const std::uint16_t patch_indices[2] = {0u, 2u};
+    std::memcpy(bin.data() + 52u, patch_indices, sizeof(patch_indices));
+    put_floats(56u, {1.0f, 1.0f, 1.0f, 3.0f, 3.0f, 3.0f, 7.0f, 7.0f, 7.0f});
+    const std::uint8_t bad_indices[3] = {5u, 1u, 2u};
+    std::memcpy(bin.data() + 92u, bad_indices, sizeof(bad_indices));
+    {
+        std::ofstream out(bin_path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(bin.data()), static_cast<std::streamsize>(bin.size()));
+    }
+
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1]}],)"
+               R"("nodes":[{"mesh":0},{"mesh":1}],)"
+               R"("buffers":[{"uri":"asg_gltf_sparse.bin","byteLength":96}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":36,"byteStride":12},)"
+               R"({"buffer":0,"byteOffset":36,"byteLength":12},)"
+               R"({"buffer":0,"byteOffset":48,"byteLength":4},)"
+               R"({"buffer":0,"byteOffset":52,"byteLength":4},)"
+               R"({"buffer":0,"byteOffset":56,"byteLength":36}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":3,)"
+               R"("sparse":{"count":1,"indices":{"bufferView":2,"componentType":5121},)"
+               R"("values":{"bufferView":1}}},)"
+               R"({"componentType":5126,"type":"VEC3","count":3,)"
+               R"("sparse":{"count":2,"indices":{"bufferView":3,"componentType":5123},)"
+               R"("values":{"bufferView":4}}}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":1}}]}]})";
+    }
+
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 2u);
+
+    // 有基底：仅第 2 个顶点被补成 (9,9,9)
+    const auto patched = root->children()[0].cast<asg::Geometry>();
+    REQUIRE(patched != nullptr);
+    const auto patched_positions = patched->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(patched_positions != nullptr);
+    REQUIRE(patched_positions->size() == 3u);
+    REQUIRE((*patched_positions)[0].x == 0.0f);
+    REQUIRE((*patched_positions)[0].y == 0.0f);
+    REQUIRE((*patched_positions)[1].x == 9.0f);
+    REQUIRE((*patched_positions)[1].y == 9.0f);
+    REQUIRE((*patched_positions)[2].y == 1.0f);
+
+    // 无 `bufferView` ⇒ **全零基底**，再按补丁覆盖 0 号与 2 号顶点
+    const auto sparse_only = root->children()[1].cast<asg::Geometry>();
+    REQUIRE(sparse_only != nullptr);
+    const auto sparse_positions = sparse_only->vertex_array.cast<asg::Vec3Array>();
+    REQUIRE(sparse_positions != nullptr);
+    REQUIRE((*sparse_positions)[0].x == 1.0f);
+    REQUIRE((*sparse_positions)[1].x == 0.0f); // 未被补丁覆盖 ⇒ 零
+    REQUIRE((*sparse_positions)[1].y == 0.0f);
+    REQUIRE((*sparse_positions)[2].x == 3.0f);
+
+    cleanup(path);
+    cleanup(bin_path);
+
+    // 越界补丁索引（`count` = 3，索引 5）⇒ 该 accessor 拒绝 ⇒ 该 mesh 跳过 ⇒ 整读 nullptr
+    const auto bad_path = temp_path("asg_gltf_sparse_bad.gltf");
+    const auto bad_bin_path = temp_path("asg_gltf_sparse_bad.bin");
+    cleanup(bad_path);
+    cleanup(bad_bin_path);
+    {
+        // 16 B：[0,1) 补丁索引 UNSIGNED_BYTE = [5]；[4,16) 补丁值 ×1 VEC3 = (7,7,7)
+        std::vector<std::uint8_t> bad_bin(16u, 0u);
+        bad_bin[0] = 5u;
+        const float patch_value[3] = {7.0f, 7.0f, 7.0f};
+        std::memcpy(bad_bin.data() + 4u, patch_value, sizeof(patch_value));
+        std::ofstream out(bad_bin_path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(bad_bin.data()), static_cast<std::streamsize>(bad_bin.size()));
+    }
+    {
+        std::ofstream out(bad_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("buffers":[{"uri":"asg_gltf_sparse_bad.bin","byteLength":16}],)"
+               R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":1},)"
+               R"({"buffer":0,"byteOffset":4,"byteLength":12}],)"
+               R"("accessors":[{"componentType":5126,"type":"VEC3","count":3,)"
+               R"("sparse":{"count":1,"indices":{"bufferView":0,"componentType":5121},)"
+               R"("values":{"bufferView":1}}}],)"
+               R"("meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}]})";
+    }
+    REQUIRE(asg::read_gltf(bad_path.string()) == nullptr);
+    cleanup(bad_path);
+    cleanup(bad_bin_path);
+}
+
+// ---------------------------------------------------------------------------
+// ① 三角面片化：`mode` = 5（STRIP）/ 6（FAN）⇒ 按规范精确展开为三角形列表 ——
+//    条带的绕序逐面交替，扇形恒为 `(0, i+1, i+2)`；0~3（点 / 线）不是三角拓扑 ⇒ 跳过。
+// ② `GltfReadOptions::missing_normal`（默认 `None` = 不补）：`Smooth` = **顶点法线**（面法线面积
+//    加权累加到共享顶点 ⇒ 顶点数不变）/ `Flat` = **面法线**（逐面一个法线 ⇒ 必须**拆点**成非索引几何）。
+// 用一个"帐篷"（两个三角面共享 0 号与 3 号顶点）同时验证"累加"（Smooth 的共享顶点 ≠ 面法线）
+// 与"逐面不同"（Flat 的 A / B 两组法线不同）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 三角面片化（strip/fan）+ 缺 NORMAL 补法线（顶点 / 面）", "[io][gltf]")
+{
+    const auto modes_path = temp_path("asg_gltf_modes.gltf");
+    const auto modes_bin = temp_path("asg_gltf_modes.bin");
+    cleanup(modes_path);
+    cleanup(modes_bin);
+    const auto tent_path = temp_path("asg_gltf_tent.gltf");
+    const auto tent_bin = temp_path("asg_gltf_tent.bin");
+    cleanup(tent_path);
+    cleanup(tent_bin);
+
+    // --- ① 三角面片化（56 B：4 顶点 + 4 索引）----------------------------------
+    //   [ 0, 48) POSITION 4 × FLOAT VEC3（stride 12）：(0,0,0) (1,0,0) (1,1,0) (0,1,0)
+    //   [48, 56) indices  4 × UNSIGNED_SHORT：[0, 1, 2, 3]
+    std::vector<std::uint8_t> modes_bin_bytes(56u, 0u);
+    const float quad[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    std::memcpy(modes_bin_bytes.data(), quad, sizeof(quad));
+    const std::uint16_t quad_indices[4] = {0u, 1u, 2u, 3u};
+    std::memcpy(modes_bin_bytes.data() + 48u, quad_indices, sizeof(quad_indices));
+    {
+        std::ofstream out(modes_bin, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(modes_bin_bytes.data()),
+                  static_cast<std::streamsize>(modes_bin_bytes.size()));
+    }
+    {
+        std::ofstream out(modes_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0,1,2]}],)"
+               R"("nodes":[{"mesh":0},{"mesh":1},{"mesh":2}],)"
+               R"("buffers":[{"uri":"asg_gltf_modes.bin","byteLength":56}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":48,"byteStride":12},)"
+               R"({"buffer":0,"byteOffset":48,"byteLength":8}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":4},)"
+               R"({"bufferView":1,"componentType":5123,"type":"SCALAR","count":4}],)"
+               // mesh0 = STRIP、mesh1 = FAN、mesh2 = 无索引 STRIP（顶点序即隐式索引）
+               R"("meshes":[)"
+               R"({"primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":5}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":6}]},)"
+               R"({"primitives":[{"attributes":{"POSITION":0},"mode":5}]}]})";
+    }
+
+    const auto modes_root = asg::read_gltf(modes_path.string()).cast<asg::Group>();
+    REQUIRE(modes_root != nullptr);
+    REQUIRE(modes_root->children().size() == 3u);
+
+    // STRIP [0,1,2,3] ⇒ (0,1,2) + (2,1,3)（第二面绕序交替）
+    const auto strip = modes_root->children()[0].cast<asg::Geometry>();
+    REQUIRE(strip != nullptr);
+    const auto strip_indices = strip->indices.cast<asg::UShortArray>();
+    REQUIRE(strip_indices != nullptr);
+    REQUIRE(strip_indices->size() == 6u);
+    REQUIRE((*strip_indices)[0] == 0u);
+    REQUIRE((*strip_indices)[1] == 1u);
+    REQUIRE((*strip_indices)[2] == 2u);
+    REQUIRE((*strip_indices)[3] == 2u);
+    REQUIRE((*strip_indices)[4] == 1u);
+    REQUIRE((*strip_indices)[5] == 3u);
+
+    // FAN [0,1,2,3] ⇒ (0,1,2) + (0,2,3)
+    const auto fan = modes_root->children()[1].cast<asg::Geometry>();
+    REQUIRE(fan != nullptr);
+    const auto fan_indices = fan->indices.cast<asg::UShortArray>();
+    REQUIRE(fan_indices != nullptr);
+    REQUIRE(fan_indices->size() == 6u);
+    REQUIRE((*fan_indices)[3] == 0u);
+    REQUIRE((*fan_indices)[4] == 2u);
+    REQUIRE((*fan_indices)[5] == 3u);
+
+    // 无索引 STRIP ⇒ 隐式 0..3 ⇒ 三角形与上同
+    const auto implicit_strip = modes_root->children()[2].cast<asg::Geometry>();
+    REQUIRE(implicit_strip != nullptr);
+    const auto implicit_indices = implicit_strip->indices.cast<asg::UShortArray>();
+    REQUIRE(implicit_indices != nullptr);
+    REQUIRE(implicit_indices->size() == 6u);
+    REQUIRE((*implicit_indices)[4] == 1u);
+    REQUIRE((*implicit_indices)[5] == 3u);
+
+    cleanup(modes_path);
+    cleanup(modes_bin);
+
+    // --- ② 补法线（92 B：4 顶点 + UV + 6 索引 = 两个共享 0/3 号顶点的三角面）-----
+    //   [ 0, 48) POSITION   4 × FLOAT VEC3：(0,0,0) (1,0,0) (0,1,0) (0.5,0.5,1)
+    //   [48, 80) TEXCOORD_0 4 × FLOAT VEC2：(0,0) (1,0) (0,1) (0.5,0.5)
+    //   [80, 92) indices    6 × UNSIGNED_SHORT：A = (0,1,3)、B = (0,3,2)
+    // 期望面法线：A = normalize(0,−1,0.5)、B = normalize(−1,0,0.5)
+    std::vector<std::uint8_t> tent_bytes(92u, 0u);
+    const float tent_positions[12] = {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.5f, 0.5f, 1.0f};
+    std::memcpy(tent_bytes.data(), tent_positions, sizeof(tent_positions));
+    const float tent_uvs[8] = {0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.5f, 0.5f};
+    std::memcpy(tent_bytes.data() + 48u, tent_uvs, sizeof(tent_uvs));
+    const std::uint16_t tent_indices[6] = {0u, 1u, 3u, 0u, 3u, 2u};
+    std::memcpy(tent_bytes.data() + 80u, tent_indices, sizeof(tent_indices));
+    {
+        std::ofstream out(tent_bin, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(reinterpret_cast<const char*>(tent_bytes.data()),
+                  static_cast<std::streamsize>(tent_bytes.size()));
+    }
+    {
+        std::ofstream out(tent_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],)"
+               R"("nodes":[{"mesh":0}],)"
+               R"("buffers":[{"uri":"asg_gltf_tent.bin","byteLength":92}],)"
+               R"("bufferViews":[)"
+               R"({"buffer":0,"byteOffset":0,"byteLength":48,"byteStride":12},)"
+               R"({"buffer":0,"byteOffset":48,"byteLength":32,"byteStride":8},)"
+               R"({"buffer":0,"byteOffset":80,"byteLength":12}],)"
+               R"("accessors":[)"
+               R"({"bufferView":0,"componentType":5126,"type":"VEC3","count":4},)"
+               R"({"bufferView":1,"componentType":5126,"type":"VEC2","count":4},)"
+               R"({"bufferView":2,"componentType":5123,"type":"SCALAR","count":6}],)"
+               R"("meshes":[{"primitives":[)"
+               R"({"attributes":{"POSITION":0,"TEXCOORD_0":1},"indices":2}]}]})";
+    }
+
+    const auto face_a = asg::normalize(asg::vec3(0.0f, -1.0f, 0.5f));
+    const auto face_b = asg::normalize(asg::vec3(-1.0f, 0.0f, 0.5f));
+
+    // 默认（`missing_normal = None`）⇒ 不补：无 NORMAL 属性就应该没有法线数组
+    {
+        const auto plain = asg::read_gltf(tent_path.string()).cast<asg::Geometry>();
+        REQUIRE(plain != nullptr);
+        REQUIRE(plain->normal_array == nullptr);
+    }
+
+    // Smooth（顶点法线）：顶点数不变；共享顶点 = 两个面法线的归一化之和，独享顶点 = 该面法线
+    {
+        asg::GltfReadOptions options;
+        options.missing_normal = asg::GltfNormalSource::Smooth;
+        const auto smooth = asg::read_gltf(tent_path.string(), options).cast<asg::Geometry>();
+        REQUIRE(smooth != nullptr);
+        const auto normals = smooth->normal_array.cast<asg::Vec3Array>();
+        REQUIRE(normals != nullptr);
+        REQUIRE(normals->size() == 4u);
+        const auto shared = asg::normalize(face_a + face_b);
+        REQUIRE(std::abs((*normals)[0].x - shared.x) < 1e-5f);
+        REQUIRE(std::abs((*normals)[0].y - shared.y) < 1e-5f);
+        REQUIRE(std::abs((*normals)[0].z - shared.z) < 1e-5f);
+        REQUIRE(std::abs((*normals)[3].x - shared.x) < 1e-5f); // 3 号顶点同样被两面共享
+        REQUIRE(std::abs((*normals)[1].x - face_a.x) < 1e-5f); // 独享 ⇒ 就是面法线
+        REQUIRE(std::abs((*normals)[1].y - face_a.y) < 1e-5f);
+        REQUIRE(std::abs((*normals)[2].x - face_b.x) < 1e-5f);
+        REQUIRE(std::abs((*normals)[2].z - face_b.z) < 1e-5f);
+    }
+
+    // Flat（面法线）：拆点 ⇒ 6 顶点、索引清空、位置 / UV 按面复制、法线逐面相同
+    {
+        asg::GltfReadOptions options;
+        options.missing_normal = asg::GltfNormalSource::Flat;
+        const auto flat = asg::read_gltf(tent_path.string(), options).cast<asg::Geometry>();
+        REQUIRE(flat != nullptr);
+        REQUIRE(flat->indices == nullptr);
+        const auto positions = flat->vertex_array.cast<asg::Vec3Array>();
+        const auto normals = flat->normal_array.cast<asg::Vec3Array>();
+        const auto uvs = flat->tex_coord_array.cast<asg::Vec2Array>();
+        REQUIRE(positions != nullptr);
+        REQUIRE(normals != nullptr);
+        REQUIRE(uvs != nullptr);
+        REQUIRE(positions->size() == 6u);
+        REQUIRE(normals->size() == 6u);
+        REQUIRE(uvs->size() == 6u);
+        REQUIRE((*positions)[0].x == 0.0f);  // A 的第一个角 = 原 0 号顶点
+        REQUIRE((*positions)[1].x == 1.0f);  // A 的第二个角 = 原 1 号顶点
+        REQUIRE((*positions)[2].z == 1.0f);  // A 的第三个角 = 原 3 号顶点
+        REQUIRE((*positions)[3].x == 0.0f);  // B 的第一个角 = 原 0 号顶点（拆点复制）
+        REQUIRE((*positions)[5].y == 1.0f);  // B 的第三个角 = 原 2 号顶点
+        REQUIRE((*uvs)[3].x == 0.0f);        // UV 随顶点一起复制
+        REQUIRE((*uvs)[5].x == 0.0f);
+        REQUIRE((*uvs)[5].y == 1.0f);
+        REQUIRE(std::abs((*normals)[0].y - face_a.y) < 1e-5f); // 前三个角 = 面 A 法线
+        REQUIRE(std::abs((*normals)[2].y - face_a.y) < 1e-5f);
+        REQUIRE(std::abs((*normals)[3].x - face_b.x) < 1e-5f); // 后三个角 = 面 B 法线
+        REQUIRE(std::abs((*normals)[5].z - face_b.z) < 1e-5f);
+    }
+
+    cleanup(tent_path);
+    cleanup(tent_bin);
 }

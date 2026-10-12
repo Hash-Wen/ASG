@@ -33,6 +33,8 @@ struct VSInput
     float  mr_slice       : ATTRIB9; // MR 贴图 texture array slice index（v5 G2 收尾）
     float3 alpha_params   : ATTRIB10; // 半透明参数（v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 a，
                                   // z = BLEND 开关 ⇒ PS 据此输出真 alpha）
+    float2 occlusion      : ATTRIB11; // 遮蔽（v6 批次 3 步 1：x = occlusion array slice，y = 遮蔽强度；
+                                  // 两值合并为一个 float2 属性，见 vertex_layout.h）
 };
 
 AsgPSInput main(in VSInput vs_input)
@@ -50,5 +52,6 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.mr             = vs_input.mr;
     ps_output.mr_slice       = vs_input.mr_slice;
     ps_output.alpha_params   = vs_input.alpha_params;
+    ps_output.occlusion      = vs_input.occlusion;
     return ps_output;
 }

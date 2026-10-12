@@ -6,13 +6,14 @@
 //   - InputLayout 4 元素（pos/uv/color/normal，stride 44，无 slice 属性）；
 //   - 资源变量：SceneAttribs(MVP, VS) + LightParams(PS) + DrawItem(per-draw 槽, **仅 VS**；
 //     v4 F.4 走甲后 PS 不再声明，值经 AsgPSInput 传入) 三个 DYNAMIC，
-//     以及 g_base_tex / g_emissive_tex / g_mr_tex（独立纹理，PS, MUTABLE）与 g_base_sampler /
-//     g_emissive_sampler / g_mr_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
+//     以及 g_base_tex / g_emissive_tex / g_mr_tex / g_occlusion_tex（独立纹理，PS, MUTABLE）与
+//     g_base_sampler / g_emissive_sampler / g_mr_sampler / g_occlusion_sampler（per-material 采样器，
+//     PS, MUTABLE，**非 combined**）；
 //   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组 **64KB 块**（每块 256 槽 × 256B，64KB 是
 //     D3D11 constant buffer 硬上限），块数按需增长（上限 k_draw_item_max_blocks）；写块在该块被任何
 //     Commit 引用**之前**一次性 Map(DISCARD) 完成，随后每 draw 只 SetBufferOffset（跨块时重绑缓冲）；
 //   - 每材质一个 SRB（含该材质的纹理/采样器 + MVP/灯参/本路径槽缓冲），按
-//     (**PSO**, base_tex, emissive_tex, sampler) 缓存、每路径各一份；
+//     (**PSO**, base_tex, emissive_tex, mr_tex, occlusion_tex, sampler) 缓存、每路径各一份；
 //   - v4 F.4b（T2a/T2b）：材质可指定**自定义着色程序**（`Material::shader`）→ 按 shader 名缓存独立 PSO；
 //     **同一入口按文件形态自动分轨**：给了 `#pragma vertex` = T2b（用户 VS + 用户 PS），
 //     否则 = T2a（复用内置 vs_shader_，只换 PS）；两侧均经契约校验，失败回退内置 PSO。
@@ -145,6 +146,7 @@ public:
                                                    Diligent::ITextureView* base_srv,
                                                    Diligent::ITextureView* emissive_srv,
                                                    Diligent::ITextureView* mr_srv,
+                                                   Diligent::ITextureView* occlusion_srv,
                                                    Diligent::ITextureView* ibl_irradiance_srv,
                                                    Diligent::ITextureView* ibl_prefiltered_srv,
                                                    Diligent::ITextureView* ibl_brdf_srv,
@@ -228,9 +230,11 @@ private:
     std::vector<std::map<const void*, size_t>> slot_binding_memo_;
     Diligent::RefCntAutoPtr<Diligent::ISampler> default_sampler_;
 
-    // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, mr SRV, sampler)，值是**每路径一个** SRB。
+    // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, mr SRV, occlusion SRV, sampler)，
+    // 值是**每路径一个** SRB。
     // PSO 进键是必须的：SRB 由 PSO 创建，缺该维度会让不同 shader 复用同一 SRB（跨 PSO 错绑）。
-    using MaterialKey = std::tuple<const void*, const void*, const void*, const void*, const void*>;
+    using MaterialKey =
+        std::tuple<const void*, const void*, const void*, const void*, const void*, const void*>;
     std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
 };
 

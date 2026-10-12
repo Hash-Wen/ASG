@@ -100,3 +100,38 @@ TEST_CASE("state/material.h compare 覆盖半透明字段（材质去重键）",
     both_diff->alpha_cutoff = 0.1f;
     REQUIRE(mode_diff->compare(*both_diff) != 0);
 }
+
+// v6 批次 3 步 1：遮蔽（glTF `occlusionTexture`）的**数据面**三条（同 emissive_strength 的范式）：
+//   ① 默认 = 无贴图 + **规范默认强度 1.0**（与 glTF 读侧"缺键即 1.0"一致 ⇒ 往返恒等）；
+//   ② 深拷贝（拷贝构造 + clone）都要带上新字段；
+//   ③ `compare` 覆盖（漏比 ⇒ 遮蔽不同却共用材质 ⇒ 静默错渲染）。
+TEST_CASE("state/material.h 遮蔽：默认（无贴图 + 强度 1.0）+ 克隆保留 + compare 覆盖", "[state]")
+{
+    const auto material = asg::Material::create();
+    REQUIRE(material->occlusion_image == nullptr);
+    REQUIRE(material->occlusion_strength == 1.0f);
+
+    auto typed = asg::Material::create();
+    typed->occlusion_image = asg::Image::create();
+    typed->occlusion_strength = 0.6f;
+
+    const auto copy_ctor = asg::Material::create(*typed);
+    REQUIRE(copy_ctor->occlusion_image != nullptr);
+    REQUIRE(copy_ctor->occlusion_strength == 0.6f);
+
+    const auto cloned_object = typed->clone(asg::CopyOp{});
+    const auto cloned = cloned_object.cast<asg::Material>();
+    REQUIRE(cloned != nullptr);
+    REQUIRE(cloned->occlusion_image != nullptr);
+    REQUIRE(cloned->occlusion_strength == 0.6f);
+
+    // 仅贴图不同 / 仅强度不同 ⇒ 都不得相等（材质去重键必须区分）
+    auto image_diff = asg::Material::create();
+    image_diff->occlusion_image = asg::Image::create();
+    REQUIRE(material->compare(*image_diff) != 0);
+
+    auto strength_diff = asg::Material::create();
+    strength_diff->occlusion_strength = 0.25f;
+    REQUIRE(material->compare(*strength_diff) != 0);
+    REQUIRE(strength_diff->compare(*material) != 0);
+}

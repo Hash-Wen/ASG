@@ -14,6 +14,194 @@
 
 ---
 
+## [v6 C60] 批次 3 步骤 1：`occlusionTexture`（AO）**整链落地** —— 零扰动 + 四端对拍 + 真实资产
+
+**日期**：2026-10-12 ｜ **依据**：`roadmap_v6.md` §C.1 **批次 3**（`V6.2` 步 1 → `V6.9` 前半）；评估页 `planning/normal_ao.md`（`C59`）按 `N2` ① 分期开工。
+
+**变更**（**四段整链**；`N4` ① ⇒ **不碰 T1** —— 遮蔽只喂内置材质，`asg_abi.hlsli` / `AsgFragmentIn` **一行不改**）：
+
+- **`io`（读 + 写）**：`gltf_read.cpp` 读 `occlusionTexture`（`strength` 域校验：负数 / NaN ⇒ 不采用 + 提示一次，同 `emissiveStrength` 口径）；
+  `gltf.cpp` **写** `occlusionTexture` —— `strength` 只挂在贴图内部 ⇒ **无贴图则整键不写**、默认 `1.0` 不写（逐字节确定 + 往返保真）= **`V6.9` 前半**。
+- **`state`**：`Material::occlusion_image` + `occlusion_strength`（规范默认 1.0）；取值口 = `backend/material_util.h::occlusion_factor()`，两条路径共用（防双轨漂移）。
+- **现代端**：per-material SRB 新变量 `g_occlusion_tex`（**线性**独立纹理，与 MR 同款 —— 非 sRGB）+ per-draw 槽 `g_occlusion.x`（强度，经 `AsgPSInput` **走甲**传 PS）。
+- **GL 端**：**第 4 条** `Texture2DArray`（`RGBA8_UNORM` 线性 + 白层兜底）+ slice / 强度**合并**为一个 `float2` 折进顶点
+  （`ATTRIB11`，stride `104 → 112`，GL 属性 `11 → 12`，DG 上限 16 ⇒ 余 4；按 `N5` ① 合并口径省一个属性位）。
+- **PS**：**只乘环境 / 间接光项** `lerp(1, tex.r, strength)`（直接光不乘，glTF 语义）；无贴图 ⇒ 白层 `.r = 1` ⇒ **乘 1（浮点精确）**。
+
+**判据**：
+
+- `gpu_ao_diff`（`--scene ao --env-intensity 1 --expect-replica differ`）：程序化 `R = 0` 遮蔽图 ⇒ 与"不挂"基线**必须不同**
+  （`--views 1` 实测 `max=106` / 超限 2.84%）—— **唯一能抓住"遮蔽在四端共同静默失效"的判据**（那种情况跨端依旧一致、既有场景全绿）。
+- `gpu_ao_asset`：**FlightHelmet**（CC0，5 材质全带 AO，随验证仓自带）⇒ **真实资产端到端**（读入 → 材质 → 现代端独立纹理 / GL 第 4 条 array + `ATTRIB11` → PS 乘环境项），
+  四端 6 视角一致；与程序化档分工互补（那边判"是否生效"，这边判"真资产四端一致"）。
+- **零扰动**：无 AO 贴图的全部既有场景（`materials` / `transform` / `grid` / `toycar` / `t1` / `t1mr` / 各 `alpha*`）**逐位不变**（由"白层 ×1"构造保证）。
+- **单测**：`[gltf]` **24 用例 / 835 断言**（含读写往返 + `strength` 非法值）、材质字段默认值；**全量 114 用例 / 1783 断言**通过。
+- **门禁**：**GPU 39/39**（新增 `gpu_ao_diff` / `gpu_ao_asset`）+ **非 GPU 19/19**。
+
+**附带修复（同轮实测暴露）**：ToyCar 的 glTF **自带** `occlusionTexture`（`ToyCar.gltf:526`）⇒ `--scene t1mr`（T1 复刻 × 真 MR 贴图）**四端同时**不逐位一致
+（`max=72` / 1.82% / `maxblob` 0.67%，`gpu_t1mr` 全红）—— 根因 = **T1 不暴露遮蔽**（`N4` / `D82`）而内置 PS 乘、复刻不乘。
+处置：`t1mr` 在**构建期中性化**该自由度（`build_t1mr` 统一入口 + `clear_occlusion_rec`）⇒ 逐位对拍只测 MR 真贴图那**一个**变量；污染点同步写进 `record.hlsl` 注释。
+另：`model_viewer` 补 **exe 同目录**相对路径兜底（与 `scene_diff::build_toycar` 同手法）⇒ 任意工作目录启动不再报 `Unable to open file`。
+
+**未做**：步 2 法线（`B` 路线 `ddx/ddy`）· 步 3 切线（按需）· `V6.9` 后半（`normalTexture` 落盘）· 真实资产 AO 的 A/B（需"剥掉遮蔽"的副本，记 `backlog`）。
+
+---
+
+## [v6 C59] 批次 3 步骤 0：`V6.2` 法线 / 切线 / AO **落地评估页**（不动代码）
+
+**日期**：2026-10-12 ｜ **依据**：`roadmap_v6.md` §C.1 **批次 3**（`V6.2` → `V6.9`）+ `:111` 评估门槛；`state_gaps.md` **G-2/G-3**。
+
+**新建 `planning/normal_ao.md`**（评估页；`docs/README.md` 文档地图已同步）：
+
+- **范围收窄（关键降险）= 不碰 T1 冻结契约** —— `state_gaps.md:47` 的前提是"新增材质输入**若进** `asg_abi.hlsli`"，
+  而实测**内置 PS 不 include ABI 头、不用 ABI 采样函数**（`record.hlsl` / `record_ps_gl*.hlsl` 自持 `g_*_tex` 声明；
+  全仓仅 `user/t1_replica.hlsl:16` include ABI）⇒ **法线 / AO 只喂内置材质 ⇒ ABI 面零改动**（与 D82「额外纹理不做、扩展走 T2」同一结论）。
+- **现状取证（glTF 侧五段全无 = 全新通道）**：⚠️ **读取侧只有原生 glTF 读器**（`GltfReaderWriter`）——
+  **数据桥不读 glTF**（`k_extensions` 不含 glTF，`assimp_reader_writer.cpp:65-71`）⇒ **本项不动桥**。
+  材质无字段（`material.h:45/51/82`）· 现代端 per-material SRB（`material_srb` `modern_pipeline.cpp:595`）·
+  GL 端 3 条 array + slice 折顶点（`geometry_cache.cpp:240/243/245`、`vertex_layout.h:24/27/39`）·
+  glTF 无 `normalTexture`/`occlusionTexture`（0 命中）、`TANGENT` 未落字段（`gltf_read.cpp:677`）。
+- **成本对照**：TBN 路线 **A 显式 `TANGENT`**（现代 `44→56` / GL `104→116`，**两条路径各 +12 B/顶点**，另需读 glTF `TANGENT`=G11）
+  vs **B `ddx/ddy` 兜底**（**零顶点带宽**）⇒ **建议先 B**（试金石 `female02` 硬边实测决定是否升 A）；
+  GL 端**不增 PSO 维度**（新增贴图跟随材质采样器，仍 `2×3×2 = 12`）⇒ 成本只在**顶点 slice 属性**。
+
+**待拍板 `N1`~`N6`**：TBN 路线（`A`/`B`）· 分期（AO 先 / 三件一起）· `normalScale`/`occlusionStrength` 是否落盘 ·
+是否暴露 T1 · slice 属性合并 · `V6.9` 是否同期。**本步不动任何代码**。
+
+---
+
+## [v6 C58] glTF 原生读器批次 4：`mode` 5/6 精确三角面片化（取代 C54「非 4 全跳过」）+ G10 缺 `NORMAL` 补法线
+
+**日期**：2026-10-10 ｜ **依据**：缺口清单 **G6 演进** / **G10**（`.ai_scratch/gltf_native/red_list.md`）；`roadmap_v6.md` §B.2 **V6.11**。
+
+**变更**（`asg_scene_graph/src/io/gltf_read.cpp` / `include/asg/io/gltf.h`）：
+
+- **G6 三角面片化**：`mode` = 5（TRIANGLE_STRIP）/ 6（TRIANGLE_FAN）**不再整块跳过** —— 按规范**精确展开**为
+  三角形列表（STRIP 绕序逐面交替、FAN 恒 `(0, i+1, i+2)`；无索引 ⇒ 隐式序列 `0..n-1`；输出索引宽度自适应）。
+  这是**无损拓扑规范化**（不是「猜拓扑」，也不是多边形三角化 —— glTF 无 n 边形 `mode`）⇒ 恢复 C54 误拦的合法资产。
+  **无开关**：唯一正确行为是展开，原 `GltfReadOptions::triangulate_strip_fan`（默认开）**已删**（无消费者）。
+  `0~3`（点 / 线）不是三角拓扑 ⇒ **仍跳过**（fail-closed）。
+- **G10 补法线**：新增 `GltfReadOptions::missing_normal`（`None` 默认 / `Smooth` 顶点法线 / `Flat` 面法线）。
+  `Flat` 需**拆点**（逐面一个法线 ⇒ 非索引几何）；退化面 / 孤立顶点按 `(0,0,1)` 占位 + 提示一次。
+
+**判据**：
+
+- 新增单测 `io/gltf.h 三角面片化（strip/fan）+ 缺 NORMAL 补法线`：STRIP / FAN / 隐式索引三种拓扑**逐索引**核对；
+  `Smooth` 共享顶点 = 两面法线归一化之和、`Flat` **拆点** 6 顶点（位置 / UV / 法线逐面复制）。
+- C54 的 G6 负例改用 `mode` = 1（LINES）⇒ **仍跳过**（原 `mode=5` 断言随开关删除而失效）。
+- `[gltf]` **23 用例 / 812 断言**；非 GPU 全量 **112 用例 / 1750 断言**通过（**GPU 组未复跑** —— 本次仅读侧 + 单测改动）。
+
+**取代**：C54 的 G6 口径（「非 4 = TRIANGLES ⇒ 该 mesh 跳过」）**已被本节的「5/6 精确三角化」取代**；点 / 线仍 fail-closed。
+
+---
+
+## [v6 C57] glTF 原生读器批次 3：accessor 分量通用（量化反量化）+ `sparse`
+
+**日期**：2026-10-10 ｜ **依据**：缺口清单 **G8** / **G9**（`.ai_scratch/gltf_native/red_list.md`）；`roadmap_v6.md` §B.2 **V6.11**（与 V6.8 ③ 的量化）。
+
+**变更**（`asg_scene_graph/src/io/gltf_read.cpp`）：
+
+- **G8 accessor 分量通用**：原先只认 4 组组合（FLOAT VEC3 / FLOAT VEC2 / USHORT SCALAR / UINT SCALAR），
+  其余一律 warn + 丢属性。现在按**元素布局**通用读取 —— `FLOAT` / `BYTE` / `UNSIGNED_BYTE` / `SHORT` /
+  `UNSIGNED_SHORT` / `UNSIGNED_INT` × `SCALAR` / `VEC2` / `VEC3` / `VEC4`：
+  - `normalized` 整数按规范**反量化**成 float（`max(c / (2^(b-1) − 1), −1)` / `c / (2^b − 1)`）——
+    本引擎的顶点属性一律 float 数组，故量化在**读侧**只能"能读进来"（省内存的收益读侧拿不到）；
+  - `UNSIGNED_BYTE` / `UNSIGNED_SHORT` 索引统一**拓宽**到 `uint16`（`UNSIGNED_INT` 仍走 `uint32`）；
+  - `VEC4` 属性只取**前三分量**（`float3 color` 无处存放顶点色 alpha）⇒ 提示一次；
+  - `SCALAR` 在本引擎只表索引 ⇒ **FLOAT / 归一化 SCALAR 直接拒绝**；`MAT2/3/4` 等类型拒绝（fail-closed）；
+  - 越界判定抽成 `view_region()`（多 buffer + 两级检查，写法避免 `uint64` 加法回绕）。
+- **G9 `sparse`**：accessor 的 `bufferView` 现在**可缺省**（规范允许 ⇒ 全零基底），再按 `sparse` 打补丁；
+  `indices` / `values` 各自**紧凑**读取（无 stride），补丁索引越界 ⇒ **拒绝**（不静默越界）。
+
+**判据**：
+
+- 新增 2 条单测（`io/gltf.h 读侧缺口：accessor 分量类型…` / `…accessor sparse…`）：归一化 `UNSIGNED_BYTE`
+  VEC4 ⇒ ÷255、归一化 `SHORT` VEC3 ⇒ ÷32767、`UNSIGNED_BYTE` 索引拓宽、`VEC4` 取前三、`MAT3` / FLOAT
+  `SCALAR` ⇒ 拒绝；`sparse` 有基底（只改第 2 个顶点）/ **无基底**（全零 + 两点覆盖）/ 越界补丁 ⇒ nullptr。
+- 门禁：`[gltf]` **22 用例 / 753 断言**；**全量 55/55**（非 GPU 18 + GPU 37）。
+
+**未做（本批次余下，需拍板）**：**G10** 缺 `NORMAL` 的生成策略（生成 vs 明确拒绝）· **G11** `TANGENT` /
+`TEXCOORD_1`（无对应字段 ⇒ 要动数据模型，与 G3 同批考虑）。
+
+---
+
+## [v6 C56] 读器 G4 相机 `aspectRatio` 可选（落地）+ G3 `KHR_texture_transform` 评估页
+
+**日期**：2026-10-10 ｜ **依据**：缺口清单 **G4**（落地）与 **G3**（评估，不动代码）；`roadmap_v6.md` §B.2 **V6.11**。
+
+**① G4 落地**（`asg_scene_graph/src/io/gltf_read.cpp`，`build_cameras`）：
+
+- 规范里 `yfov` + `znear` **必填**，`aspectRatio` + `zfar` **可选**。此前本读器要求**四个全有**，缺任一就忽略
+  整个相机 —— 实测真实资产 **ToyCar 的 8 个相机全缺 `aspectRatio`**（`yfov` 8 / `zfar` 8 / `aspectRatio` **0**），
+  即它们**一个都没读回来**。
+- 修：缺（或非正）`aspectRatio` ⇒ 用 **1.0 占位** + **提示一次**。这不是"猜" —— 规范明说该键缺省应由
+  **视口**决定，而引擎已有对应机制：`Camera::set_aspect_ratio`（窗口 / View 绑定后按帧缓冲尺寸重算投影）。
+- `zfar` **仍必填**：其缺省语义是**无限远平面**，而 `maths::perspective()` 表达不了（`z_far = ∞` 会算出 NaN，
+  写出器还会把 `inf` 写进 JSON = 非法文件）⇒ 保持 fail-closed，不硬造远平面。
+- 顺带加取值域守卫（规范：`yfov > 0`、`znear > 0`、`zfar > znear`）⇒ 越界忽略，避免静默产出退化投影矩阵。
+
+**② G3 评估页**（`docs/planning/texture_transform.md`，**不动代码**）：规范形态**已联网核实**（Ratified）。
+查证结论是该扩展**挂在每个 `textureInfo`** 上（base color / emissive / MR 各一份，`matrix = T·R·S`），而
+**asg 只有一条 `f.uv`**、且契约注释（`asg_abi.hlsli:21`）把它定义为"**原始 UV**" ⇒ **三条路线全部碰 T1 冻结面
+或两端语义**（A 折进顶点 = 改 `f.uv` 语义；B 现代端走 per-draw 槽 = 动 D82 冻结槽 + GL 仍须折入 ⇒ 双轨且
+`t1_replica` 复刻轨分叉；C 不支持）。**推荐 A（两端打包期折进 UV）+ 只读不做写**；待拍板 `TT1`~`TT4`。
+
+**判据**：新增单测（缺 `aspectRatio` ⇒ 相机读回且 `aspect_ratio() == 1.0`；缺 `zfar` / `zfar <= znear` ⇒ 忽略）；
+门禁 **非 GPU 18/18 + GPU 37/37 = 全量 55/55**（ToyCar 多出 8 个相机节点后渲染门禁不回归）。
+
+---
+
+## [v6 C55] glTF 原生读器批次 2（部分）：多 `buffer` / 多 `primitive`
+
+**日期**：2026-10-10 ｜ **依据**：缺口清单 **G7**（`.ai_scratch/gltf_native/red_list.md`）；`roadmap_v6.md` §B.2 **V6.11**。
+
+**变更**（`asg_scene_graph/src/io/gltf_read.cpp`）：
+
+- **多 `buffer`**：读器改持 `std::vector<std::vector<std::uint8_t>>`；`read_gltf` **逐 buffer** 解析载荷
+  （Data URI / 外部文件 / GLB BIN chunk —— 后者按规范只允许 0 号），并逐个校验 `byteLength`；
+  `accessors[].bufferView.buffer` 与 `images[].bufferView.buffer` 都按该索引取载荷（不再一律拒非 0）。
+  越界 buffer 索引 ⇒ 该 accessor / 贴图跳过 + warn（fail-closed）。
+- **多 `primitive`**：拆出 `build_primitive(mesh, primitive_index, mesh_index)`；`build_mesh` 现在读**全部**
+  primitive —— **单 primitive 仍直接返回 `Geometry`**（写出器唯一形态 ⇒ 节点树与逐字节往返**一行不变**），
+  多个则包一层 `Group`（`Geometry` 是叶子，挂不了兄弟）。部分 primitive 失败 ⇒ 跳过并继续；
+  全失败才判该 mesh 失败。mesh `extras` 只在"1 mesh ↔ 1 geometry"时落盘（多 primitive 无 1:1 落点 ⇒ warn + 丢弃）。
+
+**判据**：
+
+- 新增单测 `io/gltf.h 读侧缺口：多 buffer / 多 primitive`（跨 buffer 的两个 primitive 取值互不串台 +
+  单 primitive 仍是 `Geometry` + `buffer` 索引越界 ⇒ 整体 `nullptr`）。
+- 门禁：`[gltf]` 单测 **19 用例 / 700 断言**全过；**全量 55/55**（非 GPU 18 + GPU 37）。
+
+**未做（本批次余下，需拍板）**：**G3** `KHR_texture_transform`（须先定"per-texture 变换 vs 单 UV 属性"
+的表达口径）· **G4** 相机 `aspectRatio` / `zfar` 可选性（须先定缺省语义）。
+
+---
+
+## [v6 C54] glTF 原生读器批次 1：`byteStride` / 非灯节点 TRS / `primitive.mode`
+
+**日期**：2026-10-10 ｜ **依据**：原生读器接管 glTF 后的缺口清单 G1/G2/G6（`.ai_scratch/gltf_native/red_list.md`，按真实资产告警排序）；`roadmap_v6.md` §B.2 **V6.11**。
+
+**变更**（`asg_scene_graph/src/io/gltf_read.cpp`）：
+
+- **G1 `byteStride`**：视图有显式元素间距不再一律拒绝 —— 主流导出器给的就是"恰等于元素大小"的紧凑间距
+  （ToyCar = 12 / 8，`bufferViewFloatVec3` / `bufferViewFloatVec2`）。缺省 / 0 = 紧凑（间距 = 元素大小）；
+  非 0 = 按该间距递进（**支持交错属性**）；非 0 但小于元素大小 ⇒ fail-closed。
+  越界判据同时修正为「末元素起点 + 元素大小 ≤ 视图尾 且 ≤ 缓冲尾」（旧式 `count × 元素大小` 对交错不成立）。
+- **G2 非灯节点 TRS**：新增 `Reader::local_matrix`（`matrix` 与 TRS **二选一**；同时出现按 `matrix` + warn），
+  按规范合成 **M = T · R · S**（列主序；非单位四元数先归一，否则 `rotate()` 会带进缩放）。
+  几何节点 / 相机位姿 / 祖先世界变换累积**同一入口** ⇒ 三处口径不会漂移。
+- **G6 `primitive.mode`**：缺省 = 4（TRIANGLES）；非 4（点 / 线 / strip / fan）⇒ **该 mesh 跳过**
+  （fail-closed —— 原先会按三角形静默错连拓扑）。
+
+**判据**：
+
+- 新增单测 `io/gltf.h 读侧缺口：byteStride（紧凑 + 交错）/ 非灯 TRS / primitive.mode`：**34 断言**
+  （紧凑 12/8 与交错 20 两种寻址逐元素取值 + `M = T·R·S` 的列与平移 + `mode=5` ⇒ 整体 `nullptr`）。
+- 门禁：非 GPU **18/18**；GPU **37/37** —— 此前 3 条红（`gpu_t1mr` / `gpu_rg_toycar_t0` / `gpu_rg_toycar_t4`，
+  均由 ToyCar 几何读不进来驱动）**全部回绿** ⇒ 全量 **55/55**。
+
+---
+
 ## [v6 C53] V6.8 批次 2 步骤 2：`EXT_texture_webp` **落地评估页**（不动代码）
 
 **日期**：2026-10-10 ｜ **依据**：`roadmap_v6.md` §B.2 **V6.8**；`target_format_mapping.md` §3.4 / §11.12。

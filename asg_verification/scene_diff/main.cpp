@@ -449,10 +449,10 @@ bool parse_options(int argc, char* argv[], Options& opts)
         }
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
             opts.scene != "alphamask" && opts.scene != "alphamask0" && opts.scene != "alphablend" &&
-            opts.scene != "alphablend1")
+            opts.scene != "alphablend1" && opts.scene != "ao")
         {
             asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
-                       "alphamask / alphamask0 / alphablend / alphablend1 (replica baseline)");
+                       "alphamask / alphamask0 / alphablend / alphablend1 / ao (replica baseline)");
             return false;
         }
     }
@@ -594,6 +594,38 @@ void set_material_shader_rec(asg::Node& node, const char* shader)
     }
 }
 
+// 清除整棵场景树的**遮蔽贴图**（`occlusion_image` 置空 + 强度复位 1.0）—— `--scene t1mr` 专用。
+//
+// 为什么必须清（2026-10-12 实测）：T1 ABI **不暴露遮蔽**（`AsgFragmentIn` 无 AO 成员，决策 N4 / D82）
+// ⇒ 内置 PS 会乘 `lerp(1, tex.r, strength)` 而 T1 复刻不会；ToyCar 的 glTF **自带
+// `occlusionTexture`**（`ToyCar.gltf:526`）⇒ `t1mr` 的"内置 vs 复刻"在**四端同时**不逐位一致
+// （实测 max=72 / 超限 1.82% / maxblob 0.67%，四端全红）。
+// 把该自由度**中性化**（无贴图 ⇒ 消费方绑白层 ⇒ `.r = 1` ⇒ 乘 1，浮点精确）后，`t1mr` 才回到
+// 它要测的那**一个**变量（`asg_sample_mr` 的真贴图路径，含 GL 端第三个 array 与 ATTRIB9 折入）。
+// 遮蔽自身的整链判据由 `--scene ao` / `aobase` 承担，不在此重复。
+void clear_occlusion_rec(asg::Node& node)
+{
+    if (auto* geometry = dynamic_cast<asg::Geometry*>(&node))
+    {
+        if (geometry->material)
+        {
+            geometry->material->occlusion_image = {};
+            geometry->material->occlusion_strength = 1.0f;
+        }
+        return;
+    }
+    if (auto* group = dynamic_cast<asg::Group*>(&node))
+    {
+        for (const auto& child : group->children())
+        {
+            if (child)
+            {
+                clear_occlusion_rec(*child);
+            }
+        }
+    }
+}
+
 // 单位立方体 + 指定主色 + 径向外法线（与 material_diff 同一做法：法线折进顶点，
 // 保证 GL 与现代化端在光照下有可比像素）。
 asg::ref_ptr<asg::Geometry> make_colored_box(asg::vec4 factor)
@@ -722,6 +754,88 @@ SceneSetup build_alpha_blend(float aspect, bool blend_panels, float panel_alpha)
     return setup;
 }
 
+// ---------------------------------------------------------------------------
+// 场景 ⑧：v6 批次 3 步 1「遮蔽（occlusionTexture）」A/B 断言场景
+// ---------------------------------------------------------------------------
+
+// 程序化**遮蔽贴图**（32×32，R 通道 = 0 全黑 ⇒ 环境 / 间接光被**完全遮蔽**）。
+// ⚠️ 三点设计依据：
+//   ① R 取 **0** 而非中间值：遮蔽以 `lerp(1, r, strength)` **只作用在环境 / 间接光项**上
+//      （glTF 语义，直接光一律不乘）。只有 R=0 才能把"环境项的全部贡献"拉成稳定可见的差异 ——
+//      真实资产的 AO 贴图普遍偏白（ToyCar 实测 mean 只差 0.08/255），拿它当判据会**平凡相同**
+//      而被 `--expect-replica differ` 判失败（假红）。
+//   ② G/B/A 无意义（PS 只取 `.r`），填 255 仅为看图时与黑区分。
+//   ③ 采样器 `Nearest` + `ClampToEdge`：均匀贴图下非必需，但**去掉 mip / 插值变量** ⇒ 判据只测
+//      "遮蔽有没有送进 shader"，不掺过滤行为（与 `make_alpha_checker_image` 同一取舍）。
+asg::ref_ptr<asg::Image> make_occlusion_image()
+{
+    constexpr std::uint32_t k_size = 32u;
+    auto pixels = asg::UBVec4Array2D::create(k_size, k_size);
+    auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+    for (std::size_t i = 0; i < static_cast<std::size_t>(k_size) * k_size; ++i)
+    {
+        bytes[i * 4u + 0] = 0u;   // R = 遮蔽因子（0 = 完全遮蔽环境 / 间接光）
+        bytes[i * 4u + 1] = 255u; // G（PS 未用）
+        bytes[i * 4u + 2] = 255u; // B（PS 未用）
+        bytes[i * 4u + 3] = 255u; // A（PS 未用）
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM（**线性**数据贴图，同 MR 约定）
+    return asg::Image::create(pixels);
+}
+
+// 一块"可挂 / 不挂遮蔽"的面板：几何与 `make_colored_box` 完全一致（含径向外法线），只差
+// `occlusion_image` —— A/B 两版之间**只有这一个自由度**。`occlusion` 为空 ⇒ 不挂（= 基线）。
+asg::ref_ptr<asg::Geometry> make_occlusion_panel(const asg::ref_ptr<asg::Image>& occlusion)
+{
+    auto geometry = make_colored_box(asg::vec4{0.82f, 0.82f, 0.82f, 1.0f});
+    if (occlusion)
+    {
+        auto sampler = asg::Sampler::create();
+        sampler->mag_filter = asg::Filter::Nearest; // 见 `make_occlusion_image` 依据 ③
+        sampler->min_filter = asg::Filter::Nearest;
+        sampler->address_mode_u = asg::AddressMode::ClampToEdge;
+        sampler->address_mode_v = asg::AddressMode::ClampToEdge;
+        geometry->material->sampler = sampler;
+        geometry->material->occlusion_image = occlusion;
+        geometry->material->occlusion_strength = 1.0f; // 规范默认；显式写出以示"不掺别的变量"
+    }
+    return geometry;
+}
+
+// 同一几何 / 相机 / 灯光，只有 `occlusion_image` 挂与不挂之别。配副本基线
+// （`with_occlusion = false`）+ `--expect-replica differ` ⇒ 断言"**遮蔽确实改变了画面**"。
+//
+// ⚠️ **它防的是什么**：四端对拍只能判"四端一致"。若遮蔽在**四端同时失效**（字段读丢、slice
+//    取错、SRB 未绑、`lerp` 被简化成恒等……），四端会**一起**退回"无遮蔽"画面 ⇒ 跨端依旧一致、
+//    门禁全绿，**一条告警都不会有**。本场景是唯一能抓住这种「共同静默失效」的判据
+//    （`docs/planning/normal_ao.md` §7 判据 ②；手法同 C51 半透明 `gpu_alpha_blend_diff`）。
+//    反向的"零扰动"（无遮蔽贴图时画面逐位不变）由既有**全部**场景覆盖 —— 它们都不挂遮蔽贴图。
+SceneSetup build_occlusion(float aspect, bool with_occlusion)
+{
+    auto root = asg::Group::create();
+
+    // 贴图**只建一次**、三块面板共享同一指针（避免同一张图进 array 多层 / 现代端重复建纹理）。
+    const asg::ref_ptr<asg::Image> occlusion =
+        with_occlusion ? make_occlusion_image() : asg::ref_ptr<asg::Image>{};
+
+    // 三块不同位置的立方面板：法线朝向不同 ⇒ 环境项（漫反射 IBL）在各自表面的贡献占比不同，
+    // 遮蔽的可见量也随之不同 —— 让整幅画面都参与判定，而非只依赖单一朝向。
+    const asg::vec3 positions[3] = {asg::vec3{-1.7f, 0.0f, 0.0f}, asg::vec3{0.0f, 0.0f, 0.0f},
+                                    asg::vec3{1.7f, 0.0f, 0.0f}};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto mt = asg::MatrixTransform::create(asg::translate(positions[i]) *
+                                               asg::scale(asg::vec3{1.6f, 1.6f, 1.6f}));
+        mt->add_child(make_occlusion_panel(occlusion));
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, 6.0f, aspect, &setup);
+    return setup;
+}
+
 // 场景 ⑦：**三联对照**（同一张 alpha 贴图、同一几何、同一相机，只有材质模式/阈值不同）
 //
 //   [左] `OPAQUE`                —— 基线：alpha 被忽略 ⇒ **一个洞都没有**
@@ -799,6 +913,25 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 
     out.scene = scene;
     out.camera = make_orbit_camera(center, radius, aspect, &out);
+    return true;
+}
+
+// `--scene t1mr` 的**唯一**构建入口（主场景与副本基线都经此，保证两侧同一套自由度处理）：
+//   `replica_shader = true`  → 挂 T1 复刻 shader（主场景）；
+//   `replica_shader = false` → 保持内置材质（`Material::shader` 为空 = 副本基线）。
+// 两者共同的前置 = **中性化遮蔽贴图**（理由见 `clear_occlusion_rec` 注释）。
+bool build_t1mr(const std::string& model_path, float aspect, bool replica_shader, SceneSetup& out)
+{
+    if (!build_toycar(model_path, aspect, out))
+    {
+        return false;
+    }
+    clear_occlusion_rec(*out.scene);
+    if (replica_shader)
+    {
+        set_material_shader_rec(*out.scene, "user/t1_replica.hlsl");
+        out.user_shader = "user/t1_replica.hlsl";
+    }
     return true;
 }
 
@@ -1092,15 +1225,9 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         // `metallicRoughnessTexture`）+ T1 材质 → 与内置逐位对拍。**补的正是** `--scene t1`
         // 覆盖不到的那条路：`t1` 的程序化几何没有 MR 贴图，只走「白层兜底」分支，
         // 而 `asg_sample_mr` 的**真贴图路径**（含 GL 端第三个 array 与 ATTRIB9 折入）此前无对拍。
-        SceneSetup setup;
-        if (!build_toycar(opts.model_path, aspect, setup))
-        {
-            return false;
-        }
-        set_material_shader_rec(*setup.scene, "user/t1_replica.hlsl");
-        setup.user_shader = "user/t1_replica.hlsl";
-        out = setup;
-        return true;
+        // ⚠️ ToyCar 自带 `occlusionTexture`，而 T1 **不暴露遮蔽** ⇒ 构建期必须中性化该自由度，
+        //    否则"内置 vs 复刻"必然不逐位一致（见 `build_t1mr` / `clear_occlusion_rec`）。
+        return build_t1mr(opts.model_path, aspect, /*replica_shader=*/true, out);
     }
     if (opts.scene == "alphamask")
     {
@@ -1140,6 +1267,18 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_alpha_blend(aspect, /*blend_panels=*/false, 0.5f);
         return true;
     }
+    if (opts.scene == "ao")
+    {
+        // 步骤 1：三块面板挂**遮蔽贴图** ⇒ 与"不挂"的基线**必须不同**（门禁 `gpu_ao_diff`）。
+        out = build_occlusion(aspect, /*with_occlusion=*/true);
+        return true;
+    }
+    if (opts.scene == "aobase")
+    {
+        // 遮蔽场景的**基线版**（不挂遮蔽贴图）：副本对拍的基线，也可单独跑（对照图）。
+        out = build_occlusion(aspect, /*with_occlusion=*/false);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -1148,7 +1287,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     }
     asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
-               "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase)",
+               "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase/ao/aobase)",
                opts.scene);
     return false;
 }
@@ -1624,7 +1763,8 @@ int main(int argc, char* argv[])
                               (opts.scene == "lights" && opts.expect_replica_differ) ||
                               opts.scene == "alphamask0" || opts.scene == "alphablend1" ||
                               (opts.scene == "alphamask" && opts.expect_replica_differ) ||
-                              (opts.scene == "alphablend" && opts.expect_replica_differ);
+                              (opts.scene == "alphablend" && opts.expect_replica_differ) ||
+                              (opts.scene == "ao" && opts.expect_replica_differ);
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -1636,16 +1776,19 @@ int main(int argc, char* argv[])
         // 基线场景与主场景**分别构建**（两份独立的 Material 对象）——否则给主场景设 shader 会
         // 同时改到基线，对拍退化成"自己比自己"。
         SceneSetup base_setup;
-        const bool base_ok = (opts.scene == "t1mr")
-                                 ? build_toycar(opts.model_path, aspect, base_setup)
-                                 : (opts.scene == "lights")
-                                       ? ((base_setup = build_lights(aspect, /*use_rig=*/false)), true)
-                                       : (opts.scene == "alphamask" || opts.scene == "alphamask0")
-                                             ? ((base_setup = build_alpha_mask(aspect, false, 0.5f)), true)
-                                             : (opts.scene == "alphablend" || opts.scene == "alphablend1")
-                                                   ? ((base_setup = build_alpha_blend(aspect, false, 0.5f)),
-                                                      true)
-                                                   : ((base_setup = build_custom("", aspect)), true);
+        const bool base_ok =
+            (opts.scene == "t1mr")
+                ? build_t1mr(opts.model_path, aspect, /*replica_shader=*/false, base_setup)
+                : (opts.scene == "lights")
+                      ? ((base_setup = build_lights(aspect, /*use_rig=*/false)), true)
+                      : (opts.scene == "alphamask" || opts.scene == "alphamask0")
+                            ? ((base_setup = build_alpha_mask(aspect, false, 0.5f)), true)
+                            : (opts.scene == "alphablend" || opts.scene == "alphablend1")
+                                  ? ((base_setup = build_alpha_blend(aspect, false, 0.5f)), true)
+                                  : (opts.scene == "ao")
+                                        ? ((base_setup = build_occlusion(aspect, /*with_occlusion=*/false)),
+                                           true)
+                                        : ((base_setup = build_custom("", aspect)), true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");
@@ -2001,21 +2144,27 @@ int main(int argc, char* argv[])
                 continue;
             }
             const DiffStats stats = diff_images(*base_it->image, *item.image, 1);
-            // 标签：`lights` 场景比的是"灯挂变换 vs 灯挂 View"，与 T1 复刻的标签不同（避免误读）。
+            // 标签按**语义**取，避免误读：`lights` 比的是"灯挂变换 vs 灯挂 View"，`ao` 比的是
+            // "不挂遮蔽 vs 挂遮蔽"，其余（t1 / t1mr / alphamask / alphablend）是"内置 vs 复刻/基线"。
             const bool lights_ab = (opts.scene == "lights");
-            const bool matched = lights_ab
-                                     ? report_pair("replica", "flatlights", "riglights", stats, 1, 0.0,
-                                                   opts.blob_ratio_limit)
-                                     : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
-                                                   opts.blob_ratio_limit);
+            const bool occlusion_ab = (opts.scene == "ao");
+            const bool matched =
+                lights_ab
+                    ? report_pair("replica", "flatlights", "riglights", stats, 1, 0.0,
+                                  opts.blob_ratio_limit)
+                    : occlusion_ab
+                          ? report_pair("replica", "occlusion-off", "occlusion-on", stats, 1, 0.0,
+                                        opts.blob_ratio_limit)
+                          : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
+                                        opts.blob_ratio_limit);
             if (opts.expect_replica_differ)
             {
-                // `--expect-replica differ`（v4 F.4 收尾验证实例）：断言自定义参数**确实改变了画面**。
-                // 二者逐位相同时说明参数没有送达 shader（静默失效）→ 判失败。
+                // `--expect-replica differ`：断言该自由度**确实改变了画面**（T1 参数送达 / 半透明
+                // 真的混合 / 遮蔽真的乘进环境项 / 灯真的随变换）。逐位相同即说明它静默失效 → 判失败。
                 if (matched)
                 {
-                    asg::error("[scene_diff][replica] {} builtin vs t1 逐位相同，但期望不同"
-                               "（自定义参数疑似未送达 shader）-> FAIL",
+                    asg::error("[scene_diff][replica] {} 两版逐位相同，但期望不同"
+                               "（该自由度疑似未生效：参数未送达 / 遮蔽未写进 shader）-> FAIL",
                                backend_tag(item.backend));
                     ++failures;
                 }

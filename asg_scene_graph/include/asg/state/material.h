@@ -80,6 +80,13 @@ public:
     // 金属度-粗糙度贴图（glTF `metallicRoughnessTexture`）：**G = roughness，B = metallic**，
     // 与上面两个 factor **相乘**。空 = 无贴图（仅用 factor）。
     ref_ptr<Image> metallic_roughness_image;
+    // 遮蔽贴图（glTF `occlusionTexture`，**R 通道**为遮蔽因子；空 = 无遮蔽）。
+    // 消费方式：PS 把**环境 / 间接光项**乘 `mix(1, tex.r, occlusion_strength)`（直接光不乘）——
+    // 取值口 = `material_util.h::occlusion_factor()`，两条路径共用（勿各写一份）。
+    ref_ptr<Image> occlusion_image;
+    // 遮蔽强度（glTF `occlusionTexture.strength`，**规范默认 1.0**）：1.0 = 按贴图原值，
+    // 0.0 = 完全无视遮蔽。与 `occlusion_image` 一起决定环境项的衰减。
+    float occlusion_strength = 1.0f;
     // 用户自定义 shader 参数（v4 F.4 收尾的**验证实例**，见 `shader_contract.md` §13）：
     // 经 per-draw 槽（现代端）或顶点折入（GL）送达用户 shader 的 `AsgFragmentIn::params`。
     // 默认 (1,1,1,1) = 恒等，**不改变任何既有画面**；仅 `shader` 非空时才有消费者。

@@ -170,10 +170,11 @@
 | 11.8 | **64-bit GLB（binary format **v3**）**（4 GiB → **8 EiB**；**v2 保留**，导入器**必须同时支持 v2+v3**；v3 预留 chunk-encoding 字段） | 大场景/点云"必须分页"的紧迫性 | ★ 弱化分页刚需；⚠️ **写出器须能出 v2** 保最大兼容 |
 | 11.9 | **`KHR_node_visibility` 晋升合规必需**（扩展本体 = **Ratified**，2026-10-08 联网核实） | `Switch` / `Mask` 可见性剪枝（**机制 ✅ C42**） | **★ 优先**：余下只有**落盘** —— 写出 / 读入 `visible`（默认 `true` 不写、进 `extensionsUsed` 不进 `extensionsRequired`） |
 | 11.10 | **`KHR_materials_emissive_strength` 晋升合规必需** | ~~`audit/state`：emissive **仅 RGB**~~ ⇒ ✅ **已落地（2026-10-10，C52）** | ★ 优先 |
-| 11.11 | **`KHR_mesh_quantization` 晋升合规必需** | 未登记 | ★ 省带宽 |
+| 11.11 | **`KHR_mesh_quantization` 晋升合规必需** | **读侧已支持**（2026-10-10，C57）：`BYTE`/`SHORT` 系分量 + `normalized` **反量化**（`V6.11` **G8**）⇒ 量化资产能读进来（省内存的收益读侧拿不到）；**写侧未做**（无消费者） | ★ 省带宽 |
 | 11.12 | **`EXT_texture_webp` 晋升合规必需** | ⏸ **评估页已出**（2026-10-10，C53 = `planning/texture_webp.md`；规范形态已联网核实 = Ratified） | ★ 纹理格式（待拍板 `W1`/`W2`） |
 | 11.13 | **Non-Sequential Attributes**（TEXCOORD/COLOR 可非连续、可任意起始索引） | 多套 UV 表达 | 一般 |
 | 11.14 | **Accessor 新组件类型**（`SIGNED_INT`/`DOUBLE`/`HALF_FLOAT`/`INT64`/`UINT64`） | 高精度/GIS/科学可视化 | 一般 |
+| 11.15 | **`KHR_texture_transform`**（2.0 期 **Ratified** 扩展，非 2.1 新增；**真实资产已用**：ToyCar `Fabric` 的 base color `scale:[3,3]`） | 读侧缺口 **G3**（`V6.11`）；`f.uv` 契约语义（"原始 UV"） | ⏸ **评估页已出**（2026-10-10，C56 = `planning/texture_transform.md`；规范形态已联网核实）—— 三条路线**全部碰 T1 冻结面或两端语义** ⇒ 待拍板 `TT1`~`TT4`，**推荐 A（两端折进顶点 UV）+ 只读不做写** |
 
 **⚠️ 2.1 的弃用项（会影响既有设计）**
 

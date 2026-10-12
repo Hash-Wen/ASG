@@ -32,6 +32,10 @@ SamplerState   g_emissive_tex_sampler;
 // v5 G2 收尾：MR 贴图 array（**UNORM 线性**，非 sRGB）——G = roughness，B = metallic。
 Texture2DArray g_mr_tex;
 SamplerState   g_mr_tex_sampler;
+// v6 批次 3 步 1：遮蔽贴图 array（**UNORM 线性**，R 通道为遮蔽因子）——只乘**环境 / 间接光项**
+//（直接光不乘，glTF 语义）。无贴图时 slice 指向白层 → `.r = 1` → 乘 1（浮点精确）⇒ 逐位不变。
+Texture2DArray g_occlusion_tex;
+SamplerState   g_occlusion_tex_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
 // ⚠️ **ABI 冻结面**（asg_light() / T1 源按名读）——不得追加/重排（D82/D86）。
@@ -102,7 +106,15 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
 
     // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo`（推导见 asg_ibl.hlsli）。
     // ⚠️ 与 asg_abi_gl.hlsli::asg_pbr / record.hlsl **必须逐式一致**（GL↔VK 跨实现档对拍）。
-    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+    // v6 批次 3 步 1（遮蔽 / glTF `occlusionTexture`）：**只乘环境 / 间接光项**（直接光不乘，
+    // glTF 语义；同 record.hlsl:167-170）。无贴图 ⇒ 白层 `.r = 1` ⇒ lerp(1, 1, s) == 1
+    //（浮点精确）⇒ 既有场景逐位不变。
+    const float occlusion_sample = g_occlusion_tex
+                                       .Sample(g_occlusion_tex_sampler,
+                                               float3(ps_input.uv, ps_input.occlusion.x))
+                                       .r;
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz)
+                    * lerp(1.0, occlusion_sample, ps_input.occlusion.y);
 
     for (int i = 0; i < 4; ++i)
     {

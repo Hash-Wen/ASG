@@ -35,4 +35,11 @@ struct AsgPSInput
     //   MASK 材质 ⇒ x = alphaCutoff。
     // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
     nointerpolation float3 alpha_params : TEXCOORD6;
+    // v6 批次 3 步 1（遮蔽 / glTF `occlusionTexture.strength`）：per-draw 常量（现代端来自槽
+    // `g_occlusion.x`；GL 端来自折入的顶点属性）。PS 用法：**环境 / 间接光项** 乘
+    // `mix(1, occlusion_tex.r, occlusion)`（直接光不乘）。
+    //   无贴图 ⇒ 绑白纹理 `.r = 1` ⇒ `mix(1,1,s) == 1` ⇒ **既有场景逐位不变**（构造性）；
+    //   强度 1.0（规范默认）⇒ 直接用贴图值。
+    // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
+    nointerpolation float occlusion : TEXCOORD7;
 };

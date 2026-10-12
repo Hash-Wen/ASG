@@ -130,6 +130,14 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_emissive.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-emissive
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑧遮蔽贴图（`occlusionTexture`，glTF **核心键**、非扩展；v6 批次 3 步 1）：
+        # 与纹理样本同款，但走**核心材质键** + `strength`（挂在 `occlusionTexture` 内部）⇒
+        # 覆盖"我们写出的 `occlusionTexture.{index,strength}` 形态被官方校验器接受"。
+        add_test(NAME gltf_external_validate_occlusion
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_occlusion.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-occlusion
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
                              gltf_external_validate_textures
@@ -137,6 +145,7 @@ if(BUILD_TESTING)
                              gltf_external_validate_camera
                              gltf_external_validate_visibility
                              gltf_external_validate_emissive
+                             gltf_external_validate_occlusion
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

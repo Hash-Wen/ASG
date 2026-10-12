@@ -10,7 +10,9 @@
 >
 > **目标格式不变**：glTF **2.1 优先**（`D90`）⇒ 2.1 的"合规必需"与核心新增是本里程碑的**硬边界**（§B.2）。
 >
-> **⏭ 当前执行批次 = 批次 1（`V6.1` 半透明）** —— 批次划分 / 交叉索引 / 完成定义见 **§C**。
+> **⏭ 当前执行批次 = 批次 3（`V6.2` 法线 / 切线 / AO）** —— 评估页已出（2026-10-12 = `planning/normal_ao.md`，`CHANGELOG` `C59`）
+> ⇒ **按 `N2` ① 分期开工：① AO ✅（2026-10-12，`C60`）→ ② normal（`B` 路线 `ddx/ddy`，**下一步**）→ ③ tangent（按需）**；
+> 批次 1（半透明）/ 批次 2（glTF 2.1 三件）/ 批次 5（读侧补强）的进展见 §B 各状态列。批次划分 / 交叉索引 / 完成定义见 **§C**。
 
 ---
 
@@ -35,7 +37,7 @@
 | # | 项 | 现状（指针） | 前置 | 判据 |
 |---|---|---|---|---|
 | **V6.1** | **半透明**：`alphaMode`(OPAQUE/MASK/BLEND) + `alphaCutoff` + PSO `BlendDesc` + **透明队列排序** | 材质 opacity **值已存、渲染层丢**（PS 只取 `.rgb`）；blend / 排序全仓 0 命中 → `audit/state/state_gaps.md` G-1、`backlog.md` P1-4；✅ **评估页 = `planning/alpha_blending.md`**；✅ **MASK 已落地（2026-10-09，C50）**；✅ **BLEND 已落地（2026-10-10，C51）** | ✅ **全部通过**：MASK（字段/桥读/glTF/折入/PS clip）+ BLEND（PS 输出真 alpha + PSO 透明维度 + 远→近排序 + 深度写策略 + 四端对拍） | ① MASK 档 = `clip(a-cutoff)`；② BLEND 档 = 透明队列 + 远→近排序 + 关深度写；③ 双面透明两次绘制**仍为边界**。`V6.1` 已完成，是"文本/UI"前置 |
-| **V6.2** | **法线贴图 + 切线 + AO**（**整链 4 段**：桥 → 材质字段 → 顶点/属性布局 → ABI/PS） | 桥不读 `aiTextureType_NORMALS`/`_OCCLUSION`；材质无字段；无 `TANGENT`；PS 无采样 ⇒ `ToyCar_normal.png` / `Fabric_normal.png` **导入即丢**（state_gaps G-2/G-3） | ⚠️ **两条前置必须先过**：① **T1 冻结契约口径**（新增材质输入若进 `pls_abi.hlsli` ⇒ 先按 `planning/t1_contract_abi.md` 定「T1-P4 还是 T2 轨」，**不得顺手加**）；② **GL 折入成本先算后做**（per-draw 标量 = **+16 B/顶点**，`verification/uniform_cost.md`） | **路线二选一**：**A 显式 `TANGENT`**（四段）vs **B `ddx/ddy` 兜底 TBN**（三段、不动顶点布局，硬边/大 UV 有瑕疵）。试金石 = **`female02`（头发 UV 110）** + ToyCar 法线肉眼可见 |
+| **V6.2** | **法线贴图 + 切线 + AO**（**整链 4 段**：原生 glTF 读器 → 材质字段 → 顶点/属性布局 → PS） | 桥不读 `aiTextureType_NORMALS`/`_OCCLUSION`（⚠️ 桥只服务**非 glTF** 格式）；材质无 normal / tangent 字段（AO 已有）；无 `TANGENT`；PS 无法线采样（AO 已乘环境项）⇒ `ToyCar_normal.png` / `Fabric_normal.png` **导入即丢**（state_gaps G-2/G-3）；✅ **评估页已出（2026-10-12）= `planning/normal_ao.md`**（降险结论 = **不碰 T1**）；✅ **步 1「AO 整链」已落地（2026-10-12，`C60`）** ⇒ 余 **步 2 法线（`B` 路线 `ddx/ddy`）+ 步 3 切线（按需）** | **前置（步 1 已按此走完，法线/切线仍走）**：① **T1 冻结契约口径** —— ✅ **已消解**（内置 PS **不 include** `asg_abi.hlsli`、不经 ABI 采样 ⇒ 新输入**只喂内置材质** = `N4` ①，`D82` 同向）；② **GL 折入成本先算后做** —— ✅ AO 已实算（合并 `float2` = **+8 B/顶点**、`ATTRIB11`、stride `104 → 112`；`verification/uniform_cost.md`），法线（`B`）再 **+4 B/顶点** | **路线二选一**：**A 显式 `TANGENT`**（四段）vs **B `ddx/ddy` 兜底 TBN**（三段、不动顶点布局，硬边/大 UV 有瑕疵）。试金石 = **`female02`（头发 UV 110）** + ToyCar 法线肉眼可见 |
 | **V6.3** | **多线程资源上行**：线程安全通道 + **驻留预算/回收** + 生命周期契约 | `src/backend/` **零 mutex** ⇒ 缓存未同步、后台线程调用即 UB；上传为**首帧一次性**；缓存键**存裸指针**（`backlog.md` P1-5） | 无 | 后台线程上行用例（可重复、无竞态）+ 回收预算实测；**给机制不给策略** |
 | **V6.4** | **MSAA**：`RenderSettings{sample_count}` + **resolve 后再读** | `SampleCount` 全仓 =1（`backlog.md` P2-6） | ⚠️ 影响 **staging 读回**（对拍工具依赖读回）⇒ 先定读回口径 | 四端 `sample_count=4` 对拍不劣化 + resolve 后读回正确（FXAA/TAA 仍属消费方） |
 | **V6.5** | **实例化**：`EXT_mesh_gpu_instancing`（绘制 + 落盘） | 0 命中；2.1 External Assets 明说"同一资产可实例化任意多次"（`target_format_mapping.md` §5.2） | V6.2/V6.4 的 PSO 演进经验（加维度要先想清楚变体成本） | N 实例**一次提交**；glTF 侧 `attributes` 落 `TRANSLATION/ROTATION/SCALE` 且过官方校验器 |
@@ -46,10 +48,10 @@
 
 | # | 项 | 现状 | 前置 | 判据 |
 |---|---|---|---|---|
-| **V6.8** | **2.1「合规必需」三件**：`KHR_materials_emissive_strength` · `EXT_texture_webp` · `KHR_mesh_quantization` | ✅ **① 已落地（2026-10-10，C52）**：`Material::emissive_strength` + 材质级扩展写/读 + 官方校验器用例（`gltf_external_validate_emissive`）。**②③ 仍待做**：webp ⇒ stb 不能写 webp，**需先定编码器来源**（vcpkg `libwebp`？）；quantization ⇒ 读写两侧都要动 accessor 组件类型/归一化，且当前**无消费者** | ② ✅ **评估页已出（2026-10-10，C53）= `planning/texture_webp.md`**（不动代码）：规范形态已联网核实（Ratified，= texture 上的**第二源** + PNG 回退）；**依赖已就位**（本机 libwebp 1.6.0，`WebP::webp`/`WebP::webpdecoder`）但属 `io` 域**第二次外部依赖破例**；核心难点是**体积悖论**（带回落 ⇒ 体积不降反增；不带 ⇒ 须进 `extensionsRequired`）⇒ **建议只读侧先做**，待拍板 `W1`~`W5`；③ 出现真实资产需求再动 | 官方校验器 `numErrors=0` + 往返；扩展进 `extensionsUsed`、**不进** `extensionsRequired`（同 C43 口径） |
-| **V6.9** | **`normalTexture` / `occlusionTexture` 落盘** | 引擎侧无字段 ⇒ glTF 也出不来（`normalTexture` 全仓 0 命中） | **V6.2**（引擎侧先有字段） | 校验器 + 往返（`texCoord` 省略 = 默认 0）；与已有的三张贴图管线**复用**（第四/第五张是机械活） |
+| **V6.8** | **2.1「合规必需」三件**：`KHR_materials_emissive_strength` · `EXT_texture_webp` · `KHR_mesh_quantization` | ✅ **① 已落地（2026-10-10，C52）**：`Material::emissive_strength` + 材质级扩展写/读 + 官方校验器用例（`gltf_external_validate_emissive`）。**②③ 仍待做**：webp ⇒ stb 不能写 webp，**需先定编码器来源**（vcpkg `libwebp`？）；quantization ⇒ **读侧已支持（2026-10-10，C57**：`BYTE`/`SHORT` 系 + `normalized` 反量化，见 §B.2 `V6.11` **G8）**；**写侧未做**（无消费者） | ② ✅ **评估页已出（2026-10-10，C53）= `planning/texture_webp.md`**（不动代码）：规范形态已联网核实（Ratified，= texture 上的**第二源** + PNG 回退）；**依赖已就位**（本机 libwebp 1.6.0，`WebP::webp`/`WebP::webpdecoder`）但属 `io` 域**第二次外部依赖破例**；核心难点是**体积悖论**（带回落 ⇒ 体积不降反增；不带 ⇒ 须进 `extensionsRequired`）⇒ **建议只读侧先做**，待拍板 `W1`~`W5`；③ 出现真实资产需求再动 | 官方校验器 `numErrors=0` + 往返；扩展进 `extensionsUsed`、**不进** `extensionsRequired`（同 C43 口径） |
+| **V6.9** | **`normalTexture` / `occlusionTexture` 落盘** | ✅ **`occlusionTexture` 已落盘（2026-10-12，`C60`）= 前半**：`strength` 只能挂在贴图**内部** ⇒ 无贴图则整键不写、默认 `1.0` 不写（逐字节确定 + 往返保真）；非法 `strength`（<0 / NaN）只写 `index` + 提示一次；`normalTexture` **仍 0 命中**（待步 2） | **V6.2**（引擎侧先有字段；AO 前置已清） | 校验器 + 往返（`texCoord` 省略 = 默认 0）；与已有的三张贴图管线**复用**（第四/第五张是机械活）。✅ 遮蔽：`gltf_external_validate_occlusion`（`numErrors=0`）+ `[gltf]` 读写往返单测 |
 | **V6.10** | **External Assets / 顶层 `files` / `Packaged` 容器 / GLB v3**（`TF13`） | `Packaged` 与 `GLB v3` 均**显式拒绝**（fail-closed）；`External` 自研外链与 2.1 形态**不同构**（§11.3） | 先定"虚拟文件系统 / 分页"的形态（是 2.1 的核心价值，但**先有消费者再做**） | 自包含包可被校验器读 + 往返；v3 容器头逐字节核对（规范 GLB 章未核） |
-| **V6.11** | **读侧补强**：`sparse` · `byteStride`（交错）· **多 primitive** · 非灯节点 TRS · accessor 新组件类型（`HALF_FLOAT`/`DOUBLE`/`INT64`…）· Non-Sequential Attributes | 全部 = **warn + 跳过**（fail-closed，`gltf_read.cpp` 逐条有警告） | **出现真实资产需求时按需**（无消费者不补） | 每项一条往返用例 + 校验器 |
+| **V6.11** | **读侧补强**：~~`sparse`~~ · ~~`byteStride`（交错）~~ · ~~**多 primitive**~~ · ~~非灯节点 TRS~~ · ~~多 `buffer`~~ · ~~accessor 分量类型（`BYTE`/`UBYTE`/`SHORT`/`USHORT` + 量化反量化，含 `VEC4`/`UBYTE` 索引）~~ · `HALF_FLOAT` / `DOUBLE` / `INT64`/`UINT64` · Non-Sequential Attributes · ~~`primitive.mode`~~ · ~~相机 `aspectRatio` 可选~~ · `KHR_texture_transform` | ✅ **已落地（2026-10-10）**：**C54** `byteStride`/TRS/`mode` · **C55** 多 `buffer`/多 `primitive` · **C56** 相机 `aspectRatio` 可选（`= 1.0` 占位，绑定窗口后由 `Camera::set_aspect_ratio` 纠正；`zfar` 仍必填 —— 其缺省语义是无限远平面，本引擎表达不了）· **C57** accessor 分量通用（量化**读侧反量化**、`UNSIGNED_BYTE` 索引拓宽、`VEC4` 取前三、`SCALAR` 只表索引）+ **`sparse`**（基底可缺省 ⇒ 全零）· **C58** `mode` 5/6（STRIP/FAN）**精确三角面片化**（**取代 C54 的「非 4 全跳过」**；**无开关**，0~3 仍跳过）+ **G10** 缺 `NORMAL` 补法线（`GltfReadOptions::missing_normal`：`None`/`Smooth`/`Flat`）。**`KHR_texture_transform` = 评估页已出（C56 = `planning/texture_transform.md`）**，三条路线全碰 T1 冻结面 ⇒ 待拍板 `TT1`~`TT4`。余项（`HALF_FLOAT`/`DOUBLE`/64 位整型 / Non-Sequential）= **warn + 跳过**（fail-closed，`gltf_read.cpp` 逐条有警告） | 余项：**出现真实资产需求时按需**（无消费者不补） | 每项一条往返用例 + 校验器（C54：34 断言 + ToyCar 三条 GPU 门禁回绿；C55 / C56 / C57：各一至两条单测；**均含全量 55/55**；**C58**：三角面片化 + 补法线一条单测，GPU 组待复跑） |
 
 ### B.3 技术债 / 决策待办
 
@@ -79,7 +81,7 @@
 |---|---|---|---|---|
 | **批次 1** | **V6.1 半透明** | ① **解锁下游**（文本 / UI 的前置）；② **值已在**（材质 opacity 存了、PS 丢）⇒ 起点最近；③ MASK 档可**折入顶点**、BLEND 档新增 PSO 维度 | ✅ **全部落地（2026-10-09 C50 + 2026-10-10 C51）**：MASK + BLEND（PS 输出真 alpha + PSO 混合 + 透明队列排序 + 深度写策略） | 四端对拍（多视角）+ **`cutoff=0` 零扰动反证** + **`alpha=1` 零扰动反证** + 官方校验器 + 往返 |
 | **批次 2（便宜且对齐 2.1）** | V6.8（三件"合规必需"） | 便宜、纯粹对齐目标格式（D90 = 2.1 优先） | 无硬门槛；`webp` / `quantization` 需先定"**编码器 / 转换从哪来**" | 官方校验器 `numErrors=0` + 往返 |
-| **批次 3（要评估的重活）** | V6.2 法线·切线·AO → **V6.9**（`normalTexture` / `occlusionTexture` 落盘） | 收益最大，但**碰 T1 冻结契约 + 已实测成本** | **必须先出一页评估**：TBN 路线 **A/B** + 走 **T1-P4 还是 T2** + GL 折入成本实算 + 试金石判据（`female02` 硬边 / UV 110） | 四端对拍（`female02` / ToyCar）+ 校验器 + 往返 |
+| **批次 3（要评估的重活）** | V6.2 法线·切线·AO → **V6.9**（`normalTexture` / `occlusionTexture` 落盘） | 收益最大，但**碰 T1 冻结契约 + 已实测成本** | **必须先出一页评估**：TBN 路线 **A/B** + 走 **T1-P4 还是 T2** + GL 折入成本实算 + 试金石判据（`female02` 硬边 / UV 110）（✅ **已出 2026-10-12 = `planning/normal_ao.md`**；降险结论 = **不碰 T1**、GL 端不增 PSO 维度）；✅ **步 1 AO 已落地（2026-10-12，`C60`）** ⇒ 下一动作 = 步 2 法线（`B` 路线） | 四端对拍（`female02` / ToyCar）+ 校验器 + 往返。✅ AO 档：`gpu_ao_diff`（程序化 `R=0`，A/B **必须不同**）+ `gpu_ao_asset`（FlightHelmet 真资产四端一致）+ **零扰动**（无 AO 贴图场景逐位不变）+ 官方校验器 / 往返 |
 | **批次 4（渲染质量 / 资源通道）** | V6.4 MSAA → V6.3 多线程上行 → V6.6 剔除·绕序·阴影 → V6.5 实例化 → V6.7 位通道接线 | 互相有前置：MSAA 改**读回口径**；实例化沿用 PSO 演进经验；**位通道接线要等"第二趟遍历"**（= 阴影视图） | V6.4 / V6.5 先评估；V6.6 的**绕序确认必须先做**（否则剔除即翻车） | 四端对拍 + draw 数对照 + 读回正确性 |
 | **批次 5（按需 / 随手）** | V6.11 读侧补强 · V6.10 External Assets·`Packaged`·GLB v3 · V6.12~V6.15 技术债 · **V6.16 配置 / Options 机制**（**v5 归档 v6 项**，C38） | **无消费者不补** ⇒ 按真实需求触发；**V6.16 不同**：形态与要求**已定**、只差**三个拍板点** ⇒ 想清就可做 | 出现真实资产 / 分发需求；V6.16 = **三问拍板**（机制名 / 键方案 / 存储） | 每项一条往返 / 或"门禁不变"；V6.16 = JSON 往返 + 优先级用例 |
 
@@ -90,7 +92,7 @@
 | 项 | 权威源（现状 / 论证 / 口径） |
 |---|---|
 | V6.1 | `audit/state/state_gaps.md` **G-1** · `decisions/backlog.md` 2026-09-12 **P1-4** · `target_format_mapping.md` **§3.7** |
-| V6.2 | `state_gaps.md` **G-2 / G-3** · `backlog.md`（法线贴图 = "真实需求驱动翻新"之例）· `target_format_mapping.md` **§3.1** · **`planning/t1_contract_abi.md`**（契约口径）· `verification/uniform_cost.md`（折入成本） |
+| V6.2 | `state_gaps.md` **G-2 / G-3** · `backlog.md`（法线贴图 = "真实需求驱动翻新"之例）· `target_format_mapping.md` **§3.1** · **`planning/t1_contract_abi.md`**（契约口径）· `verification/uniform_cost.md`（折入成本） · **`planning/normal_ao.md`**（评估页：不碰 T1 的降险结论 + TBN `A`/`B` + 成本对照） |
 | V6.3 | `backlog.md` **P1-5** · `target_format_mapping.md` §5.1 |
 | V6.4 | `backlog.md` **P2-6** · `target_format_mapping.md` §5.4 |
 | V6.5 | `target_format_mapping.md` **§2.6 / §5.2**（`EXT_mesh_gpu_instancing`） |
@@ -134,6 +136,6 @@
 ## E. 交接说明（供下一次会话直接开工）
 
 1. **开工前先读**：`decisions/backlog.md` P1/P2（基座缺口原文）、`audit/state/state_gaps.md`（材质缺口 G-1~G-4）、`planning/t1_contract_abi.md`（V6.2 的前置口径）；
-2. **默认下一动作**：**V6.1 半透明**（下一步先出"评估 → 拍板"两页，再动代码）；
+2. **默认下一动作**：**批次 3 步 2「法线贴图（`B` 路线 `ddx/ddy`）」**（评估 / 拍板已随步 1 完成 —— `planning/normal_ao.md` `N1` ① / `N2` ① / `N3` ① / `N4` ① / `N5` ①；开工前补 `ddx/ddy` 在 GL 端 MSAA / 非 MSAA 的前置探针，见该页 §3）；
 3. **纪律照旧**：每步 = 改动 + 判据 + 回写（本文状态列 + `CHANGELOG` ≤30 行）；涉及契约/成本先出评估；
 4. **回写要求**：完成一项 → 本表状态列打 ✅（含日期 + `CHANGELOG` 编号）+ 顺手更新 `capability_plan.md` 对应行的现状指针。

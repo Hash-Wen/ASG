@@ -9,14 +9,15 @@
 // 顶点格式（E.4 起含 normal；F.2b/A.4/G2 逐次追加）：pos vec3(0,12B) + uv vec2(12,8B) +
 // color vec3(20,12B) + normal vec3(32,12B) + slice float(44,4B) + emissive_slice float(48,4B) +
 // emissive vec3(52,12B) + params vec4(64,16B) + pbr vec2(80,8B) + mr_slice float(88,4B) +
-// alpha vec3(92,12B) = stride 104（v6 批次 1 半透明追加：MASK 档 2 个 float，步骤 2 BLEND 再 +1）。
+// alpha vec3(92,12B) + occlusion vec2(104,8B) = stride 112（v6 批次 3 步 1 遮蔽追加：slice +
+// 强度**合并为一个 float2**，+8B/顶点；见 docs/planning/normal_ao.md §5 N5「合并」口径）。
 
 #include <cstdint>
 
 namespace asg
 {
 
-inline constexpr std::uint32_t k_vertex_stride = 104; // 12+8+12+12+4+4+12+16+8+4+12（见上）
+inline constexpr std::uint32_t k_vertex_stride = 112; // 12+8+12+12+4+4+12+16+8+4+12+8（见上）
 inline constexpr std::uint32_t k_pos_offset = 0;
 inline constexpr std::uint32_t k_uv_offset = 12;
 inline constexpr std::uint32_t k_color_offset = 20;
@@ -50,6 +51,14 @@ inline constexpr std::uint32_t k_mr_slice_offset = 88;
 //    口径 = **每个 float 值 +4B/顶点**（见 verification/uniform_cost.md）。现代端**不折**
 //    （per-draw 槽，零顶点成本）——两条路径的差就在这类字段上，对拍时留意。
 inline constexpr std::uint32_t k_alpha_offset = 92;
+// v6 批次 3 步 1「遮蔽」（glTF `occlusionTexture`）：slice + 强度**合并为一个 float2**（ATTRIB11，
+// stride 104 → 112，+8B/顶点）—— 按 N5「合并」口径省一个属性位（GL 属性 11 → 12，DG 上限 16
+// ⇒ 余 4）。两值语义：
+//   x = **遮蔽贴图的 array slice**（`texture_array` 的 occlusion bank；无贴图 = 白层）；
+//   y = **遮蔽强度**（`material_util.h::occlusion_factor`，规范默认 1.0）。
+// PS 用法：**环境 / 间接光项**乘 `lerp(1, tex.r, y)`（直接光不乘，glTF 语义；对齐现代端
+// record.hlsl:167-170）。无贴图 ⇒ 白层 `.r = 1` ⇒ 乘 1（浮点精确）⇒ 既有场景逐位不变。
+inline constexpr std::uint32_t k_occlusion_offset = 104;
 
 // ---------------------------------------------------------------------------
 // 现代端布局（v4 F.2a）：pos + uv + color + normal，stride 44。
