@@ -18,9 +18,10 @@
 | `data_bridge_demo` | obj 经数据桥导入 → asg 场景图 | **控制台**示例（**不需 GPU**、无窗口；打印场景树后退出） |
 | `model_viewer` | 真实 glTF/obj + 贴图 + Trackball 查看 | 需 GPU |
 
-> ⚠️ **运行位置**：示例的默认资产按 **当前工作目录（CWD）** 解析（不是 exe 目录）⇒ 请在 **exe 所在目录**下运行
-> （双击或 `cd` 过去），或给绝对路径：`model_viewer D:\models\x.obj`。2026-10-08 实测：从别处启动 `model_viewer`
-> 会报 `Unable to open file "model_viewer_demo/box.obj"`（示例侧的健壮性可另立一条待办）。
+> ℹ️ **运行位置**：`model_viewer` 的默认模型 `model_viewer_demo/box.obj` 由 CMake 拷到 **exe 所在目录**，
+> 且程序按「**先 exe 目录、再 CWD**」解析相对路径（与 `asg_verification/scene_diff` 同一手法）⇒ 从任意
+> 工作目录（IDE / 双击 / CI）启动都能找到默认资产。命令行传入的自定义模型路径同样先试 exe 目录，
+> 故**绝对路径最稳**（如 `model_viewer D:\models\x.obj`）。
 
 ## 接入方式
 

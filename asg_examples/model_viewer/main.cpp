@@ -13,6 +13,8 @@
 //
 // 资源：examples 构建时把**同仓** data_bridge_demo/box.obj 拷到运行目录的 model_viewer_demo/。
 // （V5.2.4 定案：示例侧弃用 female02，零跨仓资产依赖；复杂模型由命令行传入。）
+// 相对路径按「**先 exe 目录、再 CWD**」解析 ⇒ 在任意工作目录下启动都能读到默认资产
+// （同 asg_verification/scene_diff 的 build_toycar）。
 
 #include <asg/db/assimp_reader_writer.h>
 #include <asg/db/read_image.h> // v5 G3：--env 的 HDR 环境图解码（同 scene_diff）
@@ -25,8 +27,10 @@
 #include <asg/app/window.h>
 #include <asg/backend/render_engine.h>
 #include <asg/ui/frame_event.h>
+#include <asg/io/file_system.h> // exe 目录兜底：executable_file_path / file_exists
 #include <asg/io/logger.h>
 #include <asg/io/options.h>
+#include <asg/io/path.h>               // exe 目录兜底：Path / file_path
 #include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
 #include <asg/io/read.h>
 #include <asg/core/array.h>
@@ -375,22 +379,33 @@ int main(int argc, char* argv[])
         model_path = "model_viewer_demo/box.obj"; // 默认模型（CMake 拷到运行目录子目录）
     }
 
+    // 资产随 exe 部署（CMake POST_BUILD 拷到 `$<TARGET_FILE_DIR>/model_viewer_demo/`）：相对路径
+    // **先按可执行文件目录解析**（与 asg_verification/scene_diff 的 build_toycar 同一手法）。
+    // 否则从任意工作目录（IDE / 双击 / CI）启动都会 `Unable to open file`（README 的既有告警）；
+    // 绝对路径、或已在 CWD 命中的路径保持原样交给 asg::read。
+    asg::Path model_file(model_path);
+    const asg::Path exe_candidate = asg::file_path(asg::executable_file_path()) / asg::Path(model_path);
+    if (asg::file_exists(exe_candidate))
+    {
+        model_file = exe_candidate;
+    }
+
     // 加载模型：Options 挂 assimp 插件，asg::read 按扩展名分发。
     // v6「asg × glTF 强绑定」Phase 0：**glTF 走原生读器**（`GltfReaderWriter`），桥只管
     // 非 glTF 格式（其白名单已移除 `.gltf/.glb`）⇒ viewer 与库内测试**同一条读路径**。
     auto options = asg::Options::create(asg::GltfReaderWriter::create(),
                                         asg::db::AssimpReaderWriter::create());
-    auto result = asg::read(model_path, options);
+    auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
-        asg::error("[model_viewer] failed to load '{}': {}", model_path, result.status().to_string());
+        asg::error("[model_viewer] failed to load '{}': {}", model_file.string(), result.status().to_string());
         return 1;
     }
     // result.value() 是 ref_ptr<Object>，向下转型为 Node。
     auto scene = result.value().cast<asg::Node>();
     if (!scene)
     {
-        asg::error("[model_viewer] '{}' did not produce a scene node", model_path);
+        asg::error("[model_viewer] '{}' did not produce a scene node", model_file.string());
         return 1;
     }
 
@@ -399,7 +414,7 @@ int main(int argc, char* argv[])
     asg::vec3 mx{-1e9f, -1e9f, -1e9f};
     if (!collect_bounds(*scene, mn, mx))
     {
-        asg::error("[model_viewer] '{}' has no vertex data", model_path);
+        asg::error("[model_viewer] '{}' has no vertex data", model_file.string());
         return 1;
     }
 
