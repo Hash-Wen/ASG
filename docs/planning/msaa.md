@@ -92,15 +92,52 @@
 - **跨平台 / Web**（three.js `antialias: true`、Godot）：**MSAA 默认 + 后处理可选**。
 - ⚠️ **MSAA 与 TAA 在几乎所有引擎里互斥**（TAA 需"已 resolve 的单采样图 + 运动矢量"，MSAA 的 resolve 会再糊一次边缘）⇒ 这是**一次性的路线选择**，不是"能不能都要"。本项目是 **forward** ⇒ 与 VSG 同阵营。
 
+### 3.5.5 DG 的 GL 后端 resolve 实现（**源码核过**，2026-10-13）—— 两条改变评级的发现
+
+**发现 A（`P1` 风险⬇️）**：DG 的 GL 后端在**设备初始化时一次性打开 sRGB 转换** ——
+
+```311:318:.github_codes/DiligentEngine/.../GraphicsEngineOpenGL/src/RenderDeviceGLImpl.cpp
+    if (m_GLCaps.FramebufferSRGB)
+    {
+        // Thus this setting should be just set once and left that way
+        glEnable(GL_FRAMEBUFFER_SRGB);
+```
+
+而 resolve 走 `glBlitFramebuffer`，且**不碰** `FRAMEBUFFER_SRGB`（只临时关 scissor）：
+
+```957:962:.../GraphicsEngineOpenGL/src/GLContextState.cpp
+    bool ScissorEnabled = m_RSState.ScissorTestEnable;
+    if (ScissorEnabled)
+        EnableScissorTest(false);
+
+    glBlitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter);
+```
+
+⇒ **GL 侧的 MSAA resolve 大概率也是线性空间平均**（与 D3D / VK 一致）⇒ `P1` 从"**很可能分歧**"降为"**很可能一致**"。
+（仍需实测：GL 的 "blit + multisample resolve + sRGB" 三者叠加的规范细节以易踩坑著称。）
+
+**发现 B（`P3` 风险⬆️，推翻 §3.5.3 的降级）**：`DeviceContextGLImpl::CommitDefaultFramebuffer` 里有一片
+**DG 自己承认的坏区** ——
+
+```374:385:.../GraphicsEngineOpenGL/src/DeviceContextGLImpl.cpp
+    // In theory, we should not be messing with GL_FRAMEBUFFER_SRGB, but sRGB conversion
+    // control for default framebuffers is totally broken.
+    // https://github.com/DiligentGraphics/DiligentCore/issues/124
+    bool EnableFramebufferSRGB = true;
+```
+
+⇒ **窗口路径（默认 FBO）+ sRGB + MSAA resolve 落在 DG 的已知脆弱区上**（DG 只能按 RT0 格式特判来兜）。
+⚠️ 因此 `P3` **不能降级、必须提前测** —— 这与 §3.5.3 的第 2 条结论相反，**以本节为准**。
+
 ---
 
 ## 4. 动手前的未知与探针（必须先测，`M5` 依赖 P1）
 
 | # | 未知（为什么它是真风险） | 探针设计 |
 |---|---|---|
-| **P1**（头号） | **`RGBA8_UNORM_SRGB` 上的 resolve 在哪个空间平均？四端是否一致？** 若某端按"编码字节平均"、其余按线性空间，四端对拍**必然红**，且表现为"只有边缘像素不同"（极难定位） | 一张程序化"半黑半白"边界：MSAA 4× 的边缘像素**期望值差得远** —— 线性平均 `0.5` → sRGB 编码 ≈ **188**；字节平均 `(0+255)/2` ≈ **128** ⇒ 两个假设**可判别**。四端各跑一次 |
+| **P1**（**风险⬇️**，见 §3.5.5 **发现 A**） | **`RGBA8_UNORM_SRGB` 上的 resolve 在哪个空间平均？四端是否一致？** 源码已示 GL 后端**全局开** `FRAMEBUFFER_SRGB` ⇒ **大概率四端都线性**；但 GL 的 "blit + multisample resolve + sRGB" 三者叠加的规范细节**以易踩坑著称**，仍须实测确认 | 程序化**对角线分割**的半黑半白（边缘像素必然部分覆盖）。判据**位置无关**（不依赖覆盖率分布）：取"**非 `0` / `255` 的像素的均值**"与阈值 **158** 比 —— `>` 158 ⇒ 线性空间（sRGB 是**凹函数** ⇒ `sRGB(mean) > mean(sRGB)`，Jensen 不等式）；`<` 158 ⇒ 编码空间。四端各跑一次 |
 | **P2**（**已收窄**，见 §3.5.3） | 只剩"**四端能否建出 MSAA 深度靶 + DSV**"：`ddx_probe` **没建深度** ⇒ 未经实测，GL 端要验 FBO 完整性。⚠️ ~~"深度要不要 resolve"~~ **已定论：不用** | 在 `ddx_probe` 的 MSAA 档上补深度靶 + DSV，四端跑一遍 |
-| **P3**（**已降级**，见 §3.5.3） | **DG 官方教程已给出先例**（`Tutorial17_MSAA` 就是把 MSAA 靶 resolve 到 `GetCurrentBackBufferRTV()->GetTexture()`）⇒ 从"未知"降为"有官方先例"，但官方**未覆盖 GL 后端** | `gl_minimal` / `viewer` 加 `--msaa 4` 手动档，四端各跑一眼（**低风险，不再阻塞**） |
+| **P3**（**风险⬆️，不可降级**，见 §3.5.5 **发现 B**） | **窗口路径（默认 FBO）+ sRGB + MSAA resolve** —— DG 源码里**自己注释承认** "sRGB conversion control for **default framebuffers** is totally broken"（DG issue **#124**），只能按 RT0 格式特判兜 ⇒ 属**已知脆弱区**。⚠️ DG 官方教程给了"resolve 到后备缓冲"的先例，但**没覆盖 GL 的 FBO 0 特例** | `gl_minimal` / `viewer` 加 `--msaa 4` 手动档。**除"能不能跑"，重点看 GL 的画面是否发灰 / 过亮**（sRGB 双重转换的典型症状）⇒ 必须四端各跑并肉眼比对 |
 | **P4** | **读回口径**：`render_to_image` 的 staging 是单采样 ⇒ 必须插 resolve；而**resolve 后再 Map** 的像素与"单采样直渲"在**非边缘区域**是否逐位一致 | 用同一场景跑 `sample_count=1` vs `4`，断言**非边缘区域逐位相同**（边缘允许"超限占比 ≤2%"） |
 
 ---
