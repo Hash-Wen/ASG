@@ -14,6 +14,26 @@
 
 ---
 
+## [v6 C68] `V6.4` MSAA **落地评估页**（不动代码）：DG 交换链**无采样字段** + 读回口径待定
+
+**日期**：2026-10-13 ｜ **依据**：`roadmap_v6.md` §C.3 评估门槛（碰 **PSO 维度** / 有已实测成本的项先出评估页）；批次 4 首项。
+
+**结论（已核 DG 源码，非记忆）**：
+- ⚠️ **`SwapChainDesc` 没有 `SampleDesc` / `SampleCount` 字段**（字段仅 `Width/Height/ColorBufferFormat/DepthBufferFormat/Usage/PreTransform/BufferCount/Default*Value/IsPrimary`）⇒ **交换链恒单采样、DG 不代劳 MSAA** ⇒ 窗口路径要 MSAA 必须**自建多采样靶 + resolve 回后备缓冲**。
+- `TextureDesc::SampleCount`（只有 **2D / 2D array** 可多采样，且**多采样纹理只能 1 mip**）；`GraphicsPipelineDesc::SmplDesc` ⇒ **采样数是 PSO 的一个维度**（变体数 **×2**）；resolve = `ResolveTextureSubresource(src, dst, attribs)`（**src 多采样、dst 非多采样**）。
+- 全仓 `SampleCount` / `SampleDesc` / `ResolveSubresource` 在库内 **0 命中**；唯一采样代码是 `ddx_probe`，但它是**单靶、无深度、`RGBA32_FLOAT`、无 sRGB** ⇒ 与生产路径（有深度 + `RGBA8_UNORM_SRGB` + 走库内 `render_to_image`）**不同构**，结论**不可直接外推**。
+
+**头号风险 = 读回口径**：四端对拍全依赖 `render_to_image`（单采样 color → staging → `Map`）⇒ 上 MSAA 必须插 resolve；而 **`RGBA8_UNORM_SRGB` 上 resolve 的"平均空间"四端是否一致未实测** —— 探针 `P1` 给出**可判别**设计（线性平均 ⇒ ≈188 / 字节平均 ⇒ ≈128，两者差得远）。
+
+**待拍板**：`M1` 范围（建议**两步走**：先离屏，再窗口）· `M2` 档位（建议 `1 / 4`）· `M3` `RenderSettings` 落 `app` 域 · `M4` 仅 `sample_count > 1` 进 resolve 分支（⇒ 零扰动是构造性的）· `M5` sRGB 四端不一致时的处置（**须 `P1` 实测后定**）。
+
+**成本**：探针 `P1`~`P3` 1~1.5 天 + 落地 1.5~2 天 + 判据 / 回写 0.5~1 天。
+**边界**：不做 FXAA / TAA / SMAA（属**消费方**）· 不动 IBL 的采样数 · 不引 DG `RenderPass`。
+
+评估页 = `docs/planning/msaa.md`。
+
+---
+
 ## [v6 C67] `KHR_texture_basisu` 落地（**读 + 写**）：库内 KTX2（UASTC + Zstd），**默认 PNG 零扰动**
 
 **日期**：2026-10-13 ｜ **性质**：**io 域能力新增**（**零新增依赖**：`ktx` 已随 `D102` 批次接入；**默认行为不变**）。
@@ -105,7 +125,7 @@
 
 **判据（诚实记录）**：
 - 单测**只验"声明不再触发拒绝"**（`[gltf]` 灯用例末的 `newly_supported_extensions` 循环，6 个扩展名逐个断言）—— ⚠️ 合成一条 Draco 流需要**编码器**，不适合塞进单测。
-- **解码正确性靠真资产取证**（`.ai_scratch/gltf_p1_check.tsv`，临时区不入库）：10 个真实资产 ⇒ **4 OK / 4 PARTIAL / 2 REJECT**；PARTIAL 的唯一提示是 `minFilter` 的 mipmap 变体退化（**与几何无关**），2 个 REJECT 的原因是当时 `KHR_texture_basisu` 未支持（**已由 `C67` 消除**）；`duck` / `ferrari` / `gears` / `tennyson-bust` 读出合理 AABB。
+- **解码正确性靠真资产取证**（素材库兼容性审计，非单测）：10 个真实资产 ⇒ **4 OK / 4 PARTIAL / 2 REJECT**；PARTIAL 的唯一提示是 `minFilter` 的 mipmap 变体退化（**与几何无关**），2 个 REJECT 的原因是当时 `KHR_texture_basisu` 未支持（**已由 `C67` 消除**）；`duck` / `ferrari` / `gears` / `tennyson-bust` 读出合理 AABB。
 - ⚠️ **缺口**：**无 `gpu` / `external` 门禁**（纯读侧、无产物可交第三方判卷）；坏流 / 未知 `mode`·`filter` 等 fail-closed 路径只有 warn，**未单测**。
 
 **未做**：写侧（无压缩器消费者）；`morph` / 蒙皮变体的 Draco 路径（本引擎未落这些字段）。
