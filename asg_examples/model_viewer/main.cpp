@@ -10,6 +10,10 @@
 //                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
 //   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
 //                                         # contexts；OpenGL 忽略；--quad 下同值应用各端）
+//   model_viewer --msaa 4                 # 4× MSAA（v6 V6.4，默认 1 = 关闭；只支持 1/4；
+//                                         # 后端不支持时引擎回落并告警）。--quad 下同值应用各端。
+//                                         # ⚠️ MSAA 修的是**几何边缘**锯齿 ⇒ 要看效果盯**模型轮廓边**
+//                                         #    （斜边最明显）；贴图内部的摩尔纹不归它管（那是 mip 的事）。
 //
 // 资源：examples 构建时把**同仓** `model_viewer/assets/box.gltf` 拷到运行目录的 model_viewer_demo/。
 // （该资产由 `.ai_scratch/gen_box_gltf.ps1` 程序化生成：24 顶点立方体 + 面法线 + 内嵌棋盘格贴图，
@@ -42,6 +46,7 @@
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
 #include <asg/state/light.h>
+#include <asg/state/render_settings.h>
 
 #include <algorithm>
 #include <chrono>
@@ -169,9 +174,9 @@ const char* parse_model(int argc, char* argv[])
         {
             continue; // --quad 无参数
         }
-        if (std::strcmp(argv[i], "--threads") == 0)
+        if (std::strcmp(argv[i], "--threads") == 0 || std::strcmp(argv[i], "--msaa") == 0)
         {
-            ++i; // 跳过 --threads 的值
+            ++i; // 跳过带值选项的值（--threads N / --msaa N）
             continue;
         }
         // ⚠️ v5 G3：`--env` / `--env-intensity` 都带值，必须一并跳过 —— 否则 `--env` 的**值**
@@ -213,6 +218,22 @@ int parse_threads(int argc, char* argv[])
     return std::max(result, 0);
 }
 
+// --msaa N：采样数（v6 V6.4；默认 1 = 关闭）。只支持 1 / 4（对齐 `viewer` / `scene_diff`）：
+// 其余值按 1 处理 —— 真正的"后端支不支持"由引擎的能力协商决定（不支持则回落并告警，
+// 生效值打印在启动日志里）。
+uint32_t parse_msaa(int argc, char* argv[])
+{
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--msaa") == 0)
+        {
+            const int value = std::atoi(argv[i + 1]);
+            return (value == 4) ? 4u : 1u;
+        }
+    }
+    return 1u;
+}
+
 // 取 `--name value` 形式的选项值（无则 nullptr）。与 tools/scene_diff 的 find_option 同语义。
 const char* find_option(int argc, char* argv[], const char* name)
 {
@@ -233,8 +254,8 @@ const char* find_option(int argc, char* argv[], const char* name)
 // v5 G3：四个窗口**共享同一个环境图 `ref_ptr`**（`--env`）—— 与"共享同一 View"同理，光照必须
 // 完全一致，否则四屏对比的就不是"后端差异"而是"光照差异"了。各自的 RenderEngine 会**各烘一次**
 // IBL（4 × 200~500ms 启动开销，首帧一次性）。
-int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::Node>& scene,
-             int worker_threads, const asg::ref_ptr<asg::Image>& environment, float env_intensity)
+int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::Node>& scene, int worker_threads,
+             uint32_t msaa, const asg::ref_ptr<asg::Image>& environment, float env_intensity)
 {
     struct WindowSlot
     {
@@ -283,6 +304,7 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
         traits.backend = slots[i].backend;
         traits.title = base_title;
         traits.num_worker_threads = worker_threads; // E.1b：OpenGL 后端内部忽略
+        traits.render_settings.sample_count = msaa; // v6 V6.4：四端同值（各自协商回落）
 
         auto win = asg::Window::create(traits);
         if (!win || !win->valid())
@@ -449,6 +471,8 @@ int main(int argc, char* argv[])
 
     // E.1b：worker 线程数（--threads N，默认 0 = 单线程现状）。
     const int worker_threads = parse_threads(argc, argv);
+    // v6 V6.4：MSAA 采样数（--msaa N，默认 1 = 关闭）。
+    const uint32_t msaa = parse_msaa(argc, argv);
 
     // v5 G3：`--env PATH`（HDR 环境图，**等距柱状 2:1**）+ `--env-intensity N`。
     // 环境图挂在环境光上，由 backend 首帧烘焙成 IBL 三张图（换图自动重烘）。加载失败不判失败：
@@ -476,13 +500,14 @@ int main(int argc, char* argv[])
     // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
     if (parse_quad(argc, argv))
     {
-        return run_quad(camera, scene, worker_threads, environment, env_intensity);
+        return run_quad(camera, scene, worker_threads, msaa, environment, env_intensity);
     }
 
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
     auto viewer = asg::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->window_traits().num_worker_threads = worker_threads;
+    viewer->window_traits().render_settings.sample_count = msaa; // v6 V6.4（`--msaa N`）
     auto view = asg::View::create(camera, scene);
     // v5 G3：`--env` / `--env-intensity` 在此生效（四端同一条 IBL 路径）。
     attach_default_lights(*view, environment, env_intensity);

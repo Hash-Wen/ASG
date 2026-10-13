@@ -47,6 +47,7 @@ docs/
 │   ├── texture_transform.md#   KHR_texture_transform 落地评估（v6 批次 2 G3；碰 T1 冻结面 + 待拍板 TT1~TT4）
 │   ├── normal_ao.md        #   法线贴图 / 切线 / AO 落地评估（v6 批次 3 V6.2→V6.9；不碰 T1 + 待拍板 N1~N6）
 │   ├── msaa.md             #   MSAA 落地评估（v6 批次 4 V6.4；DG 交换链无采样字段 + 待拍板 M1~M5）
+│   ├── mt_upload.md        #   多线程资源上行 / 驻留治理设计要点（v6 批次 4 V6.3；GL 只能走路线 A + 待拍板 U1~U5）
 │   ├── repo_readmes.md     #   五仓 README 骨架（V5.0 产出·暂存位，拆仓时各取一节）
 │   ├── roadmap_v4.md       #   已收官（2026-09-12）
 │   ├── t1_contract_abi.md  #   T1（pls_*() ABI）设计草案，待拍板
@@ -63,7 +64,7 @@ docs/
 ├── verification/           # ⑥ 验证
 │   ├── README.md
 │   ├── backends_diff.md / perf_slot_channel.md / uniform_cost.md
-│   ├── dg_resource_arrays.md / diligentfx_ibl.md / ddx_convention.md / msaa.md
+│   ├── dg_resource_arrays.md / diligentfx_ibl.md / ddx_convention.md / msaa.md / upload_probe.md
 └── audit/                  # ⑦ 审计（活的工作区，实施后回填）
     ├── core/               #   core 域 ↔ VSG 逐项对照审计
     ├── nodes/              #   nodes 域真迁移审计（G2·P-b 分类第一轮）
@@ -107,6 +108,7 @@ docs/
 | `texture_basisu.md` | **✅ 已落地（读 + 写，2026-10-13，`C67`）** | **`KHR_texture_basisu`（KTX2 / Basis Universal）落地评估**：规范形态**已联网核实**（Ratified）—— 与 `EXT_texture_webp` **同构**（texture 上的第二源 + 原 `source` 作回退），⚠️ 但**允许"无回退"形态**（核心 `source` 省略 + 进 `extensionsRequired`）⇒ **读侧"支持它" = 必须认得这种形态**，否则那类文件被**整份拒读**。硬约束：宽高**必须是 4 的倍数**（写侧 **fail-closed** 只留 PNG 回退）+ DFD 色彩空间按**材质槽**（色彩 `BT709+SRGB` / 非色彩 `UNSPECIFIED+LINEAR`）。**零新增依赖**（`ktx` 已在位；**不需要 `basisu` 端口** —— 实测 `KTX_FEATURE_WRITE` 已在 `ktx.lib` 内）。编码档 = **UASTC + Zstd（有损）** ⇒ 判据只能是"尺寸 + 容差"（实测往返逐通道偏差 1/255）。⚠️ **不进 `external` 门禁**（官方校验器只报 1 条 Info、**不真解码** KTX2）⇒ 合规自断言的代理 = libktx 自己的 `CHECK_GLTF_BASISU`。§3 记动手前三个未知的**探针实测**（mip 是否强制 / DFD 色彩空间 / 编码确定性） |
 | `texture_transform.md` | **评估页已出（2026-10-10，C56；v6 批次 2 缺口 G3；不动代码）** | **`KHR_texture_transform` 落地评估**：规范形态**已联网核实**（Ratified）—— 挂在**每个 `textureInfo`** 上（base color / emissive / MR **各一份** offset·rotation·scale，`matrix = T·R·S`），而 asg **只有一条 `f.uv`** 且契约注释把它定义为"**原始 UV**" ⇒ **三条路线全部碰 T1 冻结面或两端语义**（A 折进顶点 UV = 改 `f.uv` 语义；B 现代端走 per-draw 槽 = 动 D82 冻结的槽 + GL 仍须折入 ⇒ 双轨/复刻轨分叉；C 不支持）。真实资产只有 ToyCar `Fabric` 一处（base color `[3,3]`；两张 "不一致"的挂在 asg 未读的 normal/occlusion 上）且**门禁 55/55 全绿** ⇒ 不紧急。**推荐 A + 只读不做写**。待拍板 `TT1`~`TT4` |
 | `normal_ao.md` | **步 1 AO ✅（`C60`）+ 步 2 法线 ✅（`C62`），均 2026-10-12；步 3 切线按需（v6 批次 3 `V6.2`→`V6.9` 主体完成）** | **法线贴图 / 切线 / AO 落地评估**：四段链路（材质→顶点/资源→PS）+ glTF 读写 = **全新通道**（不是"接现有字段"）；**关键降险结论 = 内置 PS 不经 ABI 头、不用 ABI 采样函数 ⇒ "不碰 T1 冻结契约"**（D82 既定：额外纹理不做 / ABI core 冻结 / 扩展走 T2；两次落地均**一行未改** ABI）。TBN 路线 **A 显式 `TANGENT`**（现代 `44→56` / GL `104→116`，各 **+12 B/顶点**，另需读 `TANGENT`=G11）vs **B `ddx/ddy` 兜底**（**零顶点带宽**）⇒ **已取 B 落地**（`asg_tbn.hlsli`；⚠️ **GL 的 `ddy` 须取反**，见 `verification/ddx_convention.md`）。GL 端**不增 PSO 维度**（新增贴图跟随材质采样器，仍 `2×3×2=12`）⇒ 成本只在顶点 slice 属性。`N1`~`N6` 全按「建议」列执行 |
+| `mt_upload.md` | **评估页已出（`C77`，2026-10-13；v6 批次 4 `V6.3`；**待拍板** `U1`~`U5`，不动代码）** | **多线程资源上行 / 驻留治理设计要点**：三条缺口（零同步 / 首帧一次性 / 裸指针键无回收，均带 `文件:行`）+ 能力边界（引 `upload_probe.md`）+ 四个设计面向（**通道解耦 / 生命周期契约 / 驻留预算回收 / 四端差异**）+ **判据与"怎么直观看到效果"** + 拆步 `M1`~`M5`。两条关键结论：① ⚠️ **并行上传没有画面差异**（收益 = **消除卡帧**）⇒ **不许**用截图 / 像素对拍当判据，判据必须是**时间线与记账**；**`M1`（可视化载体）是硬前置**。② **GL 只能走路线 A**（context 线程绑定，`C76` 实测）⇒ 必须把「CPU 准备」与「GPU 创建」**解耦** |
 | `msaa.md` | **评估页（C68）+ `P0` 探针已定论（C69），均 2026-10-13；v6 批次 4 首项 V6.4；不动代码** | **MSAA 落地评估**：真难点**不是采样数**，是两条 —— ① ⚠️ **DG `SwapChainDesc` 没有采样字段** ⇒ 交换链恒单采样、**窗口路径必须自建多采样靶 + resolve 回后备缓冲**（DG 不代劳）；② **读回口径**（四端对拍全依赖 `render_to_image`：单采样 color → staging → `Map`）⇒ 上 MSAA 必须插 `ResolveTextureSubresource`，而 **`RGBA8_UNORM_SRGB` 上 resolve 的"平均空间"四端是否一致** —— **已定论（`C69` 探针）：四端一律线性空间**。**采样数是 PSO 的一个维度**（变体数 ×2）⇒ 属 §C.3 的"先评估"项。**`P0` 实测（`C69`，`asg_verification/msaa_probe/`）**：`P1` sRGB resolve **四端线性一致**；`P2` 多采样深度靶 + DSV 四端可用、**深度无需 resolve**；⚠️ **但 GL 的 MSAA 采样点布局与 D3D/VK 不同**（覆盖率谱 `137`/`225` vs `188`）⇒ **MSAA 档四端互拍 `max=0` 原理上不可能**。**剩余最高风险 = `P3`**（窗口路径 + **默认 FBO** 的 sRGB resolve；DG 自认坏区 issue **#124**，未测）。待拍板 `M0`~`M5`（`M0` 已给结论 = 默认关闭） |
 | `repo_readmes.md` | **暂存位（2026-09-14 建立；2026-09-29 扩为五仓）** | **五仓 README 骨架（V5.0 产出）**：`asg` / `asg_scene_graph` / `asg_data_bridge`（⚠️ **该仓实现已整体摘除、只剩占位 = `C64`，2026-10-12 ⇒ 本节内容已过时**）/ `asg_examples` 四节即各仓将来 `README.md` 初稿（**第 5 仓 `asg_verification` 的 README 已就位为真实文件**，本节只给指针）+ 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
 | `roadmap_v6.md` | **进行中（2026-10-09 立项，`decisions.md` D100）** | **质量 / 能力线**：把 v5 里「可做但不阻塞交付」的项集中收编 —— 渲染基座缺口（半透明 → 法线·切线·AO → 多线程资源上行 / MSAA / 实例化 / 单面剔除·绕序 / 阴影 / 可见性位通道接线）＋ **glTF 2.1 余量**（三件"合规必需" / `normalTexture`·`occlusionTexture` / External Assets·`Packaged`·GLB v3 / 读侧补强）＋ 技术债。含**§D v5 结转账**（v5 活跃剩余 = **0**；G3/G4/真迁移**已移交本里程碑 §B.4**）与 **§C 执行梳理**（批次表 / 交叉索引 / 完成定义）。**边界**：无消费者不补；涉及 T1 冻结契约或已实测成本（GL 折入）的先出评估 |
@@ -146,6 +148,7 @@ docs/
 | `dg_resource_arrays.md` | 现行 | **DG 资源数组 / descriptor indexing 支持度实测**（四后端 × 5 量级 + 失败原因原文；对应 5 条 `gpu_dgarrays_*` 断言） |
 | `diligentfx_ibl.md` | 现行 | **DiligentFX IBL 预计算四端实跑**实测（BRDF LUT / 两个 cube 的像素级断言；`D89` 的地基；对应 4 条 `gpu_ibl_*` 断言） |
 | `ddx_convention.md` | 现行 | **`ddx / ddy` 四端导数约定实测**：GL 的 `ddy` 整体取反（D3D/VK 为 y 向下）+ MSAA 4× 一致性 + 对步 2 TBN 的处置与复核触发条件；对应 6 条 `gpu_ddx_*` 断言 |
+| `upload_probe.md` | 现行（2026-10-13 建立） | **资源上行线程安全 / 成本四端实测**（`V6.3` 的 `P0` 硬前置，探针 `asg_verification/upload_probe/`）：① `CreateBuffer`/`CreateTexture` **并发创建在 D3D11/D3D12/VK 可行**（64/64 句柄 + 缓冲逐字节 / 纹理逐像素读回内容正确）——⚠️ **下限判据**，非"DG 线程安全"的证明；② ⚠️ **GL 结构性不可行**（GL context 只对"使它 current 的线程"有效 ⇒ DG 断言 `Failed to initialize GL object`）⇒ **只走路线 A**；③ 加速比 **路线 A 1.28~2.64x / 路线 B 1.75~3.68x**（CPU 侧准备占串行成本 40~91%；**D3D12 是路线 A 收益最小的一端**）；④ deferred context 可搬运上传（三端读回正确）。对应 5 条 `gpu_upload_*` 断言 |
 | `msaa.md` | 现行（2026-10-13 建立） | **MSAA 语义四端实测**（`V6.4` `P0` 探针 `asg_verification/msaa_probe/`）：① `RGBA8_UNORM_SRGB` 靶上的 MSAA resolve **四端全部线性空间**（D3D11/D3D12/VK 中间值全 188；GL 均值 181）= `P1` 定论；② **多采样深度靶 + DSV 四端可用、深度测试生效、深度无需 resolve** = `P2` 定论；③ ⚠️ **GL 的 MSAA 采样点布局与 D3D/VK 不同**（GL 出 `1/4`+`3/4` 覆盖 `137`/`225` 各 64；D3D/VK 只有 `1/2` 覆盖 `188` 共 128）⇒ **MSAA 档四端逐像素对拍 `max=0` 原理上不可能**，只能走"超限占比"阈值；对应 4 条 `gpu_msaa_*` 断言。`P3`（窗口路径 + 默认 FBO 的 sRGB resolve）**未测**，为剩余最高风险 |
 
 ### `audit/` ⑦ 审计

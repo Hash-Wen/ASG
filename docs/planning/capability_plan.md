@@ -113,7 +113,7 @@
 
 | 能力项（可观测行为） | 参照来源 | 状态权威源 |
 |---|---|---|
-| **资源上行线程安全 + 驻留预算/回收**：后台线程可安全送入几何/纹理；缓存不持裸指针；内存有上限与回收 | ③ 原生语义 + ② DG 约束（**能力边界已实测**：并发创建 D3D11/D3D12/VK **可行**、**GL 结构性不可行**；路线 A 1.28~2.64x / 路线 B 1.75~3.68x） | `→ audit/backend/` + `backlog.md` 2026-09-12 P1 第 5 项 + **`verification/upload_probe.md`**（`V6.3` 的 `P0` 硬前置，2026-10-13 `C76`） |
+| **资源上行线程安全 + 驻留预算/回收**：后台线程可安全送入几何/纹理；缓存不持裸指针；内存有上限与回收 | ③ 原生语义 + ② DG 约束（**能力边界已实测**：并发创建 D3D11/D3D12/VK **可行**、**GL 结构性不可行**；路线 A 1.28~2.64x / 路线 B 1.75~3.68x） | `→ audit/backend/` + `backlog.md` 2026-09-12 P1 第 5 项 + **`planning/mt_upload.md`**（评估页：设计要点 + 判据口径 + 待拍板 `U1`~`U5`，2026-10-13 `C77`）+ **`verification/upload_probe.md`**（`V6.3` 的 `P0` 硬前置，2026-10-13 `C76`） |
 | 实例化绘制（同几何多实例一次提交） | ① VSG `InstanceNode` / `InstanceDraw` / `InstanceDrawIndexed` | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 8 项 |
 | 天空盒（可用 `Texture2DArray` + slice 绕开 cubemap） | ② 实测结论（bindless 不成立 → 走 array） | `verification/dg_resource_arrays.md` |
 | 抗锯齿（基座留口）：`sample_count` 可设 + **MSAA 需 resolve 后再读回**（对拍依赖读回） | ② DG 能力 + ③ 原生语义 | ✅ **已落地（`V6.4`，2026-10-13 `C72`+`C73`+`C75`）**：`RenderSettings` + 能力协商回落 + 离屏靶/`resolve` + PSO 采样数同源 + **窗口路径**（自建多采样靶 + 帧内 resolve 回后备缓冲）+ `viewer` / `gl_minimal` 的 `--msaa`；⚠️ **窗口路径无读回通道 ⇒ 无逐像素判据**（由 `gpu_msaa_*_window` + 人眼守）⇒ `planning/msaa.md`（§6.1 判据修订 / **§13 窗口口径**）+ `verification/msaa.md` §5.1 / §5.2 + `backlog.md` 2026-09-12 P2 第 6 项 |
