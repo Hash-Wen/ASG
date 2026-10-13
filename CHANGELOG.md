@@ -14,6 +14,22 @@
 
 ---
 
+## [v6 C76] `V6.3` 的 `P0` 硬前置：资源上行**线程安全 / 成本**探针（`upload_probe`，四端实测）
+
+**日期**：2026-10-13 ｜ **性质**：**验证资产**（`asg_verification` 新增探针 + `gpu` 门禁 5 条）；**不动库** —— 这是 `V6.3` 动手前的**唯一硬前置**：DG 的接口文档从不承诺资源创建线程安全（只保证 deferred context 用于命令录制）。
+
+**工具**：`asg_verification/upload_probe/` —— 每次"上行" = 1 顶点缓冲（128 KB，`USAGE_IMMUTABLE` + 初始数据）+ 1 张 256² RGBA8 全 mip 链纹理（CPU 侧 box-filter 生成）；默认 4 线程 × 16 op。四问：P1 并发创建 / P2 **真读回**内容校验 / P3 路线 A、B 加速比 / P4 deferred context 搬运上传。
+
+**实测结论（四端）**：
+1. **D3D11 / D3D12 / Vulkan：并发创建可行** —— 64/64 句柄，且缓冲**逐字节** / 纹理**逐像素**读回内容正确（`IMMUTABLE` 与 `DEFAULT`+初始数据两档）⇒ **路线 B（连资源创建也放 worker）有三端实测依据**。⚠️ 这是**下限判据**，不是"DG 线程安全"的证明。
+2. ⚠️ **GL 结构性不可行** —— GL 的 context 只对"**使它 current 的那个线程**"有效 ⇒ 工作线程创建 GL 对象无效，DG 的 GL 包装层断言 `Failed to initialize GL object`（4 条并发路径全中）⇒ **GL 只走路线 A**。这是一条**必须进设计的约束**，不是实现细节。
+3. **加速比**：路线 A（准备并行 / 创建串行）**1.28~2.64x**（下限 1.2）、路线 B（准备 + 创建都并行）**1.75~3.68x**（下限 1.5，仅现代三端）；CPU 侧准备占串行成本 **40~91%**（D3D11 90.6 / D3D12 39.7 / VK 85.1 / GL 71.1%）。⚠️ **D3D12 是路线 A 收益最小的一端**（其创建本身占 ~60% 且**不被路线 A 并行化**）⇒ 选路线**不能只看 CPU 侧占比**。
+4. **deferred context 可承担"数据搬运"** —— 三端录 `CopyBuffer`（staging → `DEFAULT`）→ `FinishCommandList` → immediate `ExecuteCommandLists`，读回正确。两个实测踩坑：deferred context 必须先 **`Begin(0)`**（不调则 VK 断言 `Queue type is UNKNOWN`；D3D11 原生 deferred 不调也能跑）、staging 缓冲只能 **`MAP_FLAG_NONE`**（`MAP_FLAG_DISCARD` 被 D3D11 断言拒绝）。
+
+**门禁**：新增 `gpu_upload_*` **5** 条（四端 + 1 条 `WILL_FAIL` **元断言**，把加速比门限钉成"有牙齿"的判据；GL 的 `--expect` **不含**结构上不可行的四键 —— "缺失即跳过并打印原因"）⇒ `gpu` 组 **62/62**（276.87 s）+ 非 `gpu` **21/21**。方法与复核触发条件 → `docs/verification/upload_probe.md`。
+
+---
+
 ## [v6 C75] `V6.4` `M1` 第二步收口：生产引擎**窗口路径** MSAA（自建多采样靶 + 帧内 resolve）+ `viewer` / `gl_minimal` 的 `--msaa`
 
 **日期**：2026-10-13 ｜ **性质**：**库改动**（`backend` / `app` 两域）+ 两处示例（**不动 shader / 契约 / PSO 变体维度**）；`M1` 第二步的**生产落地块**（读回口径块 = `C73`）。

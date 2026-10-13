@@ -5,7 +5,8 @@ cmake_minimum_required(VERSION 3.24)
 #
 # 本目录**不是"示例"**，而是项目自身的质量保障资产：四端对拍回归（scene_diff）、材质参数
 # 区分（material_diff）、并行录制基准（mt_stress）、后端最小验证/排障（gl_minimal）、
-# DG 能力探针（dg_array_probe / ibl_probe）；`gpu` 门禁的注册地。目录划分对齐 VSG：
+# DG 能力探针（dg_array_probe / ibl_probe / ddx_probe / msaa_probe / upload_probe）；
+# `gpu` 门禁的注册地。目录划分对齐 VSG：
 # 库仓只含 include/src，示例与集成程序在独立仓 `vsgExamples` 的 examples/ 与 tests/。
 #
 # ⚠️ 本文件**既是独立仓的顶层**，也可被总集以 `add_subdirectory(asg_verification)` 纳入：
@@ -273,6 +274,28 @@ target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/Di
 target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
 if(WIN32)
     target_compile_definitions(msaa_probe PRIVATE PLATFORM_WIN32=1)
+endif()
+
+# 资源上行**线程安全 + 成本**实测探针（v6 `V6.3`「多线程资源上行」的 `P0` 硬前置）。
+# 要回答的是**只能实测、不能推断**的一件事：`IRenderDevice::CreateBuffer` / `CreateTexture`
+# 能否在**多个工作线程**上并发调用？（DG 的接口文档从不承诺线程安全，只保证 deferred context
+# 用于「命令录制」）—— 这正是"路线 A（只并行 CPU 侧准备）/ 路线 B（连创建也放到 worker）"的
+# 分水岭。四问：
+#   P1  并发创建：无崩溃 + 句柄全非空 + 计数相符（IMMUTABLE 与 DEFAULT+初始数据两档分开测）。
+#   P2  **真读回**校验并发创建的产物（缓冲逐字节 / 纹理逐像素）—— 只看"没崩"不算过。
+#   P3  成本拆分 + 并行加速比：CPU 侧准备（interleave + box-filter mip）vs GPU 侧创建。
+#   P4  deferred context 录制上传命令 → immediate 提交 → 读回（GL 无 deferred ⇒ 跳过并说明）。
+# ⚠️ 结论边界：P1/P2 只是**下限判据**，不是"DG 线程安全"的证明。
+# 与 ddx_probe / msaa_probe / ibl_probe 同分类：不经 asg 封装、直链 DG 四后端。只测、不改 asg。
+# 用法：upload_probe -m d3d11|d3d12|gl|vk [--threads 4] [--ops 16] [--speedup-floor 1.5] [--expect ...]
+add_executable(upload_probe
+    upload_probe/main.cpp
+)
+target_link_libraries(upload_probe PRIVATE glfw)
+target_include_directories(upload_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(upload_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(upload_probe PRIVATE PLATFORM_WIN32=1)
 endif()
 
 # DiligentFX / IBL 支持度**实跑探针**（v5 G2 收尾，`decisions.md` D89）：
@@ -653,4 +676,47 @@ if(BUILD_TESTING)
     endforeach()
     set_tests_properties(gpu_msaa_d3d11_window gpu_msaa_d3d12_window gpu_msaa_gl_window gpu_msaa_vk_window
                          PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- 资源上行（线程安全 / 成本）：v6 `V6.3` 的 `P0` 硬前置 -----------------------------
+    # 数据来源与判读见 docs/verification/upload_probe.md（2026-10-13，四后端）。
+    # 事实：
+    #   P1/P2  D3D11 / D3D12 / Vulkan：**并发创建可行** —— IMMUTABLE 与 DEFAULT+初始数据两档，
+    #          4 线程 × 16 op，句柄 64/64 且读回内容逐字节/逐像素正确 ⇒ 路线 B（连资源创建也放
+    #          worker）在这三端**有实测依据**（⚠️ 这是**下限判据**：没崩不等于 DG 线程安全的证明）。
+    #          ⚠️ **OpenGL 结构性不可行**：GL 的 context 只对"使它 current 的线程"有效 ⇒ 工作线程
+    #          创建 GL 对象无效，DG 断言 `Failed to initialize GL object`（实测）⇒ GL **只走
+    #          路线 A**。探针在 GL 上**跳过** B 档并打印原因 ⇒ GL 的 `--expect` **不含**
+    #          P1/P2/P3-B/P4 四键（"缺失即跳过并打印原因"，与资产缺失同约定）。
+    #   P3     同工作量三档的加速比：路线 A（准备并行 / 创建串行）实测 **1.28~2.64x**（下限 1.2）；
+    #          路线 B（准备 + 创建都并行）实测 **1.75~3.68x**（下限 1.5）。
+    #          ⚠️ 门限按**实测跨批次方差**定：D3D12 的路线 A 在 1.35/1.48/1.62 之间抖过 ⇒ 单一
+    #          1.5 门限会把判据变成随机红绿，故两条路线分设门限（`--speedup-floor[-a]`）。
+    #          ⚠️ D3D12 是路线 A 收益最小的一端（其资源创建本身占串行总时间 ~60%，且**不被**
+    #          路线 A 并行化）⇒ 选路线时不能只看 CPU 侧占比。
+    #   P4     deferred context 录制上传命令 → immediate 提交 → 读回正确（三端）。两个实测踩坑：
+    #          deferred context 必须先 `Begin(0)`（不调则 VK 断言 "Queue type is UNKNOWN"）；
+    #          staging 缓冲只能 `MAP_FLAG_NONE`（`MAP_FLAG_DISCARD` 被 D3D11 断言拒绝）。
+    # 长期价值：DG 若在某端把资源创建改成依赖 context / 全局锁，或 GL 的 context 语义变化，
+    # 这组用例会**主动报警**（而不是等 V6.3 落地后偶尔崩一次才发现）。
+    set(_upload_expect
+        "P1-serial-baseline=ok,P2-serial-content=ok,P1-concurrent-create=ok,P2-content-intact=ok,P3-routeA-speedup=ok,P3-routeB-speedup=ok,P4-deferred-upload=ok")
+    foreach(_up_backend d3d11 d3d12 vk)
+        add_test(NAME gpu_upload_${_up_backend}
+                 COMMAND $<TARGET_FILE:upload_probe> -m ${_up_backend} --expect ${_upload_expect})
+    endforeach()
+    add_test(NAME gpu_upload_gl
+             COMMAND $<TARGET_FILE:upload_probe> -m gl
+                     --expect "P1-serial-baseline=ok,P2-serial-content=ok,P3-routeA-speedup=ok")
+    set_tests_properties(gpu_upload_d3d11 gpu_upload_d3d12 gpu_upload_vk gpu_upload_gl
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # **元断言**（同 `gpu_msaa_resolve_floor_meta` / `gpu_t1_params_identity` 的套路）：加速比门限
+    # 必须**有牙齿** —— 把两条下限都设成远超实测（100x）⇒ `--expect` 必然不符 ⇒ **必须判失败**。
+    # 若判据哪天退化成恒真（或"加速比"被算成别的量），本用例会**意外通过**而报警，而不是留一条
+    # 看着还在工作的空判据。
+    add_test(NAME gpu_upload_floor_meta
+             COMMAND $<TARGET_FILE:upload_probe> -m d3d11 --speedup-floor 100 --speedup-floor-a 100
+                     --expect "P3-routeA-speedup=ok,P3-routeB-speedup=ok")
+    set_tests_properties(gpu_upload_floor_meta
+                         PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
 endif()

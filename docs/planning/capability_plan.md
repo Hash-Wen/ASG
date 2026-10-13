@@ -105,7 +105,7 @@
 | **域真迁移（按 MD7）**：`io` / `nodes` 逐族判定「必搬 / 可缓」+ 逐族审计 | ① VSG `vsg/io/*`（26 .h + 24 .cpp）② 可行性 | `reference/vsg_migration/08_io_mapping.md`（冻结）+ `→ audit/io/`（待建） |
 | JSON 读写（配置与元数据的通用载体） | ① VSG `json.h` / `JSONParser.h`；③ D12（对齐 glTF/json 化） | `→ audit/io/` + `backlog.md` 2026-09-08 B 项 |
 | 内存流 / 逐行读 / 文本读写 | ① VSG `mem_stream.h` / `read_line.h` / `txt.h` | `→ audit/io/` |
-| 异步分页加载（不阻塞主循环的资产上行） | ① VSG `DatabasePager.h`；② DG 上行约束 | `→ audit/io/`（与三期分页瓦片共用机制） |
+| 异步分页加载（不阻塞主循环的资产上行） | ① VSG `DatabasePager.h`；② DG 上行约束 | `→ audit/io/`（与三期分页瓦片共用机制）；⚠️ **能力前置 = `V6.3`（上行通道）** —— 其 `P0` 探针已实测（`verification/upload_probe.md`，`C76`） |
 | 瓦片机制（切片/索引/合并） | ① VSG `tile.h` | `→ audit/io/` |
 | glTF 资产**读写两侧**对齐（**✅ 两侧均已落地**：写出 `{Compat, External/Embedded/Binary}` + `{Native, External/Binary}`（2.1）/ 读入自身往返 / 官方校验器 **8** 条；**余量** = `roadmap_v6.md` §B.2） | ① 无（asg 扩展）；③ glTF 2.0 规范 | `→ audit/io/` + `decisions.md` D12 |
 
@@ -113,7 +113,7 @@
 
 | 能力项（可观测行为） | 参照来源 | 状态权威源 |
 |---|---|---|
-| **资源上行线程安全 + 驻留预算/回收**：后台线程可安全送入几何/纹理；缓存不持裸指针；内存有上限与回收 | ③ 原生语义 + ② DG 约束 | `→ audit/backend/` + `backlog.md` 2026-09-12 P1 第 5 项 |
+| **资源上行线程安全 + 驻留预算/回收**：后台线程可安全送入几何/纹理；缓存不持裸指针；内存有上限与回收 | ③ 原生语义 + ② DG 约束（**能力边界已实测**：并发创建 D3D11/D3D12/VK **可行**、**GL 结构性不可行**；路线 A 1.28~2.64x / 路线 B 1.75~3.68x） | `→ audit/backend/` + `backlog.md` 2026-09-12 P1 第 5 项 + **`verification/upload_probe.md`**（`V6.3` 的 `P0` 硬前置，2026-10-13 `C76`） |
 | 实例化绘制（同几何多实例一次提交） | ① VSG `InstanceNode` / `InstanceDraw` / `InstanceDrawIndexed` | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 8 项 |
 | 天空盒（可用 `Texture2DArray` + slice 绕开 cubemap） | ② 实测结论（bindless 不成立 → 走 array） | `verification/dg_resource_arrays.md` |
 | 抗锯齿（基座留口）：`sample_count` 可设 + **MSAA 需 resolve 后再读回**（对拍依赖读回） | ② DG 能力 + ③ 原生语义 | ✅ **已落地（`V6.4`，2026-10-13 `C72`+`C73`+`C75`）**：`RenderSettings` + 能力协商回落 + 离屏靶/`resolve` + PSO 采样数同源 + **窗口路径**（自建多采样靶 + 帧内 resolve 回后备缓冲）+ `viewer` / `gl_minimal` 的 `--msaa`；⚠️ **窗口路径无读回通道 ⇒ 无逐像素判据**（由 `gpu_msaa_*_window` + 人眼守）⇒ `planning/msaa.md`（§6.1 判据修订 / **§13 窗口口径**）+ `verification/msaa.md` §5.1 / §5.2 + `backlog.md` 2026-09-12 P2 第 6 项 |
