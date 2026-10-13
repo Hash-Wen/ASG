@@ -78,6 +78,7 @@ public:
     // v4 F.2b：emissive array 为空时用 base 兜底（无自发光几何的 slice 指向白层，不影响画面）。
     // v5 G2 收尾：mr array 同理——无 MR 贴图的几何其 slice 指向白层（采样 (1,1) → 零扰动）。
     // v6 批次 3 步 1：occlusion array 同理——无遮蔽贴图的几何其 slice 指向白层（.r = 1 → 零扰动）。
+    // v6 批次 3 步 2：normal array 同理——无贴图时 CPU 侧把有效强度写 0 ⇒ 扰动 xy 归零（零扰动）。
     //
     // v5 G3（IBL）：三张图**不是 array、不折顶点**——它们是独立的 `TextureCube`/`Texture2D`，
     // 全局唯一、整帧不变。GL 端的约束是"不能 per-draw 换纹理"，而这组资源根本不需要 per-draw
@@ -85,6 +86,7 @@ public:
     // 采样器走 PSO 的 immutable 表（DG 按 `<纹理名>_sampler` 自动关联），故不在本函数绑定。
     bool bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
                       Diligent::ITextureView* mr_srv, Diligent::ITextureView* occlusion_srv,
+                      Diligent::ITextureView* normal_srv,
                       Diligent::ITextureView* ibl_irradiance_srv,
                       Diligent::ITextureView* ibl_prefiltered_srv, Diligent::ITextureView* ibl_brdf_srv);
 
@@ -185,6 +187,7 @@ private:
     Diligent::ITextureView* emissive_srv_ = nullptr;
     Diligent::ITextureView* mr_srv_ = nullptr;
     Diligent::ITextureView* occlusion_srv_ = nullptr;
+    Diligent::ITextureView* normal_srv_ = nullptr;
     Diligent::ITextureView* ibl_irradiance_srv_ = nullptr;
     Diligent::ITextureView* ibl_prefiltered_srv_ = nullptr;
     Diligent::ITextureView* ibl_brdf_srv_ = nullptr;

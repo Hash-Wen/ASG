@@ -4,7 +4,7 @@
     {
       "name": "default",
       "displayName": "asg_verification 独立仓（Default）",
-      "description": "独立构建：Windows + vcpkg manifest。三处**机器相关**路径走环境变量（不入库）：VCPKG_ROOT（vcpkg 根）、ASG_PREFIX_PATH（asg 与 asg_data_bridge 的 install 前缀，供 find_package 用）、DILIGENT_INSTALL_DIR（Diligent install 产物）。后两者未设置时 configure 会以明确信息 FATAL —— 有意为之：本仓不猜相对布局。",
+      "description": "独立构建：Windows + vcpkg manifest。三处**机器相关**路径走环境变量（不入库）：VCPKG_ROOT（vcpkg 根）、ASG_PREFIX_PATH（**asg** 的 install 前缀，供 find_package 用；数据桥已摘除、不再需要它）、DILIGENT_INSTALL_DIR（Diligent install 产物）。后两者未设置时 configure 会以明确信息 FATAL —— 有意为之：本仓不猜相对布局。",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/.build",

@@ -3,18 +3,18 @@
 // backend 私有组件：场景贴图打包为 Texture2DArray + slice 映射（GL 兼容路径专用）。
 //
 // v4 F.2b 起维护**两个** array：主色（base_color）与自发光（emissive）；v5 G2 收尾加**第三个**
-// MR（metallicRoughness）；v6 批次 3 步 1 加**第四个** occlusion（遮蔽）。GL 后端不按 draw 重放
-// 绑定，故所有贴图打包进 array、用顶点 slice 选择，单 SRB 零切换；现代端不走本组件（用
-// TextureCache 的独立纹理 + per-material SRB）。
+// MR（metallicRoughness）；v6 批次 3 步 1 加**第四个** occlusion（遮蔽）；步 2 加**第五个**
+// normal（法线）。GL 后端不按 draw 重放绑定，故所有贴图打包进 array、用顶点 slice 选择，单 SRB
+// 零切换；现代端不走本组件（用 TextureCache 的独立纹理 + per-material SRB）。
 //
-// ⚠️ 四个 array 的**像素格式分两类**：base/emissive 是颜色 → `RGBA8_UNORM_SRGB`；
-//    MR（roughness/metallic）与 occlusion（R 通道遮蔽因子）是**数据** → `RGBA8_UNORM`
-//    （按 sRGB 采会误解码 → 取值错误）。
+// ⚠️ 五个 array 的**像素格式分两类**：base/emissive 是颜色 → `RGBA8_UNORM_SRGB`；
+//    MR（roughness/metallic）、occlusion（R 通道遮蔽因子）与 normal（切线空间扰动法线）是**数据**
+//    → `RGBA8_UNORM`（按 sRGB 采会误解码 → 取值错误；法线贴图必须线性，不能解码成 sRGB）。
 //
 // 职责：
 //   - 收集场景贴图（RGBA8、无 mip），按最大宽高（2 的幂对齐）建 TEX_2D_ARRAY，末层全白兜底；
 //   - 维护 image 像素数据指针 → array 层号映射（resolve_base_slice / resolve_emissive_slice /
-//     resolve_mr_slice / resolve_occlusion_slice）；
+//     resolve_mr_slice / resolve_occlusion_slice / resolve_normal_slice）；
 //   - 运行期出现集合外新贴图 → 置 dirty，由 record() 触发下帧 rebuild。
 //
 // 与 ScenePipeline / GeometryCache 解耦：本组件只产出纹理资源与层序状态，不做 shader 绑定、
@@ -51,7 +51,7 @@ public:
     // 是否需要重建（首帧 / 运行期出现新贴图）。
     bool requires_rebuild() const noexcept { return !base_.ready || images_dirty_; }
 
-    // 重建 base / emissive / mr / occlusion 四个 array。成功后更新 slice 映射；失败保持旧状态并返回 false。
+    // 重建 base / emissive / mr / occlusion / normal 五个 array。成功后更新 slice 映射；失败保持旧状态并返回 false。
     bool rebuild(View& view);
 
     // 解析某 Geometry 的采样层号：无贴图走白层；集合外新贴图置 dirty（下帧重建），
@@ -60,12 +60,14 @@ public:
     float resolve_emissive_slice(Geometry& geometry);
     float resolve_mr_slice(Geometry& geometry);
     float resolve_occlusion_slice(Geometry& geometry);
+    float resolve_normal_slice(Geometry& geometry);
 
-    // 当前 base / emissive / mr / occlusion array 的 SRV（供 ScenePipeline::bind_texture）。
+    // 当前 base / emissive / mr / occlusion / normal array 的 SRV（供 ScenePipeline::bind_texture）。
     Diligent::ITextureView* srv() const noexcept { return base_.srv; }
     Diligent::ITextureView* emissive_srv() const noexcept { return emissive_.srv; }
     Diligent::ITextureView* mr_srv() const noexcept { return mr_.srv; }
     Diligent::ITextureView* occlusion_srv() const noexcept { return occlusion_.srv; }
+    Diligent::ITextureView* normal_srv() const noexcept { return normal_.srv; }
 
 private:
     // 一个 texture array 及其 image→slice 映射。
@@ -79,7 +81,7 @@ private:
     };
 
     // 用给定贴图数据指针集合建 array（含末层全白兜底）。srgb 决定像素格式（颜色贴图 true；
-    // MR / occlusion 这类**数据**贴图 false）。
+    // MR / occlusion / normal 这类**数据**贴图 false）。
     bool rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank, bool srgb);
 
     // 解析层号：无贴图 → 白层；未命中 → 置 dirty 并返回白层。
@@ -91,6 +93,7 @@ private:
     Bank emissive_;
     Bank mr_;
     Bank occlusion_;
+    Bank normal_;
     bool images_dirty_ = true; // 首帧或新 image 出现时为 true，record() 重建 array
 };
 

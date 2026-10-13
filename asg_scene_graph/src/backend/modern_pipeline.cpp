@@ -36,9 +36,10 @@ namespace
 {
 using namespace Diligent;
 
-// 打包槽内容（224B = 56 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
+// 打包槽内容（240B = 60 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
 // + slices(4) + params(4，F.4 收尾验证实例) + pbr(4，v5 G2：metallic/roughness)
-// + alpha(4，v6 批次 1：x = 有效 cutoff, y = 主色系数 alpha)。
+// + alpha(4，v6 批次 1：x = 有效 cutoff, y = 主色系数 alpha)
+// + surface(4，v6 批次 3：x = 遮蔽强度，y = 有效法线强度，zw 备用)。
 // 与 record.hlsl（VS 区）的 cbuffer DrawItem 逐字段对齐，不得漂移。
 // ⚠️ 偏移一律取 draw_item.h 的 `k_draw_item_*_offset` 常量（**单一真源**）——不再写偏移字面量。
 void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_payload_size / sizeof(float)])
@@ -59,7 +60,8 @@ void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_paylo
     payload[k_draw_item_alpha_offset] = data.alpha_cutoff;
     payload[k_draw_item_alpha_offset + 1] = data.base_alpha;
     payload[k_draw_item_alpha_offset + 2] = data.blend_alpha; // v6 步骤 2：BLEND 开关（PS 据此输出真 alpha）
-    payload[k_draw_item_occlusion_offset] = data.occlusion_strength; // v6 批次 3 步 1：遮蔽强度
+    payload[k_draw_item_surface_offset] = data.occlusion_strength;     // v6 批次 3 步 1：遮蔽强度
+    payload[k_draw_item_surface_offset + 1] = data.normal_scale;       // v6 批次 3 步 2：有效法线强度
 }
 
 } // namespace
@@ -233,8 +235,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     // 资源变量（内置 PS 与用户 PS 共用同一套布局——变量名由契约保证一致，见 shader_contract.h）：
     //   - SceneAttribs（MVP，VS，DYNAMIC）/ LightParams（PS，DYNAMIC）：帧粒度；
     //   - DrawItem（per-draw 槽，**仅 VS**，DYNAMIC）：每 draw SetBufferOffset 指槽；
-    //   - g_base_tex / g_emissive_tex / g_mr_tex（独立纹理，PS，MUTABLE）+ g_base_sampler /
-    //     g_emissive_sampler / g_mr_sampler（per-material 采样器，PS，MUTABLE）：由 per-material SRB 绑定。
+    //   - g_base_tex / g_emissive_tex / g_mr_tex / g_occlusion_tex / g_normal_tex（独立纹理，PS，
+    //     MUTABLE）+ g_base_sampler / …（per-material 采样器，PS，MUTABLE）：由 per-material SRB 绑定。
     const Diligent::ShaderResourceVariableDesc variables[] = {
         {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -264,6 +266,11 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_sampler,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v6 批次 3 步 2：法线贴图（**线性**纹理 + 采样器）——同 per-material MUTABLE。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_sampler,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v5 G3：IBL 三张全局图（+ 各自采样器）。语义上是帧粒度、整帧不变，但**仍走 MUTABLE**：
         // 绑定路径与其它纹理完全一致（同一个 per-material SRB、同一套 Set），差异只是
@@ -604,6 +611,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
                                                               Diligent::ITextureView* emissive_srv,
                                                               Diligent::ITextureView* mr_srv,
                                                               Diligent::ITextureView* occlusion_srv,
+                                                              Diligent::ITextureView* normal_srv,
                                                               Diligent::ITextureView* ibl_irradiance_srv,
                                                               Diligent::ITextureView* ibl_prefiltered_srv,
                                                               Diligent::ITextureView* ibl_brdf_srv,
@@ -612,12 +620,12 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
                                                               bool create_if_missing)
 {
     if (pso == nullptr || path_index >= num_srbs_ || base_srv == nullptr || emissive_srv == nullptr ||
-        mr_srv == nullptr || occlusion_srv == nullptr || sampler == nullptr)
+        mr_srv == nullptr || occlusion_srv == nullptr || normal_srv == nullptr || sampler == nullptr)
     {
         return nullptr;
     }
     // key 含 pso：SRB 由 PSO 创建，不同 shader 的 PSO 不得共用同一 SRB（否则跨 PSO 错绑）。
-    const MaterialKey key{pso, base_srv, emissive_srv, mr_srv, occlusion_srv, sampler};
+    const MaterialKey key{pso, base_srv, emissive_srv, mr_srv, occlusion_srv, normal_srv, sampler};
     // 录制期（worker 线程）只查缓存，不插入 —— 缓存写入集中在主线程预热阶段（见 ModernPath）。
     auto cached = material_srbs_.find(key);
     if (cached == material_srbs_.end())
@@ -662,6 +670,11 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex);
         auto* occlusion_sampler_var =
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_sampler);
+        // v6 批次 3 步 2：法线贴图（同 per-material 纹理，**容忍缺失**）。
+        auto* normal_tex_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex);
+        auto* normal_sampler_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_sampler);
         // v5 G3：IBL 三张全局图 + 各自采样器（同样**容忍缺失**：T2 用户 PS 不声明它们）。
         auto* ibl_irradiance_var =
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance);
@@ -728,6 +741,15 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         if (occlusion_sampler_var != nullptr)
         {
             occlusion_sampler_var->Set(sampler);
+        }
+        // v6 批次 3 步 2：法线贴图 + 采样器（同 per-material，与 base / emissive / MR / 遮蔽同款）。
+        if (normal_tex_var != nullptr)
+        {
+            normal_tex_var->Set(normal_srv);
+        }
+        if (normal_sampler_var != nullptr)
+        {
+            normal_sampler_var->Set(sampler);
         }
         // v5 G3：IBL 三张全局图 + 采样器（三个采样器变量绑**同一个** ibl_sampler 对象——同一
         // clamp/linear desc，无需 3 个实例）。整帧不变，故 SRB 建好即长期有效。

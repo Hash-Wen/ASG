@@ -10,10 +10,9 @@ cmake_minimum_required(VERSION 3.24)
 #
 # ⚠️ 本文件**既是独立仓的顶层**，也可被总集以 `add_subdirectory(asg_verification)` 纳入：
 #   · 独立：`cmake -S asg_verification -B build`（自带 vcpkg.json / CMakePresets.json）。
-#     `asg` / `asg_data_bridge` 经 **find_package** 从安装产物取（先构建+安装那两个仓，
-#     或用 `CMAKE_PREFIX_PATH` 指过去）；DG 路径由 **DILIGENT_INSTALL_DIR** 提供。
-#   · 总集：`asg::scenegraph` / `asg_data_bridge` 已由各自 `add_subdirectory` 定义 ⇒ 直接复用，
-#     **不做** find_package。
+#     `asg` 经 **find_package** 从安装产物取（先构建+安装库仓，或用 `CMAKE_PREFIX_PATH` 指过去）；
+#     DG 路径由 **DILIGENT_INSTALL_DIR** 提供。
+#   · 总集：`asg::scenegraph` 已由库仓 `add_subdirectory` 定义 ⇒ 直接复用，**不做** find_package。
 #   两条路径共用同一份定义；本文件路径一律锚 `CMAKE_CURRENT_SOURCE_DIR`（= 本目录）。
 # ---------------------------------------------------------------------------
 project(asg_verification
@@ -42,15 +41,9 @@ include(CTest)
 if(NOT TARGET asg::scenegraph)
     find_package(asg CONFIG REQUIRED)
 endif()
-# 数据桥（scene_diff 用它加载模型；`ToyCar` / `female02` 现随本仓 `assets/`，不再向桥仓取）。总集内是裸目标名，包侧是带命名空间的目标。
-if(NOT TARGET asg_data_bridge AND NOT TARGET asg_data_bridge::asg_data_bridge)
-    find_package(asg_data_bridge CONFIG REQUIRED)
-endif()
-if(TARGET asg_data_bridge)
-    set(_asg_db_target asg_data_bridge)
-else()
-    set(_asg_db_target asg_data_bridge::asg_data_bridge)
-endif()
+# 数据桥已整体摘除（v6「桥出局」，2026-10-12）：`asg_data_bridge/` 只剩占位仓、不再产出任何 target。
+# scene_diff 随之改为**只吃 glTF**（走库内原生 `GltfReaderWriter`），HDR 读入 / PNG 落盘走库内
+# `asg::read_hdr` / `asg::write_png`（`io/image_file.h`）⇒ 本仓**不再需要 assimp / 桥目标**。
 
 # ---------------------------------------------------------------------------
 # shader 契约资产部署：`asg_verification_deploy_shaders()` 的**等价物**（伞仓那个函数本目录拿不到）。
@@ -83,8 +76,11 @@ endfunction()
 # 对照：DamagedHelmet 只强在 2048² 分辨率且许可含 NC 条款；FlightHelmet 14.58MB 但**缺 emissive**
 # 且其 normal/AO 我们当前不消费。
 #
-# **V5.2.4 定案（2026-10-08）**：资产**随本仓** `assets/`（`ToyCar` + `female02`）—— 消费仓自带、
-# 零跨仓路径；桥仓不再持资产（回归纯代码）。**缺失即跳过依赖它的用例并打印原因**（不静默）。
+# **V5.2.4 定案（2026-10-08）**：资产**随本仓** `assets/` —— 消费仓自带、零跨仓路径；
+# 桥仓不再持资产（回归纯代码）。**缺失即跳过依赖它的用例并打印原因**（不静默）。
+# ⚠️ **桥出局（2026-10-12）**：`female02`（`.obj`）已**移出** —— 其唯一消费者 `gpu_uv_tiled` 靠
+# assimp 读 obj，桥摘除后失效（判据与恢复条件见本文件用例区注释 + `docs/decisions/backlog.md`）。
+# 现入库资产 = `ToyCar`（glTF）+ `FlightHelmet`（glTF），两者都走库内原生读器。
 #
 # **v6 批次 3 步 1（2026-10-12）加 `FlightHelmet`** —— 遮蔽（`occlusionTexture`）的**真实资产**档。
 # 选它的理由：① **CC0**（许可最干净，无名义务）；② **5 个材质全带 AO**（`occlusionRoughnessMetallic`
@@ -95,7 +91,7 @@ endfunction()
 #    源码树文件必须在 `git ls-files` 内 ⇒ 新增资产**须随提交一起入库**，否则审计判失败（不静默）。
 # ---------------------------------------------------------------------------
 set(ASG_VERIFICATION_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets"
-    CACHE PATH "验证资产根（含 ToyCar、female02、FlightHelmet）；缺失则跳过依赖它的用例")
+    CACHE PATH "验证资产根（含 ToyCar、FlightHelmet）；缺失则跳过依赖它的用例")
 
 # 可选：**高细节外部资产**（**不进仓**）—— 例如 Khronos DamagedHelmet（2048²、全通道；因许可含
 # CC-BY-NC 条款故不提交进仓）。设了就多注册一条 `gpu_hifi` 作为**高分辨率压力档**。
@@ -129,10 +125,12 @@ set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 # F.1 对拍基建：四端离屏渲染同一场景 → 出 PNG → 两步像素对拍（以 VK 为基准）。
 # 现代三端同源档 + GL↔VK 跨实现档（容差分档），见 docs/planning/roadmap_v4.md F.1。
 # glfw：仅 GL 后端离屏需要隐藏窗口提供 GL context（其余后端不需要）。
+# ⚠️ 桥出局后本目标**不再依赖数据桥**：模型走库内原生 glTF 读器，HDR 读入 / PNG 落盘走库内
+#    `asg::read_hdr` / `asg::write_png`（`io/image_file.h`）⇒ **无条件构建**。
 add_executable(scene_diff
     scene_diff/main.cpp
 )
-target_link_libraries(scene_diff PRIVATE asg::scenegraph ${_asg_db_target})
+target_link_libraries(scene_diff PRIVATE asg::scenegraph)
 target_link_libraries(scene_diff PRIVATE glfw)
 asg_verification_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
@@ -238,6 +236,23 @@ if(WIN32)
     target_compile_definitions(dg_array_probe PRIVATE PLATFORM_WIN32=1)
 endif()
 
+# `ddx / ddy` 导数约定**实测探针**（v6 批次 3 步 2「法线贴图（B 路线）」的**唯一硬前置**，
+# 见 `docs/planning/normal_ao.md` §3）。要回答的是**只能实测、不能推断**的一件事：
+# HLSL 的 `ddx / ddy` 经 DG 转译到四后端后**符号约定是否一致** —— D3D11/D3D12 直接吃 HLSL，
+# VK 走 glslang，**GL 走 glslang→SPIRV-Cross（`ddy` → `dFdy`）**，而 GL 的窗口 y 方向与
+# D3D/VK 相反 ⇒ 若转译未做符号补偿，`ddx/ddy` 推出的 TBN 基向量在 GL 上整体反向。
+# 与 dg_array_probe / ibl_probe 同分类：不经 asg 封装、直链 DG 四后端。只测、不改 asg。
+# 用法：ddx_probe -m d3d11|d3d12|gl|vk [--msaa 4] [--expect P0-ddx-world=ok,P3-ydown=ok,...]
+add_executable(ddx_probe
+    ddx_probe/main.cpp
+)
+target_link_libraries(ddx_probe PRIVATE glfw)
+target_include_directories(ddx_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(ddx_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(ddx_probe PRIVATE PLATFORM_WIN32=1)
+endif()
+
 # DiligentFX / IBL 支持度**实跑探针**（v5 G2 收尾，`decisions.md` D89）：
 # 把 D89 当时只有"静态源码判定"的两条**未核**变成实测事实：
 #   ① cube render target（RESOURCE_DIM_TEX_CUBE + RT + SRV）四端能否创建；
@@ -281,6 +296,10 @@ if(BUILD_TESTING)
     # 产物落构建目录（工具的输出属临时验证产物，见 AGENTS §7.8）。
     set(_scene_diff_out "${CMAKE_BINARY_DIR}/.ai_scratch/ctest")
     set(_gpu_tests "")
+
+    # ⚠️ 下面这一整块用例（直到 `set_tests_properties(${_asg_will_fail} ...)`）**全部**跑 `scene_diff`，
+    # 即**四端像素对拍**这一整类判据（本项目的质量线主干，含 t1/t1mr/alpha/ao/normal/rg/hifi）。
+    # 桥出局后 scene_diff 不再依赖数据桥 ⇒ 原先"桥关时整块跳过"的分支已取消。
 
     # ⚠️ 每条用例都**显式**追加 `--views 6`（严格模式：绕焦点 6 个方位各跑一轮完整四端对拍）。
     # 原因：`scene_diff` 的**默认**是简单模式（`--views 1`，只比正面）——那是给人日常迭代看的（快，
@@ -378,6 +397,16 @@ if(BUILD_TESTING)
         message(STATUS "验证资产缺失 ⇒ 跳过 gpu_ao_asset（${_asg_ao_asset}）")
     endif()
 
+    # 步骤 2（法线 / normalTexture，v6 批次 3）：三块面板挂**程序化法线贴图**（均匀 32° 扰动），
+    #   基线同几何 / 相机 / 灯光但不挂 ⇒ 两版**必须不同**。
+    #   同 gpu_ao_diff：唯一能抓住「法线扰动在四端**共同静默失效**」的判据（那种情况下跨端依旧
+    #   一致、既有全部场景都会绿，见 docs/planning/normal_ao.md §7 判据 ② / §3）。
+    #   ⚠️ 本档**同时**是 GL `ddy` 符号约定的回归断言：TBN 走屏幕导数（`B` 路线），GL 若漏了对
+    #      `ddy` 取反 ⇒ T/B 反向 ⇒ 扰动镜像 ⇒ 与其余三端**像素不同**（本档自带的四端对拍即判失败，
+    #      见 docs/verification/ddx_convention.md）。
+    gpu_case(gpu_normal_diff --scene normal --expect-replica differ
+            --out ${_scene_diff_out}/normal-diff)
+
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
     set(_rg_scenes materials transform grid)
@@ -391,20 +420,14 @@ if(BUILD_TESTING)
         endforeach()
     endforeach()
 
-    # 「平铺 UV」（UV 超出 [0,1]）用例（2026-09-15）—— 补一条**门禁结构性盲区**：上面所有场景的 UV 都在
-    # [0,1] 内，那里 **CLAMP ≡ REPEAT 恒等** ⇒「GL 材质阵列采样器写死 CLAMP、而材质是 Repeat」这个不一致
-    # **在门禁里不可见**。实测代价：female02（入库资产，**头发 UV 达 110** = 平铺头发贴图）在 GL 端整片发黑，
-    # 六视角 `vk vs gl` 全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
-    # ⇒ 判据：**资产必须带超出 [0,1] 的 UV**；换资产时要重新确认这一点，否则本用例退化成恒真的摆设。
-    # 资产缺失（`assets/` 被裁掉，或 ASG_VERIFICATION_ASSET_DIR 指向别处）⇒ 跳过并**打印原因**，不静默变绿。
-    set(_asg_uv_asset "${ASG_VERIFICATION_ASSET_DIR}/female02/female02.obj")
-    if(EXISTS "${_asg_uv_asset}")
-        gpu_case(gpu_uv_tiled --scene toycar
-                 --model "${_asg_uv_asset}"
-                 --out ${_scene_diff_out}/uv-tiled)
-    else()
-        message(STATUS "验证资产缺失 ⇒ 跳过 gpu_uv_tiled（${_asg_uv_asset}）")
-    endif()
+    # 「平铺 UV」（UV 超出 [0,1]）用例 —— ⚠️ **已注销（桥出局，2026-10-12）**。判据与代价**保留**如下，
+    # 待找到"带超出 [0,1] UV 的 **glTF** 资产"后恢复（已记 `docs/decisions/backlog.md`）：
+    #   本档补的是一条**门禁结构性盲区**：上面所有场景的 UV 都在 [0,1] 内，那里 **CLAMP ≡ REPEAT 恒等**
+    #   ⇒「GL 材质阵列采样器写死 CLAMP、而材质是 Repeat」这个不一致**在门禁里不可见**。实测代价：
+    #   female02（原入库资产，**头发 UV 达 110** = 平铺头发贴图）在 GL 端整片发黑，六视角 `vk vs gl`
+    #   全 FAIL（`maxblob` 1222~3884），而当时门禁全绿。
+    #   ⇒ 恢复时**资产必须带超出 [0,1] 的 UV**；否则本用例退化成恒真的摆设。
+    # 失效原因：原资产 `female02` 是 `.obj`，库内原生读器只吃 glTF，桥（assimp）已整体摘除。
 
     # 元断言（**成片度判据的正例**，2026-09-15）：往 `gl` 的读回图中央注入一块 48×48（= 2304 px =
     # 0.25% 全图）的**确定性**差异（每通道 +128，与画面内容无关）⇒ `vk vs gl` **必须判 FAIL**，
@@ -480,5 +503,37 @@ if(BUILD_TESTING)
                          --expect P0-renderer=ok,P1-brdf-lut=ok,P2-cube-rt=ok,P3-precompute=ok,P4-irradiance=ok,P5-prefilter=ok)
     endforeach()
     set_tests_properties(gpu_ibl_d3d11 gpu_ibl_d3d12 gpu_ibl_gl gpu_ibl_vk
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- `ddx / ddy` 导数约定：把**实测事实表**固化成断言 -----------------------------
+    # 数据来源与判读见 docs/verification/ddx_convention.md（2026-10-12，四后端）。
+    # 事实（v6 批次 3 步 2「法线贴图（B 路线）」的硬前置，`planning/normal_ao.md` §3）：
+    #   D3D11 / D3D12 / Vulkan 的 `ddy` = 沿屏幕 y **向下**（HLSL 语义）；
+    #   **OpenGL 的 `ddy` 整体取反**（DG 的 GL 后端（glslang→SPIRV-Cross）把 `ddy` 译成 `dFdy`，
+    #   而 GL 窗口 y 向上、DG 侧 `NDC.YtoVScale` 也是 +0.5 而非 −0.5）⇒ 由 `ddx/ddy` 推出的
+    #   T / B 两个基向量在 GL 上**同时反向**（切线空间扰动镜像）。
+    #   ⇒ 步 2 落 TBN 时 **GL 变体必须对 `ddy` 取反**（见 normal_ao.md §3 的处置）。
+    #   MSAA 4× 与 1× 在四端**逐值一致**（P5）⇒ 将来上 MSAA（V6.4）不影响该结论。
+    # 这组用例的长期价值：DG 升级 / 转译器更换 / GL 后端补上符号补偿，都会**主动报警**，
+    # 提示回来复核"GL 是否需要取反"这个前提（而不是等法线贴图在 GL 上镜像了才发现）。
+    set(_ddx_ydown_expect "P0-ddx-world=ok,P1-duvdx=ok,P2-tbn-orthonormal=ok,P3-ydown=ok,P4-yup=fail")
+    set(_ddx_yup_expect   "P0-ddx-world=ok,P1-duvdx=ok,P2-tbn-orthonormal=ok,P3-ydown=fail,P4-yup=ok")
+    foreach(_ddx_backend d3d11 d3d12 vk)
+        add_test(NAME gpu_ddx_${_ddx_backend}
+                 COMMAND $<TARGET_FILE:ddx_probe> -m ${_ddx_backend} --expect ${_ddx_ydown_expect})
+    endforeach()
+    add_test(NAME gpu_ddx_gl
+             COMMAND $<TARGET_FILE:ddx_probe> -m gl --expect ${_ddx_yup_expect})
+    set_tests_properties(gpu_ddx_d3d11 gpu_ddx_d3d12 gpu_ddx_vk gpu_ddx_gl
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # MSAA 4× 与非 MSAA 逐值一致（GL 是 §3 明确点名要测的那一端；VK 顺带作为现代端对照）。
+    add_test(NAME gpu_ddx_gl_msaa4
+             COMMAND $<TARGET_FILE:ddx_probe> -m gl --msaa 4
+                     --expect ${_ddx_yup_expect},P5-msaa4-identical=ok)
+    add_test(NAME gpu_ddx_vk_msaa4
+             COMMAND $<TARGET_FILE:ddx_probe> -m vk --msaa 4
+                     --expect ${_ddx_ydown_expect},P5-msaa4-identical=ok)
+    set_tests_properties(gpu_ddx_gl_msaa4 gpu_ddx_vk_msaa4
                          PROPERTIES LABELS gpu TIMEOUT 300)
 endif()

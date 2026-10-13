@@ -135,3 +135,47 @@ TEST_CASE("state/material.h 遮蔽：默认（无贴图 + 强度 1.0）+ 克隆�
     REQUIRE(material->compare(*strength_diff) != 0);
     REQUIRE(strength_diff->compare(*material) != 0);
 }
+
+// v6 批次 3 步 2：法线（glTF `normalTexture`）的**数据面**三条（同遮蔽的范式）：
+//   ① 默认 = 无贴图 + **规范默认强度 1.0**；
+//   ② 深拷贝（拷贝构造 + clone）都要带上新字段；
+//   ③ `compare` 覆盖（漏比 ⇒ 法线不同却共用材质 ⇒ 静默错渲染）；
+//   ④ **负强度合法**（规范对 `normalTexture.scale` **未设下限**，与 `occlusionTexture.strength`
+//      的 `minimum: 0` 不同）—— 故这一条只测"数据面照样承载、照样参与去重键"，不测校验。
+TEST_CASE("state/material.h 法线：默认（无贴图 + 强度 1.0）+ 克隆保留 + compare 覆盖 + 负强度合法", "[state]")
+{
+    const auto material = asg::Material::create();
+    REQUIRE(material->normal_image == nullptr);
+    REQUIRE(material->normal_scale == 1.0f);
+
+    auto typed = asg::Material::create();
+    typed->normal_image = asg::Image::create();
+    typed->normal_scale = 0.6f;
+
+    const auto copy_ctor = asg::Material::create(*typed);
+    REQUIRE(copy_ctor->normal_image != nullptr);
+    REQUIRE(copy_ctor->normal_scale == 0.6f);
+
+    const auto cloned_object = typed->clone(asg::CopyOp{});
+    const auto cloned = cloned_object.cast<asg::Material>();
+    REQUIRE(cloned != nullptr);
+    REQUIRE(cloned->normal_image != nullptr);
+    REQUIRE(cloned->normal_scale == 0.6f);
+
+    // 仅贴图不同 / 仅强度不同 ⇒ 都不得相等（材质去重键必须区分）
+    auto image_diff = asg::Material::create();
+    image_diff->normal_image = asg::Image::create();
+    REQUIRE(material->compare(*image_diff) != 0);
+
+    auto scale_diff = asg::Material::create();
+    scale_diff->normal_scale = 0.25f;
+    REQUIRE(material->compare(*scale_diff) != 0);
+    REQUIRE(scale_diff->compare(*material) != 0);
+
+    // 负强度（翻转扰动方向）：**合法** ⇒ 读入后原样保留，且与 +0.6 不等（去重键区分正负）。
+    auto negative = asg::Material::create();
+    negative->normal_image = asg::Image::create();
+    negative->normal_scale = -0.6f;
+    REQUIRE(negative->normal_scale == -0.6f);
+    REQUIRE(negative->compare(*typed) != 0);
+}

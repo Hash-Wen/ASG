@@ -30,7 +30,7 @@ cbuffer SceneAttribs
 };
 
 // per-draw uniform 槽（每 draw 一段；SRB 变量经 SetBufferRange + SetBufferOffset 指向本段）。
-// 布局与 backend/draw_item.h 的 DrawItemData 严格对齐：内容 **208B**，槽对齐 256B。
+// 布局与 backend/draw_item.h 的 DrawItemData 严格对齐：内容 **240B**，槽对齐 256B。
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
@@ -42,7 +42,9 @@ cbuffer DrawItem
     float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
     float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
                            //   y = 主色系数 alpha，z = BLEND 开关（1 ⇒ 输出真 alpha，w 保留）
-    float4   g_occlusion;  // 遮蔽（v6 批次 3 步 1）：x = 强度（glTF `occlusionTexture.strength`；yzw 备用）
+    float4   g_surface;    // 表面参数尾块（复用 spare：payload / 槽尺寸零增长，见 draw_item.h）：
+                           //   x = 遮蔽强度（v6 批次 3 步 1，glTF `occlusionTexture.strength`）
+                           //   y = **有效**法线强度（v6 批次 3 步 2，无贴图 ⇒ 0）；zw 备用
 };
 
 struct VSInput
@@ -73,7 +75,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     // v6 批次 1：半透明参数（有效 cutoff + 主色系数 alpha + BLEND 开关）随接口传给 PS（同 走甲 惯例）。
     ps_output.alpha_params = g_alpha.xyz;
     // v6 批次 3 步 1：遮蔽强度（per-draw 常量）随接口传给 PS（同 走甲 惯例）。
-    ps_output.occlusion = g_occlusion.x;
+    ps_output.occlusion = g_surface.x;
+    // v6 批次 3 步 2：**有效**法线强度（per-draw 常量；无贴图 ⇒ 0）随接口传给 PS（同 走甲 惯例）。
+    ps_output.normal_params = g_surface.y;
     return ps_output;
 }
 
@@ -90,6 +94,16 @@ SamplerState g_mr_sampler;
 // v6 批次 3 步 1：遮蔽贴图（线性数据，非 sRGB）—— **R 通道**为遮蔽因子（无贴图绑白纹理）。
 Texture2D    g_occlusion_tex;
 SamplerState g_occlusion_sampler;
+// v6 批次 3 步 2：法线贴图（线性数据，非 sRGB）—— **RGB 通道**为切线空间扰动法线（`2·rgb − 1`）；
+// 无贴图绑白纹理（那时强度为 0 ⇒ 扰动被短路，采样值不参与结果）。
+Texture2D    g_normal_tex;
+SamplerState g_normal_sampler;
+
+// 「屏幕导数推 TBN」的单点实现（`B` 路线）。⚠️ 本 include 之前必须定义 `ASG_DDY`：现代三端
+// （D3D11/D3D12/VK）的 `ddy` 与 HLSL 语义一致 ⇒ 直接 `ddy`；GL 端窗口 y 向上、DG 未补偿
+// ⇒ 那里取反（见 record_ps_gl.hlsl 与 docs/verification/ddx_convention.md）。
+#define ASG_DDY(v) ddy(v)
+#include "asg_tbn.hlsli"
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
 // ⚠️ **ABI 冻结面**：asg_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
@@ -138,7 +152,16 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float3 emissive =
         g_emissive_tex.Sample(g_emissive_sampler, ps_input.uv).rgb * ps_input.emissive;
 
-    const float3 nrm = normalize(ps_input.normal);
+    // v6 批次 3 步 2（法线 / glTF `normalTexture`）：切线空间扰动法线（TBN `B` 路线，屏幕导数解算，
+    // 见 asg_tbn.hlsli）。无贴图 ⇒ `ps_input.normal_params == 0` ⇒ 直接返回几何法线 ⇒ **既有场景
+    // 逐位不变**（构造性）。
+    // ⚠️ 与 T1 ABI（`asg_abi.hlsli::asg_pbr`，直接用 `f.normal_ws`）的**逐式一致**仅在"无法线贴图"
+    //    时成立 —— T1 不暴露法线贴图（决策 N4 / D82）⇒ 带法线贴图的资产只在内置材质下生效，
+    //    这也是 `scene_diff --scene t1mr` 在构建期**中性化法线贴图**的原因（同遮蔽的处理）。
+    const float3 geo_normal = normalize(ps_input.normal);
+    const float3 tangent_normal = g_normal_tex.Sample(g_normal_sampler, ps_input.uv).xyz * 2.0 - 1.0;
+    const float3 nrm = asg_normal_map(geo_normal, ps_input.world, ps_input.uv, tangent_normal,
+                                      ps_input.normal_params);
     const float3 view_dir = normalize(g_view_pos.xyz - ps_input.world);
 
     // glTF metallicRoughnessTexture（v5 G2 收尾）：G = roughness，B = metallic，与 per-draw

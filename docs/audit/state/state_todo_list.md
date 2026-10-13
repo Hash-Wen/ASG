@@ -20,17 +20,18 @@
   —— **两条路径都要改**；与 `double_sided` 的交互须一并定（透明双面常见）。
 - 互锁：文本/UI"**依赖半透明，顺序上不可前置**"（`capability_plan.md:162`）。
 
-### P1-3 法线贴图链路（含切线/TBN）
+### P1-3 法线贴图链路（含切线/TBN）→ ✅ **已完成（2026-10-12，v6 批次 3 步 2 = `CHANGELOG` C62）**
 - 依据：`state_gaps.md` **G-2**；计划项 `capability_plan.md:83`；触发口径 `backlog.md:114`。
-- 两条路线（须先评估取哪条）：**A** 全链加 tangent/bitangent（四段）；**B** 屏幕空间导数兜底 TBN（三段，
-  但大 UV 拉伸/硬边有瑕疵 —— 用 `female02` 当试金石，`gl_backend.md` §8.16）。
-- ⚠️ ABI 冻结面同 P1-1。
+- **已取 `B`（屏幕空间导数兜底 TBN，三段）** —— 前置探针（`verification/ddx_convention.md`：**GL 的 `ddy` 整体取反**）
+  与评估页（`planning/normal_ao.md` §3 `N1` ①）已定；`female02` 硬边**人眼目视**为唯一未做项（`normal_ao.md` §7-1）。
+- **未取 `A`**（不读 `TANGENT`、不加切线顶点属性）—— 无升级信号（ToyCar 2 张法线图四端一致）。
+- ⚠️ ABI 冻结面同 P1-1：**实测未碰**（内置 PS 不 include ABI 头）。
 
 ## P2
 
-### P2-1 AO / occlusion 贴图
-- 依据：`state_gaps.md` **G-3**。最独立最便宜（一张贴图 + PS 乘一项），视觉收益最小 ⇒ 排在最后。
-- ⚠️ 注意与"是否要 AO 通道合并进 MR 贴图"（glTF 允许 R=AO 共用一张）一起定，避免加两次字段。
+### P2-1 AO / occlusion 贴图 → ✅ **已完成（2026-10-12，v6 批次 3 步 1 = `CHANGELOG` C60）**
+- 依据：`state_gaps.md` **G-3**。最独立最便宜（一张贴图 + PS 乘一项），视觉收益最小 ⇒ 排在最后（已按此排）。
+- ⚠️ "AO 通道是否与 MR 共用一张图"：按 glTF 语义**独立贴图**（`occlusionTexture` 自持 `index`），未与 MR 合并。
 
 ### P2-2 clearcoat / ior / specular / ~~emissive 强度~~
 - 依据：`state_gaps.md` **G-4**。处置 = `待定-评估`，触发条件 = **出现真实资产需求**（同 `backlog.md:114` 口径）。

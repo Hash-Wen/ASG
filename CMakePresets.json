@@ -4,14 +4,17 @@
     {
       "name": "default",
       "displayName": "Default Config",
-      "description": "Windows + vcpkg (manifest mode)。机器相关项走环境变量（不入库）：VCPKG_ROOT（vcpkg 根，必设）；DILIGENT_INSTALL_DIR（Diligent install 产物，可选 —— 未设时总集按「环境变量 → 仓根相邻布局默认 → 报错」取值，见顶层 CMakeLists）。",
+      "description": "Windows + vcpkg (manifest mode)。机器相关项走环境变量（不入库）：VCPKG_ROOT（vcpkg 根，必设）；DILIGENT_INSTALL_DIR（Diligent install 产物，可选 —— 未设时总集按「环境变量 → 仓根相邻布局默认 → 报错」取值，见顶层 CMakeLists）。三个 `ASG_BUILD_*` 开关显式写死为 true：preset 只管自己列出的 cache 变量，不列就会残留旧值 ⇒ 想少建用命令行覆盖即可，如 `-DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF`（= 只建库本体，实测最快）。",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/.build",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
-        "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install"
+        "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install",
+        "ASG_BUILD_EXAMPLES": true,
+        "ASG_BUILD_VERIFICATION": true,
+        "ASG_BUILD_TESTS": true
       }
     }
   ],
@@ -26,15 +29,6 @@
       "name": "default",
       "configurePreset": "default",
       "configuration": "Debug",
-      "output": {
-        "outputOnFailure": true
-      }
-    },
-    {
-      "name": "release",
-      "displayName": "Release Tests",
-      "configurePreset": "default",
-      "configuration": "Release",
       "output": {
         "outputOnFailure": true
       }

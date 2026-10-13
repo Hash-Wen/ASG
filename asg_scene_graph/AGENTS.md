@@ -7,6 +7,9 @@
 >
 > **拆仓状态**：**暂缓**（`decisions.md` **D98**：单仓管理）—— 本仓当前以**目录**形态与
 > `asg_data_bridge/` / `asg_examples/` / `asg_verification/` 共存于同一仓。
+> ⚠️ 其中 **`asg_data_bridge/` 已是占位仓**（v6 `C64`「桥出局」，2026-10-12：实现整体摘除，
+> 只剩 `README.md` + 不产出 target 的 `CMakeLists.txt`）⇒ 本仓**不再与任何桥目标发生链接关系**；
+> 模型加载走库内原生 `GltfReaderWriter`，HDR 读入 / PNG 落盘走 `asg::read_hdr` / `asg::write_png`。
 
 ---
 

@@ -1,23 +1,23 @@
-// D5 验收示例：加载真实 obj 模型（带 UV + 贴图），Trackball 控制查看。
-// 用 asg::read 经 AssimpReaderWriter 读模型（assimp 导入 + stb 解码贴图），
+// D5 验收示例：加载 glTF 模型（带 UV + 贴图 + 法线），Trackball 控制查看。
+// 用 asg::read 经**库内原生** GltfReaderWriter 读模型（glTF 解析 + stb 解码贴图），
 // 场景挂到 Viewer，Trackball/CloseHandler 接管交互。
 //
 // 用法：
-//   model_viewer                          # 默认读 model_viewer_demo/box.obj（同仓自带）
-//   model_viewer -m d3d12 <model.obj>     # 指定后端 + 模型路径
-//   model_viewer -q [<model.obj>]         # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
+//   model_viewer                          # 默认读 model_viewer_demo/box.gltf（同仓自带）
+//   model_viewer -m d3d12 <model.gltf>    # 指定后端 + 模型路径
+//   model_viewer -q [<model.gltf>]        # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
 //                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
 //                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
 //   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
 //                                         # contexts；OpenGL 忽略；--quad 下同值应用各端）
 //
-// 资源：examples 构建时把**同仓** data_bridge_demo/box.obj 拷到运行目录的 model_viewer_demo/。
-// （V5.2.4 定案：示例侧弃用 female02，零跨仓资产依赖；复杂模型由命令行传入。）
+// 资源：examples 构建时把**同仓** `model_viewer/assets/box.gltf` 拷到运行目录的 model_viewer_demo/。
+// （该资产由 `.ai_scratch/gen_box_gltf.ps1` 程序化生成：24 顶点立方体 + 面法线 + 内嵌棋盘格贴图，
+//   官方 glTF 校验器 0 error；要改它请改脚本重新生成。V5.2.4 定案：示例仓零跨仓资产依赖。）
+// ⚠️ **桥出局（2026-10-12）**：本示例**只吃 glTF** —— 数据桥 `asg_data_bridge`（assimp，提供
+//   obj/fbx/dae/… 多格式）已整体摘除待重构；`--env` 的 HDR 读入随之改走库内 `asg::read_hdr`。
 // 相对路径按「**先 exe 目录、再 CWD**」解析 ⇒ 在任意工作目录下启动都能读到默认资产
 // （同 asg_verification/scene_diff 的 build_toycar）。
-
-#include <asg/db/assimp_reader_writer.h>
-#include <asg/db/read_image.h> // v5 G3：--env 的 HDR 环境图解码（同 scene_diff）
 
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
@@ -32,6 +32,7 @@
 #include <asg/io/options.h>
 #include <asg/io/path.h>               // exe 目录兜底：Path / file_path
 #include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
+#include <asg/io/image_file.h>         // 桥出局：--env 的 HDR 读入改走库内公共 API
 #include <asg/io/read.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
@@ -55,12 +56,12 @@ namespace
 {
 
 // E.4 默认光照：环境光 + 平行光（视图级 Light 列表，见 state/light.h）。模型自带
-// assimp 法线（vn），渲染后应有明暗/高光；无法线几何由 backend 兜底 (0,1,0)。
+// glTF 法线（NORMAL 属性），渲染后应有明暗/高光；无法线几何由 backend 兜底 (0,1,0)。
 void attach_default_lights(asg::View& view, const asg::ref_ptr<asg::Image>& environment = {},
                            float ambient_intensity = 0.1f)
 {
-    // 对比拉大：低环境光 + 高平行光 → 亮面更亮、暗面更暗（法线经 assimp 自动生成后
-    // 人物各朝向面应有连续明暗）。
+    // 对比拉大：低环境光 + 高平行光 → 亮面更亮、暗面更暗（法线随模型导入后
+    // 各朝向面应有连续明暗）。
     auto ambient = asg::AmbientLight::create();
     ambient->color = asg::vec3{1.0f, 1.0f, 1.0f};
     // v5 G3：`intensity` **同时是 IBL 的强度旋钮**（见 state/light.h）。默认 0.1 保留上面那个
@@ -376,7 +377,7 @@ int main(int argc, char* argv[])
     const char* model_path = parse_model(argc, argv);
     if (!model_path)
     {
-        model_path = "model_viewer_demo/box.obj"; // 默认模型（CMake 拷到运行目录子目录）
+        model_path = "model_viewer_demo/box.gltf"; // 默认模型（CMake 拷到运行目录子目录）
     }
 
     // 资产随 exe 部署（CMake POST_BUILD 拷到 `$<TARGET_FILE_DIR>/model_viewer_demo/`）：相对路径
@@ -390,11 +391,9 @@ int main(int argc, char* argv[])
         model_file = exe_candidate;
     }
 
-    // 加载模型：Options 挂 assimp 插件，asg::read 按扩展名分发。
-    // v6「asg × glTF 强绑定」Phase 0：**glTF 走原生读器**（`GltfReaderWriter`），桥只管
-    // 非 glTF 格式（其白名单已移除 `.gltf/.glb`）⇒ viewer 与库内测试**同一条读路径**。
-    auto options = asg::Options::create(asg::GltfReaderWriter::create(),
-                                        asg::db::AssimpReaderWriter::create());
+    // 加载模型：只挂库内原生 **glTF** 读器（`GltfReaderWriter`）⇒ viewer 与库内测试**同一条读路径**。
+    // 桥出局（2026-10-12）：数据桥（assimp，obj/fbx 等非 glTF 格式）已整体摘除。
+    auto options = asg::Options::create(asg::GltfReaderWriter::create());
     auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
@@ -458,7 +457,7 @@ int main(int argc, char* argv[])
     float env_intensity = 0.1f; // 与 attach_default_lights 的既定默认一致（不带 --env 时画面不变）
     if (const char* value = find_option(argc, argv, "--env"))
     {
-        environment = asg::db::read_hdr(asg::Path{value});
+        environment = asg::read_hdr(asg::Path{value});
         if (environment)
         {
             asg::info("[model_viewer] environment '{}' loaded ({}x{})", value, environment->width(),

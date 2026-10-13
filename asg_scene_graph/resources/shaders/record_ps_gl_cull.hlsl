@@ -36,6 +36,16 @@ SamplerState   g_mr_tex_sampler;
 //（直接光不乘，glTF 语义）。无贴图时 slice 指向白层 → `.r = 1` → 乘 1（浮点精确）⇒ 逐位不变。
 Texture2DArray g_occlusion_tex;
 SamplerState   g_occlusion_tex_sampler;
+// v6 批次 3 步 2：法线贴图 array（**UNORM 线性**，RGB = 切线空间扰动法线）—— slice 折入 ATTRIB12.x、
+// 强度折入 ATTRIB12.y；无贴图 ⇒ 强度 0 ⇒ 扰动短路（同 record_ps_gl.hlsl）。
+Texture2DArray g_normal_tex;
+SamplerState   g_normal_tex_sampler;
+
+// 「屏幕导数推 TBN」单点实现（`B` 路线）。⚠️ **GL 的 `ddy` 整体取反**（见 record_ps_gl.hlsl 同处
+// 注释与 docs/verification/ddx_convention.md）；与 record.hlsl 的 `#define` 是**一对**，改一处必须
+// 改另一处。
+#define ASG_DDY(v) (-(ddy(v)))
+#include "asg_tbn.hlsli"
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
 // ⚠️ **ABI 冻结面**（asg_light() / T1 源按名读）——不得追加/重排（D82/D86）。
@@ -86,7 +96,14 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
                                 .rgb *
                             ps_input.emissive;
 
-    const float3 nrm = normalize(ps_input.normal);
+    // v6 批次 3 步 2（法线）：与 record_ps_gl.hlsl **逐字一致**的 TBN 扰动（`B` 路线）；无贴图 ⇒
+    // 强度 0 ⇒ 直接返回几何法线（构造性零扰动）。
+    const float3 geo_normal = normalize(ps_input.normal);
+    const float3 tangent_normal =
+        g_normal_tex.Sample(g_normal_tex_sampler, float3(ps_input.uv, ps_input.normal_params.x)).xyz * 2.0
+        - 1.0;
+    const float3 nrm = asg_normal_map(geo_normal, ps_input.world, ps_input.uv, tangent_normal,
+                                      ps_input.normal_params.y);
     const float3 view_dir = normalize(g_view_pos.xyz - ps_input.world);
 
     // glTF metallicRoughnessTexture（v5 G2 收尾）：G = roughness，B = metallic，与折入的

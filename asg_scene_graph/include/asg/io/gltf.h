@@ -151,6 +151,17 @@ struct GltfReadOptions
     GltfNormalSource missing_normal = GltfNormalSource::None;
 };
 
+// 贴图编码（`GltfWriteOptions::image_codec`）。归属依据见 `decisions.md` **D102**：
+// `EXT_texture_webp` / `KHR_texture_basisu` 均在官方注册表 **Ratified 节** ⇒ 属库本体能力
+//（读侧无条件支持，写侧显式开启）。
+enum class GltfImageCodec
+{
+    Png,  // 默认：现状口径（核心 `source` 单源）
+    WebP, // 额外产**无损** WebP 第二源（核心 `source` 的 PNG 回退**保留**）
+    Ktx2  // 额外产 **KTX2**（Basis Universal / UASTC + Zstd）第二源（同上；⚠️ **有损** ⇒ 往返判据
+          // 只能是"尺寸 + 容差"；宽高非 4 倍数者该档**自动退回只留 PNG** —— 规范硬约束）
+};
+
 struct GltfWriteOptions
 {
     GltfProfile profile = GltfProfile::Compat;        // 默认：今天有人能读
@@ -160,6 +171,14 @@ struct GltfWriteOptions
     GltfImageStorage images = GltfImageStorage::BufferView;
     GltfSharedSubtrees shared = GltfSharedSubtrees::Inline;
     bool extensions_required = true; // 是否声明 `extensionsRequired`（首期无扩展）
+    // 贴图编码。**默认 PNG = 现状零扰动**（既有产物逐字节不变）。`WebP` / `Ktx2` ⇒ 每张贴图
+    // **同图双出**：核心 `source` 仍是 PNG（**回退**），另加第二源
+    //（`texture.extensions.EXT_texture_webp.source` / `KHR_texture_basisu.source`）。
+    // **带回退**是两个扩展共同的规范用法 ⇒ 它们**只进 `extensionsUsed`**、**不进
+    // `extensionsRequired`**（与灯 / 强度 / 可见性同口径，不认识的加载器照样读得到 PNG）。
+    // ⚠️ `Ktx2` 是**有损**档（UASTC）：像素不保真 ⇒ 该档判据是"尺寸 + 容差"，不是逐字节；且
+    // 宽高非 4 倍数者**自动退回只留 PNG**（规范硬约束，`image_codec.h` 的 `encode_ktx2` 有实测记录）。
+    GltfImageCodec image_codec = GltfImageCodec::Png;
 };
 
 // 把场景（`Node` / `Group` / `MatrixTransform` / `Geometry` 组成的树）写出为 glTF。

@@ -43,6 +43,7 @@ docs/
 │   ├── capability_plan.md  #   能力计划（A：计划清单 · 1/2/3 期）——不含现状，现状见 audit/
 │   ├── alpha_blending.md   #   半透明落地评估（v6 批次 1；MASK/BLEND 两档 + 待拍板 A1~A6）
 │   ├── texture_webp.md     #   EXT_texture_webp 落地评估（v6 批次 2；形态/依赖/体积悖论 + 待拍板 W1~W5）
+│   ├── texture_basisu.md   #   KHR_texture_basisu（KTX2）落地评估（v6 V6.8 三件之三；✅ 读 + 写已落地 = C67）
 │   ├── texture_transform.md#   KHR_texture_transform 落地评估（v6 批次 2 G3；碰 T1 冻结面 + 待拍板 TT1~TT4）
 │   ├── normal_ao.md        #   法线贴图 / 切线 / AO 落地评估（v6 批次 3 V6.2→V6.9；不碰 T1 + 待拍板 N1~N6）
 │   ├── repo_readmes.md     #   五仓 README 骨架（V5.0 产出·暂存位，拆仓时各取一节）
@@ -60,7 +61,8 @@ docs/
 │   └── gl_backend.md
 ├── verification/           # ⑥ 验证
 │   ├── README.md
-│   └── dg_resource_arrays.md
+│   ├── backends_diff.md / perf_slot_channel.md / uniform_cost.md
+│   ├── dg_resource_arrays.md / diligentfx_ibl.md / ddx_convention.md
 └── audit/                  # ⑦ 审计（活的工作区，实施后回填）
     ├── core/               #   core 域 ↔ VSG 逐项对照审计
     ├── nodes/              #   nodes 域真迁移审计（G2·P-b 分类第一轮）
@@ -100,10 +102,11 @@ docs/
 |---|---|---|
 | `capability_plan.md` | **进行中（2026-09-14 建立）** | **能力计划（A · 计划清单）**：能力项（**可观测行为**命名）× **1/2/3 期**（一期=G1+G2 / 二期=G3 / 三期=G4+G5）+ 边界（不做·待触发）+ 候选。**不承载现状**——现状权威源 = `audit/<域>/`（对照+待办）、`troubleshooting/gl_backend.md`（后端边界）、`verification/`（实测）、`CHANGELOG.md`/`decisions.md`/`backlog.md`（交付与取舍）；完成度用**计数**（`➖`/`⏸` 不进分母），不用百分比 |
 | `alpha_blending.md` | **MASK + BLEND 全已落地（2026-10-10，C50+C51；v6 批次 1）** | **半透明（alpha）实现证据**：MASK（`alphaMode=MASK`/`alphaCutoff`，GL 折入 `ATTRIB10` +4 B/顶点）+ BLEND（PS 输出真 alpha + PSO `BlendDesc` 维度 + 透明队列远→近排序 + 深度写策略 + 单面凸几何规避自重叠）。§5/§6 记录已执行的 `A1`~`A6` 拍板与判据；双面透明两次绘制仍为边界 |
-| `texture_webp.md` | **评估页已出（2026-10-10，C53；v6 批次 2；不动代码）** | **`EXT_texture_webp` 落地评估**：规范形态**已联网核实**（Ratified）—— 它是 **texture 上的第二源**（`extensions.EXT_texture_webp.source` + 原 `source` 作 PNG 回退），不是"换图片格式" ⇒ 存在**体积悖论**（带回落 ⇒ 体积不降反增；不带 ⇒ 须进 `extensionsRequired`）。**依赖已就位**（本机 libwebp **1.6.0**，`WebP::webp` / `WebP::webpdecoder`）但属 `AGENTS.md:116`（`io` 域零外部依赖）的**第二次破例**。读侧 ≈ 半天且无悖论、写侧 ≈ 1~2 天且当前无消费者 ⇒ **建议只读侧先做**。待拍板 `W1`~`W5` |
+| `texture_webp.md` | **✅ 已落地（读 + 写，2026-10-13，`C66`）** | **`EXT_texture_webp` 落地评估**：规范形态**已联网核实**（Ratified）—— 它是 **texture 上的第二源**（`extensions.EXT_texture_webp.source` + 原 `source` 作 PNG 回退），不是"换图片格式" ⇒ 存在**体积悖论**（带回落 ⇒ 体积不降反增；不带 ⇒ 须进 `extensionsRequired`）。**依赖**：本机 libwebp **1.6.0**（`WebP::webp`），⚠️ 计数按 `D102` 更正 = 既有四个外部依赖之后的**第 5 个**（`libwebp`）/ 第 6 个（`ktx`），非"第二次破例"。落地口径见 §8：读侧**无条件**、写侧 `image_codec` **默认 `Png`**、编码档**无损**、只进 `extensionsUsed`。`W1`~`W5` 五条均已按「建议」列执行（§6） |
+| `texture_basisu.md` | **✅ 已落地（读 + 写，2026-10-13，`C67`）** | **`KHR_texture_basisu`（KTX2 / Basis Universal）落地评估**：规范形态**已联网核实**（Ratified）—— 与 `EXT_texture_webp` **同构**（texture 上的第二源 + 原 `source` 作回退），⚠️ 但**允许"无回退"形态**（核心 `source` 省略 + 进 `extensionsRequired`）⇒ **读侧"支持它" = 必须认得这种形态**，否则那类文件被**整份拒读**。硬约束：宽高**必须是 4 的倍数**（写侧 **fail-closed** 只留 PNG 回退）+ DFD 色彩空间按**材质槽**（色彩 `BT709+SRGB` / 非色彩 `UNSPECIFIED+LINEAR`）。**零新增依赖**（`ktx` 已在位；**不需要 `basisu` 端口** —— 实测 `KTX_FEATURE_WRITE` 已在 `ktx.lib` 内）。编码档 = **UASTC + Zstd（有损）** ⇒ 判据只能是"尺寸 + 容差"（实测往返逐通道偏差 1/255）。⚠️ **不进 `external` 门禁**（官方校验器只报 1 条 Info、**不真解码** KTX2）⇒ 合规自断言的代理 = libktx 自己的 `CHECK_GLTF_BASISU`。§3 记动手前三个未知的**探针实测**（mip 是否强制 / DFD 色彩空间 / 编码确定性） |
 | `texture_transform.md` | **评估页已出（2026-10-10，C56；v6 批次 2 缺口 G3；不动代码）** | **`KHR_texture_transform` 落地评估**：规范形态**已联网核实**（Ratified）—— 挂在**每个 `textureInfo`** 上（base color / emissive / MR **各一份** offset·rotation·scale，`matrix = T·R·S`），而 asg **只有一条 `f.uv`** 且契约注释把它定义为"**原始 UV**" ⇒ **三条路线全部碰 T1 冻结面或两端语义**（A 折进顶点 UV = 改 `f.uv` 语义；B 现代端走 per-draw 槽 = 动 D82 冻结的槽 + GL 仍须折入 ⇒ 双轨/复刻轨分叉；C 不支持）。真实资产只有 ToyCar `Fabric` 一处（base color `[3,3]`；两张 "不一致"的挂在 asg 未读的 normal/occlusion 上）且**门禁 55/55 全绿** ⇒ 不紧急。**推荐 A + 只读不做写**。待拍板 `TT1`~`TT4` |
-| `normal_ao.md` | **评估页已出（2026-10-12；v6 批次 3 `V6.2`→`V6.9`；不动代码）** | **法线贴图 / 切线 / AO 落地评估**：四段链路（桥→材质→顶点/资源→PS）+ glTF 读写 = **六处全无 ⇒ 全新通道**（不是"接现有字段"）；**关键降险结论 = 内置 PS 不经 ABI 头、不用 ABI 采样函数 ⇒ 可设计成"不碰 T1 冻结契约"**（D82 既定：额外纹理不做 / ABI core 冻结 / 扩展走 T2）。TBN 路线 **A 显式 `TANGENT`**（现代 `44→56` / GL `104→116`，两条路径各 **+12 B/顶点**，另需桥读切线 + glTF 读 `TANGENT`=G11）vs **B `ddx/ddy` 兜底**（**零顶点带宽**、不动桥）⇒ 建议**先 B**，用 `female02` 硬边实测决定是否升 A。GL 端**不增 PSO 维度**（新增贴图跟随材质采样器，仍 `2×3×2=12`）⇒ 成本只在顶点 slice 属性。待拍板 `N1`~`N6` |
-| `repo_readmes.md` | **暂存位（2026-09-14 建立；2026-09-29 扩为五仓）** | **五仓 README 骨架（V5.0 产出）**：`asg` / `asg_scene_graph` / `asg_data_bridge` / `asg_examples` 四节即各仓将来 `README.md` 初稿（**第 5 仓 `asg_verification` 的 README 已就位为真实文件**，本节只给指针）+ 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
+| `normal_ao.md` | **步 1 AO ✅（`C60`）+ 步 2 法线 ✅（`C62`），均 2026-10-12；步 3 切线按需（v6 批次 3 `V6.2`→`V6.9` 主体完成）** | **法线贴图 / 切线 / AO 落地评估**：四段链路（材质→顶点/资源→PS）+ glTF 读写 = **全新通道**（不是"接现有字段"）；**关键降险结论 = 内置 PS 不经 ABI 头、不用 ABI 采样函数 ⇒ "不碰 T1 冻结契约"**（D82 既定：额外纹理不做 / ABI core 冻结 / 扩展走 T2；两次落地均**一行未改** ABI）。TBN 路线 **A 显式 `TANGENT`**（现代 `44→56` / GL `104→116`，各 **+12 B/顶点**，另需读 `TANGENT`=G11）vs **B `ddx/ddy` 兜底**（**零顶点带宽**）⇒ **已取 B 落地**（`asg_tbn.hlsli`；⚠️ **GL 的 `ddy` 须取反**，见 `verification/ddx_convention.md`）。GL 端**不增 PSO 维度**（新增贴图跟随材质采样器，仍 `2×3×2=12`）⇒ 成本只在顶点 slice 属性。`N1`~`N6` 全按「建议」列执行 |
+| `repo_readmes.md` | **暂存位（2026-09-14 建立；2026-09-29 扩为五仓）** | **五仓 README 骨架（V5.0 产出）**：`asg` / `asg_scene_graph` / `asg_data_bridge`（⚠️ **该仓实现已整体摘除、只剩占位 = `C64`，2026-10-12 ⇒ 本节内容已过时**）/ `asg_examples` 四节即各仓将来 `README.md` 初稿（**第 5 仓 `asg_verification` 的 README 已就位为真实文件**，本节只给指针）+ 许可证核对表（DG Apache-2.0 / glfw3 zlib / assimp BSD-3 / stb MIT\|PD / **RapidJSON MIT**（含上游随附 BSD 组件 `msinttypes/`；`bin/jsonchecker/` 的 JSON License 部分未入仓，见 D94）/ Catch2 BSL-1.0 / VSG MIT）+ 版本策略（MD4）。**拆仓（G5）时各取一节，本文件随之删除或改为指针** |
 | `roadmap_v6.md` | **进行中（2026-10-09 立项，`decisions.md` D100）** | **质量 / 能力线**：把 v5 里「可做但不阻塞交付」的项集中收编 —— 渲染基座缺口（半透明 → 法线·切线·AO → 多线程资源上行 / MSAA / 实例化 / 单面剔除·绕序 / 阴影 / 可见性位通道接线）＋ **glTF 2.1 余量**（三件"合规必需" / `normalTexture`·`occlusionTexture` / External Assets·`Packaged`·GLB v3 / 读侧补强）＋ 技术债。含**§D v5 结转账**（v5 活跃剩余 = **0**；G3/G4/真迁移**已移交本里程碑 §B.4**）与 **§C 执行梳理**（批次表 / 交叉索引 / 完成定义）。**边界**：无消费者不补；涉及 T1 冻结契约或已实测成本（GL 折入）的先出评估 |
 | `roadmap_v5.md` | **✅ 已收官（条件收官，2026-10-09；挂起项随 `D98` / `D99`）** | **五大目标总纲**（`A`~`C` 节）：**G1** 能力清单 → **G2** glTF+PBR + 域真迁移 → **G3** View 挂载 / ImGui / Qt5 → **G4** 远期拆解（GIS / 模型查看器 / LLM Agent）→ **G5** 建仓拆仓（**必须最后**）。`§0`~`§8` = **G5 详案**（四库拆分全文：MD1~MD6 + 28 项任务清单 + 6 条跨仓断裂点），编号与内容原样保留；本阶段新增口径 = A.3（**MD7~MD10**）。**收官结论（2026-10-09，`CHANGELOG` C46）**：**活跃剩余 = 0** —— G1 能力计划已立、**G2 的 glTF 文件读写 + PBR 材质侧 + G3 的 IBL 已落地**、`V5.3.3` 人眼抽验已收口；**质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移 已移交 `roadmap_v6.md`（D100）**；**G5 搬迁 ⏸ 暂缓（D98）**、**CI ⏸ 暂缓（D99）**。⚠️ **本文件留在 `planning/`（不进 `archive/`）**：§0~§8 的 G5 详案是拆仓重启时的**执行原案** |
 | `roadmap_v4.md` | **已收官**（2026-09-12） | GL 与现代化的分离（后端策略分叉）——里程碑 F 全部完成；其后续 = v5（**已条件收官 2026-10-09**）⇒ **现行 = `roadmap_v6.md`** |
@@ -134,8 +137,13 @@ docs/
 
 | 文件 | 生命期 | 说明 |
 |---|---|---|
-| `README.md` | 现行 | 验证证据登记（性能基线 / 对拍基准的存放位置与结论） |
+| `README.md` | 现行 | 验证证据登记（性能基线 / 对拍基准的存放位置与结论）+ **门禁运行环境与责任人**（§6） |
+| `backends_diff.md` | 现行 | v4 F 系列四端对拍 / 验收数据表（含容差档 `MD6` 校准依据、T2 分轨表、T1 契约细节） |
+| `perf_slot_channel.md` | 现行 | 并行录制性能（里程碑 E / E3-v）与槽位通道吞吐（F.3），含容量上限与"逐 draw 重绑"代价 |
+| `uniform_cost.md` | 现行 | 自定义 uniform 成本实测（R4 验证实例）+ A/B 判据边界 + 对抗审查处置 |
 | `dg_resource_arrays.md` | 现行 | **DG 资源数组 / descriptor indexing 支持度实测**（四后端 × 5 量级 + 失败原因原文；对应 5 条 `gpu_dgarrays_*` 断言） |
+| `diligentfx_ibl.md` | 现行 | **DiligentFX IBL 预计算四端实跑**实测（BRDF LUT / 两个 cube 的像素级断言；`D89` 的地基；对应 4 条 `gpu_ibl_*` 断言） |
+| `ddx_convention.md` | 现行 | **`ddx / ddy` 四端导数约定实测**：GL 的 `ddy` 整体取反（D3D/VK 为 y 向下）+ MSAA 4× 一致性 + 对步 2 TBN 的处置与复核触发条件；对应 6 条 `gpu_ddx_*` 断言 |
 
 ### `audit/` ⑦ 审计
 

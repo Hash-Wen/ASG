@@ -14,6 +14,204 @@
 
 ---
 
+## [v6 C67] `KHR_texture_basisu` 落地（**读 + 写**）：库内 KTX2（UASTC + Zstd），**默认 PNG 零扰动**
+
+**日期**：2026-10-13 ｜ **性质**：**io 域能力新增**（**零新增依赖**：`ktx` 已随 `D102` 批次接入；**默认行为不变**）。
+
+**变更**：
+
+- **读侧（无条件支持）**：`decode_image` 按 **KTX2 魔数**分流 libktx（`CHECK_GLTF_BASISU` **按该扩展规则**校验后加载 → `TranscodeBasis(RGBA32)`）；`gltf_read` 的第二源解析泛化为 `{KHR_texture_basisu, EXT_texture_webp}`（basisu 优先）并收编进 `kSupportedExtensions` —— 后者**必需**：`extensionsRequired` 含它而本侧不认 ⇒ 文件被**整份拒读**（该扩展允许"无回退"形态）。
+- **写侧（显式开启）**：`GltfImageCodec` 增 `Ktx2`（**默认 `Png`**）；**同图双出**（PNG = 核心 `source` 回退 + KTX2 = 第二源）⇒ 只进 `extensionsUsed`、**不进** `extensionsRequired`；`mimeType = image/ktx2`、旁路后缀 `.ktx2`。
+- **规范硬约束（写侧 fail-closed）**：宽高**必须是 4 的倍数**，不满足 ⇒ 该档**只留 PNG 回退**（实测：libktx 编得出，但按扩展规则校验的读器**读回即拒** ⇒ 这个 fail-closed 是必需的）。DFD 色彩空间按**材质槽**判定（色彩 ⇒ `BT709+SRGB`；非色彩 ⇒ `UNSPECIFIED+LINEAR`）⇒ `ImageKey` 去重键**增 `color_data`**（同一张图两种用途各占一条）。
+- **默认零扰动**：不开选项 ⇒ 产物与改动前**同形**（不产 `.ktx2`、不带该扩展）。
+
+**编码档 = UASTC + Zstd（有损）**：`threadCount=1` + 不开 RDO ⇒ 同输入产物**逐字节确定**；但**像素不保真**（4×4 样图往返逐通道最大偏差 1/255）⇒ 该档判据只能是"尺寸 + 容差"，**不能**沿用逐字节断言。
+
+**判据（2026-10-13 实跑）**：
+
+- `ctest -LE gpu` **21/21 全绿**。
+- `[gltf]` 两个新用例（426 断言）：双出结构 / `color_data` 去重维度 / KTX2 魔数 / 只进 `extensionsUsed`；往返**容差 ≤2** + 读侧**偏好**与**回退**反证 + 尺寸 fail-closed + 默认档零扰动。
+- ⚠️ **本档不进 `external` 门禁**：官方校验器对它只报 1 条 Info、Errors 0（**不真解码** KTX2）⇒ 合规自断言的代理 = 读侧 libktx 的 `CHECK_GLTF_BASISU`（规则来自 libktx，非自编）。
+
+**未做 / 边界（诚实记录）**：mip 金字塔**不生成**（规范只 SHOULD，实测不被拒）；**无回退**形态不产（若要做，得先接上至今**从未被消费**的 `GltfWriteOptions::extensions_required`）；"体积悖论"沿用 `C66` 解法。
+
+**修掉的问题**：① 读侧第二源循环对**缺失键**取 rapidjson `operator[]`（回退路径必 abort）⇒ 补 `HasMember`；② 测试起始清理用 `cleanup()`，而外部门禁设 `ASG_TEST_OUTPUT_DIR` 时它是**空操作** ⇒ 上一 SECTION 的 `.ktx2` 残留致"不产 `.ktx2`"断言假红（手动全绿、门禁全红）⇒ 改无条件 `remove`；③ **既有**编译错误：`ktxTexture_GetImageOffset(ktxTexture2*)` ⇒ `ktxTexture2_GetImageOffset`（该段此前从未编译通过）。
+
+**评估页**：`docs/planning/texture_basisu.md`（含探针实测：mip 是否强制 / DFD 色彩空间 / 确定性）。
+
+---
+
+## [v6 C66] `EXT_texture_webp` 落地（**读 + 写**）：库内 WebP 编解码，**默认 PNG 零扰动**
+
+**日期**：2026-10-13 ｜ **性质**：**io 域能力新增**（引入依赖 `libwebp`；**默认行为不变**）。
+
+**变更**：
+
+- **依赖**：`libwebp` 入根 / 库仓 manifest；`src/CMakeLists.txt` 链 `WebP::webp`（**PRIVATE**，运行时 DLL 由 `$<TARGET_RUNTIME_DLLS:asg>` 自动部署）。归属依据 = **D102**（`EXT_texture_webp` 在官方注册表 Ratified 节 ⇒ 归库本体）。
+- **读侧（无条件支持）**：`decode_image` 按 `RIFF????WEBP` **魔数**分流 libwebp（stb 不认 WebP）；`gltf_read` 认 `texture.extensions.EXT_texture_webp.source` **优先**，解码失败**退回核心 `source`**（坏字节**不丢贴图**）。
+- **写侧（显式开启）**：`GltfWriteOptions::image_codec`（新枚举 `GltfImageCodec`，**默认 `Png`**）；WebP 档**同图双出**（PNG = 核心 `source` 回退 + **无损** WebP = 第二源）⇒ 因此只进 `extensionsUsed`、**不进** `extensionsRequired`。
+- **默认零扰动**：不开选项 ⇒ 产物与改动前**同形**（不产 `.webp`、不带该扩展、既有断言不退化）。
+
+**修掉的真 bug（实测踩到）**：`build_image` 去重命中时返回**容器内下标**，而两种编码**交错**写进同一个 `images[]` ⇒ 容器下标 ≠ 全局下标 ⇒ **第二源的 `source` 会指向 PNG 条目**（位图仍在、语义错，且**第三方校验器不报** —— 它只查引用是否越界）。已改为记录**全局下标**。
+
+**判据（2026-10-13 实跑）**：
+
+- `ctest -LE gpu` **21/21 全绿**，含新增 **`gltf_external_validate_texture_webp`**：官方校验器 `numErrors=0`，且它会**真解码** WebP 载荷 ⇒ 这是"我们写出的 WebP 是**合法图片**"的常驻证据。
+- `[gltf]` 两个新用例：同图双出 / 只进 `extensionsUsed` / 往返**逐位**；读侧**偏好**（破坏回退仍正确）、**回退**（破坏第二源仍正确）、**默认档零扰动**。
+- ⚠️ 期间红过两次并已修：① 测试对**缺失键**取 `operator[]`（rapidjson assert/abort ⇒ 连带 11 个 external 档级联失败）；② 上述下标 bug。
+
+**未做 / 边界（诚实记录）**：
+
+- **有损 WebP 不做**（首期）：有损会让 `write→read` 回来的像素变化 ⇒ 判据只能退化成 PSNR / 容差。
+- **`KHR_texture_basisu`（`ktx`）未做**：按 `D102` 同样**归库**，但仍是独立一项（`ktx.lib` 已含 Basis / UASTC 转码 ⇒ **不需要** `basisu` 端口）。
+- **`EXT_texture_avif` 不做**：**未注册**扩展 ⇒ 归桥（`D102`；重启条件见 `decisions/backlog.md`）。
+
+---
+
+## [v6 C65] glTF 扩展**归属判据**定案（`D102`）：图片容器类扩展 —— webp / basisu 归库、AVIF 家族归桥
+
+**日期**：2026-10-13 ｜ **性质**：**决策 + 口径修正**（**无渲染行为变更、无依赖变更**）。
+
+**变更**：
+
+- **判据**（`decisions.md` **D102**）：归属看"**是不是 Khronos 注册（Ratified）的 glTF 扩展**"；"传递依赖脏 / 失败可降级"降级为**成本 / 排期**依据（不再担任归属依据）。
+- **逐条归属**：`KHR_draco_mesh_compression` · `EXT_meshopt_compression` ⇒ **库**（已落地）；`EXT_texture_webp`（`libwebp`）· `KHR_texture_basisu`（`ktx`，**不需要 `basisu` 端口**）⇒ **库**（归属定、读侧待排期）；`EXT_texture_avif`（`libavif` + `aom`/`dav1d`/`libyuv`）⇒ **桥**。
+- **口径修正**：`src/CMakeLists.txt` 与 `src/io/geometry_codec.h` 里"图片容器类扩展**一律**出库"的表述改为指向 `D102`（`avif` 未注册仍出库；`webp` / `basisu` 是 Ratified ⇒ 归库）。
+- **回写**：`AGENTS.md` §4（桥的边界判据）、`planning/roadmap_v6.md` §B.2 `V6.8`、`planning/texture_webp.md` §3/§6/§8。
+
+**判据（实测 2026-10-13，非记忆）**：
+
+- **官方注册表** `KhronosGroup/glTF` → `extensions/README.md`：Ratified 节**含** `EXT_texture_webp` / `KHR_texture_basisu`；**五类清单全查 `EXT_texture_avif` 零命中**；`draft-2.1` 同表同样只有前两个。
+- **官方校验器** `2.0.0-dev.3.10` 探针：`EXT_texture_webp` **零消息**；`KHR_texture_basisu` / `EXT_texture_avif` 各 **1 条 Info**（not supported）、**Errors = 0** ⇒ 后两者只能自断言，不进 `external` 门禁。
+- **依赖离线性**：`libavif` / `aom` / `dav1d` / `libyuv` 源码包**已落 `.vcpkg/downloads`**，无代理重跑 **5/5 `Using cached`**（AVIF 侧随时可开工）。
+
+✅ **已补记（2026-10-13 批次收口）= `C64b`**：几何压缩扩展（`draco` + `meshoptimizer`）的**代码落地**（`src/io/geometry_codec.*`、`src/CMakeLists.txt`）原缺 CHANGELOG 节，现已单列。
+
+---
+
+## [v6 C64b] 几何压缩解码进库本体：`KHR_draco_mesh_compression` + `EXT_meshopt_compression`（**读侧**）
+
+**日期**：2026-10-13 ｜ **性质**：**io 域规范覆盖补齐**（依赖 `draco` / `meshoptimizer`，均 **PRIVATE**）。
+⚠️ **编号说明**：代码 2026-10-13 10:03 落地 —— **晚于 `C64`、早于 `C65`** ⇒ 按落地时序插在此位（沿用 v5 `C3b` 后缀先例，**不动既有编号**）；本条 = `C65` 那条遗留的补记。
+
+**动机**：素材库兼容性审计（真实资产批量过一遍）发现这两类扩展**不实现就整份文件读不出** —— 不是"少一张贴图"那种可降级项 ⇒ 属 io 域读 glTF 的**必要环节**，不是职责扩张。
+
+**变更**：
+- **新增 `src/io/geometry_codec.{h,cpp}`**（**库内部**、不进公共 API）：draco / meshopt 的头只在该 `.cpp` 出现（与 `io/image_codec.cpp` 隔离 stb 同一手法）。
+- **两个接入点（挂载层级不同）**：`KHR_draco_mesh_compression` 挂 `primitive.extensions` ⇒ 属性 + 拓扑整条压进 Draco 流、对应 accessor **没有 `bufferView`** ⇒ 走 `decode_draco_primitive`（**不能**复用 `build_accessor`）；`EXT_meshopt_compression` 挂 `bufferViews[i].extensions` ⇒ 压单视图字节、在 `Reader::view_payload` **透明解压** ⇒ 对 `build_accessor` / `view_region` 无感（`decode_meshopt_view`）。
+- **反量化口径与读器同源**：Draco 侧只补 `normalized` 那一步，公式与 `gltf_read.cpp` 的 `read_element_float` **完全一致**；**不做** min / max 线性重映射（与 three.js `GLTFLoader` 同口径）。
+- **白名单收编**：`kSupportedExtensions` 加这两个名字 —— 否则 `extensionsRequired` 含它们 ⇒ 文件被**整份拒读**。
+- **依赖**：`vcpkg.json` 加 `draco` / `meshoptimizer`；`src/CMakeLists.txt` PRIVATE 链 `draco::draco` / `meshoptimizer::meshoptimizer`（DLL 由 `$<TARGET_RUNTIME_DLLS:asg>` 自动部署）。**与 `C64` 不构成方向回退**：那次甩的是 assimp（多格式巨兽 + 一串传递依赖），这里是单编解码器、**零传递依赖**。
+
+**判据（诚实记录）**：
+- 单测**只验"声明不再触发拒绝"**（`[gltf]` 灯用例末的 `newly_supported_extensions` 循环，6 个扩展名逐个断言）—— ⚠️ 合成一条 Draco 流需要**编码器**，不适合塞进单测。
+- **解码正确性靠真资产取证**（`.ai_scratch/gltf_p1_check.tsv`，临时区不入库）：10 个真实资产 ⇒ **4 OK / 4 PARTIAL / 2 REJECT**；PARTIAL 的唯一提示是 `minFilter` 的 mipmap 变体退化（**与几何无关**），2 个 REJECT 的原因是当时 `KHR_texture_basisu` 未支持（**已由 `C67` 消除**）；`duck` / `ferrari` / `gears` / `tennyson-bust` 读出合理 AABB。
+- ⚠️ **缺口**：**无 `gpu` / `external` 门禁**（纯读侧、无产物可交第三方判卷）；坏流 / 未知 `mode`·`filter` 等 fail-closed 路径只有 warn，**未单测**。
+
+**未做**：写侧（无压缩器消费者）；`morph` / 蒙皮变体的 Draco 路径（本引擎未落这些字段）。
+
+---
+
+## [v6 C64] 数据桥**整体摘除**（桥出局）：图片文件层迁入库内 + 桥仓留占位 + 下游收口
+
+**日期**：2026-10-12 ｜ **动机**：C63 给出"整体摘掉"的开关后，用户拍板**现在摘**（不再长期挂开关）；glTF 已由库内原生读器承载，桥剩余价值 = 非 glTF 多格式，留待重构。
+
+**变更**（总集 + 四仓；`asg_data_bridge` 由 14 文件缩到 2）：
+
+- **库内补位**：`asg::read_hdr` / `asg::write_png` 进公共 API（`include/asg/io/image_file.h` + `src/io/image_file.cpp`），复用 `io/image_codec.cpp` 那份 stb 实例化 ⇒ **不新增依赖、不新增实例化点**。
+- **桥仓**：删 `include/asg/db/*`、`src/*`（assimp 导入 / read·write image / 两份 stb 实例化）、包配置模板与自带的 `vcpkg.json`、`CMakePresets.json`；只留 `README.md` + 占位 `CMakeLists.txt`（**不产出 target**）。顶层 `ASG_BUILD_DATA_BRIDGE` 开关**删除**，`add_subdirectory` 改无条件。
+- **下游收口**：`scene_diff` / `model_viewer` 去掉 assimp 插件与 `<asg/db/*>` ⇒ **只吃 glTF**；示例 `data_bridge_demo` 删除；`model_viewer` 默认资产换为**同仓新增** `assets/box.gltf`（24 顶点立方体 + 面法线 + 内嵌棋盘格贴图；由 `.ai_scratch/gen_box_gltf.ps1` 生成，官方 glTF 校验器 **0 error**）。
+- **门禁**：`gpu_uv_tiled` **注销**（其唯一消费者，原资产 `female02` 是 `.obj`）⇒ `female02` 随之移出验证仓；判据与恢复条件写进 `asg_verification/CMakeLists.txt` 注释 + `backlog.md`。
+- **依赖**：根 / `asg_examples` / `asg_verification` 三份 `vcpkg.json` 移除 `assimp`（`stb` **保留** —— 库本体 `io/image_codec.cpp` 需要）。
+
+**判据（实测 2026-10-12）**：`scene_diff --scene toycar` ⇒ 加载 → 四端渲染 → 库内 `write_png` 落盘 → `PASSED`；新 `box.gltf` 经 `--model` 读入正常（AABB `radius=0.87` = √3/2 半对角线）且**内嵌贴图 + 法线**渲染正确（肉眼核对落盘 PNG）。
+
+**取 / 舍**：**取** 30 条四端对拍门禁（ToyCar / FlightHelmet 均为 glTF ⇒ 走原生读器）；**舍** `gpu_uv_tiled` 1 条 + 非 glTF（obj / fbx / dae…）导入入口。
+
+⚠️ **遗留**：`planning/normal_ao.md` 把 `female02`（头发 UV 110）当切线路线的"试金石"，该资产已移出 ⇒ 将来做切线需另备带**超大 UV 的 glTF** 资产（与 `gpu_uv_tiled` 同一恢复条件）。
+
+---
+
+## [v6 C63] 构建开关：`ASG_BUILD_DATA_BRIDGE` **全链生效** + `--preset core`（只聚焦库本体）
+
+**日期**：2026-10-12 ｜ **动机**：数据桥**后续全部重构**（用户定）⇒ 先给一个"整体摘掉"的入口，期间专注 asg 库本体。
+
+**变更**（**默认 ON ⇒ 对今天零行为变更**；原选项只挡了 `add_subdirectory(asg_data_bridge)`，**挡不住下游**）：
+
+- **顶层**：`OFF` 时打印原因（原先只是静默不加子目录）；选项注释写清语义与代价。
+- **`asg_examples` / `asg_verification`**：桥依赖块改为**开关驱动**——`OFF` 时**不再 `find_package`（否则 FATAL）**，改而跳过桥相关目标并打印原因：示例 `data_bridge_demo` / `model_viewer`；验证仓 `scene_diff` 及其名下**全部四端对拍用例**。ON 时桥不可得**依旧 FATAL**（要跳过必须显式改开关，不静默）。
+- **`CMakePresets.json`**：新增 `core`（configure / build / test 三件 = `default` + 桥 / examples / verification 全关）；`default` **显式声明四个 `ASG_BUILD_*`**——否则 `--preset core` 之后回 `--preset default` 会**静默**停在关桥态（实测踩到）；`-D` 仍覆盖 preset（已验）。
+- **`README.md`**：构建节新增"只聚焦库本体"用法 + 代价；顺带校正"进展"节过期计数与已做项。
+
+**判据（实测 2026-10-12）**：
+
+- `cmake --preset core` ⇒ 配置通过；`ctest --preset core` ⇒ **20/20**（库自带单测 5 组 + external 11 + audit 2 + doc 2）。
+- `cmake --preset default -DASG_BUILD_DATA_BRIDGE=OFF` ⇒ 四条"跳过"信息齐出、**配置通过**，examples / verification 其余目标照建、构建 `EXIT=0`；用例数 **66 → 35**。
+- `cmake --preset default` ⇒ 恢复 **66/66**（12 个 exe 全在；非 GPU 组 20/20）。
+- 库本体（`tests/` + doc / audit / external 门禁）**全程未受影响**。
+
+⚠️ **代价（写在开关注释里）**：`scene_diff` 依赖桥（模型加载 / PNG 落盘 / HDR 读入）⇒ 关桥会连带**不注册四端像素对拍那一整类 `gpu` 门禁**（`t1` / `t1mr` / `alpha*` / `ao*` / `normal` / `rg_*`）；探针门禁（`dgarrays` / `ibl` / `ddx`）不受影响。
+
+**遗留**：`assimp` 仍是总集 manifest 的默认依赖（关桥后不再被引用）—— 想连安装也省掉需把它挪成 manifest feature，但那会让**默认构建缺依赖**，故不做（assimp 走 vcpkg 二进制缓存）。
+
+⚠️ **现状（2026-10-12，同日）**：本节两项**均已撤销**——① `ASG_BUILD_DATA_BRIDGE` 开关随**桥整体摘除**而删除（`C64`）；② `--preset core` **不保留**，preset 收敛为**单套 `default`**（configure / build / test 同名），"只建库本体"改由命令行覆盖 `-DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF` 实现。`default` 仍**显式声明**那 3 个 `ASG_BUILD_*`（preset 不列的 cache 变量会残留旧值）。详见 `AGENTS.md` §5 / `README.md` 构建节。
+
+---
+
+## [v6 C62] 批次 3 步骤 2：`normalTexture`（法线贴图）**整链落地** —— `B` 路线 TBN + 零扰动 + 四端对拍
+
+**日期**：2026-10-12 ｜ **依据**：`roadmap_v6.md` §C.1 **批次 3**（`V6.2` 步 2 → `V6.9` 后半）；评估页 `planning/normal_ao.md`；前置探针 `verification/ddx_convention.md`（`C61`）。
+
+**变更**（**四段整链**；`N4` ① ⇒ **不碰 T1** —— 法线只喂内置材质，`asg_abi.hlsli` / `AsgFragmentIn` **一行不改**）：
+
+- **`io`（读 + 写）**：`gltf_read.cpp` 读 `normalTexture`（`scale` **规范无下限** ⇒ **负值合法**，只拦 NaN —— 与 `occlusionStrength` 的 `minimum: 0` **不同**，勿照抄）；`gltf.cpp` **写** `normalTexture`（`scale` 只挂在贴图内部 ⇒ 无贴图则整键不写、默认 `1.0` 不写）= **`V6.9` 后半**。
+- **`state`**：`Material::normal_image` + `normal_scale`（规范默认 1.0）；取值口 = `backend/material_util.h::effective_normal_scale()`（**无贴图 ⇒ 0**），两条路径共用（防双轨漂移）。
+- **现代端**：per-material SRB 新变量 `g_normal_tex`（**线性**独立纹理，与 MR 同款 —— 非 sRGB）+ per-draw 槽 `g_surface.y`（**复用 spare 分量** ⇒ payload / 槽尺寸**零增长**，`240B` 不变）。
+- **GL 端**：**第 5 条** `Texture2DArray`（`RGBA8_UNORM` 线性 + 白层兜底）+ slice / 有效强度**合并**为一个 `float2` 折进顶点（`ATTRIB12`，stride `112 → 120`，GL 属性 `12 → 13`，DG 上限 16 ⇒ 余 3；沿用 `N5` ① 合并口径）。
+- **PS**：新增 `asg_tbn.hlsli`（屏幕导数 **`B` 路线** TBN 的**单点实现**，四份 PS 共用）—— `ASG_DDY(v)` 宏**分端定义**：现代三端 `ddy(v)`、**GL `-ddy(v)`**（`C61` 实测 GL 整体取反）；**零扰动是构造性的**：`scale == 0`（无贴图）⇒ **首行直接返回几何法线**（不进扰动算术）—— 不写成"乘 0 后再 `normalize`"（那会差 1 ulp，T1 逐位对拍会红）。
+
+**判据**：
+
+- `gpu_normal_diff`（`--scene normal --expect-replica differ`）：程序化**均匀**法线贴图（解包 ≈ 32° 扰动；⚠️ **不能**取 `(128,128,255)` —— 那是恒等变换 ⇒ 判据平凡失败）⇒ 与"不挂"基线**必须不同**（`--views 1` 实测 `max=126` / 超限 2.61%）—— **唯一能抓住"法线扰动在四端共同静默失效"的判据**（那种情况跨端依旧一致、既有场景全绿）。**同时是 GL `ddy` 的回归断言**：漏取反 ⇒ T/B 镜像 ⇒ 与其余三端像素不同。
+- **真实资产档**：ToyCar 的 glTF **自带两张** `normalTexture`（1024² / 512²）⇒ GL 侧 `SceneNormalTextureArray (linear): 2 image(s)`，四端 6 视角一致（`vk vs gl max=8` / `modern max=1`）；由既有 `gpu_rg_toycar_t0/t4` **永久守住**（不另设重复用例）。
+- **零扰动**：无 `normalTexture` 的全部既有场景（`materials` / `transform` / `grid` / `t1` / `t1mr` / 各 `alpha*` / `ao*`）**逐位不变**（由 `effective_normal_scale == 0` 构造保证）。
+- **单测**：`[gltf]` **26 用例 / 871 断言**（新增"无贴图不写键 / 默认不写 `scale` / **负值照写** / 往返保真"与"读侧**负** `scale` 被接受"）、`[state]` 材质字段默认值 + 克隆 + `compare` 覆盖；**全量 117 用例 / 1831 断言**。
+- **门禁**：**GPU 46/46**（新增 `gpu_normal_diff`）+ **非 GPU 20/20**（新增 `gltf_external_validate_normal`）。
+
+**附带（同轮实测暴露，均为"静态默认"陷阱）**：① GL 端 `PsoSamplerTables` 的 immutable sampler 表按**材质阵列名逐条列出**（`k_material_arrays` `4 → 5`）—— 新 array **漏列 + 漏 MUTABLE 声明** ⇒ DG 把它当 **static** 变量，建 PSO 时直接报 `No resource is assigned to static shader variable 'g_normal_tex'`（GL 采样退化成**未绑定** ⇒ 与其余三端 2.83% 像素不符）。② `k_gl_attribute_count` 的"**数字旧**"随 `ATTRIB12` 更新为 `13`（`normal_ao.md` §1 顺带发现的另一半"**全 backend 无引用**"仍留）。
+
+**未做**：步 3 切线（按需 —— `B` 路线在 ToyCar 上四端一致，无升级信号）· `female02` 头发硬边 / UV 110 的**人工目视**复核（`B` 路线瑕疵试金石，见 `normal_ao.md` §7-1）· 真实资产法线的 A/B（需"剥掉法线"的副本，记 `backlog`）。
+
+---
+
+## [v6 C61] 批次 3 步 2 前置：`ddx / ddy` 四端导数约定**实测**（GL 取反）—— 6 条新门禁
+
+**日期**：2026-10-12 ｜ **依据**：`planning/normal_ao.md` §3（**`B` 路线动手前必做**）；`roadmap_v6.md` §E 默认下一动作。
+
+**为什么必须先测**：`B` 路线的 TBN 基向量**完全由屏幕导数推出**，而四后端的着色器转译路径不同
+（D3D11 = FXC、D3D12 = DXC（直吃 HLSL）；VK = glslang；**GL = glslang → SPIRV-Cross，`ddy` → `dFdy`**），
+GL 的窗口 y 方向又与 D3D / VK 相反 ⇒ 若转译未做符号补偿，GL 的 T / B 会**同时反向**（切线空间扰动镜像）。
+
+**工具**：新增 `asg_verification/ddx_probe/`（**直链 DG 四后端、不经 asg 封装**，同 `dg_array_probe`）。
+全屏三角形 + 屏幕仿射顶点属性 ⇒ 导数有闭式解，CPU 用**同一组公式**算参考（"公式对不对"被消掉，
+只剩符号 / 数值这一个变量）；5 个 mode 渲到 `RGBA32_FLOAT` 离屏靶回读 3 个内部像素；
+`--msaa 4` 再跑一遍做逐值对照。用法：`ddx_probe -m d3d11|d3d12|gl|vk [--msaa 4] [--expect ...]`。
+
+**事实（四端实测）**：`P0-ddx-world` / `P1-duvdx` **与解析值逐位相同（err = 0.000e+00）**（探针自证）；
+**D3D11 / D3D12 / Vulkan：`ddy` 沿屏幕 y 向下**（`ddy(world).y = -0.03125`）；**OpenGL：整体取反（`+0.03125`）**
+—— 旁证 = DG 自述的 `NDC.YtoVScale`（GL `+0.5` vs 其余 `-0.5`）。手性 `dot(cross(T,B),N)` 四端同为 `-1`
+（T / B 同时变号 ⇒ 叉积不变）⇒ **手性相同 ≠ 基向量相同**。
+**MSAA 4× 与 1× 四端逐值一致** ⇒ 上 MSAA（`V6.4`）不改变本结论（顺带证明 GL 端 2D MSAA 靶 + resolve 可用）。
+
+**处置（步 2 必须做）**：GL 变体**对 `ddy` 取反** —— 共享 hlsli 只走一个 `ASG_DDY(v)` 宏
+（非 GL = `ddy(v)`，GL = `-ddy(v)`）；⚠️ 它与 `gpu_ddx_gl` 的期望值是**一对**，改一处必须改另一处
+（复核触发条件写在事实页 §3）。
+
+**门禁**：新增 **6** 条 `gpu_ddx_*`（四端 + GL / VK 的 MSAA 4×，全部带 `--expect` 钉死实测事实）；
+`gpu` 组 **39 → 45**。事实表 / 方法 / 判读见 **`docs/verification/ddx_convention.md`**。
+
+---
+
 ## [v6 C60] 批次 3 步骤 1：`occlusionTexture`（AO）**整链落地** —— 零扰动 + 四端对拍 + 真实资产
 
 **日期**：2026-10-12 ｜ **依据**：`roadmap_v6.md` §C.1 **批次 3**（`V6.2` 步 1 → `V6.9` 前半）；评估页 `planning/normal_ao.md`（`C59`）按 `N2` ① 分期开工。

@@ -1,4 +1,5 @@
-// TextureBank 实现：base / emissive 两个 texture array + slice 映射（见 texture_array.h）。
+// TextureBank 实现：base / emissive / mr / occlusion / normal 五个 texture array + slice 映射
+//（见 texture_array.h）。
 
 #include "texture_array.h"
 
@@ -222,6 +223,8 @@ bool TextureBank::rebuild(View& view)
     std::sort(mr_keys.begin(), mr_keys.end());
     std::vector<const void*> occlusion_keys = collect_occlusion_keys(view);
     std::sort(occlusion_keys.begin(), occlusion_keys.end());
+    std::vector<const void*> normal_keys = collect_normal_keys(view);
+    std::sort(normal_keys.begin(), normal_keys.end());
 
     if (!rebuild_bank("SceneTextureArray", base_keys, base_, /*srgb=*/true))
     {
@@ -238,6 +241,14 @@ bool TextureBank::rebuild(View& view)
     }
     // occlusion array 同为**线性**（R 通道遮蔽因子是数据，非颜色）。
     if (!rebuild_bank("SceneOcclusionTextureArray", occlusion_keys, occlusion_, /*srgb=*/false))
+    {
+        return false;
+    }
+    // normal array 同为**线性**（切线空间扰动法线是数据，非颜色；按 sRGB 采会歪掉扰动方向）。
+    // ⚠️ 兜底层是全白 `(1,1,1)`（= 切线空间 (1,1,1)）—— 与其它 bank 一致；**靠 CPU 侧
+    //    `effective_normal_scale()` 在"无贴图 ⇒ 0"时把扰动 xy 归零**来保证零扰动（构造性），
+    //    不依赖兜底层像素值（见 record.hlsl / record_ps_gl.hlsl 的 TBN 段）。
+    if (!rebuild_bank("SceneNormalTextureArray", normal_keys, normal_, /*srgb=*/false))
     {
         return false;
     }
@@ -279,6 +290,11 @@ float TextureBank::resolve_mr_slice(Geometry& geometry)
 float TextureBank::resolve_occlusion_slice(Geometry& geometry)
 {
     return resolve_slice(occlusion_, occlusion_image(geometry));
+}
+
+float TextureBank::resolve_normal_slice(Geometry& geometry)
+{
+    return resolve_slice(normal_, normal_image(geometry));
 }
 
 } // namespace backend

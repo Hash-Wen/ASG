@@ -146,7 +146,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**：一个 CMake target（工
 
 ### ADR-004：vcpkg manifest 模式管理第三方依赖
 
-- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`assimp` + `stb`（asg_data_bridge 模型/图片加载）。
+- **决策**：使用 `vcpkg.json` + `CMakePresets.json`，依赖版本入库、可复现。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`stb`（**库本体**的 glTF 图片编解码，全项目唯一实例化点）、`rapidjson`（io 域 glTF `extras`）。⚠️ 原 `assimp`（`asg_data_bridge` 的模型导入）已随**桥出局**（`decisions.md` **D101** / `CHANGELOG` **C64**，2026-10-12）一并移除。
 - **理由**：跨平台一致、依赖声明即文档。
 - **状态**：已采纳。
 

@@ -42,4 +42,10 @@ struct AsgPSInput
     //   强度 1.0（规范默认）⇒ 直接用贴图值。
     // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
     nointerpolation float occlusion : TEXCOORD7;
+    // v6 批次 3 步 2（法线 / glTF `normalTexture.scale`）：**有效**法线强度（现代端来自槽
+    // `g_surface.y`；GL 端来自折入的顶点属性，且那边是 `float2`——多带一个 array slice）。
+    //   无贴图 ⇒ **0** ⇒ `asg_tbn.hlsli::asg_normal_map` 首行直接返回几何法线 ⇒ **既有场景
+    //   逐位不变**（构造性）；有贴图 ⇒ 取 `Material::normal_scale`（**负值合法**，翻转扰动方向）。
+    // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
+    nointerpolation float normal_params : TEXCOORD8;
 };

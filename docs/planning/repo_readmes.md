@@ -37,7 +37,7 @@
 | 子仓 | 角色 |
 |---|---|
 | `asg_scene_graph` | 库本体（场景图 / 渲染后端 / app） |
-| `asg_data_bridge` | 数据桥（模型 / 图片 → asg 纯数据） |
+| `asg_data_bridge` | ⚠️ **占位仓**（v6 `C64`，2026-10-12：实现已整体摘除） |
 | `asg_examples` | 示例 |
 
 ## 快速开始（一条命令）
@@ -109,6 +109,11 @@ MIT。第三方依赖：DiligentEngine **Apache-2.0**、glfw3 **zlib/libpng**、
 ```
 
 ## 3. `asg_data_bridge`（数据桥）
+
+> ⚠️ **本节已过时（v6 `C64`，2026-10-12）**：该仓实现**已整体摘除**、只剩占位（`README.md` +
+> 不产出 target 的 `CMakeLists.txt`）⇒ 下面的 README 骨架（`AssimpReaderWriter` / assimp 依赖 /
+> `find_package(asg_data_bridge)` 消费方式 / 资产策略）**均不再适用**；保留为**重启时的起点参考**
+> （重启条件见 `decisions/backlog.md`「2026-10-12：数据桥已摘除」）。
 
 ```markdown
 # asg_data_bridge

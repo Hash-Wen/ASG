@@ -93,11 +93,38 @@ inline const Image* occlusion_image(const Geometry& geometry)
 
 // 返回某几何的遮蔽**强度**（v6 批次 3 步 1；glTF `occlusionTexture.strength`，规范默认 1.0）：
 // 无 material → 1.0（= 不改变遮蔽项 ⇒ 与"没有 AO"等效）。
-// 消费：现代端写进 per-draw 槽的 `g_occlusion.x`（经 AsgPSInput 传给 PS）；GL 端折进顶点（GL 侧）。
+// 消费：现代端写进 per-draw 槽的 `g_surface.x`（经 AsgPSInput 传给 PS）；GL 端折进顶点（GL 侧）。
 // **两条路径共用本函数**，勿各写一份（双轨漂移）。
 inline float occlusion_factor(const Geometry& geometry)
 {
     return geometry.material ? geometry.material->occlusion_strength : 1.0f;
+}
+
+// 返回某几何的法线贴图（v6 批次 3 步 2；glTF `normalTexture`，**切线空间**扰动法线，`2·rgb − 1`）：
+// 无 material / 无贴图 → nullptr。
+// ⚠️ 该贴图是**线性数据**（非颜色）⇒ 现代端 `ensure_srv_linear`、GL 端独立 UNORM array
+//    （与 MR / 遮蔽同款；按 sRGB 采会误解码扰动方向）。
+inline const Image* normal_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->normal_image.get() : nullptr;
+}
+
+// 返回某几何的**有效法线强度**（v6 批次 3 步 2，对齐 glTF `normalTexture.scale`，规范默认 1.0）：
+//   = (material 存在 且 **有**法线贴图) ? `normal_scale` : **0.0f**
+//
+// 为什么是「有效值」而不是原字段（本档**零扰动**的支点，同 `effective_alpha_cutoff` 的手法）：
+//   - 无法线贴图（或无 material）⇒ **0.0f** ⇒ shader 对切线空间扰动的 xy 乘 0 ⇒
+//     `normalize(T*0 + B*0 + N*1)` == `normalize(N)` == 原 `nrm`（构造性 ⇒ 逐位不变）；
+//   - 有贴图 ⇒ 取 `normal_scale`（**负值合法**：等价翻转扰动方向，规范对该键无下限）。
+// 消费方：现代端写进 per-draw 槽的 `g_surface.y`；GL 端折进顶点（ATTRIB12.y）。
+// **两条路径共用本函数**，勿各写一份（双轨漂移）。
+inline float effective_normal_scale(const Geometry& geometry)
+{
+    if (geometry.material && geometry.material->normal_image)
+    {
+        return geometry.material->normal_scale;
+    }
+    return 0.0f;
 }
 
 // 返回某几何的用户自定义 shader 参数（v4 F.4 收尾验证实例）：无 material 时为恒等 (1,1,1,1)。

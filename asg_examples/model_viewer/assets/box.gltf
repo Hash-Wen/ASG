@@ -1,0 +1,40 @@
+{
+  "asset": { "version": "2.0", "generator": "asg model_viewer default box asset" },
+  "scene": 0,
+  "scenes": [ { "nodes": [ 0 ] } ],
+  "nodes": [ { "mesh": 0, "name": "box" } ],
+  "meshes": [
+    {
+      "name": "box",
+      "primitives": [
+        { "attributes": { "POSITION": 0, "NORMAL": 3, "TEXCOORD_0": 1 }, "indices": 2, "material": 0 }
+      ]
+    }
+  ],
+  "materials": [
+    {
+      "name": "checker",
+      "pbrMetallicRoughness": {
+        "baseColorTexture": { "index": 0 },
+        "metallicFactor": 0.0,
+        "roughnessFactor": 1.0
+      }
+    }
+  ],
+  "textures": [ { "sampler": 0, "source": 0 } ],
+  "samplers": [ { "magFilter": 9729, "minFilter": 9729, "wrapS": 10497, "wrapT": 10497 } ],
+  "images": [ { "name": "checker", "uri": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAG8SURBVHhe7ZaxbR1QDMQ8jmfKdN40gboPgiH8OhUicI3AU6FKX3+F7z8//81vYGdz/4uDgaVaYLCzuX8H4GBgqRYY7Gzu3wEomPQJXUtB11LQtRR07wAcvC6wFHQtBV1LQfcOwMHrAktB11LQtRR07wAcvC6wFHQtBV1LQff+AA4GlmqBwc7m/h2Ag4GlWmCws7l/B+BgYKkWGOxs7t8BOBhYqgUGO5v7dwAKJn1C11LQtRR0LQXdOwAHrwssBV1LQddS0L0DcPC6wFLQtRR0LQXdOwAHrwssBV1LQddS0L0/gIOBpVpgsLO5fwfgYGCpFhjsbO7fATgYWKoFBjub+3cADgaWaoHBzub+HYCCSZ/QtRR0LQVdS0H3DsDB6wJLQddS0LUUdO8AHLwusBR0LQVdS0H3DsDB6wJLQddS0LUUdO8P4GBgqRYY7Gzu3wE4GFiqBQY7m/t3AA4GlmqBwc7m/h2Ag4GlWmCws7l/B6Bg0id0LQVdS0HXUtC9A3DwusBS0LUUdC0F3TsAB68LLAVdS0HXUtC9A3DwusBS0LUUdC0F3fsDOBhYqgUGO5v7dwAOBpZqgcHO5v4/G6omQBC/G8AAAAAASUVORK5CYII=" } ],
+  "accessors": [
+    { "bufferView": 0, "componentType": 5126, "count": 24, "type": "VEC3", "min": [ -0.5, -0.5, -0.5 ], "max": [ 0.5, 0.5, 0.5 ] },
+    { "bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC2" },
+    { "bufferView": 2, "componentType": 5123, "count": 36, "type": "SCALAR" },
+    { "bufferView": 3, "componentType": 5126, "count": 24, "type": "VEC3" }
+  ],
+  "bufferViews": [
+    { "buffer": 0, "byteOffset": 0, "byteLength": 288, "target": 34962 },
+    { "buffer": 0, "byteOffset": 288, "byteLength": 192, "target": 34962 },
+    { "buffer": 0, "byteOffset": 480, "byteLength": 72, "target": 34963 },
+    { "buffer": 0, "byteOffset": 552, "byteLength": 288, "target": 34962 }
+  ],
+  "buffers": [ { "byteLength": 840, "uri": "data:application/octet-stream;base64,AAAAPwAAAL8AAAA/AAAAPwAAAL8AAAC/AAAAPwAAAD8AAAC/AAAAPwAAAD8AAAA/AAAAvwAAAL8AAAC/AAAAvwAAAL8AAAA/AAAAvwAAAD8AAAA/AAAAvwAAAD8AAAC/AAAAvwAAAD8AAAA/AAAAPwAAAD8AAAA/AAAAPwAAAD8AAAC/AAAAvwAAAD8AAAC/AAAAvwAAAL8AAAC/AAAAPwAAAL8AAAC/AAAAPwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAvwAAAL8AAAA/AAAAPwAAAL8AAAA/AAAAPwAAAD8AAAA/AAAAvwAAAD8AAAA/AAAAPwAAAL8AAAC/AAAAvwAAAL8AAAC/AAAAvwAAAD8AAAC/AAAAPwAAAD8AAAC/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAgD8AAIA/AAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAACAPwAAgD8AAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAIA/AACAPwAAAAAAAIA/AAABAAIAAAACAAMABAAFAAYABAAGAAcACAAJAAoACAAKAAsADAANAA4ADAAOAA8AEAARABIAEAASABMAFAAVABYAFAAWABcAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAPwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAACAvwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgD8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAgL8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIA/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/AAAAAAAAAAAAAIC/" } ]
+}

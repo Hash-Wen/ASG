@@ -29,8 +29,9 @@
 #include <asg/io/extras.h>
 #include <asg/io/logger.h>
 
-#include "base64.h"      // 图片自己的 data URI（`data:image/png;base64,…`）解码
-#include "image_codec.h" // 图片字节 → `Image`（与写侧同一份实现）
+#include "base64.h"        // 图片自己的 data URI（`data:image/png;base64,…`）解码
+#include "geometry_codec.h" // Draco / meshopt 几何解压（库内部；第三方头隔离在那里）
+#include "image_codec.h"   // 图片字节 → `Image`（与写侧同一份实现）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
 #include <asg/maths/quat.h>       // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）；节点 TRS 的旋转
@@ -90,10 +91,60 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 // ⇒ 存进 `Material::emissive_strength`（渲染层在取值口折进系数，见 `material_util.h`）。
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
 
+// 网格量化（`KHR_mesh_quantization`）：把 accessor 的整数分量（BYTE / SHORT 系，配 `normalized`）
+// 反量化回 float。**读侧本就实现了**（见下方 `element_layout` / `read_element_float`）——
+// 它此前只是**漏登记**在允许列表里，导致声明该扩展的文件被整体误拒（2026-10-13 素材库审计实测：
+// ShaderBall.glb 仅因它而被拒）。故这里只补名字，不新增任何解码逻辑。
+constexpr const char* kMeshQuantizationExtension = "KHR_mesh_quantization";
+
+// 几何压缩（2026-10-13 素材库审计后补齐，实现见 io/geometry_codec.cpp）：
+//   - `KHR_draco_mesh_compression`：挂在 `primitive.extensions`，属性 + 拓扑整条压进 Draco 流
+//     ⇒ 对应 accessor **没有 `bufferView`** ⇒ 不能走 `build_accessor`（见 `build_draco_primitive`）；
+//   - `EXT_meshopt_compression`：挂在 `bufferViews[i].extensions`，压的是**单个视图**的字节
+//     ⇒ 在 `view_payload` 里**透明解压**，对上层无感。
+// 两者都"不实现就整份文件读不出"，故属 io 域读 glTF 的必要环节（不是可降级项）。
+constexpr const char* kDracoExtension = "KHR_draco_mesh_compression";
+constexpr const char* kMeshoptExtension = "EXT_meshopt_compression";
+
+// P2 材质级扩展（2026-10-13 素材库审计后补；读取侧完整接，**着色层分期**见 material.h）：
+//   - `KHR_materials_unlit`：无光照 ⇒ `Material::unlit`
+//   - `KHR_texture_transform`：逐 textureInfo 的 UV 变换 ⇒ `Material::*_transform`
+//   - `KHR_materials_sheen`：光泽层 ⇒ `Material::sheen_*`
+// 三者都"读得回来（数据无损）+ 不再拒绝整份文件"，故进允许列表。
+constexpr const char* kUnlitExtension = "KHR_materials_unlit";
+constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
+constexpr const char* kSheenExtension = "KHR_materials_sheen";
+
+// 图片容器扩展（`EXT_texture_webp`；归属见 `decisions.md` **D102**：官方注册表 Ratified 节 ⇒ 归库本体）：
+// **读侧无条件支持**。形态 = `texture.extensions.EXT_texture_webp.source` 的**第二源**，核心
+// `texture.source`（PNG / JPEG）作**回退** —— 注册表明写该扩展"should not be present in
+// `extensionsRequired`"，正因为它被设计成"带回退的第二源"。故解码失败**必须**退回核心源，
+// 不能因为"要支持"就反而丢贴图（`image_at` 返回 nullptr 即触发回退，见 `build_material`）。
+constexpr const char* kTextureWebpExtension = "EXT_texture_webp";
+
+// 同款第二源容器扩展（`KHR_texture_basisu`，归属同 `D102`：官方注册表 Ratified 节 ⇒ 归库本体）。
+// ⚠️ 与 WebP 有一处**规范差异**：本扩展**允许"无回退"**——此时核心 `texture.source` 被省略、
+// 扩展名进 `extensionsRequired`（"支持它"= 必须拒绝不认识的文件）。故"无条件支持"在它这里
+// 意味着**必须认没有核心 `source` 的形态**，否则那类文件会被本侧整个拒读。
+constexpr const char* kTextureBasisuExtension = "KHR_texture_basisu";
+
+// 第二源的**解析顺序**（两者形态同构 ⇒ 共用一套逻辑）。`KHR_texture_basisu` 排在前：它是唯一
+// 可能"独占来源"的那个（无回退形态），排前面才不会在"只有它一条源"时被绕过。
+constexpr const char* kSecondSourceExtensions[] = {kTextureBasisuExtension, kTextureWebpExtension};
+
 // 本仓**已支持**（语义读得回来）的扩展名 —— `extensionsRequired` / `extensionsUsed` 的判定
 // 与提示都以此为准：required 含不支持的 ⇒ 拒绝读取；used 里不支持的 ⇒ 提示一次（几何仍照读）。
-constexpr const char* kSupportedExtensions[] = {kLightsExtension, kNodeVisibilityExtension,
-                                                kEmissiveStrengthExtension};
+constexpr const char* kSupportedExtensions[] = {kLightsExtension,
+                                                kNodeVisibilityExtension,
+                                                kEmissiveStrengthExtension,
+                                                kMeshQuantizationExtension,
+                                                kDracoExtension,
+                                                kMeshoptExtension,
+                                                kUnlitExtension,
+                                                kTextureTransformExtension,
+                                                kSheenExtension,
+                                                kTextureWebpExtension,
+                                                kTextureBasisuExtension};
 
 bool is_supported_extension(const char* name)
 {
@@ -374,6 +425,16 @@ public:
 
 private:
     ref_ptr<Data> build_accessor(rapidjson::SizeType index);
+    // `bufferViews[i]` ⇒ "可读字节区间"（指针 + 长度）。`EXT_meshopt_compression` 在此**透明解压**
+    //（压缩视图的解压产物缓存在 `meshopt_views_`，指针指向缓存，生命周期与 Reader 一致）。
+    // `context` 只用于日志定位（调用点各不相同：accessor / Draco primitive）。
+    bool view_payload(rapidjson::SizeType view_index, const std::string& context, const std::uint8_t*& out,
+                      std::size_t& size);
+    // meshopt 压缩视图的惰性解压。三态：0 = 无该扩展；1 = 已就绪（`out` / `size` 有效）；
+    // -1 = 有扩展但解压失败 —— **失败必须拒绝**，绝不能把压缩字节当数据读下去。
+    int meshopt_view(rapidjson::SizeType view_index, const std::uint8_t*& out, std::size_t& size);
+    // 解析 `bufferViews[i].extensions.EXT_meshopt_compression` 并解压进 `meshopt_views_[i]`。
+    bool decode_meshopt_view_at(rapidjson::SizeType view_index);
     // 解析 `bufferViews[i]` 里"从 `extra` 起、`length` 字节"的区段（G7 多 buffer + 越界判定；
     // 判定式刻意避免溢出：先验视图落在载荷内，再验区段落在视图内）。
     bool view_region(rapidjson::SizeType view_index, std::size_t extra, std::size_t length,
@@ -385,6 +446,10 @@ private:
     // `meshes[i].primitives[j]` ⇒ 一个 `Geometry`（属性 / 索引 / 材质；失败 ⇒ nullptr 已 warn）。
     ref_ptr<Geometry> build_primitive(const rapidjson::Value& mesh, rapidjson::SizeType primitive_index,
                                       rapidjson::SizeType mesh_index);
+    // `KHR_draco_mesh_compression` 的 primitive ⇒ `Geometry`：属性与拓扑**都在 Draco 流里**，
+    // 对应 accessor 无 `bufferView` ⇒ 不能走 `build_accessor`（失败 ⇒ nullptr 已 warn）。
+    ref_ptr<Geometry> build_draco_primitive(const rapidjson::Value& primitive, rapidjson::SizeType mesh_index,
+                                            rapidjson::SizeType primitive_index);
     // 顶点序号序列：有索引 ⇒ 索引值；无索引（非索引几何）⇒ `0..vertex_count-1`。
     std::vector<std::uint32_t> vertex_sequence(const Geometry& geometry) const;
     // `mode` = 5（TRIANGLE_STRIP）/ 6（TRIANGLE_FAN）⇒ 三角形列表（绕序按规范交替）；
@@ -433,6 +498,11 @@ private:
     // 与灯 / 相机同一手法；`textures[]` 只是 `{source, sampler}` 的组合，不单独缓存。
     std::vector<ref_ptr<Image>> images_;
     std::vector<ref_ptr<Sampler>> samplers_;
+    // `EXT_meshopt_compression` 视图的解压缓存（下标与 `bufferViews[]` 对齐）：
+    //   `meshopt_views_` = 解压后的字节；`meshopt_states_` = 0 未处理 / 1 已解压 / -1 失败。
+    // 惰性解压 + 缓存 ⇒ 同一视图被多个 accessor 共用时只解一次。
+    std::vector<std::vector<std::uint8_t>> meshopt_views_;
+    std::vector<int> meshopt_states_;
     // 遍历期的祖先世界变换：相机的视图矩阵是**世界空间**的，而文件里的 `matrix` 是**局部**的
     // ⇒ 要把祖先乘回去；同时写出器也是按同一口径除去祖先的（两侧对称，往返才逐字节一致）。
     mat4 ancestor_world_;
@@ -489,43 +559,63 @@ void Reader::local_matrix(const rapidjson::Value& value, rapidjson::SizeType ind
     out = translate(vec3(t[0], t[1], t[2])) * rotate(rotation) * scale(vec3(s[0], s[1], s[2]));
 }
 
-bool Reader::view_region(rapidjson::SizeType view_index, std::size_t extra, std::size_t length,
-                         const std::uint8_t*& out, rapidjson::SizeType accessor_index)
+bool Reader::view_payload(rapidjson::SizeType view_index, const std::string& context, const std::uint8_t*& out,
+                          std::size_t& size)
 {
     if (!doc_.HasMember("bufferViews") || view_index >= doc_["bufferViews"].Size())
     {
-        warn("read_gltf: accessor {} 的 bufferView 索引 {} 越界", accessor_index, view_index);
+        warn("read_gltf: {} 的 bufferView 索引 {} 越界", context, view_index);
         return false;
     }
     const rapidjson::Value& view = doc_["bufferViews"][view_index];
     if (!view.IsObject())
     {
-        warn("read_gltf: accessor {} 的 bufferView {} 不是对象", accessor_index, view_index);
+        warn("read_gltf: {} 的 bufferView {} 不是对象", context, view_index);
         return false;
+    }
+    // `EXT_meshopt_compression`：该视图的字节是**压缩**的 ⇒ 先解压再按普通视图用
+    //（三态：0 = 无该扩展 ⇒ 继续走下面的常规路径；1 = 已解压；-1 = 失败 ⇒ 直接拒绝）
+    const int meshopt_state = meshopt_view(view_index, out, size);
+    if (meshopt_state != 0)
+    {
+        return meshopt_state > 0;
     }
     // 多 buffer（G7）：`bufferViews[].buffer` 指向哪个载荷就用哪个（缺省 = 0 号）
     const rapidjson::SizeType buffer_index = view.HasMember("buffer") ? view["buffer"].GetUint() : 0u;
     if (buffer_index >= buffers_.size())
     {
-        warn("read_gltf: accessor {} 的 bufferView 指向越界的 buffer {}（文件里共 {} 个）",
-             accessor_index,
+        warn("read_gltf: {} 的 bufferView 指向越界的 buffer {}（文件里共 {} 个）",
+             context,
              buffer_index,
              buffers_.size());
         return false;
     }
     const std::vector<std::uint8_t>& buffer = buffers_[buffer_index];
     const std::size_t view_start = view.HasMember("byteOffset") ? view["byteOffset"].GetUint64() : 0u;
-    const std::size_t view_length =
-        view.HasMember("byteLength") ? view["byteLength"].GetUint64() : buffer.size();
+    const std::size_t view_length = view.HasMember("byteLength") ? view["byteLength"].GetUint64() : buffer.size();
     // 两级判定，写法刻意避免 uint64 加法回绕（`view_start` 来自文件，可能极大）
     if (view_start > buffer.size() || view_length > buffer.size() - view_start)
     {
-        warn("read_gltf: accessor {} 的 bufferView {} 超出载荷（{} + {} > {}）",
-             accessor_index,
+        warn("read_gltf: {} 的 bufferView {} 超出载荷（{} + {} > {}）",
+             context,
              view_index,
              view_start,
              view_length,
              buffer.size());
+        return false;
+    }
+    out = buffer.data() + view_start;
+    size = view_length;
+    return true;
+}
+
+bool Reader::view_region(rapidjson::SizeType view_index, std::size_t extra, std::size_t length,
+                         const std::uint8_t*& out, rapidjson::SizeType accessor_index)
+{
+    const std::uint8_t* base = nullptr;
+    std::size_t view_length = 0u;
+    if (!view_payload(view_index, std::format("accessor {}", accessor_index), base, view_length))
+    {
         return false;
     }
     if (extra > view_length || length > view_length - extra)
@@ -538,8 +628,137 @@ bool Reader::view_region(rapidjson::SizeType view_index, std::size_t extra, std:
              view_length);
         return false;
     }
-    out = buffer.data() + view_start + extra;
+    out = base + extra;
     return true;
+}
+
+int Reader::meshopt_view(rapidjson::SizeType view_index, const std::uint8_t*& out, std::size_t& size)
+{
+    // 调用点已验过 `view_index` 落在 `bufferViews` 内（见 `view_payload`）
+    const rapidjson::Value& view = doc_["bufferViews"][view_index];
+    if (!view.HasMember("extensions") || !view["extensions"].IsObject()
+        || !view["extensions"].HasMember(kMeshoptExtension))
+    {
+        return 0;
+    }
+    const auto index = static_cast<std::size_t>(view_index);
+    if (index >= meshopt_states_.size())
+    {
+        meshopt_states_.resize(index + 1u, 0);
+        meshopt_views_.resize(index + 1u);
+    }
+    if (meshopt_states_[index] == 0)
+    {
+        meshopt_states_[index] = decode_meshopt_view_at(view_index) ? 1 : -1;
+    }
+    if (meshopt_states_[index] < 0)
+    {
+        return -1;
+    }
+    out = meshopt_views_[index].data();
+    size = meshopt_views_[index].size();
+    return 1;
+}
+
+bool Reader::decode_meshopt_view_at(rapidjson::SizeType view_index)
+{
+    const rapidjson::Value& extension = doc_["bufferViews"][view_index]["extensions"][kMeshoptExtension];
+    if (!extension.IsObject() || !extension.HasMember("buffer") || !extension["buffer"].IsUint()
+        || !extension.HasMember("byteOffset") || !extension["byteOffset"].IsUint()
+        || !extension.HasMember("byteLength") || !extension["byteLength"].IsUint()
+        || !extension.HasMember("byteStride") || !extension["byteStride"].IsUint()
+        || !extension.HasMember("count") || !extension["count"].IsUint() || !extension.HasMember("mode")
+        || !extension["mode"].IsString())
+    {
+        warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression 缺必需键 / 类型不对 ⇒ 已拒绝", view_index);
+        return false;
+    }
+    const rapidjson::SizeType buffer_index = extension["buffer"].GetUint();
+    if (buffer_index >= buffers_.size())
+    {
+        warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression 指向越界的 buffer {}（文件里共 {} 个）",
+             view_index,
+             buffer_index,
+             buffers_.size());
+        return false;
+    }
+    const std::vector<std::uint8_t>& buffer = buffers_[buffer_index];
+    const std::size_t offset = extension["byteOffset"].GetUint();
+    const std::size_t length = extension["byteLength"].GetUint();
+    if (offset > buffer.size() || length > buffer.size() - offset)
+    {
+        warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression 超出载荷（{} + {} > {}）",
+             view_index,
+             offset,
+             length,
+             buffer.size());
+        return false;
+    }
+
+    // `mode` / `filter` 是**字符串枚举**（规范形态；数值化后交给 geometry_codec 的纯 C 接口）
+    const std::string mode_name = extension["mode"].GetString();
+    int mode = -1;
+    if (mode_name == "ATTRIBUTES")
+    {
+        mode = 0;
+    }
+    else if (mode_name == "TRIANGLES")
+    {
+        mode = 1;
+    }
+    else if (mode_name == "INDICES")
+    {
+        mode = 2;
+    }
+    if (mode < 0)
+    {
+        warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression mode = '{}' 未知 ⇒ 已拒绝", view_index, mode_name);
+        return false;
+    }
+    int filter = 0;
+    if (extension.HasMember("filter"))
+    {
+        if (!extension["filter"].IsString())
+        {
+            warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression filter 不是字符串 ⇒ 已拒绝", view_index);
+            return false;
+        }
+        const std::string filter_name = extension["filter"].GetString();
+        if (filter_name == "NONE")
+        {
+            filter = 0;
+        }
+        else if (filter_name == "OCTAHEDRAL")
+        {
+            filter = 1;
+        }
+        else if (filter_name == "QUATERNION")
+        {
+            filter = 2;
+        }
+        else if (filter_name == "EXPONENTIAL")
+        {
+            filter = 3;
+        }
+        else
+        {
+            warn("read_gltf: bufferViews[{}] 的 EXT_meshopt_compression filter = '{}' 未知 ⇒ 已拒绝",
+                 view_index,
+                 filter_name);
+            return false;
+        }
+    }
+
+    detail::MeshoptView meshopt_view_params;
+    meshopt_view_params.data = buffer.data() + offset;
+    meshopt_view_params.size = length;
+    meshopt_view_params.count = extension["count"].GetUint();
+    meshopt_view_params.stride = extension["byteStride"].GetUint();
+    meshopt_view_params.mode = mode;
+    meshopt_view_params.filter = filter;
+    return detail::decode_meshopt_view(meshopt_view_params,
+                                       meshopt_views_[static_cast<std::size_t>(view_index)],
+                                       view_index);
 }
 
 bool Reader::apply_sparse(const rapidjson::Value& accessor, rapidjson::SizeType index, const ElementLayout& layout,
@@ -1042,12 +1261,56 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
             return {};
         }
         const rapidjson::Value& texture = doc_["textures"][t];
-        if (!texture.IsObject() || !texture.HasMember("source") || !texture["source"].IsUint())
+        if (!texture.IsObject())
         {
-            // 实测：`textures` 缺 `source` 校验器报 **0 error**（不把关）⇒ 必须本侧拦。
-            warn("read_gltf: textures[{}] 缺 `source`（实测校验器不把关 ⇒ 本侧自查）⇒ 该贴图已忽略", t);
+            warn("read_gltf: textures[{}] 不是对象 ⇒ 该贴图已忽略", t);
             return {};
         }
+        // 源解析顺序 = **第二源优先（basisu → webp）→ 回退核心 `source`（PNG / JPEG）**。
+        // 这是两个容器扩展共同的规范语义（注册表：'纹理上的第二源 + 原 `source` 作回退'）⇒ 第二源
+        // **坏掉也要能退回**，所以这里用 `image_at()` 的 nullptr 当回退触发条件，而不是只看 JSON
+        // 字段齐不齐（"字段齐但字节坏"是真实情形：`decode_image` 返回 nullptr）。
+        const auto source_image = [this, &texture, t]() -> ref_ptr<Image> {
+            const rapidjson::Value* extensions = nullptr;
+            if (texture.HasMember("extensions") && texture["extensions"].IsObject())
+            {
+                extensions = &texture["extensions"];
+            }
+            for (const char* extension_name : kSecondSourceExtensions)
+            {
+                if (extensions == nullptr)
+                {
+                    break;
+                }
+                // ⚠️ 必须先用 `HasMember` 判：rapidjson 对**缺失键**取 `operator[]` 会 assert/abort
+                //（实测踩到：basisu 第二源坏掉、回退去查 `EXT_texture_webp` 而该键不存在 ⇒ 崩进程）。
+                if (!extensions->HasMember(extension_name))
+                {
+                    continue;
+                }
+                const rapidjson::Value& extension = (*extensions)[extension_name];
+                if (!extension.IsObject() || !extension.HasMember("source") || !extension["source"].IsUint())
+                {
+                    continue;
+                }
+                const rapidjson::SizeType second_source = extension["source"].GetUint();
+                if (ref_ptr<Image> second_image = image_at(second_source); second_image != nullptr)
+                {
+                    return second_image;
+                }
+                warn("read_gltf: textures[{}] 的 `{}` 第二源（images[{}]）不可用 ⇒ 继续回退", t, extension_name,
+                     second_source);
+            }
+            if (!texture.HasMember("source") || !texture["source"].IsUint())
+            {
+                // 实测：`textures` 缺 `source` 校验器报 **0 error**（不把关）⇒ 必须本侧拦。
+                // 无回退的 `KHR_texture_basisu` 文件也会走到这里（那是"第二源坏掉且无回退"）。
+                warn("read_gltf: textures[{}] 既无可用第二源、也无核心 `source`"
+                     "（实测校验器不把关 ⇒ 本侧自查）⇒ 该贴图已忽略", t);
+                return {};
+            }
+            return image_at(texture["source"].GetUint());
+        };
         if (texture.HasMember("sampler") && texture["sampler"].IsUint())
         {
             if (const ref_ptr<Sampler> sampler = sampler_at(texture["sampler"].GetUint()); sampler != nullptr)
@@ -1063,7 +1326,7 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
                 }
             }
         }
-        return image_at(texture["source"].GetUint());
+        return source_image();
     };
 
     if (value.HasMember("pbrMetallicRoughness") && value["pbrMetallicRoughness"].IsObject())
@@ -1078,14 +1341,19 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
                 out[i] = static_cast<float>(pbr["baseColorFactor"][i].GetDouble());
             }
         }
-        if (pbr.HasMember("metallicFactor"))
-        {
-            material->metallic_factor = static_cast<float>(pbr["metallicFactor"].GetDouble());
-        }
-        if (pbr.HasMember("roughnessFactor"))
-        {
-            material->roughness_factor = static_cast<float>(pbr["roughnessFactor"].GetDouble());
-        }
+        // glTF 规范：`metallicFactor` / `roughnessFactor` **缺省均为 1.0** ⇒ 这里显式落默认值。
+        // ⚠️ **不能靠 `Material` 的类默认值兜底**：那里的 `metallic_factor = 0.0f` 是为"完全没有
+        //    PBR 信息的程序化材质"刻意取的（见 material.h）。凡**省略该键**的资产
+        //    （MetalRoughSpheres / DamagedHelmet …）会被读成**全电介质** ⇒ 金属的镜面响应整条消失、
+        //    渲染成哑光"石头"（实测：DamagedHelmet 面罩本应是光泽深色，读出来是均匀哑光）。
+        //    此前没有任何用例走过"省略该键"这条路 —— ToyCar 显式写了两个 factor，`t1`/`t1mr`
+        //    是显式赋值 ⇒ 这个缺口一路漏过了全部门禁。
+        material->metallic_factor = pbr.HasMember("metallicFactor")
+                                        ? static_cast<float>(pbr["metallicFactor"].GetDouble())
+                                        : 1.0f;
+        material->roughness_factor = pbr.HasMember("roughnessFactor")
+                                         ? static_cast<float>(pbr["roughnessFactor"].GetDouble())
+                                         : 1.0f;
         if (pbr.HasMember("baseColorTexture"))
         {
             material->base_color_image = texture_image(pbr["baseColorTexture"], "baseColorTexture");
@@ -1129,6 +1397,30 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
                      "⇒ 按默认 1.0 处理",
                      index,
                      strength);
+            }
+        }
+    }
+    // v6 批次 3 步 2：法线贴图（glTF `normalTexture`，**核心键**）—— 切线空间扰动法线（`2·rgb − 1`）。
+    // 缺省 ⇒ 保持 `Material` 构造默认（无贴图 + 强度 1.0 = 规范默认）。
+    // ⚠️ `scale` 规范**未设下限**（与 `occlusionTexture.strength` 的 `minimum: 0` **不同**）⇒ 负值**合法**
+    //    （等价于翻转扰动方向），故此处**不做** >= 0 校验，只拦 NaN（`v == v` 为假即 NaN）。
+    if (value.HasMember("normalTexture"))
+    {
+        const rapidjson::Value& normal = value["normalTexture"];
+        material->normal_image = texture_image(normal, "normalTexture");
+        if (normal.IsObject() && normal.HasMember("scale") && normal["scale"].IsNumber())
+        {
+            const double scale = normal["scale"].GetDouble();
+            // 仅拦 NaN：`NaN` 是唯一既不 `>= 0` 也不 `<= 0` 的值（规范无下限 ⇒ 负值合法，不校验符号）。
+            if (scale >= 0.0 || scale <= 0.0)
+            {
+                material->normal_scale = static_cast<float>(scale);
+            }
+            else
+            {
+                warn("read_gltf: materials[{}] 的 normalTexture.scale = {} 非法（NaN）⇒ 按默认 1.0 处理",
+                     index,
+                     scale);
             }
         }
     }
@@ -1181,6 +1473,119 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     {
         material->alpha_cutoff = static_cast<float>(value["alphaCutoff"].GetDouble());
     }
+    // ---- P2 材质级扩展（2026-10-13 素材库兼容性审计后补；**读取侧完整接**，着色层分期）---------
+    // `KHR_texture_transform`：规则挂在 **textureInfo** 上 ⇒ 逐通道读一份（7 个通道）。
+    // 规范要点：扩展里的 `texCoord` 若出现则**覆盖** `textureInfo` 自己的 `texCoord`（核心键）⇒
+    // 这里把两者折成**一个有效值**存进 `TextureTransform::tex_coord`（缺省 0 = TEXCOORD_0）。
+    // 扩展键**全部可选**（各自有规范默认值）⇒ 逐键判存在，缺省即保持默认。
+    const auto read_transform = [](const rapidjson::Value& parent, const char* key) -> TextureTransform {
+        TextureTransform transform;
+        if (!parent.IsObject() || !parent.HasMember(key))
+        {
+            return transform;
+        }
+        const rapidjson::Value& info = parent[key];
+        if (!info.IsObject())
+        {
+            return transform;
+        }
+        if (info.HasMember("texCoord") && info["texCoord"].IsUint()) // 核心键（规范默认 0）
+        {
+            transform.tex_coord = info["texCoord"].GetUint();
+        }
+        if (!info.HasMember("extensions") || !info["extensions"].IsObject()
+            || !info["extensions"].HasMember(kTextureTransformExtension))
+        {
+            return transform;
+        }
+        const rapidjson::Value& extension = info["extensions"][kTextureTransformExtension];
+        if (!extension.IsObject())
+        {
+            return transform;
+        }
+        if (extension.HasMember("offset") && extension["offset"].IsArray() && extension["offset"].Size() == 2u)
+        {
+            transform.offset = vec2(static_cast<float>(extension["offset"][0].GetDouble()),
+                                    static_cast<float>(extension["offset"][1].GetDouble()));
+        }
+        if (extension.HasMember("rotation") && extension["rotation"].IsNumber())
+        {
+            transform.rotation = static_cast<float>(extension["rotation"].GetDouble());
+        }
+        if (extension.HasMember("scale") && extension["scale"].IsArray() && extension["scale"].Size() == 2u)
+        {
+            transform.scale = vec2(static_cast<float>(extension["scale"][0].GetDouble()),
+                                   static_cast<float>(extension["scale"][1].GetDouble()));
+        }
+        if (extension.HasMember("texCoord") && extension["texCoord"].IsUint())
+        {
+            transform.tex_coord = extension["texCoord"].GetUint(); // 扩展覆盖核心键
+        }
+        return transform;
+    };
+
+    if (value.HasMember("pbrMetallicRoughness") && value["pbrMetallicRoughness"].IsObject())
+    {
+        const rapidjson::Value& pbr = value["pbrMetallicRoughness"];
+        material->base_color_transform = read_transform(pbr, "baseColorTexture");
+        material->metallic_roughness_transform = read_transform(pbr, "metallicRoughnessTexture");
+    }
+    material->emissive_transform = read_transform(value, "emissiveTexture");
+    material->occlusion_transform = read_transform(value, "occlusionTexture");
+    material->normal_transform = read_transform(value, "normalTexture");
+
+    // `KHR_materials_unlit` / `KHR_materials_sheen`（材质级扩展；与上面 `emissive_strength` 同一处
+    // `extensions` 对象，这里**另起一块**是因为要复用上面刚定义的 `read_transform`）。
+    if (value.HasMember("extensions") && value["extensions"].IsObject())
+    {
+        const rapidjson::Value& extensions = value["extensions"];
+        // `unlit`：**扩展对象存在即生效**（规范形态为空对象 `{}`）。
+        material->unlit = extensions.HasMember(kUnlitExtension);
+        // `sheen`：两个 factor（规范默认 sheenColorFactor = (0,0,0) ⇒ 无光泽层、
+        // sheenRoughnessFactor = 0）+ 两张可选贴图（各自可带 textureInfo / 变换）。
+        if (extensions.HasMember(kSheenExtension) && extensions[kSheenExtension].IsObject())
+        {
+            const rapidjson::Value& sheen = extensions[kSheenExtension];
+            if (sheen.HasMember("sheenColorFactor") && sheen["sheenColorFactor"].IsArray()
+                && sheen["sheenColorFactor"].Size() == 3u)
+            {
+                auto* out = reinterpret_cast<float*>(&material->sheen_color_factor);
+                for (rapidjson::SizeType i = 0; i < 3u; ++i)
+                {
+                    out[i] = static_cast<float>(sheen["sheenColorFactor"][i].GetDouble());
+                }
+            }
+            if (sheen.HasMember("sheenRoughnessFactor") && sheen["sheenRoughnessFactor"].IsNumber())
+            {
+                material->sheen_roughness_factor = static_cast<float>(sheen["sheenRoughnessFactor"].GetDouble());
+            }
+            if (sheen.HasMember("sheenColorTexture"))
+            {
+                material->sheen_color_image = texture_image(sheen["sheenColorTexture"], "sheenColorTexture");
+            }
+            if (sheen.HasMember("sheenRoughnessTexture"))
+            {
+                material->sheen_roughness_image =
+                    texture_image(sheen["sheenRoughnessTexture"], "sheenRoughnessTexture");
+            }
+            material->sheen_color_transform = read_transform(sheen, "sheenColorTexture");
+            material->sheen_roughness_transform = read_transform(sheen, "sheenRoughnessTexture");
+        }
+    }
+
+    // 本引擎几何只有**一套** `tex_coord_array`，shader 里所有贴图共用同一个 `uv` ⇒ 要求
+    // TEXCOORD_1+ 的通道**无法正确采样**。逐材质提示一次（有界：每材质一条），不静默吞掉。
+    const bool needs_extra_tex_coord =
+        material->base_color_transform.tex_coord != 0u || material->emissive_transform.tex_coord != 0u
+        || material->metallic_roughness_transform.tex_coord != 0u || material->occlusion_transform.tex_coord != 0u
+        || material->normal_transform.tex_coord != 0u || material->sheen_color_transform.tex_coord != 0u
+        || material->sheen_roughness_transform.tex_coord != 0u;
+    if (needs_extra_tex_coord)
+    {
+        warn("read_gltf: materials[{}] 有通道要求 TEXCOORD_1+ 的 UV 集，而本引擎几何只有一套 UV"
+             " ⇒ 该通道按 TEXCOORD_0 采样（画面可能不准）",
+             index);
+    }
     apply_extras(*material, value);
 
     materials_[index] = material;
@@ -1225,6 +1630,15 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
         return nullptr;
     }
 
+    // `KHR_draco_mesh_compression`：属性与拓扑**都在 Draco 流里**，对应 accessor 没有
+    // `bufferView` ⇒ `build_accessor` 会直接拒绝 ⇒ 走专用分支（放在 POSITION 检查之后、
+    // 常规建几何之前；Draco 必给三角拓扑，故上面的 `mode` 检查对它同样适用）。
+    if (primitive.HasMember("extensions") && primitive["extensions"].IsObject()
+        && primitive["extensions"].HasMember(kDracoExtension))
+    {
+        return build_draco_primitive(primitive, mesh_index, primitive_index);
+    }
+
     auto geometry = Geometry::create();
     geometry->vertex_array = build_accessor(attributes["POSITION"].GetUint());
     if (geometry->vertex_array == nullptr)
@@ -1264,6 +1678,94 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
         && !generate_normals(*geometry, mesh_index, primitive_index))
     {
         return nullptr;
+    }
+    return geometry;
+}
+
+ref_ptr<Geometry> Reader::build_draco_primitive(const rapidjson::Value& primitive, rapidjson::SizeType mesh_index,
+                                                rapidjson::SizeType primitive_index)
+{
+    const rapidjson::Value& extension = primitive["extensions"][kDracoExtension];
+    if (!extension.IsObject() || !extension.HasMember("bufferView") || !extension["bufferView"].IsUint()
+        || !extension.HasMember("attributes") || !extension["attributes"].IsObject() || !doc_.HasMember("accessors"))
+    {
+        warn("read_gltf: mesh {} 的 primitive {} 的 KHR_draco_mesh_compression 形态非法"
+             "（缺 `bufferView` / `attributes` / 无 `accessors`）⇒ 已跳过",
+             mesh_index,
+             primitive_index);
+        return nullptr;
+    }
+
+    const std::uint8_t* compressed = nullptr;
+    std::size_t compressed_size = 0u;
+    if (!view_payload(extension["bufferView"].GetUint(),
+                      std::format("mesh {} 的 primitive {} 的 Draco 扩展 bufferView", mesh_index, primitive_index),
+                      compressed,
+                      compressed_size))
+    {
+        warn("read_gltf: mesh {} 的 primitive {} 的 Draco 载荷不可读 ⇒ 已跳过", mesh_index, primitive_index);
+        return nullptr;
+    }
+
+    // 属性表：以 `primitive.attributes` 为准遍历，去扩展 `attributes` 里取 Draco unique id
+    //（规范形态：扩展的 `attributes` 是"glTF 属性名 → Draco unique id"的映射）。
+    // ⚠️ 对应 accessor **没有 `bufferView`**，但 `componentType` / `type` / `normalized` 仍必读
+    // —— 分量数与是否反量化都以它为准（见 io/geometry_codec.h 的判据说明）。
+    const rapidjson::Value& attributes = primitive["attributes"];
+    const rapidjson::Value& draco_ids = extension["attributes"];
+    std::vector<detail::DracoAttribute> draco_attributes;
+    for (const auto& entry : attributes.GetObject())
+    {
+        const std::string semantic = entry.name.GetString();
+        // 本引擎只落这四个字段；`TANGENT` / `TEXCOORD_1…` 读了也无处放 ⇒ 不入表（不视为错误）
+        if (semantic != "POSITION" && semantic != "NORMAL" && semantic != "TEXCOORD_0" && semantic != "COLOR_0")
+        {
+            continue;
+        }
+        if (!draco_ids.HasMember(entry.name.GetString()) || !draco_ids[entry.name.GetString()].IsUint()
+            || !entry.value.IsUint() || entry.value.GetUint() >= doc_["accessors"].Size())
+        {
+            warn("read_gltf: mesh {} 的 primitive {} 的属性 '{}' 缺 Draco unique id 或 accessor 越界 ⇒ 已跳过",
+                 mesh_index,
+                 primitive_index,
+                 semantic);
+            return nullptr;
+        }
+        const rapidjson::Value& accessor = doc_["accessors"][entry.value.GetUint()];
+        detail::DracoAttribute attribute;
+        attribute.semantic = semantic;
+        attribute.unique_id = draco_ids[entry.name.GetString()].GetUint();
+        attribute.type =
+            (accessor.HasMember("type") && accessor["type"].IsString()) ? accessor["type"].GetString() : "VEC3";
+        attribute.component_type = accessor.HasMember("componentType") && accessor["componentType"].IsInt()
+                                       ? accessor["componentType"].GetInt()
+                                       : 0;
+        attribute.normalized = accessor.HasMember("normalized") && accessor["normalized"].IsBool()
+                               && accessor["normalized"].GetBool();
+        draco_attributes.push_back(attribute);
+    }
+
+    // 索引：Draco 只给拓扑（面表），但 `componentType` 决定落成 `UIntArray` 还是 `UShortArray`
+    int index_component_type = 0;
+    if (primitive.HasMember("indices") && primitive["indices"].IsUint()
+        && primitive["indices"].GetUint() < doc_["accessors"].Size())
+    {
+        const rapidjson::Value& indices = doc_["accessors"][primitive["indices"].GetUint()];
+        if (indices.HasMember("componentType") && indices["componentType"].IsInt())
+        {
+            index_component_type = indices["componentType"].GetInt();
+        }
+    }
+
+    auto geometry = Geometry::create();
+    if (!detail::decode_draco_primitive(compressed, compressed_size, draco_attributes, index_component_type,
+                                        *geometry))
+    {
+        return nullptr; // 具体原因（流头坏 / 属性缺失 / 拓扑空）已由解码层 warn
+    }
+    if (primitive.HasMember("material") && primitive["material"].IsUint())
+    {
+        geometry->material = build_material(primitive["material"].GetUint());
     }
     return geometry;
 }

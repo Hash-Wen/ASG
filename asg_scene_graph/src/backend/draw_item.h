@@ -56,10 +56,15 @@ struct DrawItemData
     // CPU 侧据此决定"进透明队列 + 用 transparent PSO"。
     // ⚠️ 用 flag 而非"把 alpha 乘好传下来"：alpha 来自**贴图采样**（PS 才有），CPU 拿不到。
     float blend_alpha = 0.0f;
-    // v6 批次 3 步 1（遮蔽 / glTF `occlusionTexture.strength`）：现代端写进槽的 `g_occlusion.x`；
+    // v6 批次 3 步 1（遮蔽 / glTF `occlusionTexture.strength`）：现代端写进槽的 `g_surface.x`；
     // GL 端折进顶点（步 1 的 GL 侧）。语义：**环境 / 间接光项**乘 `mix(1, tex.r, occlusion_strength)`
     //（直接光不乘）；无贴图 ⇒ 绑白纹理使 `.r = 1` ⇒ 乘 1（浮点精确）⇒ **既有场景逐位不变**。
     float occlusion_strength = 1.0f;
+    // v6 批次 3 步 2（法线 / glTF `normalTexture.scale`）：现代端写进槽的 `g_surface.y`；GL 端折进
+    // 顶点（ATTRIB12.y）。⚠️ 存的是 **`material_util.h::effective_normal_scale()`**（**无法线贴图 ⇒
+    // 0**）—— 0 使 PS 里切线空间扰动的 xy 归零 ⇒ `normalize(N)` == 原法线（构造性逐位不变）。
+    // 默认 0.0 = 与"无贴图"同语义（未显式填充者也不会动画面）。
+    float normal_scale = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -69,7 +74,8 @@ struct DrawItemData
 // ⇒ 槽 256B 仍余 **16B**，**槽尺寸与块容量不变**（16384 draw/路径）。
 // ⚠️ 槽容量是硬约束（D3D11 单 cbuffer 64KB = 256×256B）⇒ 只剩 **16B（不足一个 vec4）**：
 //    下次再加 per-draw 字段前必须先按 `verification/uniform_cost.md` 的口径算账 —— 要么改用
-//    更省的通道，要么复现「复用 spare 分量」的既有做法（本次 `g_occlusion` 的 yzw 即 spare）。
+//    更省的通道，要么复现「复用 spare 分量」的既有做法。**v6 批次 3 步 2 即按此复用了
+//    `g_surface.y`（法线强度）**，payload / 槽尺寸**零增长**（zw 仍是 spare）。
 inline constexpr std::uint32_t k_draw_item_payload_size = 240;
 inline constexpr std::uint32_t k_draw_item_slot_size = 256;
 
@@ -82,9 +88,9 @@ inline constexpr std::uint32_t k_draw_item_slices_offset = 40;     // float4   g
 inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g_params
 inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
 inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
-inline constexpr std::uint32_t k_draw_item_occlusion_offset = 56;  // float4   g_occlusion（x=遮蔽强度；yzw 备用）
+inline constexpr std::uint32_t k_draw_item_surface_offset = 56;    // float4   g_surface（x=遮蔽强度, y=法线强度；zw 备用）
 
-static_assert(k_draw_item_occlusion_offset + 4 == k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_surface_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
 
@@ -130,6 +136,9 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.blend_alpha = uses_alpha_blend(*item.geometry) ? 1.0f : 0.0f;
         // v6 批次 3 步 1：遮蔽强度（glTF `occlusionTexture.strength`，默认 1.0）。
         out.occlusion_strength = occlusion_factor(*item.geometry);
+        // v6 批次 3 步 2：**有效**法线强度（glTF `normalTexture.scale`；**无贴图 ⇒ 0**，
+        // 见 material_util.h::effective_normal_scale 的"零扰动支点"注释）。
+        out.normal_scale = effective_normal_scale(*item.geometry);
     }
     else
     {
@@ -144,6 +153,7 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.base_alpha = 1.0f;
         out.blend_alpha = 0.0f;  // 无材质 ⇒ 不混合（与 uses_alpha_blend 同一口径）
         out.occlusion_strength = 1.0f; // 无材质 ⇒ 不遮蔽（与 occlusion_factor 同一口径）
+        out.normal_scale = 0.0f;       // 无材质 ⇒ 无主色贴图也无它（与 effective_normal_scale 同一口径）
     }
 }
 

@@ -7,9 +7,10 @@
 
 用户提问（2026-09-15）：「PBR 支持是不是还不完善？比如透明？凹凸纹理什么的？」
 **结论：是，不完善** —— 但**缺的性质分两类**（详见各条「性质」行）：
-① **整链缺**（材质→桥→顶点/属性→ABI/PS 四段全无）：法线贴图、AO、clearcoat、ior/specular；
+① **整链缺**（材质→桥→顶点/属性→PS 四段全无）：~~法线贴图~~ ✅ **C62**、~~AO~~ ✅ **C60**、clearcoat、ior/specular；
 ② ~~值有、渲染层丢：材质 opacity（桥已乘进 `base_color_factor.a`，PS 只取 `.rgb`、alpha 恒 1.0）~~
    ⇒ **已接上**（2026-10-10 C51）：BLEND 档 PS 输出 `albedo.a × 系数.a`，配 PSO 混合。
+③ ~~切线 `TANGENT` 整链缺~~ ⇒ **决定不做**（取屏幕导数 `B` 路线推 TBN，见 G-2 / `normal_ao.md` §3 `N1` ①）。
 **且这些都不是"不做"**：`planning/capability_plan.md` §1.3 把 PBR 材质（含 **normal / occlusion 贴图**）与
 **半透明**列为**一期计划项**；§4「边界 14 条」里**一条都没涉及它们** ⇒ 属"该做、只是没做"。
 
@@ -33,25 +34,26 @@
     PSO 维度，见 `troubleshooting/gl_backend.md` §8.16 的变体机制）+ 收集期**透明队列 + 从远到近排序**
     （**两条路径都要改**，不只 GL）。
 
-## G-2 法线贴图 / 切线（整链缺）
+## G-2 法线贴图 / 切线（整链缺）→ ✅ **已补齐（2026-10-12 C62；切线按需不做）**
 
-- **现状**：材质无字段、桥不读 `aiTextureType_NORMALS`、顶点布局无 tangent/bitangent、PS 不采样不改法线；
-  资产侧的 `ToyCar_normal.png` 被静默丢弃（`state_mapping.md` §4）。
-- **性质**：**整链缺** —— 要加必须同时动 **数据桥 → 材质字段 → 顶点/属性布局 → ABI/PS** 四段。
-- **消费者影响**：不引入新字段的前提下**无法表达表面凹凸** ⇒ 消费者想要就只能 fork 整条链（判定基座责任的判据）。
-- **处置**：**应补**（`capability_plan.md:83` 已列为 PBR 计划项的目标内容；`backlog.md:114` 把"法线贴图"当作
-  "**真实需求驱动**架构翻新"的例子 ⇒ 属**待触发**）。
-- **附加判断（成本分岔）**：切线缺失时可用**屏幕空间导数兜底 TBN**（`ddx/ddy` 派生切线）⇒ **不必动顶点布局**，
-  成本由"四段"降到"三段"。⚠️ 已知它会在大 UV 拉伸 / 硬边处出瑕疵 —— 而 `female02`（头发 UV 达 110，
-  见 `gl_backend.md` §8.16）正是最苛刻的试金石，**动手前先拿它定口径**。
-- ⚠️ **流程前置**：任何新增材质输入若进 `pls_abi.hlsli`，即触碰 **T1 冻结契约面** ⇒ 必须先按
-  `planning/t1_contract_abi.md` / `backlog.md:221`（T1-P4 评估先例）定"走 T1-P4 还是 T2 轨"，不得顺手加。
+- ~~**现状**：材质无字段、桥不读 `aiTextureType_NORMALS`、顶点布局无 tangent/bitangent、PS 不采样不改法线；
+  资产侧的 `ToyCar_normal.png` 被静默丢弃（`state_mapping.md` §4）。~~
+  ⇒ **已补齐**：`Material::normal_image` / `normal_scale` + 原生 glTF 读器（`gltf_read.cpp` 读 `normalTexture` + `scale`）
+  + GL 第 5 条 array + `ATTRIB12` 折入 / 现代端独立 SRB + 槽 `g_surface.y` + `asg_tbn.hlsli` 的 `B` 路线 TBN；
+  ToyCar 的 **2 张**法线图四端一致（见 `state_mapping.md` §1 / §4）。
+- **性质**：**整链缺** ⇒ 已按"四段"补齐；**TBN 取 `B`（屏幕导数）** ⇒ **不读 `TANGENT`、零顶点带宽**（`planning/normal_ao.md` §3 `N1` ①）。
+- **流程前置（已按此走完）**：不碰 T1 冻结契约 —— 实测**内置 PS 不 include ABI 头** ⇒ 新输入只喂内置材质
+  （`N4` ① / `D82`），`asg_abi.hlsli` **一行未改**。
+- **附加判断（成本分岔，已实算）**：`B` 路线把成本压到"三段 + GL 一条合并 `float2` 属性（+8 B/顶点）"；
+  ⚠️ 已知会在大 UV 拉伸 / 硬边处出瑕疵 —— `female02`（头发 UV 110）的**人眼目视**仍是未做的复核项（`normal_ao.md` §7-1、`backlog`）。
 
-## G-3 AO / occlusion（整链缺）
+## G-3 AO / occlusion（整链缺）→ ✅ **已补齐（2026-10-12 C60）**
 
-- **现状**：桥不读 `aiTextureType_OCCLUSION`、材质无字段、PS 无遮蔽乘法（IBL 项直接相加）。
-- **性质**：整链缺；**最独立、最便宜**（一张贴图 + PS 乘一项），但**视觉收益最小**。
-- **处置**：**应补**（`capability_plan.md:83` 的 PBR 计划项含它）。优先级放到最后（见 `state_todo_list.md`）。
+- ~~**现状**：桥不读 `aiTextureType_OCCLUSION`、材质无字段、PS 无遮蔽乘法（IBL 项直接相加）。~~
+  ⇒ **已补齐**：`Material::occlusion_image` / `occlusion_strength` + glTF 读 `occlusionTexture`（`strength` 域校验）
+  + GL 第 4 条 array + `ATTRIB11` / 现代端 SRB + 槽 + PS **只乘环境 / 间接光项** `lerp(1, tex.r, strength)`。
+- **性质**：整链缺；**最独立、最便宜**（一张贴图 + PS 乘一项），但**视觉收益最小** —— 落地后仍成立。
+- **判据**：`gpu_ao_diff`（A/B **必须不同**）+ `gpu_ao_asset`（FlightHelmet 真资产四端一致）+ `gltf_external_validate_occlusion`。
 
 ## G-4 其它登记（本轮只记，不排期）
 

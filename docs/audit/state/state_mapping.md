@@ -14,9 +14,9 @@
 | metallic / roughness **系数** | `metallicFactor` / `roughnessFactor` | ✅ | `material.h:50,52`；`material.cpp:126-127` | `gpu_t1mr` + `gpu_t1_params_*` |
 | metallic-roughness **贴图**（G=roughness / B=metallic） | `metallicRoughnessTexture` | ✅ | `material.h:55`；桥候选型 `pls_data_bridge/src/assimp_reader_writer.cpp:169-170` | `gpu_t1mr`（真 MR 贴图唯一用例）|
 | doubleSided | `doubleSided` | ✅ | `material.h:67` → PSO CullMode（GL 走着色器层 `discard`，`gl_backend.md` §8.10） | 全部 `gpu_*`（`--views 6` 六方位）|
-| **法线贴图（normal map）** | `normalTexture` + `TANGENT` 属性 | ❌ **整链缺**（材质无字段 / 桥不读 / 顶点无 tangent / PS 不采样） | 全仓 `NORMALS`·`normal_map`·`TANGENT` **0 命中**；`material.h` 全文无；桥只读 DIFFUSE/EMISSIVE/MR（`assimp_reader_writer.cpp:196-226`）；`src/backend/vertex_layout.h:18-38` 无 tangent；PS 只 `normalize` 顶点法线（`record.hlsl:125`） | **无** |
-| 切线 / bitangent（TBN 基础） | `TANGENT`（vec4，w=手性） | ❌ | 同上（顶点布局、`record_vs_gl.hlsl:22-34`、`shader_contract.h:106` 现代端 4 属性均无） | 无 |
-| **AO / occlusion** | `occlusionTexture` + `occlusionStrength` | ❌ | 全仓 `OCCLUSION` **0 命中**；PS 的 IBL 项**直接相加、无遮蔽乘法**（`record.hlsl:146`） | 无 |
+| **法线贴图（normal map）** | `normalTexture`（+ `scale`） | ✅ **已落地**（2026-10-12 C62：**原生 glTF 读器** → 材质 → GL 第 5 条 array + `ATTRIB12` / 现代端 SRB + 槽 → `B` 路线 TBN） | `include/asg/state/material.h`（`normal_image` / `normal_scale`）；`src/state/material.cpp`（读写 + `compare`）；`src/io/gltf_read.cpp` / `gltf.cpp`；`resources/shaders/asg_tbn.hlsli`（`ASG_DDY` 分端） | `gpu_normal_diff` · `gltf_external_validate_normal` · `gpu_rg_toycar_*`（ToyCar 自带 **2 张**法线图） |
+| 切线 / bitangent（TBN 基础） | `TANGENT`（vec4，w=手性） | ❌ **仍不做**（取 `B` 路线：屏幕导数推 TBN ⇒ 零顶点带宽、不读 `TANGENT`） | `planning/normal_ao.md` **§3**（`A` vs `B`）+ **§8**（明确不做：自算切线）；`N1` 已拍板 ① | — （`B` 的正确性由 `gpu_normal_diff` 四端对拍守住） |
+| **AO / occlusion** | `occlusionTexture` + `occlusionStrength` | ✅ **已落地**（2026-10-12 C60：**只乘环境 / 间接光项**） | `material.h`（`occlusion_image` / `occlusion_strength`）；`material_util.h::occlusion_factor()`；PS `lerp(1, tex.r, strength)`（直接光不乘，glTF 语义） | `gpu_ao_diff` · `gpu_ao_asset` · `gltf_external_validate_occlusion` |
 | clearcoat | `KHR_materials_clearcoat` | ❌ | 全仓 `CLEARCOAT` **0 命中** | 无 |
 | ior / specular | `KHR_materials_ior` / `KHR_materials_specular` | ❌ | **F0 硬编码 0.04**（`record.hlsl:137`；`resources/shaders/asg_abi.hlsli` 同 —— ⚠️ 旧名 `pls_abi.hlsli` 已随 PLS→ASG 改名，行号亦已漂移） | 无 |
 
@@ -44,3 +44,6 @@
 - `pls_data_bridge/resource/model/gltf/ToyCar/glTF/ToyCar.gltf` **明写了 `ToyCar_normal.png`**（`textures` 段）
   与 `ToyCar_clearcoat.png` —— **引擎不读** ⇒ 资产里有的东西被**静默丢弃**（不报错、只是画面更平）。
   与真实 glTF viewer 对比可直接看出 ⇒ 属"**静默偏差**"，须能从本表查到（这正是本表存在的理由）。
+  - ✅ **法线那一半已闭合（2026-10-12 C62）**：ToyCar 的 **2 张** `normalTexture` 现已被读入并参与着色
+    （GL 日志 `SceneNormalTextureArray (linear): 2 image(s) [1024x1024, 512x512]`），四端 6 视角一致。
+  - ❌ **仍静默丢弃**：`ToyCar_clearcoat.png`（`KHR_materials_clearcoat`，见 §1 末两行 / `state_gaps.md` G-4）。

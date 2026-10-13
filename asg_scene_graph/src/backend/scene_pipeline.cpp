@@ -35,7 +35,8 @@ namespace backend
 namespace
 {
 
-// GL 材质阵列（base/emissive/mr）的 immutable sampler 表 —— **按寻址模式各一套** + IBL 三张（恒 clamp）。
+// GL 材质阵列（base / emissive / mr / occlusion / normal）的 immutable sampler 表 —— **按寻址模式各一套**
+// + IBL 三张（恒 clamp）。
 //
 // 为什么寻址模式必须成为 PSO 维度（2026-09-15 定位，完整推导见 material_util.h::address_mode）：
 //   材质携带 `asg::Sampler`（assimp 桥"只要材质有 base color 贴图"就挂一个**默认** Sampler，
@@ -51,7 +52,7 @@ namespace
 class PsoSamplerTables
 {
 public:
-    static constexpr unsigned k_material_arrays = 4; // base / emissive / mr / occlusion
+    static constexpr unsigned k_material_arrays = 5; // base / emissive / mr / occlusion / normal
     static constexpr unsigned k_ibl_images = 3;      // irradiance / prefiltered / brdf
     static constexpr unsigned k_per_row = k_material_arrays + k_ibl_images;
 
@@ -63,7 +64,8 @@ public:
         const char* const material_names[k_material_arrays] = {shader_contract::k_gl_base_tex_array,
                                                                shader_contract::k_emissive_tex,
                                                                shader_contract::k_mr_tex,
-                                                               shader_contract::k_occlusion_tex};
+                                                               shader_contract::k_occlusion_tex,
+                                                               shader_contract::k_normal_tex};
         const char* const ibl_names[k_ibl_images] = {shader_contract::k_ibl_irradiance,
                                                      shader_contract::k_ibl_prefiltered,
                                                      shader_contract::k_ibl_brdf};
@@ -224,9 +226,10 @@ bool ScenePipeline::create()
     // ATTRIB8 = PBR metallic/roughness（float2；v5 G2）；ATTRIB9 = MR array slice（v5 G2 收尾）；
     // ATTRIB10 = 半透明参数（float3；v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 alpha，
     // z = BLEND 开关）；ATTRIB11 = 遮蔽（float2；v6 批次 3 步 1：x = occlusion array slice，
-    // y = 遮蔽强度——两值合并为一个属性，见 vertex_layout.h）。
-    // AUTO offset 依序得 stride=112、offset=0/12/20/32/44/48/52/64/80/88/92/104，
-    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=112）严格一致。
+    // y = 遮蔽强度）；ATTRIB12 = 法线（float2；v6 批次 3 步 2：x = normal array slice，
+    // y = 有效法线强度——同样两值合并为一个属性，见 vertex_layout.h）。
+    // AUTO offset 依序得 stride=120、offset=0/12/20/32/44/48/52/64/80/88/92/104/112，
+    // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=120）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
     static const Diligent::LayoutElement layout_elements[] = {
         Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
@@ -242,6 +245,8 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{10, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
         // v6 批次 3 步 1：遮蔽（slice + 强度合并为 float2，stride 104 → 112）。
         Diligent::LayoutElement{11, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
+        // v6 批次 3 步 2：法线（slice + 有效强度合并为 float2，stride 112 → 120）。
+        Diligent::LayoutElement{12, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
     };
 
     // 资源变量：
@@ -270,6 +275,11 @@ bool ScenePipeline::create()
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v6 批次 3 步 1：遮蔽贴图 array（**线性 UNORM**；同 MR，单 SRB 一次性绑定）。
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v6 批次 3 步 2：法线贴图 array（**线性 UNORM**；同 MR / 遮蔽，单 SRB 一次性绑定）。
+        // ⚠️ 这里**必须**声明 MUTABLE，否则 DG 把它当 **static** 变量 ⇒ 建 PSO 时直接报
+        //    `No resource is assigned to static shader variable 'g_normal_tex'`（实测踩坑）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v5 G3：IBL 三张全局图。**不是 array、不折顶点**——独立 TextureCube/Texture2D，
         // 整帧不变 ⇒ 单 SRB 一次性绑定即可（GL 的"不按 draw 重放"约束对它无影响）。
@@ -535,12 +545,13 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
 
 bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITextureView* emissive_srv,
                                  Diligent::ITextureView* mr_srv, Diligent::ITextureView* occlusion_srv,
+                                 Diligent::ITextureView* normal_srv,
                                  Diligent::ITextureView* ibl_irradiance_srv,
                                  Diligent::ITextureView* ibl_prefiltered_srv,
                                  Diligent::ITextureView* ibl_brdf_srv)
 {
     if (base_srv == nullptr || emissive_srv == nullptr || mr_srv == nullptr || occlusion_srv == nullptr ||
-        !pso_ || !mvp_buffer_)
+        normal_srv == nullptr || !pso_ || !mvp_buffer_)
     {
         return false;
     }
@@ -551,6 +562,7 @@ bool ScenePipeline::bind_texture(Diligent::ITextureView* base_srv, Diligent::ITe
     emissive_srv_ = emissive_srv;
     mr_srv_ = mr_srv;
     occlusion_srv_ = occlusion_srv;
+    normal_srv_ = normal_srv;
     ibl_irradiance_srv_ = ibl_irradiance_srv;
     ibl_prefiltered_srv_ = ibl_prefiltered_srv;
     ibl_brdf_srv_ = ibl_brdf_srv;
@@ -642,6 +654,11 @@ bool ScenePipeline::build_srbs_for_pso(
         if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex); v != nullptr)
         {
             v->Set(occlusion_srv_);
+        }
+        // v6 批次 3 步 2：法线 array（同遮蔽——T1 的 ABI 不引用它 ⇒ 存在才绑）。
+        if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex); v != nullptr)
+        {
+            v->Set(normal_srv_);
         }
         // IBL：三张图整帧不变，绑一次即长期有效（采样器在 PSO 的 immutable 表里，不在此绑定）。
         if (auto* v = get(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance); v != nullptr)

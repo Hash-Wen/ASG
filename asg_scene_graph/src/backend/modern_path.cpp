@@ -242,6 +242,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                                         texture_cache_->ensure_srv(emissive_image(geometry)),
                                         texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
                                         texture_cache_->ensure_srv_linear(occlusion_image(geometry)),
+                                        texture_cache_->ensure_srv_linear(normal_image(geometry)),
                                         ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                         ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
                                         ibl_sampler_, /*create_if_missing=*/true);
@@ -366,6 +367,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
                                 texture_cache_->ensure_srv(emissive_image(geometry)),
                                 texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
                                 texture_cache_->ensure_srv_linear(occlusion_image(geometry)),
+                                texture_cache_->ensure_srv_linear(normal_image(geometry)),
                                 ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                 ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc), ibl_sampler_,
                                 /*create_if_missing=*/false);

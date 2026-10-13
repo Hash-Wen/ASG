@@ -768,6 +768,489 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
     cleanup(png_path);
 }
 
+TEST_CASE("io/gltf.h 贴图编码：EXT_texture_webp（同图双出 + 只进 extensionsUsed + 往返）", "[io][gltf]")
+{
+    // 归属依据 = `decisions.md` **D102**（`EXT_texture_webp` 在官方注册表 Ratified 节 ⇒ 归库本体）。
+    // 外部判据 = `tests/CMakeLists.txt` 的 `gltf_external_validate_texture_webp`：官方校验器**真解码**
+    // 图片字节 ⇒ 本用例是"我们写出的 WebP 是合法图片"的常驻证据（半截字节必然报错）。
+    // ⚠️ 本用例只写**一个**档（WebP 档）—— 不依赖 SECTION 的声明序，产物稳定供外部门禁消费。
+    const auto path = temp_path("asg_gltf_texwebp.gltf");
+    const auto bin_path = temp_path("asg_gltf_texwebp.bin");
+    const auto png_path = temp_path("asg_gltf_texwebp_tex0.png");
+    const auto webp_path = temp_path("asg_gltf_texwebp_tex0.webp");
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(webp_path);
+
+    // 2×2 RGBA8（R = 0/60/120/180，A = 255）——与上面的纹理用例同一填充 ⇒ 断言可**逐位**比。
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            bytes[i * 4u + 0] = static_cast<std::uint8_t>(i * 60u); // R
+            bytes[i * 4u + 1] = 0u;
+            bytes[i * 4u + 2] = 0u;
+            bytes[i * 4u + 3] = 255u;
+        }
+    }
+    pixels->properties.format = 37u; // RGBA8（与 io 的约定一致）
+    auto image = asg::Image::create(pixels);
+
+    auto material = asg::Material::create();
+    material->base_color_image = image;
+    material->emissive_image = image; // 同一张 ⇒ WebP 侧应同样按 `Image*` 去重
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+
+    asg::GltfWriteOptions options;
+    options.image_codec = asg::GltfImageCodec::WebP;
+    REQUIRE(asg::write_gltf(root, path.string(), options));
+
+    const auto doc = parse_file(path);
+
+    // --- 同图双出：`images` = PNG 一条 + WebP 一条（各按 `Image*` 去重）-------------------
+    REQUIRE(doc["images"].Size() == 2u);
+    REQUIRE(std::string(doc["images"][0]["uri"].GetString()) == "asg_gltf_texwebp_tex0.png");
+    // 旁路文件按**各编码各自的序号**命名 ⇒ 同一张图的 PNG / WebP **共享 stem**（`tex0` 双份），
+    // 与 `images[]` 的数组下标**无关**（那是 `{0, 1}`）。
+    REQUIRE(std::string(doc["images"][1]["uri"].GetString()) == "asg_gltf_texwebp_tex0.webp");
+
+    // --- 纹理仍是**一条**（去重键 = {source, webp_source, sampler}）------------------------
+    // 核心 `source` = PNG（**回退**，必须留着）；第二源 = `extensions.EXT_texture_webp.source`。
+    REQUIRE(doc["textures"].Size() == 1u);
+    REQUIRE(doc["textures"][0]["source"].GetInt() == 0);
+    REQUIRE(doc["textures"][0]["extensions"]["EXT_texture_webp"]["source"].GetInt() == 1);
+    // ⚠️ 不设采样器 ⇒ `sampler` 键**整体不存在**（默认值不写纪律）。rapidjson 对**缺失键**取
+    // `operator[]` 会 assert/abort ⇒ 这里只能 `HasMember` 判，不能直接 `GetInt()`（实测踩到）。
+    REQUIRE(!doc["textures"][0].HasMember("sampler"));
+
+    // --- 带回退 ⇒ **只进 `extensionsUsed`**，绝不进 `extensionsRequired` -------------------
+    // 注册表明写该扩展 "should not be present in extensionsRequired"；写进 required 会让不认它的
+    // 加载器**整文件被拒** —— 而那正是"带 PNG 回退"要防的唯一一件事。
+    REQUIRE(doc.HasMember("extensionsUsed"));
+    REQUIRE(doc["extensionsUsed"].Size() == 1u);
+    REQUIRE(std::string(doc["extensionsUsed"][0].GetString()) == "EXT_texture_webp");
+    REQUIRE(!doc.HasMember("extensionsRequired"));
+
+    // --- 旁路 WebP 真落盘 + **真** WebP（魔数 `RIFF????WEBP`）----------------------------
+    REQUIRE(std::filesystem::exists(webp_path));
+    REQUIRE(std::filesystem::file_size(webp_path) > 0u);
+    {
+        std::ifstream in(webp_path, std::ios::binary);
+        REQUIRE(in.good());
+        std::uint8_t magic[12] = {};
+        in.read(reinterpret_cast<char*>(magic), 12);
+        REQUIRE(std::memcmp(magic, "RIFF", 4) == 0);
+        REQUIRE(std::memcmp(magic + 8, "WEBP", 4) == 0);
+    }
+
+    // --- 往返（读侧判据）：WebP 是**无损**档 ⇒ 与 PNG 档**同强度**判据（逐位，不退化成 PSNR）----
+    const asg::ref_ptr<asg::Object> reread_object = asg::read_gltf(path.string());
+    const asg::ref_ptr<asg::Group> reread = reread_object.cast<asg::Group>();
+    REQUIRE(reread != nullptr);
+    REQUIRE(reread->children().size() == 1u);
+    const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->base_color_image != nullptr);
+    const asg::ref_ptr<asg::Data>& read_data = read_geometry->material->base_color_image->data;
+    REQUIRE(read_data != nullptr);
+    REQUIRE(read_geometry->material->base_color_image->width() == 2u);
+    REQUIRE(read_geometry->material->base_color_image->height() == 2u);
+    REQUIRE(read_geometry->material->base_color_image->format == 37u);
+    const auto* read_bytes = static_cast<const std::uint8_t*>(read_data->data_pointer());
+    REQUIRE(read_bytes != nullptr);
+    for (std::size_t i = 0; i < 4u; ++i)
+    {
+        REQUIRE(read_bytes[i * 4u + 0] == static_cast<std::uint8_t>(i * 60u));
+        REQUIRE(read_bytes[i * 4u + 3] == 255u);
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(webp_path);
+}
+
+TEST_CASE("io/gltf.h 贴图编码：EXT_texture_webp 读侧优先 / 坏字节回退 / 默认档零扰动", "[io][gltf]")
+{
+    // 三条**可机器判定**的读侧判据（用"破坏其中一条源"来反证读侧真的按期望选源）：
+    //   ① 偏好：把**回退**（PNG）换成垃圾 ⇒ 结果不受影响 ⇔ 读的确实是 WebP 第二源；
+    //   ② 回退：把**第二源**（WebP）换成垃圾 ⇒ 结果仍是正确像素 ⇔ 真的退回了核心 PNG；
+    //   ③ 默认档：不开选项 ⇒ 产物与本次改动前**同形**（不产 WebP、不带该扩展）⇒ 零扰动。
+    // ⚠️ 本用例**不复用** `asg_gltf_texwebp.gltf`（它留给外部门禁，必须保持干净）⇒ 另起文件名。
+    const auto path = temp_path("asg_gltf_texwebp_rb.gltf");
+    const auto bin_path = temp_path("asg_gltf_texwebp_rb.bin");
+    const auto png_path = temp_path("asg_gltf_texwebp_rb_tex0.png");
+    const auto webp_path = temp_path("asg_gltf_texwebp_rb_tex0.webp");
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(webp_path);
+
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            bytes[i * 4u + 0] = static_cast<std::uint8_t>(i * 60u);
+            bytes[i * 4u + 1] = 0u;
+            bytes[i * 4u + 2] = 0u;
+            bytes[i * 4u + 3] = 255u;
+        }
+    }
+    pixels->properties.format = 37u;
+    auto material = asg::Material::create();
+    material->base_color_image = asg::Image::create(pixels);
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+
+    const auto overwrite_with_garbage = [](const std::filesystem::path& file) {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "this is definitely not a valid image payload";
+    };
+    const auto check_pixels = [](const std::filesystem::path& file, const char* what) {
+        INFO(what);
+        const asg::ref_ptr<asg::Object> object = asg::read_gltf(file.string());
+        const asg::ref_ptr<asg::Group> group = object.cast<asg::Group>();
+        REQUIRE(group != nullptr);
+        REQUIRE(group->children().size() == 1u);
+        const auto geometry = group->children()[0].cast<asg::Geometry>();
+        REQUIRE(geometry != nullptr);
+        REQUIRE(geometry->material != nullptr);
+        REQUIRE(geometry->material->base_color_image != nullptr);
+        const asg::ref_ptr<asg::Data>& data = geometry->material->base_color_image->data;
+        REQUIRE(data != nullptr);
+        const auto* bytes = static_cast<const std::uint8_t*>(data->data_pointer());
+        REQUIRE(bytes != nullptr);
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            REQUIRE(bytes[i * 4u + 0] == static_cast<std::uint8_t>(i * 60u));
+            REQUIRE(bytes[i * 4u + 3] == 255u);
+        }
+    };
+
+    asg::GltfWriteOptions webp_options;
+    webp_options.image_codec = asg::GltfImageCodec::WebP;
+
+    SECTION("默认档（不设 image_codec）= 零扰动")
+    {
+        REQUIRE(asg::write_gltf(root, path.string()));
+        const auto doc = parse_file(path);
+        REQUIRE(doc["images"].Size() == 1u); // 只 PNG 一条
+        REQUIRE(!doc["textures"][0].HasMember("extensions"));
+        REQUIRE(!doc.HasMember("extensionsUsed"));
+        REQUIRE(!std::filesystem::exists(webp_path)); // 不产旁路 `.webp`
+    }
+
+    SECTION("读侧偏好：回退被破坏 ⇒ 结果不变（证明确实读了 WebP 第二源）")
+    {
+        REQUIRE(asg::write_gltf(root, path.string(), webp_options));
+        REQUIRE(std::filesystem::exists(webp_path));
+        overwrite_with_garbage(png_path);
+        check_pixels(path, "PNG 回退被破坏 ⇒ 仍应读到 WebP 第二源");
+    }
+
+    SECTION("读侧回退：第二源被破坏 ⇒ 退回核心 PNG（不丢贴图）")
+    {
+        REQUIRE(asg::write_gltf(root, path.string(), webp_options));
+        REQUIRE(std::filesystem::exists(webp_path));
+        overwrite_with_garbage(webp_path);
+        // 若无回退逻辑 ⇒ WebP 解码失败会让该贴图整体为空 ⇒ 这里必然 REQUIRE 失败。
+        check_pixels(path, "WebP 坏字节 ⇒ 应回退到核心 PNG");
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(webp_path);
+}
+
+TEST_CASE("io/gltf.h 贴图编码：KHR_texture_basisu（同图双出 + 只进 extensionsUsed + 往返容差）", "[io][gltf]")
+{
+    // 归属依据 = `decisions.md` **D102**（`KHR_texture_basisu` 在官方注册表 Ratified 节 ⇒ 归库本体）。
+    // ⚠️ 本档**不进** `external` 门禁：官方校验器对该扩展只报 1 条 Info（"not supported by the
+    // validator"）、Errors 保持 0 ⇒ 它**不真解码** KTX2 载荷，拿不到"载荷合法"的外部证据。
+    // 自断言的合规代理 = **本仓读侧的 `decode_ktx2`**：它用 libktx 的
+    // `KTX_TEXTURE_CREATE_CHECK_GLTF_BASISU_BIT` 按**该扩展的规则**校验后加载（规则来自 libktx，
+    // 不是我们自编）⇒ 下面的"往返读得进来"即"写出的 KTX2 满足扩展约束"（4 倍数宽高 / DFD 色彩
+    // 空间 / orientation / swizzle）。⚠️ 编码档 = **UASTC + Zstd（有损）** ⇒ 往返判据只能是**容差**，
+    // 不能像 PNG / 无损 WebP 那样断言逐字节（实测逐通道最大偏差 1/255，这里留到 ≤ 2 的余量）。
+    const auto path = temp_path("asg_gltf_texbasisu.gltf");
+    const auto bin_path = temp_path("asg_gltf_texbasisu.bin");
+    const auto png_path = temp_path("asg_gltf_texbasisu_tex0.png");
+    const auto ktx2_path = temp_path("asg_gltf_texbasisu_tex0.ktx2");
+    const auto ktx2_path_b = temp_path("asg_gltf_texbasisu_tex1.ktx2");
+    // 无条件 `remove`（不用 `cleanup`）：外部门禁设 `ASG_TEST_OUTPUT_DIR` 时 `cleanup` 是空操作，
+    // 残留产物会让"存在 / 不存在"这类断言失真（见下面 rb 用例里的同一处说明）。
+    for (const auto& stale : {path, bin_path, png_path, ktx2_path, ktx2_path_b})
+    {
+        std::filesystem::remove(stale);
+    }
+
+    // 4×4 RGBA8（**宽高必须是 4 的倍数** —— 该扩展的硬约束）：R = x*60 / G = y*60 / B = 128 / A = 255
+    // ⇒ 16 个互不相同的颜色，恰好落进一个 UASTC 块（`= 4 的倍数`这条判据也用这张图才成立）。
+    auto pixels = asg::UBVec4Array2D::create(4u, 4u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t y = 0; y < 4u; ++y)
+        {
+            for (std::size_t x = 0; x < 4u; ++x)
+            {
+                const std::size_t i = y * 4u + x;
+                bytes[i * 4u + 0] = static_cast<std::uint8_t>(x * 60u);
+                bytes[i * 4u + 1] = static_cast<std::uint8_t>(y * 60u);
+                bytes[i * 4u + 2] = 128u;
+                bytes[i * 4u + 3] = 255u;
+            }
+        }
+    }
+    pixels->properties.format = 37u; // RGBA8（与 io 的约定一致）
+    auto image = asg::Image::create(pixels);
+
+    auto material = asg::Material::create();
+    material->base_color_image = image;          // **色彩数据** ⇒ DFD 须记 `BT709 + SRGB`
+    material->metallic_roughness_image = image;  // 同一张、但作**非色彩数据** ⇒ DFD 须记 `UNSPECIFIED + LINEAR`
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+
+    asg::GltfWriteOptions options;
+    options.image_codec = asg::GltfImageCodec::Ktx2;
+    REQUIRE(asg::write_gltf(root, path.string(), options));
+
+    const auto doc = parse_file(path);
+
+    // --- 同图双出；且**色彩用途不同 ⇒ KTX2 侧两条**（去重键含"是否色彩数据"，否则第二张会复用
+    // 第一张的 DFD、与用途不符）----------------------------------------------------------
+    // images[] = [PNG(baseColor)，KTX2(色彩)，KTX2(非色彩)]：PNG 侧按 `Image*` 去重 ⇒ 只一条。
+    REQUIRE(doc["images"].Size() == 3u);
+    REQUIRE(std::string(doc["images"][0]["uri"].GetString()) == "asg_gltf_texbasisu_tex0.png");
+    // 旁路文件按**各编码各自的序号**命名 ⇒ KTX2 侧两条依次是 `tex0.ktx2` / `tex1.ktx2`。
+    REQUIRE(std::string(doc["images"][1]["uri"].GetString()) == "asg_gltf_texbasisu_tex0.ktx2");
+    REQUIRE(std::string(doc["images"][2]["uri"].GetString()) == "asg_gltf_texbasisu_tex1.ktx2");
+
+    // --- 纹理两条：核心 `source` 都是 PNG（**回退**），第二源指向各自的 KTX2 -----------------
+    REQUIRE(doc["textures"].Size() == 2u);
+    REQUIRE(doc["textures"][0]["source"].GetInt() == 0);
+    REQUIRE(doc["textures"][0]["extensions"]["KHR_texture_basisu"]["source"].GetInt() == 1);
+    REQUIRE(doc["textures"][1]["source"].GetInt() == 0);
+    REQUIRE(doc["textures"][1]["extensions"]["KHR_texture_basisu"]["source"].GetInt() == 2);
+    REQUIRE(!doc["textures"][0].HasMember("sampler"));
+
+    // --- 带回退 ⇒ **只进 `extensionsUsed`**，绝不进 `extensionsRequired` -------------------
+    // 与 WebP 同口径：写进 required 会让不认该扩展的加载器**必须拒绝整个文件**，而那正是"带 PNG
+    // 回退"要防的唯一一件事（本写出器只产带回退形态，见 `gltf.cpp::build_texture`）。
+    REQUIRE(doc.HasMember("extensionsUsed"));
+    REQUIRE(doc["extensionsUsed"].Size() == 1u);
+    REQUIRE(std::string(doc["extensionsUsed"][0].GetString()) == "KHR_texture_basisu");
+    REQUIRE(!doc.HasMember("extensionsRequired"));
+
+    // --- 旁路文件真落盘 + 两个 `.ktx2` 都是**真** KTX v2（12 字节标识）----------------------
+    REQUIRE(std::filesystem::exists(png_path));
+    REQUIRE(std::filesystem::exists(ktx2_path));
+    REQUIRE(std::filesystem::exists(ktx2_path_b));
+    static const std::uint8_t kKtx2Identifier[12] = {0xABu, 'K', 'T', 'X', ' ', '2',
+                                                     '0',   0xBBu, '\r', '\n', 0x1Au, '\n'};
+    for (const auto& ktx2_file : {ktx2_path, ktx2_path_b})
+    {
+        REQUIRE(std::filesystem::file_size(ktx2_file) > 0u);
+        std::ifstream in(ktx2_file, std::ios::binary);
+        REQUIRE(in.good());
+        std::uint8_t magic[12] = {};
+        in.read(reinterpret_cast<char*>(magic), 12);
+        REQUIRE(std::memcmp(magic, kKtx2Identifier, 12) == 0);
+    }
+
+    // --- 往返（读侧判据）：KTX2 有损 ⇒ 尺寸 + **逐通道容差** -------------------------------
+    // 读侧第二源**优先** ⇒ 这里读到的就是 UASTC 解出来的像素（同时也验证了读侧 basisu 分支）。
+    const asg::ref_ptr<asg::Object> reread_object = asg::read_gltf(path.string());
+    const asg::ref_ptr<asg::Group> reread = reread_object.cast<asg::Group>();
+    REQUIRE(reread != nullptr);
+    REQUIRE(reread->children().size() == 1u);
+    const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->base_color_image != nullptr);
+    const asg::ref_ptr<asg::Data>& read_data = read_geometry->material->base_color_image->data;
+    REQUIRE(read_data != nullptr);
+    REQUIRE(read_geometry->material->base_color_image->width() == 4u);
+    REQUIRE(read_geometry->material->base_color_image->height() == 4u);
+    REQUIRE(read_geometry->material->base_color_image->format == 37u);
+    const auto* read_bytes = static_cast<const std::uint8_t*>(read_data->data_pointer());
+    REQUIRE(read_bytes != nullptr);
+    for (std::size_t y = 0; y < 4u; ++y)
+    {
+        for (std::size_t x = 0; x < 4u; ++x)
+        {
+            const std::size_t i = y * 4u + x;
+            const std::uint8_t expected[4] = {static_cast<std::uint8_t>(x * 60u),
+                                              static_cast<std::uint8_t>(y * 60u), 128u, 255u};
+            for (std::size_t c = 0; c < 4u; ++c)
+            {
+                INFO("y=" << y << " x=" << x << " c=" << c);
+                const int delta = static_cast<int>(read_bytes[i * 4u + c]) - static_cast<int>(expected[c]);
+                REQUIRE(delta >= -2);
+                REQUIRE(delta <= 2);
+            }
+        }
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(ktx2_path);
+    cleanup(ktx2_path_b);
+}
+
+TEST_CASE("io/gltf.h 贴图编码：KHR_texture_basisu 读侧优先 / 坏字节回退 / 尺寸硬约束 / 默认档零扰动",
+          "[io][gltf]")
+{
+    // 四条**可机器判定**的判据：
+    //   ① 偏好：把**回退**（PNG）换成垃圾 ⇒ 结果不受影响 ⇔ 读的确实是 KTX2 第二源；
+    //   ② 回退：把**第二源**（KTX2）换成垃圾 ⇒ 结果仍是**精确**像素 ⇔ 真的退回了核心 PNG；
+    //   ③ 尺寸硬约束：宽高非 4 倍数 ⇒ 该档**自动退回只留 PNG**（不产 `.ktx2`、不带该扩展）；
+    //   ④ 默认档：不开选项 ⇒ 产物与改动前**同形**（不产 `.ktx2`、不带该扩展）⇒ 零扰动。
+    const auto path = temp_path("asg_gltf_texbasisu_rb.gltf");
+    const auto bin_path = temp_path("asg_gltf_texbasisu_rb.bin");
+    const auto png_path = temp_path("asg_gltf_texbasisu_rb_tex0.png");
+    const auto ktx2_path = temp_path("asg_gltf_texbasisu_rb_tex0.ktx2");
+    // ⚠️ 这里必须用**无条件 `remove`**、不能用 `cleanup`：外部门禁跑本用例时会设
+    // `ASG_TEST_OUTPUT_DIR`（保留产物给校验器）⇒ `cleanup` 退化为**空操作**，于是同一 TEST_CASE
+    // 里**前一个 SECTION** 写的 `.ktx2` 会留在磁盘上 ⇒ "本档不产 `.ktx2`"那条断言被**残留文件**
+    // 打脸（实测踩到：门禁里 12 条全红、同样代码手动跑却全绿 —— 差别就只在这个环境变量）。
+    for (const auto& stale : {path, bin_path, png_path, ktx2_path})
+    {
+        std::filesystem::remove(stale);
+    }
+
+    // 4×4 图（合法档）与 2×2 图（**非法**档：2 不是 4 的倍数）各备一份。
+    // 填充与上面那个用例**同一图样**（R = x*60 / G = y*60 / B = 128 / A = 255）⇒ 容差沿用实测值。
+    const auto make_image = [](std::uint32_t width, std::uint32_t height) {
+        auto pixels = asg::UBVec4Array2D::create(width, height);
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::uint32_t y = 0; y < height; ++y)
+        {
+            for (std::uint32_t x = 0; x < width; ++x)
+            {
+                const std::size_t i = static_cast<std::size_t>(y) * width + x;
+                bytes[i * 4u + 0] = static_cast<std::uint8_t>(x * 60u);
+                bytes[i * 4u + 1] = static_cast<std::uint8_t>(y * 60u);
+                bytes[i * 4u + 2] = 128u;
+                bytes[i * 4u + 3] = 255u;
+            }
+        }
+        pixels->properties.format = 37u;
+        return asg::Image::create(pixels);
+    };
+    const auto make_root = [](const asg::ref_ptr<asg::Image>& image) {
+        auto material = asg::Material::create();
+        material->base_color_image = image;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        return root;
+    };
+
+    const auto overwrite_with_garbage = [](const std::filesystem::path& file) {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "this is definitely not a valid image payload";
+    };
+    // `tolerant = false`：期望**精确**像素（走 PNG 回退时成立）；`true`：容差（走 UASTC 时成立）。
+    const auto check_pixels = [](const std::filesystem::path& file, bool tolerant) {
+        const asg::ref_ptr<asg::Object> object = asg::read_gltf(file.string());
+        const asg::ref_ptr<asg::Group> group = object.cast<asg::Group>();
+        REQUIRE(group != nullptr);
+        REQUIRE(group->children().size() == 1u);
+        const auto geometry = group->children()[0].cast<asg::Geometry>();
+        REQUIRE(geometry != nullptr);
+        REQUIRE(geometry->material != nullptr);
+        REQUIRE(geometry->material->base_color_image != nullptr);
+        const asg::ref_ptr<asg::Data>& data = geometry->material->base_color_image->data;
+        REQUIRE(data != nullptr);
+        REQUIRE(geometry->material->base_color_image->width() == 4u);
+        REQUIRE(geometry->material->base_color_image->height() == 4u);
+        const auto* bytes = static_cast<const std::uint8_t*>(data->data_pointer());
+        REQUIRE(bytes != nullptr);
+        for (std::uint32_t y = 0; y < 4u; ++y)
+        {
+            for (std::uint32_t x = 0; x < 4u; ++x)
+            {
+                const std::size_t i = static_cast<std::size_t>(y) * 4u + x;
+                const int limit = tolerant ? 2 : 0; // 容差实测值 1（见上面用例），留到 2 的余量
+                const int red = static_cast<int>(bytes[i * 4u + 0]) - static_cast<int>(x * 60u);
+                const int green = static_cast<int>(bytes[i * 4u + 1]) - static_cast<int>(y * 60u);
+                const int blue = static_cast<int>(bytes[i * 4u + 2]) - 128;
+                INFO("y=" << y << " x=" << x);
+                REQUIRE(red >= -limit);
+                REQUIRE(red <= limit);
+                REQUIRE(green >= -limit);
+                REQUIRE(green <= limit);
+                REQUIRE(blue >= -limit);
+                REQUIRE(blue <= limit);
+                REQUIRE(bytes[i * 4u + 3] == 255u);
+            }
+        }
+    };
+
+    asg::GltfWriteOptions ktx2_options;
+    ktx2_options.image_codec = asg::GltfImageCodec::Ktx2;
+
+    SECTION("默认档（不设 image_codec）= 零扰动")
+    {
+        REQUIRE(asg::write_gltf(make_root(make_image(4u, 4u)), path.string()));
+        const auto doc = parse_file(path);
+        REQUIRE(doc["images"].Size() == 1u); // 只 PNG 一条
+        REQUIRE(!doc["textures"][0].HasMember("extensions"));
+        REQUIRE(!doc.HasMember("extensionsUsed"));
+        REQUIRE(!std::filesystem::exists(ktx2_path)); // 不产旁路 `.ktx2`
+    }
+
+    SECTION("读侧偏好：回退被破坏 ⇒ 结果不变（证明确实读了 KTX2 第二源）")
+    {
+        REQUIRE(asg::write_gltf(make_root(make_image(4u, 4u)), path.string(), ktx2_options));
+        REQUIRE(std::filesystem::exists(ktx2_path));
+        overwrite_with_garbage(png_path);
+        check_pixels(path, /*tolerant=*/true); // PNG 已坏 ⇒ 只能来自 UASTC 解码
+    }
+
+    SECTION("读侧回退：第二源被破坏 ⇒ 退回核心 PNG（不丢贴图，且像素精确）")
+    {
+        REQUIRE(asg::write_gltf(make_root(make_image(4u, 4u)), path.string(), ktx2_options));
+        REQUIRE(std::filesystem::exists(ktx2_path));
+        overwrite_with_garbage(ktx2_path);
+        // 若无回退逻辑 ⇒ KTX2 解码失败会让该贴图整体为空 ⇒ 这里必然 REQUIRE 失败。
+        check_pixels(path, /*tolerant=*/false);
+    }
+
+    SECTION("尺寸硬约束：宽高非 4 倍数 ⇒ fail-closed，只留 PNG 回退")
+    {
+        // 实测（2026-10-13）：libktx **编得出** 2×2 的 KTX2，但按扩展规则校验的读器读回即拒
+        // ⇒ 写侧必须自己拦，绝不产"写得出、合规读器读不进"的非法文件。
+        REQUIRE(asg::write_gltf(make_root(make_image(2u, 2u)), path.string(), ktx2_options));
+        const auto doc = parse_file(path);
+        REQUIRE(doc["images"].Size() == 1u);                       // 只剩 PNG
+        REQUIRE(!doc["textures"][0].HasMember("extensions"));       // 无第二源
+        REQUIRE(!doc.HasMember("extensionsUsed"));                  // 也没声明该扩展
+        REQUIRE(!std::filesystem::exists(ktx2_path));
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+    cleanup(ktx2_path);
+}
+
 TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extensionsUsed）+ 往返", "[io][gltf]")
 {
     const auto path = temp_path("asg_gltf_lights.gltf");
@@ -955,6 +1438,39 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     }
     REQUIRE(asg::read_gltf(required_path.string()) == nullptr);
     cleanup(required_path);
+
+    // --- 白名单（2026-10-13 素材库兼容性审计后补齐的几何侧扩展）：语义读侧**已实现** ⇒ 声明进
+    //     `extensionsRequired` 不得再被拒。逐个断言，防将来再出现"实现了却漏登记"：
+    //       KHR_mesh_quantization       —— 量化 accessor ⇒ 反量化（ShaderBall.glb 曾被误拒）
+    //       KHR_draco_mesh_compression  —— 属性 / 拓扑在 Draco 流里（duck.glb 等 15 个曾被误拒）
+    //       EXT_meshopt_compression     —— 视图字节整体压缩（coffeemat.glb 等曾被误拒）
+    //     ⚠️ 本用例只验"声明本身不再触发拒绝"。**解码正确性**由真资产取证承担（`.ai_scratch`
+    //     的 P1 专项脚本：duck / ferrari / gears / tennyson-bust 等实测读出合理 AABB）；
+    //     合成一条 Draco 流需要编码器，不适合塞进单元测试。
+    const char* const newly_supported_extensions[] = {"KHR_mesh_quantization",
+                                                      "KHR_draco_mesh_compression",
+                                                      "EXT_meshopt_compression",
+                                                      "KHR_materials_unlit",
+                                                      "KHR_texture_transform",
+                                                      "KHR_materials_sheen"};
+    for (const char* const extension : newly_supported_extensions)
+    {
+        // `temp_path` 只吃 `const char*` ⇒ 具名 `std::string` 保活后取 `c_str()`（不能传临时对象）
+        const std::string file_name = std::string("asg_gltf_supported_") + extension + ".gltf";
+        const auto path = temp_path(file_name.c_str());
+        {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            REQUIRE(out.good());
+            out << R"({"asset":{"version":"2.0"},)"
+                   R"("extensionsUsed":[")"
+                << extension << R"("],)"
+                   R"("extensionsRequired":[")"
+                << extension << R"("],)"
+                   R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
+        }
+        REQUIRE(asg::read_gltf(path.string()) != nullptr);
+        cleanup(path);
+    }
 
     // 对照：同文件**只**在 `extensionsUsed` 里出现（非必需）⇒ 可读（几何照读、扩展语义丢失 + warn）
     const auto used_path = temp_path("asg_gltf_used_only.gltf");
@@ -1604,6 +2120,168 @@ TEST_CASE("io/gltf.h 材质遮蔽贴图：occlusionTexture（无贴图不写 + �
     cleanup(path);
     cleanup(bin_path);
     cleanup(png_path);
+}
+
+// v6 批次 3 步 2「法线贴图」的 **glTF 面**判据（`normalTexture` = glTF **核心键**、**非扩展**）：
+//   ① 无贴图 ⇒ 不写 `normalTexture`（`scale` **只能随贴图落盘** ⇒ 无贴图时无处声明，不产空键）；
+//   ② 贴图 + **默认强度 1.0** ⇒ 写 `index`、**不写** `scale`（默认值不写 = 确定性纪律）；
+//   ③ 贴图 + **负**强度 ⇒ **如实写出**（规范对 `normalTexture.scale` **未设下限** ⇒ 负值合法，
+//      等价于翻转扰动方向 —— 这一点与 `occlusionTexture.strength` 的 `minimum: 0` **不同**）；
+//   ④ 贴图 + 0.25 ⇒ `normalTexture.{index,scale}` 如实写 + 读回灌（往返保真）。
+//
+// 产物 `asg_gltf_normal.gltf` 由 CTest 的 `gltf_external_validate_normal` 交给
+// **官方 Khronos glTF-Validator** 判卷（第三方判据；见 tests/CMakeLists.txt）。
+TEST_CASE("io/gltf.h 材质法线贴图：normalTexture（无贴图不写 + 默认不写 scale + 负值合法 + 往返）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_normal.gltf");
+    const auto bin_path = temp_path("asg_gltf_normal.bin");
+    const auto png_path = temp_path("asg_gltf_normal_tex0.png");
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+
+    // 2×2 RGBA8 法线贴图（RGB = 切线空间扰动法线；与上面纹理用例同款裸字节填充）。
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 4u; ++i)
+        {
+            bytes[i * 4u + 0] = 128u; // 切平面扰动 ≈ 0
+            bytes[i * 4u + 1] = 128u;
+            bytes[i * 4u + 2] = 255u; // z ≈ 1（正法线）
+            bytes[i * 4u + 3] = 255u;
+        }
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM（线性数据贴图）
+    auto image = asg::Image::create(pixels);
+
+    // --- ① 无贴图 ⇒ 不写 `normalTexture` --------------------------------------
+    {
+        auto material = asg::Material::create();
+        material->normal_scale = 0.5f; // 无贴图 ⇒ 该强度无落点（不写键、也不造空对象）
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE_FALSE(doc["materials"][0].HasMember("normalTexture"));
+    }
+
+    // --- ② 贴图 + **默认强度 1.0** ⇒ 写 `index`、不写 `scale` -------------------
+    {
+        auto material = asg::Material::create();
+        material->normal_image = image;
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        REQUIRE(doc["materials"][0].HasMember("normalTexture"));
+        REQUIRE(doc["materials"][0]["normalTexture"].HasMember("index"));
+        REQUIRE_FALSE(doc["materials"][0]["normalTexture"].HasMember("scale"));
+    }
+
+    // --- ③ 负强度（**合法**：翻转扰动方向）⇒ 如实写出 ---------------------------
+    {
+        auto material = asg::Material::create();
+        material->normal_image = image;
+        material->normal_scale = -0.5f; // 规范无下限 ⇒ 不得像遮蔽那样被丢弃
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        const auto& normal = doc["materials"][0]["normalTexture"];
+        REQUIRE(normal.HasMember("scale"));
+        REQUIRE(normal["scale"].GetDouble() == -0.5); // 二进制精确
+    }
+
+    // --- ④ 贴图 + 强度 0.25 ⇒ 如实写 + 往返保真 --------------------------------
+    // ⚠️ 本段**必须是最后一次写出**：CTest 的校验器用例判的就是落盘产物。
+    {
+        auto material = asg::Material::create();
+        material->normal_image = image;
+        material->normal_scale = 0.25f; // 二进制精确 ⇒ 可直接比
+        auto box = asg::create_box();
+        box->material = material;
+        auto root = asg::Group::create();
+        root->add_child(box);
+        REQUIRE(asg::write_gltf(root, path.string()));
+
+        const auto doc = parse_file(path);
+        const auto& normal = doc["materials"][0]["normalTexture"];
+        REQUIRE(normal.HasMember("index"));
+        REQUIRE(normal["index"].GetInt() == 0);
+        REQUIRE(normal.HasMember("scale"));
+        REQUIRE(normal["scale"].GetDouble() == 0.25); // 二进制精确
+
+        // 往返
+        const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+        REQUIRE(reread != nullptr);
+        REQUIRE(reread->children().size() == 1u);
+        const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        REQUIRE(read_geometry->material != nullptr);
+        REQUIRE(read_geometry->material->normal_image != nullptr);
+        REQUIRE(read_geometry->material->normal_scale == 0.25f);
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(png_path);
+}
+
+// 读侧：**负** `normalTexture.scale` 必须被接受（规范无下限）——与遮蔽的 `minimum: 0` 相反。
+// 手法：写一份正强度产物 → 把落盘串的 `scale` 值改成负数 → 读回必须原样保留（不被域校验吞掉）。
+TEST_CASE("io/gltf.h 材质法线：读侧负 `normalTexture.scale` 被接受（规范无下限）", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_normal_negative.gltf");
+    cleanup(path);
+
+    auto pixels = asg::UBVec4Array2D::create(1u, 1u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        bytes[0] = 128u;
+        bytes[1] = 128u;
+        bytes[2] = 255u;
+        bytes[3] = 255u;
+    }
+    pixels->properties.format = 37u;
+    auto material = asg::Material::create();
+    material->normal_image = asg::Image::create(pixels);
+    material->normal_scale = 0.5f;
+    auto box = asg::create_box();
+    box->material = material;
+    auto root = asg::Group::create();
+    root->add_child(box);
+    REQUIRE(asg::write_gltf(root, path.string()));
+
+    std::string text = read_text(path);
+    const std::string positive = "\"scale\":0.5";
+    const std::string negative = "\"scale\":-0.5";
+    const std::size_t pos = text.find(positive);
+    REQUIRE(pos != std::string::npos);
+    text.replace(pos, positive.size(), negative);
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << text;
+    }
+
+    const auto reread = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(reread != nullptr);
+    const auto read_geometry = reread->children()[0].cast<asg::Geometry>();
+    REQUIRE(read_geometry != nullptr);
+    REQUIRE(read_geometry->material != nullptr);
+    REQUIRE(read_geometry->material->normal_scale == -0.5f); // 未被"必须 >= 0"吞掉
+
+    cleanup(path);
 }
 
 // 读侧的非规范取值：借**自家产物改一个串**（不手写 glTF 结构，避免与几何/缓冲约定耦合）。

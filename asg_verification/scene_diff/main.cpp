@@ -23,8 +23,9 @@
 //   backend 程序生成的渐变天空。
 //   `--env-intensity N`：覆盖环境强度（默认 0.2 = 对拍场景的既定值）。看 HDR 效果建议 1。
 //
-//   `--model PATH`：换掉 `toycar` / `t1mr` 的模型（默认内置 ToyCar）。支持 assimp 可读格式
-//   （obj/gltf/glb/fbx/dae/3ds/ply/stl/x）。**内嵌贴图**（glTF 的 bufferView / GLB）已支持。
+//   `--model PATH`：换掉 `toycar` / `t1mr` 的模型（默认内置 ToyCar）。**只吃 glTF**
+//   （`.gltf` / `.glb`，走库内原生 `GltfReaderWriter`）—— 数据桥（assimp，提供 obj/fbx/… 多格式）
+//   已"出局"待重构。**内嵌贴图**（glTF 的 bufferView / GLB）已支持。
 //
 // 判定（容差分档，见 docs/planning/roadmap_v4.md §3 MD6，2026-09-11 实测校准）：
 //   ① 现代三端同源档：VK / D3D11 / D3D12 共享同一提交路径 → **逐像素严格**（超限像素占比 0，
@@ -61,10 +62,6 @@
 #define NOMINMAX
 #endif
 
-#include <asg/db/assimp_reader_writer.h>
-#include <asg/db/read_image.h> // v5 G3：--env 的 HDR 环境图解码
-#include <asg/db/write_image.h>
-
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
@@ -72,6 +69,7 @@
 #include <asg/core/array2d.h>
 #include <asg/io/file_system.h>
 #include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
+#include <asg/io/image_file.h>         // 桥出局：HDR 读入 / PNG 落盘改用**库内**公共 API
 #include <asg/io/logger.h>
 #include <asg/io/options.h>
 #include <asg/io/path.h>
@@ -174,7 +172,7 @@ struct Options
     //   真的送达了 shader（参数静默失效时，二者会平凡相同）。
     bool expect_replica_differ = false;
     // `--scene toycar` / `--scene t1mr` 用的模型路径（默认 = CMake 拷到运行目录的 ToyCar；
-    // `--model <path>` 可换成任意 assimp 可读的资产：obj/gltf/glb/fbx/dae/…）。
+    // `--model <path>` 可换成任意 **glTF** 资产：`.gltf` / `.glb`）。
     std::string model_path = "ToyCar/glTF/ToyCar.gltf";
     // v5 G3：HDR 环境图（等距柱状）路径 —— 挂到场景的环境光上，作 IBL 的环境来源。
     // 空 = 用 backend 程序生成的渐变天空（零资产也能跑）。
@@ -419,7 +417,7 @@ bool parse_options(int argc, char* argv[], Options& opts)
     }
     if (const char* value = find_option(argc, argv, "--env"))
     {
-        // HDR 环境图（等距柱状，`.hdr`）。解码在数据桥（stb 的实现只应实例化一次，见 read_image.h）。
+        // HDR 环境图（等距柱状，`.hdr`）。解码在**库内**（`asg::read_hdr`，见 io/image_file.h）。
         opts.env_path = value;
     }
     if (const char* value = find_option(argc, argv, "--env-intensity"))
@@ -449,10 +447,11 @@ bool parse_options(int argc, char* argv[], Options& opts)
         }
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
             opts.scene != "alphamask" && opts.scene != "alphamask0" && opts.scene != "alphablend" &&
-            opts.scene != "alphablend1" && opts.scene != "ao")
+            opts.scene != "alphablend1" && opts.scene != "ao" && opts.scene != "normal")
         {
             asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
-                       "alphamask / alphamask0 / alphablend / alphablend1 / ao (replica baseline)");
+                       "alphamask / alphamask0 / alphablend / alphablend1 / ao / normal "
+                       "(replica baseline)");
             return false;
         }
     }
@@ -594,16 +593,19 @@ void set_material_shader_rec(asg::Node& node, const char* shader)
     }
 }
 
-// 清除整棵场景树的**遮蔽贴图**（`occlusion_image` 置空 + 强度复位 1.0）—— `--scene t1mr` 专用。
+// 清除整棵场景树的**遮蔽贴图 + 法线贴图**（`occlusion_image` / `normal_image` 置空，强度复位
+// 规范默认）—— `--scene t1mr` 专用。
 //
-// 为什么必须清（2026-10-12 实测）：T1 ABI **不暴露遮蔽**（`AsgFragmentIn` 无 AO 成员，决策 N4 / D82）
-// ⇒ 内置 PS 会乘 `lerp(1, tex.r, strength)` 而 T1 复刻不会；ToyCar 的 glTF **自带
-// `occlusionTexture`**（`ToyCar.gltf:526`）⇒ `t1mr` 的"内置 vs 复刻"在**四端同时**不逐位一致
-// （实测 max=72 / 超限 1.82% / maxblob 0.67%，四端全红）。
-// 把该自由度**中性化**（无贴图 ⇒ 消费方绑白层 ⇒ `.r = 1` ⇒ 乘 1，浮点精确）后，`t1mr` 才回到
-// 它要测的那**一个**变量（`asg_sample_mr` 的真贴图路径，含 GL 端第三个 array 与 ATTRIB9 折入）。
-// 遮蔽自身的整链判据由 `--scene ao` / `aobase` 承担，不在此重复。
-void clear_occlusion_rec(asg::Node& node)
+// 为什么必须清（2026-10-12 实测 + v6 批次 3 步 2 追加）：T1 ABI **既不暴露遮蔽也不暴露法线**
+// （`AsgFragmentIn` 无 AO / 法线成员，决策 N4 / D82）⇒ 内置 PS 会分别乘 `lerp(1, tex.r, strength)`
+// 与做切线空间扰动，而 T1 复刻两者都不做；ToyCar 的 glTF **自带 `occlusionTexture` 与
+// `normalTexture`** ⇒ `t1mr` 的"内置 vs 复刻"在**四端同时**不逐位一致（遮蔽实测 max=72 /
+// 超限 1.82% / maxblob 0.67%，四端全红）。
+// 把这两个自由度**中性化**（无贴图 ⇒ 遮蔽绑白层 `.r = 1` ⇒ 乘 1；法线折算强度 0 ⇒ 直接返回几何
+// 法线）后，`t1mr` 才回到它要测的那**一个**变量（`asg_sample_mr` 的真贴图路径，含 GL 端第三个
+// array 与 ATTRIB9 折入）。遮蔽 / 法线自身的整链判据由 `--scene ao` / `aobase` /
+// `normal` / `normalbase` 承担，不在此重复。
+void clear_normal_occlusion_rec(asg::Node& node)
 {
     if (auto* geometry = dynamic_cast<asg::Geometry*>(&node))
     {
@@ -611,6 +613,8 @@ void clear_occlusion_rec(asg::Node& node)
         {
             geometry->material->occlusion_image = {};
             geometry->material->occlusion_strength = 1.0f;
+            geometry->material->normal_image = {};
+            geometry->material->normal_scale = 1.0f;
         }
         return;
     }
@@ -620,7 +624,7 @@ void clear_occlusion_rec(asg::Node& node)
         {
             if (child)
             {
-                clear_occlusion_rec(*child);
+                clear_normal_occlusion_rec(*child);
             }
         }
     }
@@ -836,6 +840,94 @@ SceneSetup build_occlusion(float aspect, bool with_occlusion)
     return setup;
 }
 
+// ---------------------------------------------------------------------------
+// 场景 ⑨：v6 批次 3 步 2「法线贴图（normalTexture）」A/B 断言场景
+// ---------------------------------------------------------------------------
+
+// 程序化**法线贴图**（32×32，**均匀**切线空间扰动法线）。
+// ⚠️ 三点设计依据（同 `make_occlusion_image` 的范式）：
+//   ① 取**均匀**像素而非棋盘 / 噪声：判据只测"法线贴图有没有送进 shader 并扰动法线"，
+//      不掺"UV 映射对不对"（那是 checker / 真实资产的活）。
+//   ② 取 RGB = (220, 170, 235) ⇒ 解包 `2·rgb − 1 ≈ (0.725, 0.333, 0.843)`：长度 ≈ 1.012、
+//      与正法线 (0,0,1) 夹角 ≈ **32°** —— 足够让光照明显改变（`differ` 判据稳），又不会把法线
+//      转到背面（看着离谱，且易踩 N·L 边界）。
+//      ⚠️ **不能**取 (128,128,255)（= "正法线"）：那是**恒等变换** ⇒ 与基线**必然相同**
+//      ⇒ `--expect-replica differ` 会平凡失败。
+//   ③ 采样器 `Nearest` + `ClampToEdge`：均匀贴图下非必需，但**去掉 mip / 插值变量** ⇒ 判据只测
+//      "扰动有没有生效"（同 `make_occlusion_image` 依据 ③）。
+//   ④ 格式 `RGBA8_UNORM`（非 sRGB）：法线是**线性数据**，按 sRGB 采会解码歪掉扰动方向。
+asg::ref_ptr<asg::Image> make_normal_image()
+{
+    constexpr std::uint32_t k_size = 32u;
+    auto pixels = asg::UBVec4Array2D::create(k_size, k_size);
+    auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+    for (std::size_t i = 0; i < static_cast<std::size_t>(k_size) * k_size; ++i)
+    {
+        bytes[i * 4u + 0] = 220u; // R：切线空间 x
+        bytes[i * 4u + 1] = 170u; // G：切线空间 y（glTF 切线空间约定：+Y 向上，OpenGL 风格）
+        bytes[i * 4u + 2] = 235u; // B：切线空间 z（≈ +1 = 正法线方向）
+        bytes[i * 4u + 3] = 255u; // A（PS 未用）
+    }
+    pixels->properties.format = 37u; // VK_FORMAT_R8G8B8A8_UNORM（**线性**数据贴图，同 MR 约定）
+    return asg::Image::create(pixels);
+}
+
+// 一块"可挂 / 不挂法线贴图"的面板：几何与 `make_colored_box` 完全一致（含 UV + 径向外法线），
+// 只差 `normal_image` —— A/B 两版之间**只有这一个自由度**。空 ⇒ 不挂（= 基线）。
+asg::ref_ptr<asg::Geometry> make_normal_panel(const asg::ref_ptr<asg::Image>& normal)
+{
+    auto geometry = make_colored_box(asg::vec4{0.82f, 0.82f, 0.82f, 1.0f});
+    if (normal)
+    {
+        auto sampler = asg::Sampler::create();
+        sampler->mag_filter = asg::Filter::Nearest; // 见 `make_normal_image` 依据 ③
+        sampler->min_filter = asg::Filter::Nearest;
+        sampler->address_mode_u = asg::AddressMode::ClampToEdge;
+        sampler->address_mode_v = asg::AddressMode::ClampToEdge;
+        geometry->material->sampler = sampler;
+        geometry->material->normal_image = normal;
+        geometry->material->normal_scale = 1.0f; // 规范默认；显式写出以示"不掺别的变量"
+    }
+    return geometry;
+}
+
+// 同一几何 / 相机 / 灯光，只有 `normal_image` 挂与不挂之别。配副本基线（`with_normal = false`）
+// + `--expect-replica differ` ⇒ 断言"**法线贴图确实改变了画面**"。
+//
+// ⚠️ **它防的是什么**（同 `build_occlusion`）：四端对拍只能判"四端一致"。若法线扰动在**四端同时
+//    失效**（字段读丢、slice 取错、SRB 未绑、TBN 退化成恒等、`scale` 恒 0……），四端会**一起**
+//    退回"无法线贴图"画面 ⇒ 跨端依旧一致、门禁全绿、**一条告警都没有**。本场景是唯一能抓住
+//    这种「共同静默失效」的判据（`docs/planning/normal_ao.md` §7 判据 ②）。
+//    反向的"零扰动"（无法线贴图时画面逐位不变）由既有**全部**场景覆盖 —— 它们都不挂法线贴图，
+//    且 `effective_normal_scale` 会把强度算成 0 ⇒ `asg_normal_map` 首行直接返回几何法线。
+//
+// ⚠️ **TBN 是屏幕导数（`B` 路线）⇒ 本场景同时是 GL `ddy` 符号约定的回归断言**：GL 若漏了对
+//    `ddy` 取反，T / B 反向 ⇒ 扰动镜像 ⇒ 与其余三端**像素不同**（`gpu_rg_normal_gl` 变红）。
+SceneSetup build_normal(float aspect, bool with_normal)
+{
+    auto root = asg::Group::create();
+
+    // 贴图**只建一次**、三块面板共享同一指针（避免同一张图进 array 多层 / 现代端重复建纹理）。
+    const asg::ref_ptr<asg::Image> normal = with_normal ? make_normal_image() : asg::ref_ptr<asg::Image>{};
+
+    // 三块不同位置的立方面板：法线朝向不同 ⇒ 切线空间扰动落到世界空间的方向不同，三块各自
+    // 的明暗变化也不同 —— 让整幅画面都参与判定，而非只依赖单一朝向（同 AO 的取舍）。
+    const asg::vec3 positions[3] = {asg::vec3{-1.7f, 0.0f, 0.0f}, asg::vec3{0.0f, 0.0f, 0.0f},
+                                    asg::vec3{1.7f, 0.0f, 0.0f}};
+    for (int i = 0; i < 3; ++i)
+    {
+        auto mt = asg::MatrixTransform::create(asg::translate(positions[i]) *
+                                               asg::scale(asg::vec3{1.6f, 1.6f, 1.6f}));
+        mt->add_child(make_normal_panel(normal));
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, 6.0f, aspect, &setup);
+    return setup;
+}
+
 // 场景 ⑦：**三联对照**（同一张 alpha 贴图、同一几何、同一相机，只有材质模式/阈值不同）
 //
 //   [左] `OPAQUE`                —— 基线：alpha 被忽略 ⇒ **一个洞都没有**
@@ -882,10 +974,9 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
         model_file = exe_candidate;
     }
 
-    // v6「asg × glTF 强绑定」Phase 0：**glTF 走原生读器**（`GltfReaderWriter`），桥只管
-    // 非 glTF 格式（其白名单已移除 `.gltf/.glb`）⇒ 对拍场景与库内测试**同一条读路径**。
-    auto options = asg::Options::create(asg::GltfReaderWriter::create(),
-                                        asg::db::AssimpReaderWriter::create());
+    // v6「asg × glTF 强绑定」：**glTF 走原生读器**（`GltfReaderWriter`）⇒ 对拍场景与库内测试
+    // **同一条读路径**。数据桥（assimp，非 glTF 格式）已整体摘除 ⇒ 本工具只吃 glTF。
+    auto options = asg::Options::create(asg::GltfReaderWriter::create());
     auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
@@ -919,14 +1010,14 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 // `--scene t1mr` 的**唯一**构建入口（主场景与副本基线都经此，保证两侧同一套自由度处理）：
 //   `replica_shader = true`  → 挂 T1 复刻 shader（主场景）；
 //   `replica_shader = false` → 保持内置材质（`Material::shader` 为空 = 副本基线）。
-// 两者共同的前置 = **中性化遮蔽贴图**（理由见 `clear_occlusion_rec` 注释）。
+// 两者共同的前置 = **中性化遮蔽 + 法线贴图**（理由见 `clear_normal_occlusion_rec` 注释）。
 bool build_t1mr(const std::string& model_path, float aspect, bool replica_shader, SceneSetup& out)
 {
     if (!build_toycar(model_path, aspect, out))
     {
         return false;
     }
-    clear_occlusion_rec(*out.scene);
+    clear_normal_occlusion_rec(*out.scene);
     if (replica_shader)
     {
         set_material_shader_rec(*out.scene, "user/t1_replica.hlsl");
@@ -1162,7 +1253,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     if (opts.scene == "toycar")
     {
         // 资产默认由 CMake POST_BUILD 拷到运行目录（源 = **本仓** `assets/ToyCar/glTF/`，V5.2.4 定案）；
-        // `--model <path>` 可换成任意 assimp 可读资产（路径解析见 build_toycar：先试 exe 目录，
+        // `--model <path>` 可换成任意 **glTF** 资产（路径解析见 build_toycar：先试 exe 目录，
         // 再按原样交给 asg::read，故绝对路径最稳）。
         return build_toycar(opts.model_path, aspect, out);
     }
@@ -1225,8 +1316,9 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         // `metallicRoughnessTexture`）+ T1 材质 → 与内置逐位对拍。**补的正是** `--scene t1`
         // 覆盖不到的那条路：`t1` 的程序化几何没有 MR 贴图，只走「白层兜底」分支，
         // 而 `asg_sample_mr` 的**真贴图路径**（含 GL 端第三个 array 与 ATTRIB9 折入）此前无对拍。
-        // ⚠️ ToyCar 自带 `occlusionTexture`，而 T1 **不暴露遮蔽** ⇒ 构建期必须中性化该自由度，
-        //    否则"内置 vs 复刻"必然不逐位一致（见 `build_t1mr` / `clear_occlusion_rec`）。
+        // ⚠️ ToyCar 自带 `occlusionTexture` 与 `normalTexture`，而 T1 **两者都不暴露** ⇒ 构建期必须
+        //    中性化这两个自由度，否则"内置 vs 复刻"必然不逐位一致
+        //    （见 `build_t1mr` / `clear_normal_occlusion_rec`）。
         return build_t1mr(opts.model_path, aspect, /*replica_shader=*/true, out);
     }
     if (opts.scene == "alphamask")
@@ -1279,6 +1371,19 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_occlusion(aspect, /*with_occlusion=*/false);
         return true;
     }
+    if (opts.scene == "normal")
+    {
+        // 步骤 2：三块面板挂**法线贴图** ⇒ 与"不挂"的基线**必须不同**（门禁 `gpu_normal_diff`）。
+        // 同时是 GL `ddy` 符号约定的回归断言（见 build_normal 注释）。
+        out = build_normal(aspect, /*with_normal=*/true);
+        return true;
+    }
+    if (opts.scene == "normalbase")
+    {
+        // 法线场景的**基线版**（不挂法线贴图）：副本对拍的基线，也可单独跑（对照图）。
+        out = build_normal(aspect, /*with_normal=*/false);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -1287,7 +1392,8 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     }
     asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
-               "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase/ao/aobase)",
+               "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase/ao/aobase/"
+               "normal/normalbase)",
                opts.scene);
     return false;
 }
@@ -1729,7 +1835,7 @@ int main(int argc, char* argv[])
     if (!opts.env_path.empty())
     {
         const asg::Path env_file{opts.env_path};
-        environment = asg::db::read_hdr(env_file);
+        environment = asg::read_hdr(env_file);
         if (environment)
         {
             asg::info("[scene_diff] environment '{}' loaded ({}x{})", opts.env_path,
@@ -1764,7 +1870,8 @@ int main(int argc, char* argv[])
                               opts.scene == "alphamask0" || opts.scene == "alphablend1" ||
                               (opts.scene == "alphamask" && opts.expect_replica_differ) ||
                               (opts.scene == "alphablend" && opts.expect_replica_differ) ||
-                              (opts.scene == "ao" && opts.expect_replica_differ);
+                              (opts.scene == "ao" && opts.expect_replica_differ) ||
+                              (opts.scene == "normal" && opts.expect_replica_differ);
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -1788,7 +1895,11 @@ int main(int argc, char* argv[])
                                   : (opts.scene == "ao")
                                         ? ((base_setup = build_occlusion(aspect, /*with_occlusion=*/false)),
                                            true)
-                                        : ((base_setup = build_custom("", aspect)), true);
+                                        : (opts.scene == "normal")
+                                              ? ((base_setup =
+                                                      build_normal(aspect, /*with_normal=*/false)),
+                                                 true)
+                                              : ((base_setup = build_custom("", aspect)), true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");
@@ -1979,7 +2090,7 @@ int main(int argc, char* argv[])
         }
         const asg::Path file =
             out_dir / asg::Path(std::string(opts.scene) + "_" + tag + view_suffix + ".png");
-        if (!asg::db::write_png(*image, file))
+        if (!asg::write_png(*image, file))
         {
             asg::error("[scene_diff] {} write_png failed: {}", tag, file.string());
             render_failed = true;
@@ -2044,7 +2155,7 @@ int main(int argc, char* argv[])
             }
             const asg::Path base_file =
                 out_dir / asg::Path(std::string(opts.scene) + "base_" + tag + view_suffix + ".png");
-            if (!asg::db::write_png(*base_image, base_file))
+            if (!asg::write_png(*base_image, base_file))
             {
                 asg::error("[scene_diff] {} write_png failed: {}", tag, base_file.string());
                 render_failed = true;
@@ -2144,10 +2255,11 @@ int main(int argc, char* argv[])
                 continue;
             }
             const DiffStats stats = diff_images(*base_it->image, *item.image, 1);
-            // 标签按**语义**取，避免误读：`lights` 比的是"灯挂变换 vs 灯挂 View"，`ao` 比的是
-            // "不挂遮蔽 vs 挂遮蔽"，其余（t1 / t1mr / alphamask / alphablend）是"内置 vs 复刻/基线"。
+            // 标签按**语义**取，避免误读：`lights` 比的是"灯挂变换 vs 灯挂 View"，`ao` / `normal` 比的
+            // 是"不挂 vs 挂贴图"，其余（t1 / t1mr / alphamask / alphablend）是"内置 vs 复刻/基线"。
             const bool lights_ab = (opts.scene == "lights");
             const bool occlusion_ab = (opts.scene == "ao");
+            const bool normal_ab = (opts.scene == "normal");
             const bool matched =
                 lights_ab
                     ? report_pair("replica", "flatlights", "riglights", stats, 1, 0.0,
@@ -2155,8 +2267,11 @@ int main(int argc, char* argv[])
                     : occlusion_ab
                           ? report_pair("replica", "occlusion-off", "occlusion-on", stats, 1, 0.0,
                                         opts.blob_ratio_limit)
-                          : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
-                                        opts.blob_ratio_limit);
+                          : normal_ab
+                                ? report_pair("replica", "normalmap-off", "normalmap-on", stats, 1, 0.0,
+                                              opts.blob_ratio_limit)
+                                : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
+                                              opts.blob_ratio_limit);
             if (opts.expect_replica_differ)
             {
                 // `--expect-replica differ`：断言该自由度**确实改变了画面**（T1 参数送达 / 半透明

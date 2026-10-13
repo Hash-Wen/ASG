@@ -90,6 +90,15 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_tex.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-textures
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ④WebP（`EXT_texture_webp`，归属见 `decisions.md` D102）：同图双出档（PNG 回退 + WebP
+        # 第二源）交给**第三方**判卷 —— 覆盖本次新增里唯一"自己判不了"的点：**我们写出的 WebP 字节
+        # 是不是合法图片**（实测校验器会真解码图片载荷，半截/坏字节必然报错）。同时覆盖
+        # `extensionsUsed` 声明与实际用法一致（该扩展进 used、**不进** required）。
+        add_test(NAME gltf_external_validate_texture_webp
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_texwebp.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-texture-webp
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         # 元用例：**故意写坏**（POSITION 索引越界）⇒ 校验器**必须报错** ⇒ 反证判据非空转。
         # 若判据哪天退化成恒真（校验器没真跑 / 报告解析恒真），本用例会主动报警 ——
         # 与仓内 `gpu_t1_params_identity`（用"应当失败"的输入反证）同一思路。
@@ -138,14 +147,24 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_occlusion.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-occlusion
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑨法线贴图（`normalTexture`，glTF **核心键**；v6 批次 3 步 2）：
+        # 同遮蔽的形态，但 `scale` **无下限**（负值合法）⇒ 覆盖"我们写出的
+        # `normalTexture.{index,scale}` 形态（含负值路径）被官方校验器接受"。
+        add_test(NAME gltf_external_validate_normal
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_normal.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-normal
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
                              gltf_external_validate_textures
+                             gltf_external_validate_texture_webp
                              gltf_external_validate_embedded
                              gltf_external_validate_camera
                              gltf_external_validate_visibility
                              gltf_external_validate_emissive
                              gltf_external_validate_occlusion
+                             gltf_external_validate_normal
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

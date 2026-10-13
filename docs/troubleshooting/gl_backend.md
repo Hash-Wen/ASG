@@ -722,6 +722,34 @@ T1 / builtin** 时出现（round 0 正常 ⇒ **累积型状态**，不是每轮
 新增门禁 **`gpu_uv_tiled`**（入库资产 female02）—— 换资产时须重新确认它**确实带超出 [0,1] 的 UV**，
 否则该用例退化成恒真摆设。
 
+### 8.17 新增一条 GL 材质阵列时**必须两处同时登记**，否则被当 static 变量（2026-10-12，v6 批次 3 步 2）
+
+**现象**：给 GL 端正则地加了第 5 条材质阵列（法线，`C62`）—— 代码路径全通、**GL 不报错但像素不对**：
+`vk vs gl` `max=174` / 超限 2.83% / `maxblob` 2.83%（现代三端之间 `max=1` 完全一致 ⇒ 问题独在 GL）。
+日志里真正的线索是 DG 的 **ERROR**（易被当作噪声略过）：
+
+```
+ERROR: [dg] No resource is assigned to static shader variable 'g_normal_tex' in pipeline resource signature
+           'Implicit signature of PSO 'RecordTraversal PSO [addr=clamp]''.
+ERROR: [dg] No resource is bound to variable 'g_normal_tex' in shader 'record_ps_gl_cull.hlsl' of PSO ...
+```
+
+**根因**：GL 端「材质阵列」有**两张必须同步的登记表**，新 array 只加了 shader 声明与绑定，两处都漏了：
+
+1. **`ScenePipeline` 的资源变量声明表**（`scene_pipeline.cpp` 的 `ShaderResourceVariableDesc` 列表）——
+   漏了 ⇒ DG 认为该变量是 **static**、建 PSO 时直接要求赋值（而不是由 SRB `Set`）⇒ 报上面第一条；
+2. **`PsoSamplerTables` 的 immutable sampler 表**（`k_material_arrays` 计数 + `material_names[]`）——
+   GL 是 **combined 模式**（纹理与采样器按**纹理变量名**配对烤进 PSO，§8.16）⇒ 漏列 ⇒ 该纹理没有兜底采样器。
+
+**修复**（两处各一行 + 一个计数）：
+- `scene_pipeline.cpp`：`{SHADER_TYPE_PIXEL, k_normal_tex, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE}`；
+- `PsoSamplerTables`：`k_material_arrays` `4 → 5`、`material_names[]` 加 `k_normal_tex`。
+
+**教训（写入纪律）**：`main`/MR/遮蔽/法线**每次加阵列都要动这两处** —— 与"双轨漂移"是同一类坑
+（`texture_array` / `vertex_layout` / `geometry_cache` / `scene_pipeline` **四处同一变更**）；
+且**判据必须包含 GL**：现代三端自己一致时，GL 的问题最容易表现为"画面糊了一点点"而不是报错。
+本次靠 `gpu_normal_diff`（`--scene normal`，四端对拍）在**加完当天**抓到，未流出。
+
 **方法论（比本案值钱）**：
 1. **测试输入要覆盖"语义边界"，不只是"更多场景"**：本例边界 = **UV 是否超出 [0,1]**。门禁资产全是归一化
    UV ⇒ "寻址模式"这一维**恒等不可见**。同类盲区候选：负 UV、UV 常量（退化）、`MirrorRepeat` 材质

@@ -331,14 +331,19 @@ SamplerState g_emissive_sampler;
 | `g_base_sampler` | **`g_tex_sampler`** | GL 端为 **immutable sampler**（烘焙进 PSO） |
 | `g_emissive_tex` | `g_emissive_tex`（`Texture2DArray`） | 同名不同类型 |
 | `g_emissive_sampler` | `g_emissive_tex_sampler` | immutable |
-| `g_mr_tex` | `g_mr_tex`（`Texture2DArray`） | 同名不同类型；**格式 UNORM**（另两张是 sRGB） |
+| `g_mr_tex` | `g_mr_tex`（`Texture2DArray`） | 同名不同类型；**格式 UNORM**（前两张是 sRGB） |
 | `g_mr_sampler` | `g_mr_tex_sampler` | immutable |
+| `g_occlusion_tex` | `g_occlusion_tex`（`Texture2DArray`） | 同名不同类型；**UNORM**（v6 批次 3 步 1 = `C60`；slice 折入 `ATTRIB11`，**内置材质专用、不进 T1/T2 面**） |
+| `g_occlusion_sampler` | `g_occlusion_tex_sampler` | immutable |
+| `g_normal_tex` | `g_normal_tex`（`Texture2DArray`） | 同名不同类型；**UNORM**（v6 批次 3 步 2 = `C62`；slice 折入 `ATTRIB12`，**内置材质专用**；现代端由 `asg_tbn.hlsli` 的 `B` 路线消费） |
+| `g_normal_sampler` | `g_normal_tex_sampler` | immutable |
 | `g_ibl_irradiance` | **同名同类型**（`TextureCube`） | v5 G3：**不折顶点、不进 array**——独立 cube 绑帧级 SRB |
 | `g_ibl_prefiltered` | 同上（`TextureCube`） | 同上 |
 | `g_ibl_brdf` | 同上（`Texture2D`） | 同上 |
 | `g_ibl_*_sampler` | 同名（`g_ibl_*_sampler`） | immutable（PSO 内烘焙；DG 按 `<纹理名>_sampler` 关联） |
 
-全场景纹理打包为**三张** `Texture2DArray`（主色 / 自发光 / MR），draw 之间零纹理切换（绕开 DG GL 的 per-draw 换纹理缺陷，见 `gl_backend.md` §8.3）。
+全场景纹理打包为**五张** `Texture2DArray`（主色 / 自发光 / MR / 遮蔽 / 法线），draw 之间零纹理切换（绕开 DG GL 的 per-draw 换纹理缺陷，见 `gl_backend.md` §8.3）。
+⚠️ **新增一条阵列时必须同步两处登记**（否则 DG 把它当 static 变量、建 PSO 即报 `No resource is assigned to static shader variable`）：`scene_pipeline.cpp` 的 `ShaderResourceVariableDesc` 表 + `PsoSamplerTables` 的 `k_material_arrays` / `material_names[]` —— 见 `gl_backend.md` **§8.17**。
 ⚠️ 三张 array 的**像素格式不同**：前两张 `RGBA8_UNORM_SRGB`（颜色），MR 是 `RGBA8_UNORM`（数据）——
 按 sRGB 采 MR 会把 roughness/metallic 解码成错误值。
 

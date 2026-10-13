@@ -35,6 +35,8 @@ struct VSInput
                                   // z = BLEND 开关 ⇒ PS 据此输出真 alpha）
     float2 occlusion      : ATTRIB11; // 遮蔽（v6 批次 3 步 1：x = occlusion array slice，y = 遮蔽强度；
                                   // 两值合并为一个 float2 属性，见 vertex_layout.h）
+    float2 normal_params  : ATTRIB12; // 法线（v6 批次 3 步 2：x = normal array slice，y = **有效**
+                                  // 法线强度（无贴图 ⇒ 0）；同款两值合并，见 vertex_layout.h）
 };
 
 AsgPSInput main(in VSInput vs_input)
@@ -53,5 +55,6 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.mr_slice       = vs_input.mr_slice;
     ps_output.alpha_params   = vs_input.alpha_params;
     ps_output.occlusion      = vs_input.occlusion;
+    ps_output.normal_params  = vs_input.normal_params;
     return ps_output;
 }

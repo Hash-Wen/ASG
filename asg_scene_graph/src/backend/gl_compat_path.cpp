@@ -222,6 +222,7 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         }
         if (!pipeline_->bind_texture(texture_bank_->srv(), texture_bank_->emissive_srv(),
                                      texture_bank_->mr_srv(), texture_bank_->occlusion_srv(),
+                                     texture_bank_->normal_srv(),
                                      ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                      ibl_cache_->brdf_lut_srv()))
         {
@@ -390,16 +391,17 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
 
     // slice 层号来自 TextureBank（无贴图走白层，新贴图置 dirty 下帧重建）；v4 F.2b 起
     // 主色与自发光各一个 array、各一个 slice；v5 G2 收尾再加 MR array 的 slice；
-    // v6 批次 3 步 1 再加遮蔽 array 的 slice——均折进顶点。
+    // v6 批次 3 步 1 再加遮蔽 array 的 slice；步 2 再加法线 array 的 slice——均折进顶点。
     const float base_slice = texture_bank_->resolve_base_slice(geometry);
     const float emissive_slice = texture_bank_->resolve_emissive_slice(geometry);
     const float mr_slice = texture_bank_->resolve_mr_slice(geometry);
     const float occlusion_slice = texture_bank_->resolve_occlusion_slice(geometry);
+    const float normal_slice = texture_bank_->resolve_normal_slice(geometry);
 
-    // interleaved 顶点缓冲（pos+uv+color+normal+四个 slice+emissive+params+pbr+alpha+遮蔽 单 buffer）：
-    // 世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
+    // interleaved 顶点缓冲（pos+uv+color+normal+五个 slice+emissive+params+pbr+alpha+遮蔽+法线 单
+    // buffer）：世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
     IBuffer* vertex_buffer = geometry_cache_->ensure_interleaved(
-        geometry, base_slice, emissive_slice, mr_slice, occlusion_slice, draw_item.world);
+        geometry, base_slice, emissive_slice, mr_slice, occlusion_slice, normal_slice, draw_item.world);
     if (vertex_buffer == nullptr)
     {
         return false;
@@ -464,6 +466,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
                                             texture_bank_->resolve_emissive_slice(*geometry),
                                             texture_bank_->resolve_mr_slice(*geometry),
                                             texture_bank_->resolve_occlusion_slice(*geometry),
+                                            texture_bank_->resolve_normal_slice(*geometry),
                                             draw_items[i].world);
         if (geometry->indices && geometry->indices->data_available())
         {

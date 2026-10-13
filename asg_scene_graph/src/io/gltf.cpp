@@ -82,6 +82,26 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 // 与灯 / 可见性同款：进 `extensionsUsed`、**不进** `extensionsRequired`。
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
 
+// --- `EXT_texture_webp`（图片容器扩展；归属见 `decisions.md` **D102**）--------------------------
+// 形态：`texture.extensions.EXT_texture_webp.source` = **第二源**（`images[]` 索引），核心
+// `texture.source`（PNG / JPEG）作**回退**。注册表明写该扩展"should not be present in
+// `extensionsRequired`" —— 正因为它被设计成"**带回退的**第二源"。
+// 本写出器因此**永远保留 PNG 回退**（同图双出）⇒ 与灯 / 可见性 / 强度同款纪律：进
+// `extensionsUsed`、**不进** `extensionsRequired`（不认该扩展的加载器照样读得到 PNG，
+// 绝不产生"整文件被拒"那种不可接受的后果）。
+constexpr const char* kTextureWebpExtension = "EXT_texture_webp";
+
+// 同款第二源容器扩展（`KHR_texture_basisu`；归属同 `D102`）。⚠️ 与 WebP 的规范差异：它另有
+// **无回退**形态（核心 `source` 被省略、扩展进 `extensionsRequired`）—— 那纯属**读**侧关切；
+// 本写出器**只产带回退的形态**（见 `build_texture`）⇒ 两者的写出路径完全同构，只差编码器与名字。
+constexpr const char* kTextureBasisuExtension = "KHR_texture_basisu";
+
+// 档位 ⇒ 第二源扩展名（`Png` 档没有第二源；调用点先用 `use_second` / `second_source_used_` 判过）。
+const char* second_source_extension(GltfImageCodec codec)
+{
+    return codec == GltfImageCodec::Ktx2 ? kTextureBasisuExtension : kTextureWebpExtension;
+}
+
 // --- Data URI（`{Compat, Embedded}`：载荷 base64 内联 ⇒ 单文件自足、不产旁路 `.bin`）----------
 // 形态（**已用官方校验器 2.0.0-dev.3.10 实测**）：
 //   - 媒体类型 `application/octet-stream` 与 `application/gltf-buffer` **实测都判 0 error**
@@ -369,11 +389,17 @@ private:
     //   （`data:image/png;base64,…` —— 实测校验器允许，与 buffer 的 data URI 规则不同）；
     //   Binary（GLB）⇒ 追加进 BIN chunk + `bufferViews[]` + `bufferView` + `mimeType`。
     // -1 = 无法导出（编码失败等，已 warn）。**绝不**写半截字节（实测：校验器真的解码图片）。
+    // 公共实现（`codec` 选编码器 + 去重容器 + `mimeType` / 扩展名；`color_data` 只对 KTX2 有意义）。
+    int build_image_impl(const Image& image, GltfImageCodec codec, bool color_data);
     int build_image(const Image& image);
+    // 同上，但产**第二源**条目（`EXT_texture_webp` / `KHR_texture_basisu`，`images_second_` 独立去重）。
+    // 仅 `image_codec != Png` 时调用；返回 -1 ⇒ 该纹理只留 PNG 回退（**不算错误**，见 D102）。
+    int build_second_image(const Image& image, bool color_data);
     // 返回 samplers 索引（按 `Sampler*` 去重）。-1 = 不写该采样器（材质里亦不带 `sampler`）。
     int build_sampler(const Sampler& sampler);
-    // 返回 textures 索引（按 `{source, sampler}` 去重）。
-    int build_texture(int image_index, int sampler_index);
+    // 返回 textures 索引（按 `{source, second_source, sampler}` 去重）。
+    // `second_index >= 0` ⇒ 额外写 `extensions.<第二源扩展>.source`（核心 `source` 保持 = 回退）。
+    int build_texture(int image_index, int second_index, int sampler_index);
     // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
     int build_accessor(const Data& data, bool indices);
     int add_buffer_view(std::size_t offset, std::size_t length, int target);
@@ -408,12 +434,25 @@ private:
     mat4 ancestor_world_;
     std::vector<const Material*> materials_;
     // 纹理三件套的去重容器（与 materials_ / lights_ / shapes_ 同一手法：按**源对象**或参数键去重）
-    std::vector<const Image*> images_;         // 去重键：`Image*`
-    std::vector<const Sampler*> samplers_;     // 去重键：`Sampler*`
-    std::vector<std::array<int, 2>> textures_; // 去重键：{source, sampler}
+    // 贴图去重容器（按**源对象**去重）。⚠️ 必须存 **`images[]` 的全局下标**，不能存"本容器下标" ——
+    // 两种编码**交错**写进同一个 `images[]` ⇒ 容器下标与全局下标**不等**。实测踩到：emissive 与
+    // baseColor 引用同一 `Image` 时，WebP 侧去重命中返回容器下标 0 ⇒ 写出"第二源指向 PNG 条目"
+    // 的**坏引用**（位图仍在，但语义错了，且第三方校验器不会报 —— 它只看引用是否越界）。
+    struct ImageKey
+    {
+        const Image* image = nullptr;
+        int index = -1; // `images[]` 的**全局**下标
+        // 只对第二源有意义：KTX2 的 DFD 色彩空间随**材质槽**变（色彩 / 非色彩）⇒ 同一个 `Image*`
+        // 在两种用途下必须各占一条（否则复用到的 DFD 与用途不符）。PNG 档恒 true（无此维度）。
+        bool color_data = true;
+    };
+    std::vector<ImageKey> images_;        // PNG 条目（本容器下标 = 旁路文件名序号）
+    std::vector<ImageKey> images_second_; // 第二源条目（同上，独立序号 ⇒ 同图共享 stem `tex<n>`）
+    std::vector<const Sampler*> samplers_; // 去重键：`Sampler*`
+    std::vector<std::array<int, 3>> textures_; // 去重键：{source, second_source, sampler}
     bool warned_wrap_w_ = false;               // W 轴寻址不可表达（glTF 无 wrapR）只提示一次
     bool warned_anisotropy_ = false;           // 各向异性不可表达只提示一次
-    // External 容器下 PNG 的落盘前缀与 `uri` 相对名（`remove_extension(.gltf)` + `_tex<n>.png`）。
+    // External 容器下贴图的落盘前缀与 `uri` 相对名（`remove_extension(.gltf)` + `_tex<n>.png|.webp|.ktx2`）。
     // ⚠️ 不建子目录：io 的 path.h 没有"取目录"设施（实测 0 命中）⇒ 与 `.bin` 同目录最省事也一致。
     Path texture_base_;
     std::string texture_uri_prefix_;
@@ -421,8 +460,11 @@ private:
     bool warned_shader_ = false;
     bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
+    // 有纹理写了第二源（`EXT_texture_webp` / `KHR_texture_basisu`，两者互斥）⇒ 同上（`D102`）
+    bool second_source_used_ = false;
     bool warned_emissive_strength_ = false; // 强度越界（规范 minimum 0）只提示一次
     bool warned_occlusion_strength_ = false; // v6 批次 3 步 1：遮蔽强度越界（minimum 0）只提示一次
+    bool warned_normal_scale_ = false;       // v6 批次 3 步 2：法线强度 NaN（规范无下限）只提示一次
 };
 
 rapidjson::Value& Builder::array(const char* key)
@@ -529,20 +571,41 @@ int Builder::build_accessor(const Data& data, bool indices)
     return static_cast<int>(doc_["accessors"].Size()) - 1;
 }
 
-int Builder::build_image(const Image& image)
+int Builder::build_image_impl(const Image& image, GltfImageCodec codec, bool color_data)
 {
-    for (std::size_t i = 0; i < images_.size(); ++i)
+    // PNG 与第二源各自**独立去重**（同一个 `Image*` 会各占一条 `images[]`）—— 这正是"同图双出"。
+    // ⚠️ 命中时返回**全局下标**（见 `ImageKey` 注释：容器下标 ≠ 全局下标）。
+    std::vector<ImageKey>& cache = codec == GltfImageCodec::Png ? images_ : images_second_;
+    for (std::size_t i = 0; i < cache.size(); ++i)
     {
-        if (images_[i] == &image)
+        if (cache[i].image == &image && cache[i].color_data == color_data)
         {
-            return static_cast<int>(i);
+            return cache[i].index;
         }
     }
 
-    // 编码失败（空数据 / 非 RGBA8 / stb 失败）⇒ 空字节 ⇒ 整张贴图跳过。
+    // 编码失败（空数据 / 非 RGBA8 / 编码器失败 / KTX2 的尺寸硬约束）⇒ 空字节 ⇒ 这一条跳过。
     // 绝不写半截：实测（2026-09-25）校验器**真的解码**图片字节，半截数据必然报错。
-    const std::vector<std::uint8_t> png = detail::encode_png(image);
-    if (png.empty())
+    std::vector<std::uint8_t> bytes;
+    const char* mime = "image/png";
+    const char* suffix = ".png";
+    switch (codec)
+    {
+    case GltfImageCodec::WebP:
+        bytes = detail::encode_webp(image);
+        mime = "image/webp";
+        suffix = ".webp";
+        break;
+    case GltfImageCodec::Ktx2:
+        bytes = detail::encode_ktx2(image, color_data);
+        mime = "image/ktx2";
+        suffix = ".ktx2";
+        break;
+    case GltfImageCodec::Png:
+        bytes = detail::encode_png(image);
+        break;
+    }
+    if (bytes.empty())
     {
         return -1;
     }
@@ -552,7 +615,7 @@ int Builder::build_image(const Image& image)
     {
         // 图片**自己的** data URI：实测**允许** `image/png`（与 buffer 的 data URI 规则不同 ✗✓）。
         const std::string uri =
-            std::string("data:image/png;base64,") + detail::base64_encode(png.data(), png.size());
+            std::string("data:") + mime + ";base64," + detail::base64_encode(bytes.data(), bytes.size());
         value.AddMember("uri", rapidjson::Value(uri.c_str(), alloc()), alloc());
     }
     else if (bin_uri_.empty())
@@ -561,20 +624,20 @@ int Builder::build_image(const Image& image)
         // `mimeType` **必填**（实测：bufferView 形态缺它报 2 error）。
         // 自建 bufferView（**不写 `target`**：glTF 的 `target` 只允许 34962/34963，图片用不到）；
         // `buffer` 恒为 0（本写出器只产一个 buffer）。
-        const std::size_t offset = append_bytes(png.data(), png.size());
+        const std::size_t offset = append_bytes(bytes.data(), bytes.size());
         rapidjson::Value view(rapidjson::kObjectType);
         view.AddMember("buffer", rapidjson::Value(0), alloc());
         view.AddMember("byteOffset", rapidjson::Value(static_cast<std::uint64_t>(offset)), alloc());
-        view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(png.size())), alloc());
+        view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bytes.size())), alloc());
         array("bufferViews").PushBack(view, alloc());
         value.AddMember("bufferView", rapidjson::Value(static_cast<int>(doc_["bufferViews"].Size()) - 1), alloc());
-        value.AddMember("mimeType", rapidjson::Value("image/png", alloc()), alloc());
+        value.AddMember("mimeType", rapidjson::Value(mime, alloc()), alloc());
     }
     else
     {
-        // External：落旁路 PNG 文件（与 `.bin` **同目录**）+ 相对文件名 `uri`。
+        // External：落旁路文件（与 `.bin` **同目录**）+ 相对文件名 `uri`。
         // ⚠️ io 的 path.h 没有"取目录"设施（实测 0 命中）⇒ 用 `remove_extension(.gltf)` 拼前缀。
-        const Path file = texture_base_ + Path(std::to_string(images_.size()) + ".png");
+        const Path file = texture_base_ + Path(std::to_string(cache.size()) + suffix);
         // 就地写（不调用文件末尾那个 `write_file`：它是**匿名命名空间**内的实体，此处前向声明
         // 会落进另一个命名空间从而变成第二个重载 ⇒ 既有调用点报 C2668 二义 ✗ 实测踩到）。
         // 用与它**同一写法** `std::filesystem::path(path.native())` ⇒ Windows 宽路径 / 中文路径安全。
@@ -584,16 +647,28 @@ int Builder::build_image(const Image& image)
             warn("write_gltf: 无法写入贴图文件 '{}' ⇒ 该贴图已跳过", file.string());
             return -1;
         }
-        out.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
         out.close();
-        const std::string uri = texture_uri_prefix_ + std::to_string(images_.size()) + ".png";
+        const std::string uri = texture_uri_prefix_ + std::to_string(cache.size()) + suffix;
         value.AddMember("uri", rapidjson::Value(uri.c_str(), alloc()), alloc());
     }
     add_extras(value, image);
 
     array("images").PushBack(value, alloc());
-    images_.push_back(&image);
-    return static_cast<int>(doc_["images"].Size()) - 1;
+    const int index = static_cast<int>(doc_["images"].Size()) - 1;
+    cache.push_back(ImageKey{&image, index, color_data});
+    return index;
+}
+
+int Builder::build_image(const Image& image)
+{
+    return build_image_impl(image, GltfImageCodec::Png, true); // PNG 无色彩用途维度 ⇒ 恒 true
+}
+
+int Builder::build_second_image(const Image& image, bool color_data)
+{
+    // 档位来自选项 ⇒ 这里不必再传 codec（`Png` 档不会走到这里，调用方已用 `use_second` 拦住）。
+    return build_image_impl(image, options_.image_codec, color_data);
 }
 
 int Builder::build_sampler(const Sampler& sampler)
@@ -648,9 +723,9 @@ int Builder::build_sampler(const Sampler& sampler)
     return static_cast<int>(doc_["samplers"].Size()) - 1;
 }
 
-int Builder::build_texture(int image_index, int sampler_index)
+int Builder::build_texture(int image_index, int second_index, int sampler_index)
 {
-    const std::array<int, 2> key{image_index, sampler_index};
+    const std::array<int, 3> key{image_index, second_index, sampler_index};
     for (std::size_t i = 0; i < textures_.size(); ++i)
     {
         if (textures_[i] == key)
@@ -668,6 +743,21 @@ int Builder::build_texture(int image_index, int sampler_index)
         return -1;
     }
     value.AddMember("source", rapidjson::Value(image_index), alloc());
+    // 第二源：`extensions.<扩展>.source` —— **核心 `source` 照写**（那张 PNG 就是回退）。故该扩展
+    // 进 `extensionsUsed` 即可（`D102`；不认它的加载器读到的仍是完整 PNG 纹理）。
+    // ⚠️ 本写出器**只产"带回退"形态**：`KHR_texture_basisu` 另有"无回退"形态（省一张 PNG，
+    // 但代价是进 `extensionsRequired` ⇒ 不认该扩展的加载器**必须拒绝整个文件**）—— 那个取舍
+    // 不值得（见 `D102` 与 `texture_webp.md` §4 的"体积悖论"）。
+    if (second_index >= 0)
+    {
+        rapidjson::Value second_value(rapidjson::kObjectType);
+        second_value.AddMember("source", rapidjson::Value(second_index), alloc());
+        rapidjson::Value extensions(rapidjson::kObjectType);
+        extensions.AddMember(rapidjson::Value(second_source_extension(options_.image_codec), alloc()), second_value,
+                             alloc());
+        value.AddMember("extensions", extensions, alloc());
+        second_source_used_ = true;
+    }
     if (sampler_index >= 0)
     {
         value.AddMember("sampler", rapidjson::Value(sampler_index), alloc());
@@ -691,18 +781,31 @@ int Builder::build_material(const Material& material)
     // `sampler` 是本材质的**一个共享采样器** ⇒ 先建一次，三条纹理信息都引用它（glTF 语义如此）。
     // 编码失败（`build_image` 返回 -1）⇒ 该贴图**整体跳过**，只留因子（不写坏的 `source` 引用 ✓）。
     const int sampler_index = material.sampler ? build_sampler(*material.sampler) : -1;
-    const auto texture_of = [this, sampler_index](const ref_ptr<Image>& image) -> int {
+    // 贴图编码由 `GltfWriteOptions::image_codec` 决定（**默认 PNG = 现状**）。选 WebP / KTX2 时
+    // **同图双出**：PNG 条目 = 核心 `source`（**回退**），第二源条目 = 扩展。第二源编码失败 ⇒
+    // `second_index == -1` ⇒ 该纹理**只留 PNG**（优雅降级、**不算错误** —— 这正是"带回退"的意义，
+    // `D102`；KTX2 档还会因"宽高非 4 倍数"走到这里，那是规范要求，见 `encode_ktx2`）。
+    const bool use_second = options_.image_codec != GltfImageCodec::Png;
+    // 每个槽的 `color_data`：规范口径 = **色彩数据**（baseColor / emissive，DFD 记 SRGB）vs
+    // **非色彩数据**（normal / metallicRoughness / occlusion，记 LINEAR）。只影响 KTX2 的 DFD。
+    const auto texture_of = [this, sampler_index, use_second](const ref_ptr<Image>& image, bool color_data) -> int {
         if (!image)
         {
             return -1;
         }
         const int image_index = build_image(*image);
-        return image_index < 0 ? -1 : build_texture(image_index, sampler_index);
+        if (image_index < 0)
+        {
+            return -1;
+        }
+        const int second_index = use_second ? build_second_image(*image, color_data) : -1;
+        return build_texture(image_index, second_index, sampler_index);
     };
-    const int base_color_texture = texture_of(material.base_color_image);
-    const int mr_texture = texture_of(material.metallic_roughness_image);
-    const int emissive_texture = texture_of(material.emissive_image);
-    const int occlusion_texture = texture_of(material.occlusion_image); // v6 批次 3 步 1
+    const int base_color_texture = texture_of(material.base_color_image, true);
+    const int mr_texture = texture_of(material.metallic_roughness_image, false);
+    const int emissive_texture = texture_of(material.emissive_image, true);
+    const int occlusion_texture = texture_of(material.occlusion_image, false); // v6 批次 3 步 1
+    const int normal_texture = texture_of(material.normal_image, false);       // v6 批次 3 步 2
     if (!warned_shader_ && !material.shader.empty())
     {
         warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
@@ -778,6 +881,34 @@ int Builder::build_material(const Material& material)
             }
         }
         value.AddMember("occlusionTexture", info, alloc());
+    }
+    // v6 批次 3 步 2：法线贴图（glTF `normalTexture`，**核心键**，切线空间扰动法线）。
+    // 同 `occlusionTexture`：`scale` 挂在键**内部** ⇒ **只能随贴图落盘**；无贴图时该键整体不存在。
+    // **默认 1.0 不写**（同 `strength` / `doubleSided` 的"逐字节确定 + 产物简洁"纪律）。
+    // ⚠️ 规范对 `scale` **未设下限** ⇒ **负值合法**（翻转扰动方向）、**照写**；只有 NaN 不写并提示一次
+    //    （与 `occlusionTexture.strength` 的 `minimum: 0` 校验**不同**，勿照抄那一套）。
+    if (normal_texture >= 0)
+    {
+        rapidjson::Value info(rapidjson::kObjectType);
+        info.AddMember("index", rapidjson::Value(normal_texture), alloc());
+        if (material.normal_scale != 1.0f)
+        {
+            // 仅拦 NaN：`NaN` 是唯一既不 `>= 0` 也不 `<= 0` 的值（反向判断，避免对 float 用 ==/!=）。
+            if (!(material.normal_scale >= 0.0f) && !(material.normal_scale <= 0.0f))
+            {
+                if (!warned_normal_scale_)
+                {
+                    warn("write_gltf: 法线强度为 NaN ⇒ 不写 `scale`（按规范默认 1.0 落盘）");
+                    warned_normal_scale_ = true;
+                }
+            }
+            else
+            {
+                info.AddMember("scale",
+                               rapidjson::Value(static_cast<double>(material.normal_scale)), alloc());
+            }
+        }
+        value.AddMember("normalTexture", info, alloc());
     }
     if (material.double_sided)
     {
@@ -1413,10 +1544,16 @@ bool Builder::build(const ref_ptr<Object>& root)
     //    能显示几何），按规范语义写进 required 会让"不支持该扩展的 viewer **必须拒绝整个
     //    文件**" ⇒ 反而更不可读。`GltfWriteOptions::extensions_required` 留给将来真正必需的
     //    扩展（当前无）。
-    // 顺序固定（灯 → 强度 → 可见性，字母序）⇒ 同一场景两次导出逐字节一致。
-    if (!lights_.empty() || emissive_strength_used_ || visibility_used_)
+    // 顺序固定（**字母序**：`EXT_` < `KHR_`，同前缀内按字母）⇒ 同一场景两次导出逐字节一致。
+    // 两个第二源扩展**互斥**（`image_codec` 是单值枚举）⇒ `KHR_texture_basisu` 落在 KHR 段末尾
+    //（`KHR_node_visibility` < `KHR_texture_basisu`），任一档都不会破坏字母序。
+    if (!lights_.empty() || emissive_strength_used_ || visibility_used_ || second_source_used_)
     {
         rapidjson::Value used(rapidjson::kArrayType);
+        if (second_source_used_ && options_.image_codec == GltfImageCodec::WebP)
+        {
+            used.PushBack(rapidjson::Value(kTextureWebpExtension, alloc()), alloc());
+        }
         if (!lights_.empty())
         {
             used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
@@ -1428,6 +1565,10 @@ bool Builder::build(const ref_ptr<Object>& root)
         if (visibility_used_)
         {
             used.PushBack(rapidjson::Value(kNodeVisibilityExtension, alloc()), alloc());
+        }
+        if (second_source_used_ && options_.image_codec == GltfImageCodec::Ktx2)
+        {
+            used.PushBack(rapidjson::Value(kTextureBasisuExtension, alloc()), alloc());
         }
         doc_.AddMember("extensionsUsed", used, alloc());
     }

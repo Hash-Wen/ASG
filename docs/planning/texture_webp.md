@@ -1,6 +1,12 @@
-# `EXT_texture_webp` 落地评估（**只评估 · 不动代码**）
+# `EXT_texture_webp` 落地评估 —— **✅ 已落地（读 + 写，`C66`，2026-10-13）**
 
-> **归属**：`roadmap_v6.md` **§B.2 V6.8**（2.1「合规必需」三件之二）｜**日期**：2026-10-10 ｜ **状态**：**评估页**（待拍板 `W1`~`W5`）
+> **归属**：`roadmap_v6.md` **§B.2 V6.8**（2.1「合规必需」三件之二）｜**日期**：2026-10-10 ｜ **状态**：**✅ 已落地**（`CHANGELOG` **C66**）；本页保留评估过程与结论
+>
+> **⚠️ 更新（2026-10-13）**：**归属已定 = `decisions.md` `D102`**（判据 = 是否 Khronos 注册的 Ratified 扩展）
+> ⇒ `EXT_texture_webp` 在官方注册表 **Ratified 节** ⇒ **归库本体**。**`W1` / `W2` 均已拍板**：`W1` = ①
+> （接受依赖破例，计数见 §3 更正）；**`W2` = ②「读 + 写」** —— 用户否决了"只读侧先做"的折中。**✅ 已落地
+> （2026-10-13，`C66`）**：写侧 `GltfWriteOptions::image_codec`（**默认 PNG 零扰动**）+ **无损** WebP 第二源；
+> 读侧第二源优先 + 坏字节回退核心源；**`W3`~`W5` 亦均按「建议」列执行**（见 §6）。详见 §8。
 >
 > **上游依据**：`planning/target_format_mapping.md` **§3.4 / §11.12**（2.1 合规必需）
 > **规范原文**：KhronosGroup/glTF `extensions/2.0/Vendor/EXT_texture_webp/README.md` —— **联网核实 2026-10-10**，
@@ -49,8 +55,9 @@
   全是别的格式；WebP 是**两套编解码器**（有损 `VP8` + 无损 `VP8L`）+ RIFF 容器，libwebp 是数万行 C +
   SIMD 汇编 ⇒ 任何"单文件版"只能是把同一坨代码拼成 amalgamation（编译更慢、维护更差，不是真收益）。
   ⇒ **要 WebP 就必然链接 libwebp**；能省的只是**只链解码器** `WebP::webpdecoder`（读侧够用）。
-- ⚠️ **书面约束冲突**：`AGENTS.md:116` 规定 `io` 域"**零外部依赖**"（rapidjson 已是**第一次**破例）⇒
-  libwebp 是**第二次破例**，需**显式拍板并回写 AGENTS.md**。
+- ⚠️ **书面约束冲突**：`AGENTS.md:116` 规定 `io` 域"**零外部依赖**" ⇒ libwebp 需**显式拍板并回写 AGENTS.md**。
+  ⚠️ **计数更正（2026-10-13，`D102`）**：本页原写"rapidjson 第一次 / libwebp 第二次"**已过期** —— 现为
+  `stb` / `rapidjson` / `draco` / `meshoptimizer` **四个**既有外部依赖 ⇒ `libwebp` / `ktx` 是**第 5 / 第 6 个**。
 
 ## 4. 真正的难点：不是编码器，是「体积悖论」
 
@@ -81,6 +88,11 @@ WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 
 
 ### 5.1 ⚠️ 读侧的隐藏成本：本仓有**两条读路径**，且用户实际走的是**桥**那条
 
+> ⚠️ **本节是 2026-10-10 的历史记录**：其中的**路径 ①（桥 / assimp）已随 `C64`（2026-10-12「桥出局」）
+> 整体摘除** —— 路径 ① 与"桥侧未实测的那层不确定"**都已不存在**，读侧现在**只剩** `asg::read_gltf`
+> 一条路（`model_viewer` 也已改走库内原生 `GltfReaderWriter`）。保留本节是为了留住"**当时为什么把读侧
+> 成本从半天上修到一天**"这个判断过程，不代表当前结构。
+
 | # | 路径 | 入口 | 贴图解码点 | 现状 |
 |---|---|---|---|---|
 | ① | **桥（assimp）** | `asg::read(path, Options{AssimpReaderWriter})` —— **`asg_examples/model_viewer/main.cpp:377-379` 走这条** | `asg_data_bridge/src/assimp_reader_writer.cpp:129`（内嵌 `*N` → `stbi_load_from_memory`）/ `:142`（外部文件 → `stbi_load`） | **无格式分支**（不读 `achFormatHint`、不嗅探魔数）⇒ WebP 读不到 |
@@ -98,11 +110,11 @@ WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 
 
 | # | 问 | 选项 | **建议** |
 |---|---|---|---|
-| **W1** | 依赖破例（`io` 域第二次外部依赖） | ① 接受 + 回写 `AGENTS.md:116` ② 不做 | **①**（若决定做）；回写要写明"rapidjson 之后第二次 + 理由" |
-| **W2** | 范围 | ① **只做读侧** ② 读侧 + 写侧 ③ 都不做（登记边界） | **①**：收益/成本比最好，且绕开"体积悖论" |
-| **W3** | 写侧若做：要不要回退 | ① 带 PNG 回退（只 `extensionsUsed`）② 无回退（+`Required`） | **①**（仅在真要做写侧时）；② 的"整文件被拒"风险不值得 |
-| **W4** | 编码器参数怎么定 | 有损质量 `q`（默认？）/ 无损开关 / 是否进 `GltfWriteOptions` | 若做：新增 `GltfWriteOptions` 选项，**默认仍是 PNG**（既有产物零扰动） |
-| **W5** | 数据模型要不要"双源" | ① 不动（读时择优 / 写时同图双出）② 给 `Material` 加第二 `Image` 槽 | **①**：② 会把 `Material`/backend 一起拖下水，收益却不明确 |
+| **W1** | 依赖破例（`io` 域新增外部依赖） | ① 接受 + 回写 `AGENTS.md:116` ② 不做 | ✅ **已拍板 = ①**（2026-10-13，随 `D102` 归属一并定）；计数按 `D102` 更正为**第 5 / 第 6 个** |
+| **W2** | 范围 | ① **只做读侧** ② 读侧 + 写侧 ③ 都不做（登记边界） | ✅ **已拍板 = ②（读 + 写，2026-10-13）** —— 用户明确要两向；原"建议 ①"被否决，"体积悖论"改由**默认 PNG + 显式开启**化解（见 §8） |
+| **W3** | 写侧若做：要不要回退 | ① 带 PNG 回退（只 `extensionsUsed`）② 无回退（+`Required`） | ✅ **已执行 = ①**（`C66`）；② 的"整文件被拒"风险不值得 |
+| **W4** | 编码器参数怎么定 | 有损质量 `q`（默认？）/ 无损开关 / 是否进 `GltfWriteOptions` | ✅ **已执行**：新增 `GltfWriteOptions::image_codec`，**默认 `Png`**（既有产物零扰动）；编码档取**无损**（`WebPEncodeLosslessRGBA` ⇒ **无质量参数**可拍，有损仍不做） |
+| **W5** | 数据模型要不要"双源" | ① 不动（读时择优 / 写时同图双出）② 给 `Material` 加第二 `Image` 槽 | ✅ **已执行 = ①**：② 会把 `Material` / backend 一起拖下水 |
 
 ## 7. 判据（试金石）
 
@@ -119,5 +131,20 @@ WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 
 
 - **读侧 ≈ 半天**（依赖已就位 / 数据模型不动 / backend 不动）；**写侧 ≈ 1~2 天** + 拍板 + 依赖破例，且当前收益 ≈ 0。
 - **建议**：本轮只拍 `W1` / `W2` 两个板，**先落地读侧**；写侧等出现真实需求（要导出给 WebP 消费者 / 有 TB 级纹理）再动。
+- **✅ 状态（2026-10-13，`C66`）**：**已落地（读 + 写）**。关键设计：**"体积悖论"用"默认 PNG / 显式开启"化解**：
+  - **依赖**：`libwebp` 入 manifest；`src/CMakeLists.txt` 链 `WebP::webp`（PRIVATE；DLL 由
+    `$<TARGET_RUNTIME_DLLS:asg>` 自动部署）。
+  - **读侧**（无条件支持）：`decode_image` 按 **`RIFF????WEBP` 魔数**分流 libwebp（stb 不认 WebP）；
+    `gltf_read` 认 `texture.extensions.EXT_texture_webp.source` **优先**，`image_at()` 返回 nullptr
+    即**退回核心 `source`（PNG）** —— 坏字节**不得**丢贴图。
+  - **写侧**（显式开启）：`GltfWriteOptions::image_codec`（**默认 `Png`** ⇒ 既有产物**逐字节不变**）；
+    WebP 档**同图双出** —— PNG 作核心 `source`（**回退**）、WebP 作第二源 ⇒ 因此**只进
+    `extensionsUsed`**、**不进 `extensionsRequired`**（不认该扩展的加载器照样读得到 PNG）。
+  - **编码档 = 无损**（`WebPEncodeLosslessRGBA`）：像素**逐位保真** ⇒ 既有「往返 / 逐字节确定」断言
+    原样成立。（有损会让 `write→read` 回来的像素变化 ⇒ 判据只能退化成 PSNR / 容差 ⇒ **首期不做**。）
+  - **判据**：① `[gltf]` 新用例 —— 同图双出 + 只进 `extensionsUsed` + 往返逐位；② `[gltf]` 读侧用例 ——
+    **偏好**用"破坏回退仍正确"反证、**回退**用"破坏第二源仍正确"反证、**默认档零扰动**；③
+    **`gltf_external_validate_texture_webp`**（官方校验器 `numErrors=0`，且它会**真解码** WebP 载荷
+    ⇒ 这条是"写出的 WebP 是**合法图片**"的常驻证据，自己判不了）。
 - **与 V6.8 的关系**：三件里 `emissive_strength` ✅ 已落地（C52）；`EXT_texture_webp` 出评估页（本页）；
   `KHR_mesh_quantization` 仍未评估。

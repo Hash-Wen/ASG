@@ -33,4 +33,9 @@ struct AsgPSInput
                                         //   array slice，y = 遮蔽强度）。同本文件既有取舍：**不加
                                         //   nointerpolation**。PS 用法：**环境 / 间接光项**乘
                                         //   lerp(1, tex.r, y)（直接光不乘，glTF 语义）
+    float2 normal_params  : TEXCOORD11; // 法线（折入 ATTRIB12，float2；v6 批次 3 步 2：x = normal
+                                        //   array slice，y = **有效**法线强度（无贴图 ⇒ 0））。同
+                                        //   本文件既有取舍：**不加 nointerpolation**。PS 用法：
+                                        //   asg_tbn.hlsli::asg_normal_map(..., y)；y == 0 ⇒ 直接
+                                        //   返回几何法线（构造性零扰动）
 };

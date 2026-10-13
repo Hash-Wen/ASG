@@ -42,7 +42,10 @@ endif()
 option(ASG_BUILD_EXAMPLES "Build example applications" ON)
 option(ASG_BUILD_VERIFICATION "Build asg_verification（第 5 仓：对拍 / 基准 / 排障 / 探针）" ON)
 option(ASG_BUILD_TESTS "Build unit tests" ON)
-option(ASG_BUILD_DATA_BRIDGE "Build asg_data_bridge (external data bridge, depends on assimp)" ON)
+# 只要库本体（省编译时间）＝ 命令行覆盖这两个开关，**不需要额外 preset**：
+#     cmake --preset default -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
+# 现存**一套** `default` preset（见 CMakePresets.json；configure / build / test 同名）。
+# 注：数据桥已整体摘除（v6「桥出局」，2026-10-12），原 `ASG_BUILD_DATA_BRIDGE` 开关已删除。
 
 # ---------------------------------------------------------------------------
 # 外部 glTF 校验器与 shader 资产目录：**已随库**（见 asg_scene_graph/CMakeLists.txt）
@@ -149,12 +152,16 @@ endif()
 add_subdirectory(asg_scene_graph)
 
 # ---------------------------------------------------------------------------
-# 数据桥（外部模型/图片 → asg 纯数据，依赖 assimp）。
-# 在 examples 之前添加，使 examples 里依赖 asg_data_bridge 的示例可引用其 target。
+# 数据桥**占位仓**（v6「桥出局」，2026-10-12）。
+#
+# 原数据桥 = assimp 模型导入（obj/gltf/glb/fbx…）+ stb 图片读写；曾支撑 scene_diff /
+# model_viewer / data_bridge_demo。现**整体摘除**，本目录只留占位（**不产出任何 target**）：
+#   · 模型加载 → 库内原生 `GltfReaderWriter`（glTF 强绑定）；
+#   · HDR 读入 / PNG 落盘 → 库内 `asg::read_hdr` / `asg::write_png`（`io/image_file.h`，C64 迁入）；
+#   · 依赖它的目标：`data_bridge_demo` 已删；`scene_diff` / `model_viewer` 已改为只吃 glTF。
+# 保留本目录 = 保留仓的位置与将来重构的落点（何时重启见 `docs/decisions/backlog.md`）。
 # ---------------------------------------------------------------------------
-if(ASG_BUILD_DATA_BRIDGE)
-    add_subdirectory(asg_data_bridge)
-endif()
+add_subdirectory(asg_data_bridge)
 
 # ---------------------------------------------------------------------------
 # 共享 CMake 函数：**已于 V5.3 撤销**（伞仓级胶水不再需要）

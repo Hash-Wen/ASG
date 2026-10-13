@@ -1,12 +1,15 @@
 {
   "name": "asg",
   "version-string": "0.1.0",
-  "description": "ASG — Agnostic Scene Graph(asg_scene_graph) + data bridge + samples, backed by Diligent Engine.",
+  "description": "ASG — Agnostic Scene Graph(asg_scene_graph) + samples, backed by Diligent Engine.",
   "dependencies": [
     "catch2",
     "glfw3",
-    "assimp",
     "stb",
-    "rapidjson"
+    "rapidjson",
+    "libwebp",
+    "ktx",
+    "draco",
+    "meshoptimizer"
   ]
 }

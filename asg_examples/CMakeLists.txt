@@ -8,9 +8,9 @@ cmake_minimum_required(VERSION 3.24)
 #
 # ⚠️ 本文件**既是独立仓的顶层**，也可被总集以 `add_subdirectory(asg_examples)` 纳入：
 #   · 独立：`cmake -S asg_examples -B build`（自带 `vcpkg.json` / `CMakePresets.json`）；
-#     `asg` / `asg_data_bridge` 经 **find_package** 从**安装产物**取（先构建 + 安装那两个仓，
-#     或用 `CMAKE_PREFIX_PATH` 指过去）；shader 与运行期 DLL 都要**部署到 exe 同目录**。
-#   · 总集：`asg::scenegraph` / `asg_data_bridge` 已由各自 `add_subdirectory` 定义 ⇒ 直接复用，
+#     `asg` 经 **find_package** 从**安装产物**取（先构建 + 安装库仓，或用 `CMAKE_PREFIX_PATH` 指过去）；
+#     shader 与运行期 DLL 都要**部署到 exe 同目录**。
+#   · 总集：`asg::scenegraph` 已由库仓 `add_subdirectory` 定义 ⇒ 直接复用，
 #     **不做** find_package（所有产物同在 `bin/<配置>/`，无需拷 DLL）。
 #   两条路径共用同一份定义；本文件路径一律锚 `CMAKE_CURRENT_SOURCE_DIR`（= 本目录）。
 #
@@ -19,7 +19,7 @@ cmake_minimum_required(VERSION 3.24)
 # ---------------------------------------------------------------------------
 project(asg_examples
         VERSION 0.1.0
-        DESCRIPTION "ASG 示例：面向使用方的演示（viewer / checker_texture / data_bridge_demo / model_viewer）"
+        DESCRIPTION "ASG 示例：面向使用方的演示（viewer / checker_texture / model_viewer）"
         LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -41,15 +41,8 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
 if(NOT TARGET asg::scenegraph)
     find_package(asg CONFIG REQUIRED)
 endif()
-# 数据桥：总集内是**裸目标名**，包侧是**带命名空间**的目标（桥仓 install(EXPORT) 用 NAMESPACE asg_data_bridge::）
-if(NOT TARGET asg_data_bridge AND NOT TARGET asg_data_bridge::asg_data_bridge)
-    find_package(asg_data_bridge CONFIG REQUIRED)
-endif()
-if(TARGET asg_data_bridge)
-    set(_asg_db_target asg_data_bridge)
-else()
-    set(_asg_db_target asg_data_bridge::asg_data_bridge)
-endif()
+# 数据桥已整体摘除（v6「桥出局」，2026-10-12）：`asg_data_bridge/` 只剩占位仓、不再产出任何 target。
+# 依赖它的示例（原 `data_bridge_demo`）已删；`model_viewer` 改为**只吃 glTF**（库内原生 `GltfReaderWriter`）。
 
 # ---------------------------------------------------------------------------
 # shader 契约资产部署：`asg_deploy_shaders()` 的**等价物**（伞仓那个函数本目录拿不到）。
@@ -116,38 +109,23 @@ target_link_libraries(checker_texture PRIVATE asg::scenegraph)
 asg_examples_deploy_shaders(checker_texture)
 asg_examples_copy_runtime(checker_texture)
 
-# D2 数据桥验证：Options 挂 AssimpReaderWriter 读 .obj，验证「工程 → assimp 链接 →
-# 扩展名分派 → 导入」链路。依赖 asg_data_bridge（独立工程，链接 assimp）。
-add_executable(data_bridge_demo
-    data_bridge_demo/main.cpp
-)
-target_link_libraries(data_bridge_demo PRIVATE asg::scenegraph ${_asg_db_target})
-asg_examples_deploy_shaders(data_bridge_demo)
-asg_examples_copy_runtime(data_bridge_demo)
-# 拷贝**本仓自带**的测试模型到运行目录，使示例默认 box.obj 可被找到。
-add_custom_command(TARGET data_bridge_demo POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/data_bridge_demo/box.obj
-        $<TARGET_FILE_DIR:data_bridge_demo>/box.obj
-)
-
-# D5 模型查看器：加载真实 obj（带 UV + 贴图），Trackball 控制查看。
-# 依赖 asg_data_bridge（assimp 导入 + stb 贴图解码）。
+# D5 模型查看器：加载 glTF 模型（带 UV + 贴图 + 法线），Trackball 控制查看。
+# **只吃 glTF**（库内原生 `GltfReaderWriter`）—— 桥出局后不再有 assimp 多格式路径。
 add_executable(model_viewer
     model_viewer/main.cpp
 )
-target_link_libraries(model_viewer PRIVATE asg::scenegraph ${_asg_db_target})
+target_link_libraries(model_viewer PRIVATE asg::scenegraph)
 asg_examples_deploy_shaders(model_viewer)
 asg_examples_copy_runtime(model_viewer)
 # 拷贝示例模型到运行目录的**子目录**，示例用相对路径读取。
-# **V5.2.4 定案（2026-10-08）**：示例侧**弃用 female02**、不再按相对路径向桥仓取资产
-# （旧写法 `../asg_data_bridge/resource/model/obj/female02` ⇒ 拆仓即断，也是耦合审计里唯一的豁免项）。
-# 默认模型改用**同仓自带**的 `data_bridge_demo/box.obj` ⇒ 示例仓**零跨仓资产依赖**；
-# 想看复杂模型：`model_viewer <你的.obj>`（路径由命令行给，见 main.cpp 用法）。
+# **V5.2.4 定案（2026-10-08）**：示例仓零跨仓资产依赖 ⇒ 默认模型用**同仓自带**的
+# `model_viewer/assets/box.gltf`（由 `.ai_scratch/gen_box_gltf.ps1` 程序化生成：24 顶点立方体
+# + 面法线 + 内嵌棋盘格贴图；官方 glTF 校验器 0 error）。要改它请改脚本重新生成。
+# 想看别的模型：`model_viewer <你的.gltf>`（路径由命令行给，见 main.cpp 用法）。
 add_custom_command(TARGET model_viewer POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
         $<TARGET_FILE_DIR:model_viewer>/model_viewer_demo
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_CURRENT_SOURCE_DIR}/data_bridge_demo/box.obj
-        $<TARGET_FILE_DIR:model_viewer>/model_viewer_demo/box.obj
+        ${CMAKE_CURRENT_SOURCE_DIR}/model_viewer/assets/box.gltf
+        $<TARGET_FILE_DIR:model_viewer>/model_viewer_demo/box.gltf
 )

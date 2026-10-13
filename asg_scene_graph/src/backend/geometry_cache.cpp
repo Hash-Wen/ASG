@@ -59,7 +59,8 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
 
 Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
                                                      float emissive_slice, float mr_slice,
-                                                     float occlusion_slice, const asg::mat4& world)
+                                                     float occlusion_slice, float normal_slice,
+                                                     const asg::mat4& world)
 {
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
@@ -95,6 +96,14 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     if (occlusion_img != nullptr && occlusion_img->data && occlusion_img->data->data_available())
     {
         occlusion_image_key = occlusion_img->data.get();
+    }
+    // v6 批次 3 步 2：法线贴图来源（决定 normal slice 是否有效，且参与缓存键——同一几何换法线
+    // 贴图须重打顶点，与 MR / 遮蔽同口径）。
+    const void* normal_image_key = nullptr;
+    const Image* normal_img = normal_image(geometry);
+    if (normal_img != nullptr && normal_img->data && normal_img->data->data_available())
+    {
+        normal_image_key = normal_img->data.get();
     }
     const asg::vec4 emissive_value = emissive_factor(geometry);
     const float emissive_rgb[3] = {emissive_value.x, emissive_value.y, emissive_value.z};
@@ -158,6 +167,12 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     // invalidate_vertex_buffers() 已整体作废（同 base/emissive/mr 口径）。
     const float occlusion_strength = occlusion_factor(geometry);
     const std::array<std::uint32_t, 1> occlusion_key{bits_of(occlusion_strength)};
+    // v6 批次 3 步 2：**有效法线强度**折入顶点（ATTRIB12.y），同样按值入键（同几何改
+    // `normal_scale`／挂上／摘掉法线贴图都须重打顶点——后者已由 `normal_image_key` 覆盖，
+    // 前者靠本值）。注意存的是 `effective_normal_scale`（**无贴图 ⇒ 0**）而非原始 `normal_scale`：
+    // 顶点里折的就是它，键必须与折入值同源。
+    const float normal_scale = effective_normal_scale(geometry);
+    const std::array<std::uint32_t, 1> normal_key{bits_of(normal_scale)};
     auto& cached = vertex_buffers_[{pos,
                                     uv != nullptr ? uv : nullptr,
                                     col != nullptr ? col : nullptr,
@@ -167,13 +182,15 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
                                     emissive_image_key,
                                     mr_image_key,
                                     occlusion_image_key,
+                                    normal_image_key,
                                     world_key,
                                     factor_key,
                                     emissive_key,
                                     params_key,
                                     pbr_key,
                                     alpha_key,
-                                    occlusion_key}];
+                                    occlusion_key,
+                                    normal_key}];
 
     // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
     if (!cached.buffer)
@@ -284,6 +301,12 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
             auto* out_occlusion = reinterpret_cast<float*>(dst + asg::k_occlusion_offset);
             out_occlusion[0] = occlusion_slice;
             out_occlusion[1] = occlusion_strength;
+            // v6 批次 3 步 2：法线贴图（ATTRIB12，float2）——x = array slice（无贴图 = 白层，反正
+            // y = 0 时 PS 短路、采样值不参与结果），y = **有效**法线强度（**无贴图 ⇒ 0**）。
+            // PS 侧 `asg_normal_map`：y == 0 ⇒ 首行直接返回几何法线 ⇒ 逐位不变（构造性零扰动）。
+            auto* out_normal_map = reinterpret_cast<float*>(dst + asg::k_normal_map_offset);
+            out_normal_map[0] = normal_slice;
+            out_normal_map[1] = normal_scale;
         }
 
         Diligent::BufferDesc bd;

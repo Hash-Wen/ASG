@@ -1,9 +1,8 @@
 {
   "name": "asg-verification",
   "version-string": "0.1.0",
-  "description": "ASG 质量保障资产（对拍 / 基准 / 排障 / 探针）。只含本仓自身依赖：glfw3（GL 离屏需隐藏窗口提供 context）+ assimp（asg_data_bridge 的包配置会 find_dependency(assimp)，须在本 manifest 可见）。asg / asg_data_bridge 经 find_package 从安装产物取；Diligent 由 DILIGENT_INSTALL_DIR 提供。",
+  "description": "ASG 质量保障资产（对拍 / 基准 / 排障 / 探针）。只含本仓自身依赖：glfw3（GL 离屏需隐藏窗口提供 context）。asg 经 find_package 从安装产物取；Diligent 由 DILIGENT_INSTALL_DIR 提供。",
   "dependencies": [
-    "glfw3",
-    "assimp"
+    "glfw3"
   ]
 }

@@ -917,8 +917,8 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 3. **glTF-Validator**：**最好办** —— runner 有外网，官方 win64 zip 是 Dart AOT、**零运行时依赖**；库仓早备
    `-DASG_REQUIRE_GLTF_VALIDATOR=ON`（注释原文即「**CI 用**」）⇒ 缺失会 configure **报错**而非静默少 7 条。
 
-**已备好的三块砖（重启时不必重做）**：① 顶层 4 个构建开关（`ASG_BUILD_EXAMPLES` / `ASG_BUILD_VERIFICATION` /
-`ASG_BUILD_TESTS` / `ASG_BUILD_DATA_BRIDGE`）⇒ CI 可只编「库 + 测试」；② **C36 已把 presets 改为走
+**已备好的三块砖（重启时不必重做）**：① 顶层 **3** 个构建开关（`ASG_BUILD_EXAMPLES` / `ASG_BUILD_VERIFICATION` /
+`ASG_BUILD_TESTS`；原第 4 个 `ASG_BUILD_DATA_BRIDGE` 已随桥摘除 —— `C64`，2026-10-12）⇒ CI 可只编「库 + 测试」；② **C36 已把 presets 改为走
 `$env{VCPKG_ROOT}` / `$env{DILIGENT_INSTALL_DIR}`** ⇒ 路径可直接以 env 注入；③ 远端私库已建（**D98**）。
 
 **两条路线（重启时直接选）**：
@@ -935,9 +935,93 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 建议先 `continue-on-error: true` **观察一轮**再转必过。
 
 **额度**：私有仓 Free = 2000 min/月，**Windows ×2 计费** ⇒ 档 A 首月一次性 ≈60~120 计费分钟、之后 ≈20~30/次；
-档 B ≈10/次。（**可选优化**：把 `assimp` 移为非默认 feature + CI 用 `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`
-跳过 ⇒ 首次省 10~20 min；库仓 manifest **本就无 assimp** ✓。）
+档 B ≈10/次。（~~**可选优化**：把 `assimp` 移为非默认 feature + CI 用 `-DVCPKG_MANIFEST_NO_DEFAULT_FEATURES=ON`
+跳过 ⇒ 首次省 10~20 min~~ ⇒ **已自然消解（`C64`，2026-10-12）**：桥摘除后**总集 manifest 也已无 assimp** ✓。）
 
 **重启时的判据（拟）**：CI 只跑**非 GPU 17 条**（文档 2 + 审计 2 + 单测 5 组 + 官校 **8**）；`push(main)` + `pr` +
 `workflow_dispatch`；绿 = 16/16。
+
+---
+
+## 2026-10-12：数据桥**已摘除**（`C64`）⇒ 少掉的能力与恢复条件
+
+**背景**：C63 给了"整体摘掉"的开关后，用户拍板**现在就摘**（不再长期挂开关）。`asg_data_bridge/` 只剩
+占位（`README.md` + 一个不产出 target 的 `CMakeLists.txt`），顶层 `ASG_BUILD_DATA_BRIDGE` 开关已删除。
+本条目登记**摘掉之后少掉的东西**与**各自的恢复前置**，免得将来重新推演一遍。
+
+### A. 非 glTF 模型导入（obj / fbx / dae / 3ds / ply / stl）
+- 现状：库内只有原生 `GltfReaderWriter`（`.gltf` / `.glb`）⇒ 上述格式**无入口**。
+- 恢复前置：① 拍板是否仍用 assimp（**重**依赖：动态库 + 5 个传递 DLL）；② 若用，做成 manifest
+  **feature** 或独立可选仓，别让默认构建重新背上它；③ 产品口径：多格式由使用方自己转 glTF，还是引擎直接吃。
+- ⚠️ **随源码删除、未保住**：`AssimpReaderWriter` 的贴图解码（内嵌 `bufferView` / data URI / 外部文件
+  三路）与材质映射（`base_color_factor` / MR / emissive / alphaMode）—— 重启需重写（glTF 侧有对应实现可参照）。
+
+### B. `gpu_uv_tiled`（平铺 UV / GL 材质阵列采样器写死 CLAMP）
+- 现状：**已注销**。判据与实测代价（`maxblob` 1222~3884、GL 端头发整片发黑）**完整保留**在
+  `asg_verification/CMakeLists.txt` 的用例区注释里（含"恢复时资产必须带超出 [0,1] 的 UV"这条纪律）。
+- 恢复条件：搞到一个**带超出 [0,1] UV 的 glTF 资产**（原 `female02` 是 `.obj`）。自制路径同
+  `model_viewer` 的默认资产（`.ai_scratch/gen_box_gltf.ps1` 那套手法：程序化 UV > 1 + 内嵌贴图）。
+
+### C. `female02` 资产（兼切线路线的"试金石"）
+- 现状：**已移出**验证仓（唯一消费者 = B 的用例；原按 `V5.2.4` / `D97` 随验证仓入库）。
+- 上游出处：three.js r185 `examples/models/obj/female02`（MIT；本机 `.github_codes/` 下可再取）。
+- 影响：`planning/normal_ao.md` 拿它当**法线 / 切线**路线的试金石（头发 UV 达 110 的硬边场景）
+  ⇒ 将来做步 3「切线」时需另备资产（优先 glTF，同 B 的恢复条件）。
+
+---
+
+## 2026-10-13：图片容器类扩展的归属（库 vs 桥）—— **AVIF 家族归桥**
+
+**缘起**：素材库兼容性审计定下"**几何压缩**扩展（`KHR_draco_mesh_compression` / `EXT_meshopt_compression`）
+进库本体"后，用户追问「**图片容器**类扩展（webp / avif / basisu）该归库还是归桥」。当时源码头注释把它们
+**一律划出库外**，但给的理由（传递依赖脏 / 失败可降级）是**成本**论据，撑不起**归属**结论 ⇒ 需要一条判据。
+
+### A. 判据（本次定）
+
+> **是不是 Khronos glTF 注册表里的扩展**（已 **Ratified**）—— 是 ⇒ 属"**glTF 规范覆盖**"，**库本体**的职责；
+> 否（未注册 / 厂商私有）⇒ **桥**。
+
+理由：库本体的边界就是"glTF 规范覆盖度"（**D90** = glTF 2.1 优先）。几何压缩扩展进库走的正是这条，
+图片容器扩展**同构**，不该两套口径。"传递依赖脏 / 失败可降级"降级为**成本与排期**依据（仍可用）。
+
+### B. 归属结论（官方注册表**逐条核实** 2026-10-13）
+
+| 候选 | 对应 glTF 扩展 | 注册状态 | 归属 |
+|---|---|---|---|
+| `libwebp` | `EXT_texture_webp` | ✅ **Ratified** | **库本体** |
+| `ktx` | `KHR_texture_basisu` | ✅ **Ratified** | **库本体** |
+| `libavif` | `EXT_texture_avif` | ❌ **未注册** | **桥** |
+| `aom` / `dav1d` / `libyuv` | —（**根本不是扩展**） | — | 随 `libavif` |
+
+**证据链**：
+- **官方注册表**：`KhronosGroup/glTF` → `extensions/README.md`（`main`）的 **Ratified 节含
+  `EXT_texture_webp` / `KHR_texture_basisu`**；**五类清单（Ratified / In-progress / Multi-Vendor /
+  Vendor / Archived）全查，`EXT_texture_avif` 零命中**。`draft-2.1` 分支同一份表里**同样只有前两个**
+  ⇒ "2.1 会不会收编它"这条路也堵着。
+- **生态侧唯一痕迹** = `glTF-Transform` 有 `EXTTextureAVIF` 类 ⇒ 有权具用这个名字，但**无注册 = 无互操作性**
+  （文件里只能靠 `image.mimeType: image/avif`，而核心 glTF 只允许 jpeg / png）。
+- **`aom` / `dav1d` / `libyuv` 并非扩展**：AV1 编解码器 + 色彩空间转换库，是 `libavif` 的**传递依赖**
+  ⇒ 归属随 `libavif` 走，无独立决策空间。
+- **官方校验器探针**（`2.0.0-dev.3.10`，`.tools/gltf_validator/`）：`EXT_texture_webp` **零消息**（完整支持）；
+  `KHR_texture_basisu` / `EXT_texture_avif` 各报 **1 条 Info**（"not supported by the validator"），
+  **Errors 保持 0** ⇒ 前者可进 `external` 门禁，后两者只能靠**自断言**。
+
+### C. 代价参照（决定"要不要做、什么时候做"）
+
+- `libwebp`：读侧 ≈ 半天（`planning/texture_webp.md` §5），源码包**已在本地缓存**。
+- `KHR_texture_basisu`：**不需要 `basisu` 端口** —— 实测 `ktx.lib` 已含 UASTC / Basis 转码符号
+  ⇒ 只加 **`ktx` 一个依赖**。
+- **依赖账更正**：`io` 域现有外部依赖 **4 个**（`stb` / `rapidjson` / `draco` / `meshoptimizer`）
+  ⇒ `libwebp` / `ktx` 将是**第 5 / 第 6 个**。⚠️ `planning/texture_webp.md` 里"第二次破例"的说法
+  **写于 rapidjson 之前、已过期**，引用时按本条口径。
+- AVIF 家族：`dav1d` 端口要 **meson + 整套 msys2 工具链**、`aom` 是大块头 —— 正是"传递依赖脏"的实证
+  ⇒ 更坐实放桥。
+
+### D. AVIF 侧的恢复条件（**未做，登记触发点**）
+
+- **触发**：① 桥**重启**（见上一条「2026-10-12：数据桥已摘除」的前置）+ ② 出现**真实 AVIF 资产需求**。
+  二者缺一不做（`AGENTS.md` §1.6「无消费者不补」）。
+- **前置已清**：`libavif` / `aom` / `dav1d` / `libyuv` **四个源码包已落 `.vcpkg/downloads`**
+  ⇒ 届时**离线可装**（2026-10-13 实测：无代理重跑 **5/5 `Using cached`**）。
+- **纪律**：即使做也**不进** `external` 门禁（未注册扩展没有可校验的规范形态），只留自断言读入用例。
 

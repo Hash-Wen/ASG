@@ -147,6 +147,15 @@ target_compile_features(asg PUBLIC cxx_std_20)
 # ⇒ 不会重复符号 ✓。加在这里而非上面的源文件清单，是为了让"新增 B1 相关文件"一处可读。
 target_sources(asg PRIVATE io/image_codec.cpp)
 
+# 图像**文件** I/O（公共 API：HDR 环境图读入 / PNG 落盘写出）——2026-10-12 从数据桥迁入。
+# 复用上面那份 stb 实现（不新增实例化点）；迁入理由见 include/asg/io/image_file.h 头注。
+target_sources(asg PRIVATE io/image_file.cpp)
+
+# 几何压缩解码（`KHR_draco_mesh_compression` / `EXT_meshopt_compression`）——2026-10-13
+# 素材库兼容性审计后补齐。同属 io 域**内部**实现、不进公共头；draco / meshoptimizer 的头
+# 只在本文件对应的 .cpp 里出现（与上面 stb 同一隔离手法）。
+target_sources(asg PRIVATE io/geometry_codec.cpp)
+
 # 公共头文件目录（使用方通过 #include <asg/...> 访问）。
 # BUILD_INTERFACE 供源树内使用（examples / asg_verification / tests），INSTALL_INTERFACE 供
 # install(EXPORT) 导出的包使用。**不得用 ${CMAKE_SOURCE_DIR}**——那假定 asg 是顶层
@@ -190,6 +199,57 @@ target_link_libraries(asg PRIVATE glfw)
 find_package(RapidJSON CONFIG REQUIRED)
 # ⚠️ 目标名以 vcpkg 端口为准（`rapidjson`，**无** `::RapidJSON` 命名空间形式；见 vcpkg usage）。
 target_link_libraries(asg PUBLIC rapidjson)
+
+# ---------------------------------------------------------------------------
+# Draco + meshoptimizer（io 域几何解压，**PRIVATE**）
+#
+# 背景（2026-10-13 素材库兼容性审计）：`KHR_draco_mesh_compression` 与
+# `EXT_meshopt_compression` 把几何 / 缓冲**整体压缩**——不实现解码就整份文件读不出，
+# 不是"少一张贴图"那种可降级项 ⇒ 属 io 域读 glTF 的必要环节（补齐规范覆盖，非扩张职责）。
+# 两者都**无传递依赖**，与 stb 同一处置：PRIVATE，只在 io 域内部可见，不泄漏给使用方。
+#
+# ⚠️ 与 v6 `C64`「桥出局」的边界：那次甩掉的是 assimp（多格式解析巨兽 + 一串传递依赖 +
+# 独立 DLL 组）；这里是单编解码器、零传递依赖 ⇒ 不构成方向回退。决策见
+# docs/decisions/decisions.md。图片**容器**类扩展的归属按 **D102**（判据 = 是否 Khronos 注册的
+# Ratified 扩展）：`EXT_texture_webp` / `KHR_texture_basisu` **是 Ratified ⇒ 归库本体**
+# （**✅ 两向均已落地**：webp `C66` / basisu `C67`，2026-10-13 —— 链接见下面 libwebp 与 ktx 两段）；
+# `EXT_texture_avif` **未注册 ⇒ 出库（归桥）**。
+# ---------------------------------------------------------------------------
+find_package(draco CONFIG REQUIRED)
+find_package(meshoptimizer CONFIG REQUIRED)
+target_link_libraries(asg PRIVATE draco::draco meshoptimizer::meshoptimizer)
+
+# ---------------------------------------------------------------------------
+# libwebp（io 域图片容器扩展 `EXT_texture_webp`，**PRIVATE**）
+#
+# 依据 = `decisions.md` **D102**（归属判据 = 是否 Khronos 注册的 Ratified 扩展）：
+# `EXT_texture_webp` 在官方注册表 **Ratified 节** ⇒ 归 io 域。读侧认 `textures[].extensions`
+# 上的**第二源**（PNG 回退照旧）；写侧由 `GltfWriteOptions::image_codec` 显式开启，**默认仍 PNG**。
+#
+# ⚠️ libwebp **不是 header-only**（与 stb 不同）⇒ 要链接；运行时 DLL 走
+# `$<TARGET_RUNTIME_DLLS:asg>` 自动部署（本文件末尾的 DLL 部署段），导出包另需 `find_dependency`。
+# ---------------------------------------------------------------------------
+find_package(WebP CONFIG REQUIRED)
+# `WebP::webp` = **编 + 解码**（本项目两向都要用）；`WebP::webpdecoder` 只含解码，不够用。
+target_link_libraries(asg PRIVATE WebP::webp)
+
+# ---------------------------------------------------------------------------
+# ktx（io 域图片容器扩展 `KHR_texture_basisu`，**PRIVATE**）
+#
+# 依据 = `D102`（`KHR_texture_basisu` 在官方注册表 **Ratified 节** ⇒ 归 io 域）。**不需要 `basisu`
+# 端口**：实测 `ktx.lib` 已含 Basis Universal（UASTC / ETC1S）的编 + 解码实现。
+# ⚠️ 包名是 **`Ktx`**（大写 K，`KtxConfig.cmake`）、目标是 **`KTX::ktx`** —— 不是 `ktx::ktx`。
+#
+# 规范约束（`KHR_texture_basisu` README，2026-10-13 联网核实）：
+#   - `image/ktx2` = 该扩展允许的 image 承载（`mimeType` / 旁路扩展名）；
+#   - `KTXorientation` 必须 `rd` 或省略、`KTXswizzle` 必须 `rgba` 或省略（libktx 默认即符合）；
+#   - `pixelWidth` / `pixelHeight` **必须是 4 的倍数** ⇒ 写侧对不满足者 **fail-closed**（只留 PNG 回退）；
+#   - DFD 色彩空间必须与用途匹配（**色彩数据 ⇒ BT709 + SRGB；非色彩 ⇒ UNSPECIFIED + LINEAR**）
+#     ⇒ 写侧按**材质槽**判定（baseColor / emissive = 色彩，normal / MR / occlusion = 非色彩）；
+#   - 读侧用 `KTX_TEXTURE_CREATE_CHECK_GLTF_BASISU_BIT` 让 libktx **按该扩展规则**校验后加载。
+# ---------------------------------------------------------------------------
+find_package(Ktx CONFIG REQUIRED)
+target_link_libraries(asg PRIVATE KTX::ktx)
 
 # Diligent 静态库链接（PRIVATE）。
 # 说明：
