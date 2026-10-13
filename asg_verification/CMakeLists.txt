@@ -253,6 +253,28 @@ if(WIN32)
     target_compile_definitions(ddx_probe PRIVATE PLATFORM_WIN32=1)
 endif()
 
+# MSAA 语义**实测探针**（v6 `V6.4`，见 `docs/planning/msaa.md` §4 的 `P1` / `P2`）。只测、不改 asg：
+#   P1   `RGBA8_UNORM_SRGB` 靶上的 MSAA resolve **在哪个空间平均**（线性 / 编码）？四端是否一致？
+#        —— 清黑 + 画"左下三角" ⇒ 斜边像素部分覆盖 ⇒ resolve 必出中间值；判据**位置无关**
+#           （"非 0/255 像素的均值" vs 阈值 158：sRGB 为凹函数 ⇒ 线性侧恒更高，Jensen 不等式）。
+#   P2   多采样**深度靶 + DSV** 四端能否建出，且 MSAA 下深度测试是否生效？
+#        —— 同三角形**先近后远**（顺序敏感是判别力所在）⇒ 正常应"全红"。
+#   P3   窗口路径（默认 FBO / 交换链后备缓冲）上的 sRGB + MSAA resolve —— 与 P1 同判据，但 resolve
+#        目的地是后备缓冲（GL 端即默认 FBO 0）。**只有 `--window` 才跑**（需要真实窗口 + 交换链）。
+# 与 ddx_probe / dg_array_probe / ibl_probe 同分类：不经 asg 封装、直链 DG 四后端。
+# 用法：
+#   msaa_probe -m d3d11|d3d12|gl|vk [--msaa 4] [--expect P1-resolve-linear=ok,...]        # P1 / P2（离屏）
+#   msaa_probe --window -m d3d11|d3d12|gl|vk [--msaa 4] [--expect ...] [--hold N]         # P3（窗口路径）
+add_executable(msaa_probe
+    msaa_probe/main.cpp
+)
+target_link_libraries(msaa_probe PRIVATE glfw)
+target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(msaa_probe PRIVATE PLATFORM_WIN32=1)
+endif()
+
 # DiligentFX / IBL 支持度**实跑探针**（v5 G2 收尾，`decisions.md` D89）：
 # 把 D89 当时只有"静态源码判定"的两条**未核**变成实测事实：
 #   ① cube render target（RESOURCE_DIM_TEX_CUBE + RT + SRV）四端能否创建；
@@ -301,16 +323,26 @@ if(BUILD_TESTING)
     # 即**四端像素对拍**这一整类判据（本项目的质量线主干，含 t1/t1mr/alpha/ao/normal/rg/hifi）。
     # 桥出局后 scene_diff 不再依赖数据桥 ⇒ 原先"桥关时整块跳过"的分支已取消。
 
-    # ⚠️ 每条用例都**显式**追加 `--views 6`（严格模式：绕焦点 6 个方位各跑一轮完整四端对拍）。
+    # ⚠️ 每条用例都**显式**追加 `--views ${_sd_gate_views}`（严格模式：绕焦点水平环 N 个方位，
+    # 每方位各跑一轮完整四端对拍）。**这一个变量 = 全部门禁的视角环单一真源**。
     # 原因：`scene_diff` 的**默认**是简单模式（`--views 1`，只比正面）——那是给人日常迭代看的（快，
     # 配合人眼看落盘 PNG），**不适合当门禁**：单张正面会让**只在特定角度可见**的缺陷假绿（实测代价：
     # GL 不剔除背面 ⇒ 人物头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
     # ⇒ 门禁强度**不随默认值变化而降低**，在此写死（只此一处）。
-    # 定向排障：手跑 `scene_diff --views 6 --view-list i`（i = 第 i 个方位，日志会打偏航角），
+    #
+    # 环分辨率 **6 → 3**（2026-10-13）：3 个方位 = 0° / 120° / 240°，仍是完整一环，渲染时间**减半**。
+    #   取舍依据：① 6 方位的**边际收益递减**；② "只在某个角度可见"的缺陷，**任一非正面方位**即可暴露
+    #   —— 两次实测翻车（GL 背面不剔除 ⇒ 头发发黑、GL 侧 T1 多轮偏移）都出现在 view 1..5 的**任意**
+    #   侧后视角上，而非某一个特定角度；③ 真正的兜底是**人眼看落盘 PNG**（图名 `_vN` 与日志偏航角一一对应）。
+    #   ⚠️ 视角数变少 ⇒ 只可能**变松**、不会假红；但改完仍应跑一次全量 `-L gpu` 确认全绿 + 记录新耗时。
+    #   想更强：改回 6（或 4 = 0/90/180/270 的正交四方位）；想更省：改 2（正面 + 背面，仍能抓背面剔除）。
+    set(_sd_gate_views 3)
+
+    # 定向排障：手跑 `scene_diff --views ${_sd_gate_views} --view-list i`（i = 第 i 个方位，日志会打偏航角），
     # 或 `--views 1` 只比正面快速确认为哪一类问题。
     macro(gpu_case name)
         add_test(NAME ${name}
-                 COMMAND $<TARGET_FILE:scene_diff> ${ARGN} --views 6)
+                 COMMAND $<TARGET_FILE:scene_diff> ${ARGN} --views ${_sd_gate_views})
         list(APPEND _gpu_tests ${name})
     endmacro()
 
@@ -417,8 +449,43 @@ if(BUILD_TESTING)
         foreach(_threads 0 4)
             gpu_case(gpu_rg_${_scene}_t${_threads} --scene ${_scene} --threads ${_threads}
                      --out ${_scene_diff_out}/rg-${_scene}-t${_threads})
-        endforeach()
     endforeach()
+    endforeach()
+
+    # --- v6 `V6.4`（MSAA）**生产路径**判据（2026-10-13）-------------------------------------
+    # 与下面 `msaa_probe` 那组（**DG 层**探针：resolve 在哪个空间平均 / 多采样深度靶 / 窗口路径）
+    # **分工不同**：这里考的是**生产路径端到端** —— `initialize_offscreen(sample_count=4)` +
+    # `render_to_image`：靶与 PSO 采样数同源、resolve 插在 `CopyTexture` 之前、读回正确。
+    # ⚠️ **为什么不是 `planning/msaa.md` §6 原文的"半黑白边界 → 中间值落线性侧"**（实测定论）：
+    #   ① 生产路径**造不出** 0/255 平台值 —— 清屏色固定 `{0.1,0.15,0.3}` 且天空盒**每帧无条件绘制**
+    #      （背景是程序化天空 / HDR），几何都是着色过的立方体；
+    #   ② 更根本：**覆盖率 `t` 未知 ⇒ 逐像素不可判别** —— "线性平均"与"编码平均"的取值区间在
+    #      `(P_lo,P_hi)` 内重叠（同一 `t` 下线性恒 ≥ 编码，但每个像素的 `t` 我们不知道）。
+    #   该色彩空间属性**已由 DG 层探针逐端钉死**（`gpu_msaa_*` 的 `P1-resolve-linear`，同一 DG API）。
+    # ⇒ 改为两条**可判定**的判据：**互拍不劣化**（占比上限，沿用跨实现档 2%）+ **"差异非零"指纹**
+    #   （占比下限 `--require-cross-over`）。后者成立的理由：4× 档四端采样点布局不同（GL `1/4+3/4`
+    #   vs D3D/VK `1/2`，见 `verification/msaa.md` §2）⇒ 边缘取值**结构性不同**；而 1× 档四端
+    #   **逐位一致**（`gpu_rg_*` 已证）⇒ 某端 MSAA 若静默未生效（靶/PSO 没按 N× 建、resolve 没执行），
+    #   它与另三端的差异会**塌回 ≈0** ⇒ 下限判据当场报警（与既有 `--expect-replica differ` 同类）。
+    gpu_case(gpu_msaa_diff_materials --scene materials --msaa 4
+             --out ${_scene_diff_out}/msaa-diff-materials)
+    if(_have_toycar)
+        gpu_case(gpu_msaa_diff_toycar --scene toycar --msaa 4
+                 --out ${_scene_diff_out}/msaa-diff-toycar)
+    endif()
+    # 指纹档用 `--views 1`：该判据与视角无关（采样点布局差异是结构性的），单视角即可，省一半时间。
+    # ⚠️ 测得的占比（2026-10-13，1280×720）：materials `0.1341%` / toycar `0.1388%`，门限 0.02%
+    #    ⇒ 余量 ≈6.7×；门限若被测得的量级打穿，先怀疑"某端 MSAA 没生效"而不是调门限。
+    add_test(NAME gpu_msaa_resolve
+             COMMAND $<TARGET_FILE:scene_diff> --scene materials --msaa 4 --views 1
+                     --require-cross-over 0.02 --out ${_scene_diff_out}/msaa-resolve)
+    list(APPEND _gpu_tests gpu_msaa_resolve)
+    # **元断言**（同 `gpu_t1_params_identity` 的套路）：下限判据必须**有牙齿** —— 把下限设成远超实测
+    # 差异（`1%` » 实测 `0.1341%`）⇒ **必须判 FAIL**。若哪天判据退化成恒真（或下限被绕过、占比被算成
+    # 别的量），本用例会**意外通过**而报警，而不是留一条"看着还在工作"的空判据。
+    gpu_case(gpu_msaa_resolve_floor_meta --scene materials --msaa 4 --require-cross-over 1.0
+             --out ${_scene_diff_out}/msaa-resolve-floor-meta)
+
 
     # 「平铺 UV」（UV 超出 [0,1]）用例 —— ⚠️ **已注销（桥出局，2026-10-12）**。判据与代价**保留**如下，
     # 待找到"带超出 [0,1] UV 的 **glTF** 资产"后恢复（已记 `docs/decisions/backlog.md`）：
@@ -455,7 +522,7 @@ if(BUILD_TESTING)
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
-    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity)
+    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity gpu_msaa_resolve_floor_meta)
     if(_have_toycar)
         list(APPEND _asg_will_fail gpu_blob_criterion)
     endif()
@@ -535,5 +602,55 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:ddx_probe> -m vk --msaa 4
                      --expect ${_ddx_ydown_expect},P5-msaa4-identical=ok)
     set_tests_properties(gpu_ddx_gl_msaa4 gpu_ddx_vk_msaa4
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- MSAA 语义：把**实测事实表**固化成断言（v6 `V6.4`，见 `docs/planning/msaa.md` §4） -------
+    # 事实（2026-10-13 实测，四后端，msaa=4）：
+    #   P1  `RGBA8_UNORM_SRGB` 靶上的 MSAA resolve **四端都在线性空间**（D3D11/D3D12/VK 一致：中间值
+    #       全为 188 共 128 个；GL 均值 181）⇒ `P1-resolve-linear=ok` + `P1-resolve-encoded=fail`。
+    #       ⚠️ **但 GL 的 MSAA 采样点布局与 D3D/VK 不同**：GL 出 1/4 与 3/4 两种覆盖率（137 / 225 各
+    #       64 个），D3D/VK 全是 1/2 覆盖率（188 共 128 个）⇒ MSAA 档的四端像素差异是**结构性**的，
+    #       **逐像素 max=0 不可能**，只能走"超限占比"阈值（这也是 `M2`/判据设计的关键输入）。
+    #   P2  多采样深度靶 + DSV 四端**均能创建**，且 MSAA 下深度测试**正确生效**（先近后远 ⇒ 全红）。
+    #   P4  读回口径：`1×` 直渲 vs `4×` resolve 后读回，**非边缘区域逐位相同**（差异只在几何边缘
+    #       ~2 px 带内 + 占比 ≤ 2%）⇒ 上 MSAA **不需要重建**既有对拍基线（`P4-interior-identical`）。
+    # 这组用例的长期价值：任一端若把 resolve 挪到编码空间（或 GL 的 `FRAMEBUFFER_SRGB` 失效）、
+    # 或某端不再支持多采样深度靶、或 resolve 开始污染内部像素，都会**主动报警**
+    # （而不是等到画面发灰/穿插/对拍基线莫名其妙红了才发现）。
+    set(_msaa_expect "P1-intermediate-pixels=ok,P1-resolve-linear=ok,P1-resolve-encoded=fail,P2-base-occlusion=ok,P2-msaa-depth-create=ok,P2-msaa-depth-occlusion=ok,P4-interior-identical=ok,P4-edge-only=ok")
+    foreach(_msaa_backend d3d11 d3d12 gl vk)
+        add_test(NAME gpu_msaa_${_msaa_backend}
+                 COMMAND $<TARGET_FILE:msaa_probe> -m ${_msaa_backend} --msaa 4
+                         --expect ${_msaa_expect})
+    endforeach()
+    set_tests_properties(gpu_msaa_d3d11 gpu_msaa_d3d12 gpu_msaa_gl gpu_msaa_vk
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- MSAA 语义（P3，窗口路径）：默认 FBO / 交换链后备缓冲上的 sRGB resolve -------------------
+    # 事实（2026-10-13 实测，四后端，msaa=4）：窗口路径 resolve 到后备缓冲**同样是线性空间**，
+    #   与离屏（P1）结论一致（D3D11/D3D12/VK 中间值全为 188；GL 均值 182，覆盖率谱同 P1）。
+    #   ⇒ DG 自认的"默认 FBO 的 sRGB 控制坏区"（issue #124）在这条路径上**未**表现为色彩空间错。
+    # ⚠️ 探针为此暴露的两条硬约束（生产实现必须照做，见 docs/planning/msaa.md §5）：
+    #   ① D3D 的交换链图像**本身不是 sRGB**（sRGB 只在 RTV 视图上）⇒ 多采样颜色靶必须建 **typeless**
+    #      + 显式 sRGB RTV 视图，且 resolve 时必须**显式指定 sRGB 格式**（否则 DG 退化为按 UNORM
+    #      解析 ⇒ 编码空间平均 ⇒ 中间值变 128）；VK / GL 的交换链图像本就是 sRGB，无需 typeless。
+    #   ② 读回 staging 的格式必须与后备缓冲**纹理**格式一致（D3D = `RGBA8_UNORM`，GL / VK = SRGB）。
+    # 这组用例的长期价值：DG 若改动默认 FBO 的 sRGB 处理、或某端交换链图像格式变化，会**主动报警**。
+    #
+    # 同一条用例的**第二重断言 = `P4-window-*`（窗口路径的读回口径）**：`1×` 直渲读回 vs `N×`
+    #   resolve 后读回 ⇒ **非边缘逐位相同** + 占比 ≤ 2%（与离屏 `P4` 同判据、同几何）。
+    #   与离屏 `P4` 的唯一区别是 **resolve 目的地**：离屏 → 普通纹理；窗口 → **交换链后备缓冲**
+    #   （即上面那条"DG 自认坏区"的路）。**复用 `P3` 已有的 1× 读回 + 同一次开窗运行**，
+    #   ⇒ **零额外渲染开销**、**不新增门禁用例**（只加固既有 4 条 `*_window` 的 `--expect`）。
+    #   长期价值：某端在后备缓冲这条路上多做一次 sRGB 编码、或 resolve 开始污染内部像素
+    #   （= 对拍基线口径被打破），会**主动报警**，而不是等窗口里画面发灰才发现。
+    set(_msaa_window_expect
+        "P3-window-base=ok,P3-window-intermediate-pixels=ok,P3-window-resolve-linear=ok,P3-window-resolve-encoded=fail,P4-window-interior-identical=ok,P4-window-edge-only=ok")
+    foreach(_msaa_backend d3d11 d3d12 gl vk)
+        add_test(NAME gpu_msaa_${_msaa_backend}_window
+                 COMMAND $<TARGET_FILE:msaa_probe> --window -m ${_msaa_backend} --msaa 4
+                         --expect ${_msaa_window_expect})
+    endforeach()
+    set_tests_properties(gpu_msaa_d3d11_window gpu_msaa_d3d12_window gpu_msaa_gl_window gpu_msaa_vk_window
                          PROPERTIES LABELS gpu TIMEOUT 300)
 endif()

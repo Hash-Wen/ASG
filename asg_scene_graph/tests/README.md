@@ -62,8 +62,9 @@ asg_tests --list-tags                 # 列出全部 tag
 
 ## 3.1 常用跑法（**默认精简**；严格 / 全量要显式发话）
 
-`scene_diff` 自身默认**精简模式**（`--views 1`，只比正面）；而 **CTest 的 gpu 用例内部写死 `--views 6`**
-（严格：绕焦点水平环 6 个方位，每方位各跑一轮完整四端对拍）—— 门禁强度**不随默认值变化而降低**。
+`scene_diff` 自身默认**精简模式**（`--views 1`，只比正面）；而 **CTest 的 gpu 用例内部写死 `--views 3`**
+（严格：绕焦点水平环 3 个方位 = 0°/120°/240°，每方位各跑一轮完整四端对拍）—— 门禁强度**不随默认值变化而降低**
+（单一真源 = `asg_verification/CMakeLists.txt` 的 `_sd_gate_views`；2026-10-13 由 6 降 3，省一半时间）。
 该硬约束的由来是一次真实代价：只比正面时，GL 不剔除背面导致的人物头发发黑**门禁全绿**、侧面一眼可见
 （`troubleshooting/gl_backend.md` §8.10 / §8.16）。
 
@@ -71,8 +72,8 @@ asg_tests --list-tags                 # 列出全部 tag
 |---|---|---|
 | 改一处后的日常验证 | 直接调工具：`scene_diff --scene <s> --views 1`（定向复查加 `--view-list i`） | 秒级 |
 | 提交前 | `ctest --preset default -LE gpu`（单测+文档）+ `ctest --preset default -j 4 -R gpu_<受影响>` | 毫秒 + ~30 s |
-| 全量（含严格）串行 | `ctest --preset default` | **≈4 min**（**48 条** = 非 GPU 17 + gpu 31） |
-| 全量（含严格）并行 | `ctest --preset default -j 4` | **93.8 s**（实测，但有假红风险，见下） |
+| 全量（含严格）串行 | `ctest --preset default` | **≈4.7 min**（**78 条** = 非 GPU 21 + gpu 57；gpu 组 2026-10-13 实测 **271.8 s**，视角环 6→3 后） |
+| 全量（含严格）并行 | `ctest --preset default -j 4` | **93.8 s**（48 条时代的实测值，未随条数更新；**有假红风险**，见下） |
 | 手工严格（不进 CTest） | `scene_diff --views 6 [--view-list 1,3]` | 定向 = 1/3 成本 |
 
 **并行的取舍（`-j N`）—— 实测结论：能省 2.5×，但会偶发假红，任何红必须先单跑复核。**

@@ -132,12 +132,30 @@ struct RenderEngine::Impl
     RefCntAutoPtr<ITextureView> offscreen_rtv;
     RefCntAutoPtr<ITextureView> offscreen_dsv;
     RefCntAutoPtr<ITexture> offscreen_staging;
+    // v6 V6.4（MSAA）：sample_count > 1 时颜色靶是多采样的，**不能直接 CopyTexture 读回**
+    //（resolve 要求目标非多采样）⇒ 多一层单采样靶承接 resolve，读回从它拷贝。
+    // sample_count == 1 时为 null（不进 resolve 分支，零扰动是构造性的）。
+    RefCntAutoPtr<ITexture> offscreen_resolve;
     // 读回同步 fence（见 create_offscreen_targets / render_to_image 注释）：
     // 仅 VK/D3D12 创建；fence 值单调递增（每次读回 +1）。
     RefCntAutoPtr<IFence> offscreen_readback_fence;
     Uint64 readback_fence_value = 0;
     Uint32 offscreen_width = 0;
     Uint32 offscreen_height = 0;
+
+    // v6 V6.4（MSAA）**窗口路径**资源：交换链图像是单采样（SwapChainDesc 无采样字段）⇒ 开 MSAA
+    // 只能**自建多采样靶**渲染、帧内 resolve 回后备缓冲。靶尺寸跟交换链，resize 时重建。
+    // sample_count == 1 时全为 null（不进 resolve 分支，零扰动是构造性的）。
+    RefCntAutoPtr<ITexture> window_msaa_color;
+    RefCntAutoPtr<ITextureView> window_msaa_rtv;
+    RefCntAutoPtr<ITexture> window_msaa_depth;
+    RefCntAutoPtr<ITextureView> window_msaa_dsv;
+
+    // **固定渲染靶**（两模式共用；`use_fixed_target_` 为 false 时无效）：
+    // 被 RecordTraversal 以**观察指针**持有 ⇒ 只允许**就地改写**（换成员地址会让 traversal 指向
+    // 旧的栈/临时对象），故声明为成员、创建 traversal 后不再改地址。
+    backend::RenderTarget fixed_target_;
+    bool use_fixed_target_ = false;
 
     // 绘制链路（C4 拆分）：场景遍历 → DG 命令。持 DG 资源观察指针，生命周期归本类。
     std::unique_ptr<RecordTraversal> traversal;
@@ -146,6 +164,47 @@ struct RenderEngine::Impl
 
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
+
+    // v6 V6.4（MSAA）：**实际生效**的采样数（单一真源）——能力协商后的结果，PSO / 渲染靶 /
+    // 读回路径全读它。默认 1（关闭）。
+    Uint32 sample_count_ = 1;
+
+    // 采样数能力协商（DG 官方 Tutorial17 口径）：颜色 ∩ 深度 `SampleCounts`，请求 4 时
+    // 优先 4 → 再 2 → 否则回落 1 并告警。只硬编码 1 / 4 两档（`M2`）⇒ PSO 变体数 ×2 封顶。
+    // 必须在设备创建后、建靶/建 PSO 前调用（需要 IRenderDevice 查格式能力）。
+    Uint32 negotiate_sample_count(Uint32 requested)
+    {
+        if (requested <= 1)
+        {
+            return 1;
+        }
+        if (requested != 4)
+        {
+            asg::warn("[render_engine] MSAA {} 不是支持档位（只支持 1 / 4），按 1 处理", requested);
+            return 1;
+        }
+
+        const auto& color_info = device->GetTextureFormatInfoExt(TEX_FORMAT_RGBA8_UNORM_SRGB);
+        const auto& depth_info = device->GetTextureFormatInfoExt(TEX_FORMAT_D32_FLOAT);
+        const Uint32 supported =
+            static_cast<Uint32>(color_info.SampleCounts) & static_cast<Uint32>(depth_info.SampleCounts);
+
+        Uint32 actual = 1;
+        if ((supported & SAMPLE_COUNT_4) != 0)
+        {
+            actual = 4;
+        }
+        else if ((supported & SAMPLE_COUNT_2) != 0)
+        {
+            actual = 2;
+        }
+        if (actual != requested)
+        {
+            asg::warn("[render_engine] MSAA {} 不被支持（颜色∩深度 SampleCounts=0x{:x}），回落到 {}",
+                      requested, supported, actual);
+        }
+        return actual;
+    }
 
     // 创建 D3D11 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
     bool create_d3d11(void* window_handle, int width, int height, bool create_swap_chain = true)
@@ -329,6 +388,8 @@ struct RenderEngine::Impl
         color_desc.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
         color_desc.BindFlags = BIND_RENDER_TARGET;
         color_desc.Usage = USAGE_DEFAULT;
+        // v6 V6.4：采样数与 PSO 的 SmplDesc.Count 同源（都取 sample_count_）⇒ 一致由构造保证。
+        color_desc.SampleCount = sample_count_;
         device->CreateTexture(color_desc, nullptr, &offscreen_color);
         if (!offscreen_color)
         {
@@ -350,6 +411,8 @@ struct RenderEngine::Impl
         depth_desc.Format = TEX_FORMAT_D32_FLOAT;
         depth_desc.BindFlags = BIND_DEPTH_STENCIL;
         depth_desc.Usage = USAGE_DEFAULT;
+        // 深度靶同样按采样数建，且**不 resolve**（我们不读深度；与 VSG / DG Tutorial17 一致）。
+        depth_desc.SampleCount = sample_count_;
         device->CreateTexture(depth_desc, nullptr, &offscreen_depth);
         if (!offscreen_depth)
         {
@@ -359,6 +422,27 @@ struct RenderEngine::Impl
         if (!offscreen_dsv)
         {
             return false;
+        }
+
+        // v6 V6.4（MSAA）：多采样颜色靶**不能**作为 CopyTexture 的源（resolve 要求目标非多采样）
+        // ⇒ 额外建一张单采样靶承接 resolve，读回从它拷贝。sample_count == 1 时不建（构造性零扰动）。
+        // 格式与颜色靶同（都是 sRGB），故后续 staging 的格式无需随后端分叉（离屏路径源/目标同格式，
+        // 不涉及交换链那条「D3D 的 sRGB 只在 RTV 视图上」的 typeless 特例）。
+        if (sample_count_ > 1)
+        {
+            TextureDesc resolve_desc;
+            resolve_desc.Name = "OffscreenResolve";
+            resolve_desc.Type = RESOURCE_DIM_TEX_2D;
+            resolve_desc.Width = offscreen_width;
+            resolve_desc.Height = offscreen_height;
+            resolve_desc.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+            resolve_desc.BindFlags = BIND_RENDER_TARGET; // resolve 目标
+            resolve_desc.Usage = USAGE_DEFAULT;
+            device->CreateTexture(resolve_desc, nullptr, &offscreen_resolve);
+            if (!offscreen_resolve)
+            {
+                return false;
+            }
         }
 
         // 读回 staging 纹理：GL 后端只允许映射 USAGE_STAGING 纹理（DG DeviceContextGLImpl
@@ -391,10 +475,77 @@ struct RenderEngine::Impl
         return true;
         }
 
+    // v6 V6.4（MSAA）窗口路径：自建多采样颜色 + 深度靶（交换链图像是单采样，DG 的
+    // SwapChainDesc 无采样字段）。recipe 逐条照 `msaa_probe` 的 `P3`（四端实测通过）：
+    //   · ⚠️ **D3D 端颜色靶必须建 `TYPELESS`** + 用**显式 sRGB 的 RTV 视图**渲染：D3D 的交换链
+    //     图像本身不是 sRGB（sRGB 只在 RTV 视图上），而 `ResolveSubresource` 要求源/目标格式
+    //     **精确相同或 typeless**（`VerifyResolveTextureSubresourceAttribs`）⇒ 直接建
+    //     `RGBA8_UNORM_SRGB` 会被格式检查打回。VK / GL 的交换链图像本就是 sRGB ⇒ 直接 sRGB 建。
+    //   · `ClearValue.Format` 显式给 sRGB：typeless 资源靠它让 DG/后端知道清屏按哪个格式解析。
+    //   · 深度靶同采样数建、**不 resolve**（不读深度；MSAA 深度测试本身正确，`P2` 已定论）。
+    bool create_window_msaa_targets(int width, int height)
+    {
+        const bool is_d3d = (backend == Backend::D3D11 || backend == Backend::D3D12);
+
+        TextureDesc color_desc;
+        color_desc.Name = "WindowMsaaColor";
+        color_desc.Type = RESOURCE_DIM_TEX_2D;
+        color_desc.Width = static_cast<Uint32>(width);
+        color_desc.Height = static_cast<Uint32>(height);
+        color_desc.MipLevels = 1;
+        color_desc.Format = is_d3d ? TEX_FORMAT_RGBA8_TYPELESS : TEX_FORMAT_RGBA8_UNORM_SRGB;
+        color_desc.ClearValue.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+        color_desc.BindFlags = BIND_RENDER_TARGET;
+        color_desc.SampleCount = sample_count_;
+        device->CreateTexture(color_desc, nullptr, &window_msaa_color);
+        if (!window_msaa_color)
+        {
+            return false;
+        }
+
+        // 显式 sRGB 的 RTV 视图（typeless 靶**必须**给定视图格式；非 D3D 端与默认视图等价）。
+        TextureViewDesc color_view;
+        color_view.ViewType = TEXTURE_VIEW_RENDER_TARGET;
+        color_view.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+        window_msaa_color->CreateView(color_view, &window_msaa_rtv);
+        if (!window_msaa_rtv)
+        {
+            return false;
+        }
+
+        TextureDesc depth_desc;
+        depth_desc.Name = "WindowMsaaDepth";
+        depth_desc.Type = RESOURCE_DIM_TEX_2D;
+        depth_desc.Width = static_cast<Uint32>(width);
+        depth_desc.Height = static_cast<Uint32>(height);
+        depth_desc.MipLevels = 1;
+        depth_desc.Format = TEX_FORMAT_D32_FLOAT;
+        depth_desc.ClearValue.Format = TEX_FORMAT_D32_FLOAT;
+        depth_desc.BindFlags = BIND_DEPTH_STENCIL;
+        depth_desc.SampleCount = sample_count_;
+        device->CreateTexture(depth_desc, nullptr, &window_msaa_depth);
+        if (!window_msaa_depth)
+        {
+            return false;
+        }
+        window_msaa_dsv = window_msaa_depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+        return window_msaa_dsv != nullptr;
+    }
+
+    // 把窗口 MSAA 靶**就地**写进 fixed_target_（RecordTraversal 以观察指针持有它 ⇒ 不许换地址）。
+    void bind_window_msaa_target()
+    {
+        fixed_target_.rtv = window_msaa_rtv;
+        fixed_target_.dsv = window_msaa_dsv;
+        fixed_target_.width = static_cast<Uint32>(window_msaa_color->GetDesc().Width);
+        fixed_target_.height = window_msaa_color->GetDesc().Height;
+        use_fixed_target_ = true;
+    }
+
     // 组装 DgContext 并创建 RecordTraversal（窗口 / 离屏两模式共用）。
-    // offscreen_target 为 nullptr → 窗口模式（RecordTraversal 每帧从 swap_chain 现取目标）。
+    // fixed_target 为 nullptr → 窗口模式（RecordTraversal 每帧从 swap_chain 现取目标）。
     bool create_traversal(const backend::RenderTargetDesc& target_desc,
-                          const backend::RenderTarget* offscreen_target)
+                          const backend::RenderTarget* fixed_target)
     {
         DgContext dg_context{device.RawPtr(), context.RawPtr(), swap_chain.RawPtr(), sync_interval};
         switch (backend)
@@ -407,11 +558,9 @@ struct RenderEngine::Impl
         dg_context.target_desc = target_desc;
         // v4 F.2 分叉判定依据：DG GL 后端不按 draw 重放 per-draw 状态（gl_backend.md §8.5）。
         dg_context.legacy_gl = backend == Backend::OpenGL;
-        if (offscreen_target != nullptr)
-        {
-            dg_context.offscreen = true;
-            dg_context.offscreen_target = *offscreen_target;
-        }
+        // 固定靶：传**地址**（不拷贝）—— 靶结构由本 Impl 持有（`fixed_target_`），resize 时就地
+        // 改写即可让 RecordTraversal 看到新靶，无需任何更新入口。
+        dg_context.fixed_target = fixed_target;
 
         // E.1b/c：deferred contexts 已随各 create_*（D3D11/D3D12/Vulkan）在引擎创建时经
         // NumDeferredContexts 预创建（见各 create 注释）。把观察指针数组经 dg_context 交给
@@ -449,7 +598,7 @@ RenderEngine::RenderEngine(Backend backend) : impl_(std::make_unique<Impl>(backe
 RenderEngine::~RenderEngine() = default;
 
 bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync,
-                              uint32_t num_worker_threads)
+                              uint32_t num_worker_threads, const RenderSettings& settings)
 {
     if (impl_->initialized)
     {
@@ -459,6 +608,8 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // DG 引擎创建/枚举期会输出大量 info（如 Vulkan layers/extensions 清单）；在首个
     // 引擎创建前接管其日志回调，按 severity 映射进 asg Logger（info 默认隐藏）。
     install_dg_log_redirect();
+
+    // v6 V6.4（MSAA）：请求档位在此**只记录**，能力协商必须等设备就绪（见下方 negotiate）。
 
     // E.1b/c：OpenGL 无 deferred context，忽略 threads；其余后端在引擎创建时预分配。
     impl_->requested_worker_threads = 0;
@@ -510,7 +661,37 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
         target_desc.color_format = sc_desc.ColorBufferFormat;
         target_desc.depth_format = sc_desc.DepthBufferFormat;
     }
-    return impl_->create_traversal(target_desc, nullptr);
+
+    // v6 V6.4（MSAA）：设备已就绪 ⇒ 能力协商（颜色 ∩ 深度 SampleCounts，优先 4 → 再 2 →
+    // 否则 1 并告警）。窗口路径同样走这条口径（`M2`），协商结果与 PSO 采样数**同源**。
+    impl_->sample_count_ = impl_->negotiate_sample_count(settings.sample_count);
+    target_desc.sample_count = impl_->sample_count_;
+
+    // 窗口路径开 MSAA 的**唯一**手段：自建多采样靶（交换链图像是单采样）⇒ 帧内 resolve 回
+    // 后备缓冲（见 render_frame）。靶建不出来就**回落 1× 并告警**（不静默：PSO 与靶必须同采样数，
+    // 不一致 DG 会直接报错，回落是唯一能继续跑的选择）。
+    const backend::RenderTarget* fixed_target = nullptr;
+    if (impl_->sample_count_ > 1 && impl_->swap_chain != nullptr)
+    {
+        const auto& sc_desc = impl_->swap_chain->GetDesc();
+        if (!impl_->create_window_msaa_targets(static_cast<int>(sc_desc.Width),
+                                               static_cast<int>(sc_desc.Height)))
+        {
+            asg::warn("[render_engine] 窗口路径 MSAA {}× 靶创建失败 ⇒ 回落 1×",
+                      impl_->sample_count_);
+            impl_->sample_count_ = 1;
+            target_desc.sample_count = 1;
+        }
+        else
+        {
+            impl_->bind_window_msaa_target();
+            fixed_target = &impl_->fixed_target_;
+            asg::info("[render_engine] window msaa targets initialized {}x{} (msaa {}x)",
+                      sc_desc.Width, sc_desc.Height, impl_->sample_count_);
+        }
+    }
+
+    return impl_->create_traversal(target_desc, fixed_target);
 }
 
 uint32_t RenderEngine::num_deferred_contexts() const noexcept
@@ -525,7 +706,7 @@ UserShaderState RenderEngine::user_shader_state(const std::string& shader_file) 
 }
 
 bool RenderEngine::initialize_offscreen(int width, int height, void* native_window_handle_for_gl,
-                                        uint32_t num_worker_threads)
+                                        uint32_t num_worker_threads, const RenderSettings& settings)
 {
     if (impl_->initialized)
     {
@@ -573,6 +754,10 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
         return false;
     }
 
+    // v6 V6.4（MSAA）：设备已就绪 ⇒ 一次性完成能力协商（颜色 ∩ 深度 SampleCounts，优先 4 →
+    // 再 2 → 否则 1 并告警），结果写入 sample_count_（**单一真源**）——离屏靶与 PSO 都读它。
+    impl_->sample_count_ = impl_->negotiate_sample_count(settings.sample_count);
+
     impl_->sync_interval = 1; // 离屏不 Present，SyncInterval 无实际作用
     impl_->offscreen = true;
     if (!impl_->create_offscreen_targets(width, height))
@@ -584,15 +769,18 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     backend::RenderTargetDesc target_desc;
     target_desc.color_format = TEX_FORMAT_RGBA8_UNORM_SRGB;
     target_desc.depth_format = TEX_FORMAT_D32_FLOAT;
-    backend::RenderTarget target;
-    target.rtv = impl_->offscreen_rtv;
-    target.dsv = impl_->offscreen_dsv;
-    target.width = impl_->offscreen_width;
-    target.height = impl_->offscreen_height;
-    const bool created = impl_->create_traversal(target_desc, &target);
+    target_desc.sample_count = impl_->sample_count_;
+    // 固定靶**就地**组装在 Impl 成员上（RecordTraversal 只持它的地址，见 fixed_target_ 注释）。
+    impl_->fixed_target_.rtv = impl_->offscreen_rtv;
+    impl_->fixed_target_.dsv = impl_->offscreen_dsv;
+    impl_->fixed_target_.width = impl_->offscreen_width;
+    impl_->fixed_target_.height = impl_->offscreen_height;
+    impl_->use_fixed_target_ = true;
+    const bool created = impl_->create_traversal(target_desc, &impl_->fixed_target_);
     if (created)
     {
-        asg::info("[render_engine] offscreen targets initialized {}x{}", width, height);
+        asg::info("[render_engine] offscreen targets initialized {}x{} (msaa {}x)", width, height,
+                  impl_->sample_count_);
     }
     return created;
 }
@@ -618,9 +806,26 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
         return {};
     }
 
-    // 读回：color → staging → Map。GL 后端只允许映射 USAGE_STAGING 纹理（见
-    // DeviceContextGLImpl::MapTextureSubresource），故四端统一走这条路径。
-    CopyTextureAttribs copy_attribs(impl_->offscreen_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+    // 读回：color →（MSAA 档：先 resolve）→ staging → Map。GL 后端只允许映射 USAGE_STAGING
+    // 纹理（见 DeviceContextGLImpl::MapTextureSubresource），故四端统一走这条路径。
+    //
+    // v6 V6.4（MSAA）：采样数 > 1 时颜色靶是多采样的，而 resolve 要求源多采样 / 目标非多采样，
+    // CopyTexture 也读不了多采样源 ⇒ 先 `ResolveTextureSubresource` 到单采样靶，再从它拷贝。
+    // `sample_count == 1` 时不建 resolve 靶、不进本分支（零扰动是构造性的，不靠测）。
+    ITexture* readback_src = impl_->offscreen_color.RawPtr();
+    if (impl_->offscreen_resolve)
+    {
+        ResolveTextureSubresourceAttribs resolve_attribs;
+        // **显式指定格式**：源/目标格式相同时本可留 UNKNOWN，但 D3D 的多采样靶是 typeless 时
+        // 会按「目标视图的格式」解析 ⇒ 留空可能落到 UNORM（**编码空间**平均、中间值变 128）。
+        // 四端口径统一在线性空间（`C69`/`C71` 实测），故这里钉死 sRGB 格式。
+        resolve_attribs.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+        impl_->context->ResolveTextureSubresource(impl_->offscreen_color, impl_->offscreen_resolve,
+                                                  resolve_attribs);
+        readback_src = impl_->offscreen_resolve.RawPtr();
+    }
+
+    CopyTextureAttribs copy_attribs(readback_src, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                     impl_->offscreen_staging,
                                     RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     impl_->context->CopyTexture(copy_attribs);
@@ -683,6 +888,12 @@ bool RenderEngine::is_offscreen() const noexcept
     return impl_->offscreen;
 }
 
+uint32_t RenderEngine::sample_count() const noexcept
+{
+    // 未初始化时 Impl 的初值即 1（与 RenderSettings 默认一致）——不虚构"已协商"的状态。
+    return static_cast<uint32_t>(impl_->sample_count_);
+}
+
 bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
@@ -693,6 +904,25 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
     // 场景为空（view == nullptr）时 RecordTraversal::record 直接返回，不做任何 GL 动作
     //（不初始化/清屏/Flush），见 record_traversal.cpp 注释。首个带 view 的帧才完成惰性初始化。
     const bool recorded = impl_->traversal->record(view);
+
+    // v6 V6.4（MSAA）窗口路径：本帧画在**自建多采样靶**上 ⇒ Present 前必须先 resolve 到交换链
+    // 后备缓冲（否则屏幕上是上一帧/空白）。
+    // ⚠️ `attribs.Format` **必须显式填 sRGB**（`P3` 实测硬约束 ①）：D3D 端源是 typeless、目标
+    // 后备缓冲纹理是 `RGBA8_UNORM`，不给格式 DG 会按 UNORM 解析 ⇒ **编码空间平均**（中间值变
+    // 128）。VK/GL 两端源/目标都是 sRGB，显式给同值等价于默认行为。
+    if (recorded && impl_->window_msaa_color != nullptr && impl_->swap_chain != nullptr)
+    {
+        ITextureView* back_buffer = impl_->swap_chain->GetCurrentBackBufferRTV();
+        if (back_buffer != nullptr)
+        {
+            ResolveTextureSubresourceAttribs attribs;
+            attribs.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            attribs.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            attribs.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+            impl_->context->ResolveTextureSubresource(impl_->window_msaa_color,
+                                                      back_buffer->GetTexture(), attribs);
+        }
+    }
 
     // ⚠️ Present 与"是否画了内容"**解耦**：即使本帧无内容也照常 Present —— 跳过 Present 会改变
     // 交换链状态机（2026-09 的 GL 修复正是**删掉**了 set_skip_next_present 那条路），不能为了
@@ -712,7 +942,32 @@ void RenderEngine::resize(int width, int height)
     {
         return;
     }
+    // 交换链自己 resize（traversal 转发）；窗口 MSAA 档的自建靶**不跟交换链**，必须在这里重建。
     impl_->traversal->resize(width, height);
+
+    // v6 V6.4（MSAA）窗口路径：靶尺寸跟窗口 ⇒ 按新尺寸重建，并**就地**更新 fixed_target_
+    //（RecordTraversal 拿的是地址 ⇒ 自动生效，无需通知它）。
+    if (impl_->sample_count_ > 1 && impl_->swap_chain != nullptr)
+    {
+        // 先切断 traversal 对旧视图的引用，再释放：任何时刻都不留悬垂 raw 指针（record 见
+        // rtv == nullptr 即本帧不画，见 record_traversal.cpp）。
+        impl_->fixed_target_.rtv = nullptr;
+        impl_->fixed_target_.dsv = nullptr;
+        impl_->window_msaa_rtv = nullptr;
+        impl_->window_msaa_dsv = nullptr;
+        impl_->window_msaa_color = nullptr;
+        impl_->window_msaa_depth = nullptr;
+
+        if (!impl_->create_window_msaa_targets(width, height))
+        {
+            asg::error("[render_engine] 窗口 MSAA 靶在 resize({}x{}) 后重建失败；本引擎停止渲染",
+                       width, height);
+            return;
+        }
+        impl_->bind_window_msaa_target();
+        asg::info("[render_engine] window msaa targets resized {}x{} (msaa {}x)", width, height,
+                  impl_->sample_count_);
+    }
 }
 
 bool RenderEngine::is_initialized() const noexcept

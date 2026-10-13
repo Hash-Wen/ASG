@@ -3,6 +3,7 @@
 #include <string>
 
 #include <asg/backend/render_engine.h>
+#include <asg/state/render_settings.h>
 
 namespace asg
 {
@@ -38,6 +39,12 @@ struct WindowTraits
     // 渲染 worker 线程数（里程碑 E.1b：>0 时创建对应数量的 deferred context 供并行
     // 录制；0 = 单线程现状）。OpenGL 后端无 deferred context，会忽略该值并告警。
     int num_worker_threads = 0;
+
+    // 引擎级渲染设置（v6 V6.4）：本结构只做**载体**，实际生效值（能力协商后的采样数）
+    // 存在 `RenderEngine::Impl` 里（`M3`，不新增第二处真源）。
+    // 窗口路径开 MSAA 由引擎自建多采样靶 + 帧内 resolve 回后备缓冲实现（交换链图像是单采样）；
+    // 靶创建失败或档位不支持时回落并告警，实际值见 `RenderEngine::sample_count()`。
+    RenderSettings render_settings;
 };
 
 } // namespace asg

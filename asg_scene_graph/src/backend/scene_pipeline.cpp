@@ -309,6 +309,10 @@ bool ScenePipeline::create()
     // 颜色/深度格式，离屏模式 = 离屏纹理格式（见 RenderEngine::initialize_offscreen）。
     pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
     pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+    // v6 V6.4（MSAA）：PSO 的采样数**必须与所绑 RTV/DSV 一致**（DG 会把不一致当错误，不静默）
+    // ⇒ 取渲染目标描述里的同一份值（离屏 = 能力协商后的实际值，见 RenderEngine::Impl）。
+    // 1（默认）时与原来完全一致 ⇒ 变体行为零扰动。T1 复用本模板 ⇒ 自动同采样数。
+    pso_ci.GraphicsPipeline.SmplDesc.Count = static_cast<Diligent::Uint8>(target_desc_.sample_count);
     pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     // 剔除与绕序见下方"两份内置 PSO"处统一设置（FrontCounterClockwise 显式设 True）。
     pso_ci.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = Diligent::True;
@@ -763,6 +767,8 @@ void ScenePipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vie
         pso_ci.GraphicsPipeline.NumRenderTargets = 1;
         pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
         pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+        // v6 V6.4（MSAA）：同主 PSO——采样数必须与所绑靶一致。
+        pso_ci.GraphicsPipeline.SmplDesc.Count = static_cast<Diligent::Uint8>(target_desc_.sample_count);
         pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         // 关深度测试：本遍在清屏后、物体前画，无需深度比较（也不碰反深度约定）。
         pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::False;

@@ -9,6 +9,11 @@
 //   viewer -m d3d12
 //   viewer -m gl
 //   viewer -m vk
+//
+// MSAA（v6 V6.4，默认关闭）：
+//   viewer -m d3d12 --msaa 4  # 4× 多采样（窗口路径：引擎自建多采样靶 + resolve 回后备缓冲）
+//   ⚠️ 只支持 1 / 4 两档；后端不支持时引擎**回落并告警**，实际生效值打印在启动日志里
+//      （`[render_engine] window msaa targets initialized ... (msaa 4x)`）。
 
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
@@ -19,7 +24,9 @@
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/state/render_settings.h>
 
+#include <cstdlib>
 #include <cstring>
 
 namespace
@@ -50,6 +57,20 @@ asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
         }
     }
     return asg::RenderEngine::Backend::OpenGL;
+}
+
+// 解析 `--msaa N`（对齐 `scene_diff --msaa`；默认 1 = 关闭）。非数字/缺值按默认处理。
+uint32_t parse_msaa(int argc, char* argv[])
+{
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--msaa") == 0)
+        {
+            const int value = std::atoi(argv[i + 1]);
+            return value > 1 ? static_cast<uint32_t>(value) : 1u;
+        }
+    }
+    return 1u;
 }
 
 // 构建场景：两个彩色三角形（C1 分离数组：位置/颜色各一个 vec3 数组），位置与
@@ -104,6 +125,8 @@ int main(int argc, char* argv[])
     // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定（默认 OpenGL）。
     auto viewer = asg::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
+    // v6 V6.4：MSAA 走 `WindowTraits::render_settings`（引擎级渲染设置的载体）。
+    viewer->window_traits().render_settings.sample_count = parse_msaa(argc, argv);
     viewer->set_view(camera, build_scene());
 
     // B3：注册事件处理器——CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。

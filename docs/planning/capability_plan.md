@@ -116,7 +116,7 @@
 | **资源上行线程安全 + 驻留预算/回收**：后台线程可安全送入几何/纹理；缓存不持裸指针；内存有上限与回收 | ③ 原生语义 + ② DG 约束 | `→ audit/backend/` + `backlog.md` 2026-09-12 P1 第 5 项 |
 | 实例化绘制（同几何多实例一次提交） | ① VSG `InstanceNode` / `InstanceDraw` / `InstanceDrawIndexed` | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 8 项 |
 | 天空盒（可用 `Texture2DArray` + slice 绕开 cubemap） | ② 实测结论（bindless 不成立 → 走 array） | `verification/dg_resource_arrays.md` |
-| 抗锯齿（基座留口）：`sample_count` 可设 + **MSAA 需 resolve 后再读回**（对拍依赖读回） | ② DG 能力 + ③ 原生语义 | `→ audit/backend/` + `backlog.md` 2026-09-12 P2 第 6 项 |
+| 抗锯齿（基座留口）：`sample_count` 可设 + **MSAA 需 resolve 后再读回**（对拍依赖读回） | ② DG 能力 + ③ 原生语义 | ✅ **已落地（`V6.4`，2026-10-13 `C72`+`C73`+`C75`）**：`RenderSettings` + 能力协商回落 + 离屏靶/`resolve` + PSO 采样数同源 + **窗口路径**（自建多采样靶 + 帧内 resolve 回后备缓冲）+ `viewer` / `gl_minimal` 的 `--msaa`；⚠️ **窗口路径无读回通道 ⇒ 无逐像素判据**（由 `gpu_msaa_*_window` + 人眼守）⇒ `planning/msaa.md`（§6.1 判据修订 / **§13 窗口口径**）+ `verification/msaa.md` §5.1 / §5.2 + `backlog.md` 2026-09-12 P2 第 6 项 |
 | 阴影（有向光阴影贴图起步） | ① 无直接对应（属 asg 扩展） | `→ audit/backend/` |
 | 多视口 / 多相机 | ① VSG `View` 架构 | `→ audit/app/` |
 

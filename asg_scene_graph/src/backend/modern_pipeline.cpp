@@ -299,6 +299,9 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
     pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
     pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+    // v6 V6.4（MSAA）：PSO 采样数必须与所绑 RTV/DSV 一致（DG 把不一致当错误，不静默）⇒
+    // 取渲染目标描述里的同一份值（离屏 = 能力协商后的实际值）。默认 1 ⇒ 行为零扰动。
+    pso_ci.GraphicsPipeline.SmplDesc.Count = static_cast<Diligent::Uint8>(target_desc_.sample_count);
     pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     // 剔除（v4 收官欠账）：double_sided → 不剔除；否则背面剔除（闭合实体省一半光栅化）。
     // **FrontCounterClockwise 必须显式设置**：D3D 默认 False（顺时针为正面）、GL 默认逆时针为正面
@@ -529,6 +532,8 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
         pso_ci.GraphicsPipeline.NumRenderTargets = 1;
         pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
         pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
+        // v6 V6.4（MSAA）：同材质 PSO——采样数必须与所绑靶一致。
+        pso_ci.GraphicsPipeline.SmplDesc.Count = static_cast<Diligent::Uint8>(target_desc_.sample_count);
         pso_ci.GraphicsPipeline.PrimitiveTopology = Diligent::PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         // **关深度测试**：本遍在清屏后、物体前画，无需深度比较 ⇒ 也不碰反深度约定（无跨端差异源）。
         pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = Diligent::False;

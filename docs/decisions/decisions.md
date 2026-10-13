@@ -151,6 +151,7 @@
 | D52 | **否决** AI 提出的"运行时纹理图集 / CPU 合成"降级方案 | 09-06 | 改为继续查根因（"拒绝治标"）→ `troubleshooting/gl_backend.md` §8.4 |
 | D53 | 多线程：**deferred context 分块录制**，GL 明确不支持并警告忽略 | 09-07 | 实测 GL 反而最快（因其单线程直录）→ 已落地（CHANGELOG 里程碑 E） |
 | D78 | 外源 shader 接入**分轨**：T1 契约轨（四端）/ T2 轨（仅 VK/D3D11/D3D12）；T2a 首期以**材质级** `Material::shader`（文件名，相对 `shaders/`）落地，GL 端**显式拒绝**并回退内置 | 09-11 | 用户 PS 在 GL 端无法直接复用（`g_base_tex` vs `g_tex` + 顶点 slice）；分轨边界见 `reference/shader_contract.md` §1/§8 → 已落地（CHANGELOG v4 F.4b-2） |
+| **D103** | **`V6.4` MSAA 落地口径拍板**（`M1`~`M4`；`M0` = 默认关闭、`M5` 已随探针自动关闭）：① **范围 = 两步走**（**先离屏**，窗口路径作第二步）；② **档位 = 硬编码 `1/4`**，能力查询（颜色 ∩ 深度 `SampleCounts`）**仅用于校验/回落**（优先 4 → 再 2 → 否则回落 1 并 `warn`）⇒ PSO 变体数 **×2** 封顶（⚠️ **2026-10-13 `C72` 修订**：采样数**不进** PSO 变体键 —— `ScenePipeline`/`ModernPipeline` 是**每引擎一个实例**，采样数在实例内是常量 ⇒ 无 ×2；改由 `RenderTargetDesc::sample_count` 单一真源驱动 `SmplDesc.Count`，见 `planning/msaa.md` §12）；③ **配置 = `RenderSettings{sample_count}` 值类型**，挂 `WindowTraits::render_settings`（窗口入口）+ `initialize_offscreen(..., settings)` 形参（离屏入口），实际生效值**单一真源 = `RenderEngine::Impl::sample_count_`**，**不挂 `View`**（MSAA 是渲染靶属性，靶属 `RenderEngine`）；④ **`render_to_image` / `render_frame` 仅 `sample_count > 1` 进 resolve 分支**（零扰动是**构造性**的，不靠测） | 10-13 | 用户拍板（四项**均取评估页建议**）。依据：`P0` 探针四问已全部定论（CHANGELOG `C69`/`C71` —— 四端 sRGB resolve **全线性**、多采样深度靶四端可用、**窗口路径同理**、**非边缘区域与 1× 逐位相同** ⇒ 既有对拍基线**不必重建**）；⚠️ `P3` 另逼出**两条强制实现约束**（D3D 端多采样颜色靶建 `TYPELESS` + 显式 sRGB RTV 视图 + resolve 显式填 `Format`；读回 staging 须随后备缓冲纹理格式）⇒ 详述 = `planning/msaa.md` §5 / §8、`verification/msaa.md` §4.1/§5。✅ **落地状态：两步均已收口**（`C72` 离屏 / `C73` 窗口读回口径 / `C75` 窗口路径 + `--msaa`）⇒ **`V6.4` 完成**；⚠️ 唯一遗留 = 窗口路径**无读回通道 ⇒ 无逐像素判据**（窗口口径见 `planning/msaa.md` **§13**） |
 
 ---
 
@@ -234,6 +235,7 @@
 | D34~D43 Status/Result | `reference/vsg_migration/01_core_mapping.md`「Status/Result」、`audit/core/` |
 | D44~D47 多后端 | `decisions/architecture.md` ADR-001、`AGENTS.md` §2 |
 | D48~D52 GL 定性与分道 | `troubleshooting/gl_backend.md` §8.3~§8.5、`planning/roadmap_v4.md` |
+| D103 MSAA 落地口径 | `planning/msaa.md` §5/§8/§10/§11、`verification/msaa.md` §4.1/§5 |
 | D53 deferred 并行 | CHANGELOG 里程碑 E、`planning/archive/roadmap_v3.md` §2.2 |
 | D60 相机 AABB | CHANGELOG「ST 收尾」、`examples/model_viewer/main.cpp` |
 | D62 shader 外置 | `planning/archive/roadmap_v3.md` §3 D4（局部编号） |

@@ -24,6 +24,7 @@
 | `dg_resource_arrays.md` | DG 资源数组 / descriptor indexing 支持度实测（L0~L3 × 四端 + 5 条能力断言） |
 | `diligentfx_ibl.md` | DiligentFX IBL 预计算四端**实跑**实测（BRDF LUT / 两个 cube 的像素级断言） |
 | `ddx_convention.md` | `ddx / ddy` 四端**导数约定**实测：GL 的 `ddy` 整体取反（D3D/VK 为 y 向下）+ MSAA 4× 一致性 + 对步 2 TBN 的处置与复核触发条件 |
+| `msaa.md` | **MSAA 语义（四端实测）**：`P1` sRGB 靶 resolve 空间（四端线性）/ `P2` 多采样深度靶 / `P3` **窗口路径**（默认 FBO）+ 两条实现硬约束 / `P4` 读回口径（非边缘逐位相同）/ **`P4-window` 窗口路径读回口径**（§4.2）+ 生产路径 §5.1 |
 
 ---
 
@@ -48,7 +49,7 @@
 | **T1 复刻内置 = 逐位一致**——ABI 路径零偏差的判定锚点（阶段③ `[replica] builtin vs t1: max=0` × 4 端；跨运行 MD5 亦逐位相同） | v4 F.4b-4（2026-09-11） | 同上。**复现（自证，一条命令）**：`scene_diff --scene t1`（四端）→ 看 `[replica]` 行 | 现行 |
 | T1 契约校验负例：拼错 ABI 符号（`pls_sample_bass`）/ 用户源声明契约资源名（`g_base_tex`）均被加载期精确拒绝 | v4 F.4b-4（2026-09-11） | 同上；可用 `scene_diff --scene custom --shader <file>` 复现 | 现行 |
 | **用户 shader 落地判据**：`UserShaderState` 三态（not-requested / active / rejected）+ `scene_diff --expect active\|rejected`——把"真生效"与"被拒回退内置"变为**机器可判定**；堵掉"`--shader` 被静默拒绝仍报 PASS（exit 0）"的假绿通道 | v4 F.4 收尾（2026-09-11） | `CHANGELOG.md` v4 F.4 收尾节。**一条命令复现**：`scene_diff --scene t1`（四端 4× `state=active -> OK`）；负例：`--scene custom --shader user/_bad_typo.hlsl --backends vk --expect rejected` → exit 0；**反证**：去掉 `--expect rejected` → exit 1 | 现行 |
-| **CTest `gpu` 集成组**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/`。**条数演进**：v4 F.4 收尾时 **15 条**（全量 18/18）→ V5.6 后 **31 条**（增 `gpu_ibl_*` / `gpu_dgarrays_*` / `gpu_uv_tiled` / `gpu_lights_ab`）→ v6 批次 3 步 1 增 `gpu_ao_*` → 步 2 前置增 `gpu_ddx_*`（6 条）⇒ **现 45 条**（⚠️ 2026-10-12 `C64`：`gpu_uv_tiled` 已随桥摘除**注销**）；非 GPU 组 **20** 条（全量 **65**） | v4 F.4 收尾（2026-09-11），条数更新 **2026-10-12** | `CHANGELOG.md` v4 F.4 收尾节（15 条时清单）。**一条命令**：`ctest -C Debug -L gpu`（**≈360 s**）；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
+| **CTest `gpu` 集成组**：T1/T2 正例 + 2 条契约负例（`--expect rejected`）+ GL 拒 T2（`WILL_FAIL`）+ 4 场景 × `--threads 0/4` 回归；fixture 入库 `asg_verification/scene_diff/fixtures/`。**条数演进**：v4 F.4 收尾时 **15 条**（全量 18/18）→ V5.6 后 **31 条**（增 `gpu_ibl_*` / `gpu_dgarrays_*` / `gpu_uv_tiled` / `gpu_lights_ab`）→ v6 批次 3 步 1 增 `gpu_ao_*` → 步 2 前置增 `gpu_ddx_*`（6 条）⇒ v6 `V6.4` MSAA 增 `gpu_msaa_*` **8 条**（4 离屏 + 4 窗口）+ `gpu_msaa_diff_*` / `gpu_msaa_resolve*` **4 条** ⇒ **现 57 条**（⚠️ 2026-10-12 `C64`：`gpu_uv_tiled` 已随桥摘除**注销**）；非 GPU 组 **21** 条（全量 **78**） | v4 F.4 收尾（2026-09-11），条数更新 **2026-10-13** | `CHANGELOG.md` v4 F.4 收尾节（15 条时清单）。**一条命令**：`ctest -C Debug -L gpu`（**57 条实测 271.8 s**，2026-10-13 视角环 6→3 后；此前 45 条 / 6 方位 = 378 s）；**成本长尾仍是 `scene_diff` 四端 × 视角类**用例 —— 单条 **10~13 s**（6 方位时 15~19 s），其中 **固定开销 5~7 s（建引擎 / 载资产 / IBL 烘焙，与视角数无关）+ 每方位 ≈2.3 s** ⇒ 继续砍视角**边际收益已很小**；`gpu_msaa_*` 12 条合计 <15 s；用例定义见 `asg_verification/CMakeLists.txt` | 现行 |
 | **T1-P4 扩展成本试算 + 收敛结论**（额外纹理**不做**／ABI core **冻结**／扩展走 T2 自声明轨；仅落地自定义 uniform 作**验证实例**） | v4 F.4 收尾（2026-09-11） | `decisions.md` **D82**；`planning/t1_contract_abi.md` §6/§8；结论摘要见 `uniform_cost.md` | 现行 |
 | **自定义 uniform 验证实例（R4 实测）**：19 个文件 / GL stride 64→80（**+25% 顶点带宽**）/ 现代端槽 176→192B；**默认恒等零扰动**（`gpu` 17/17、全量 20/20）；A/B 双向断言 | v4 F.4 收尾（2026-09-11） | `uniform_cost.md`；用例 `gpu_t1_params_set` / `gpu_t1_params_identity`（`asg_verification/CMakeLists.txt`）；契约 `reference/shader_contract.md` §13 | 现行 |
 | **DG 资源数组支持度**（L0~L3 × 四端；bindless 路线不成立） | 2026-09-11 调研 | `dg_resource_arrays.md`；能力断言 `ctest -R dgarrays`（5 条，全量 25/25） | 现行 |
@@ -64,6 +65,7 @@
 | ⚠️ **桥仓三种连接方式**（**历史记录：桥已整体摘除 = `C64`，2026-10-12**）—— 总集 `add_subdirectory` / 发布态 `find_package` / **开发态 `FETCHCONTENT_SOURCE_DIR_ASG`**：两种独立模式 **configure + build 均 EXIT=0**（开发态直接从源码树编出 `asgd.dll` 50.4 MB） | v5 **V5.2.3**（2026-10-08） | 本表；`asg_data_bridge/README.md`「与库仓的连接」；CHANGELOG **C31**。**复现**：见该节两条命令（开发态另需 `-DVCPKG_MANIFEST_FEATURES=dev-library-from-source`） | 现行 |
 | **`ddx / ddy` 四端导数约定（GL 取反）**：`ddx(world)` / `ddx(uv)` 四端与解析值**逐位相同**（`0.000e+00`，探针自证）；D3D11/D3D12/VK 的 `ddy` 沿屏幕 y **向下**（HLSL 语义），**GL 整体取反**（`NDC.YtoVScale` 亦为 `+0.5` vs 其余 `-0.5`）⇒ 由 `ddx/ddy` 推出的 `T` / `B` 在 GL 上**同时反向**（手性 `dot(cross(T,B),N)` 四端同为 `-1`，故手性相同 **不代表** 基向量相同）；**MSAA 4× 与 1× 逐值一致**（四端） | v6 批次 3 步 2 前置（2026-10-12） | **`verification/ddx_convention.md`**（完整表 + 方法 + 处置 + 复核触发条件）。**复现**：`ddx_probe -m d3d11\|d3d12\|gl\|vk [--msaa 4]`；`ctest -L gpu -R gpu_ddx`（6 条） | 现行 |
 | ⚠️ **包导出探针 2：三关全通 + 写侧落盘**（**历史记录：桥已摘除 = `C64`；`asg::db::write_png` 现为库内 `asg::write_png`，`find_package(asg_data_bridge)` 已不存在**）—— 仅用 install 产物（`find_package(asg)` + ~~`find_package(asg_data_bridge)`~~）⇒ configure ✓ / build ✓ / **run `PROBE OK`** ✓，`asg::db::write_png` **落盘 PNG（84 B）**；**坑③回归**：显式 `CMAKE_CONFIGURATION_TYPES=Debug;MinSizeRel;RelWithDebInfo`（**只装了 Debug**）⇒ Configuring / Generating done ✓（包配置的**目标属性** `MAP_IMPORTED_CONFIG_*` 生效） | v5 **V5.2.5**（2026-10-08） | 本表；坑③说明见 `cmake/consumer_template/CMakeLists.txt`；CHANGELOG **C31** | 现行 |
+| **窗口路径 MSAA 的读回口径（`P4-window-*`）**：`1×` 直渲读回 vs `4×` resolve 到**交换链后备缓冲**后读回 ⇒ 四端 **`out_of_band = 0`**（非边缘逐位相同）、差异 **200/57600 = 0.35%**（GL 280/57600 = 0.49%）、最远距对角线 **0.20 px**（GL 0.29 px）⇒ 「**既有对拍基线不必重建**」这条结论**在后备缓冲这条路上同样成立**（此前只在离屏纹理上证过）。**不新增门禁用例**：复用 `P3` 的同一次开窗运行，加固既有 4 条 `gpu_msaa_*_window`（合计 **≈2.3 s**）；`P4-window-interior-identical` 同时进**自判** | v6 `V6.4` 第二步（2026-10-13） | **`verification/msaa.md` §4.2**。**复现**：`msaa_probe --window -m d3d11\|d3d12\|gl\|vk --msaa 4`（看 `[probe] P4-window` 行）；`ctest -C Debug -R _window`（4 条） | 现行 |
 
 ---
 
@@ -101,7 +103,7 @@
 | external **11 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
 | audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
-| **gpu 46 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（≈370 s） |
+| **gpu 57 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（**≈272 s**，2026-10-13 实测；视角环 6→3 后） |
 | 演示出窗（四例，**非门禁**） | 画面正确性 = **人眼抽验** | 本机（需 GPU） | 用户 | `asg_examples` 四 exe（V5.3.3） |
 
 **两条硬约束**（均为实测教训）：

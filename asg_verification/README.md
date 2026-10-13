@@ -30,11 +30,11 @@ DG 能力探针。6 个目标**全部服务于 CTest 的 `gpu` 组**（其中 **
 
 ```bash
 # GPU 集成与回归（在总集构建目录下；产物在 .build/bin/<配置>/）
-ctest --preset default -C Debug -L gpu                # 45 条
+ctest --preset default -C Debug -L gpu                # 57 条
 ctest --preset default -C Debug -L gpu -R gpu_ibl     # 只跑 IBL 探针组
 
 # 单个工具（各自的 --help / 长注释是权威用法）
-scene_diff --scene toycar --views 6 --out <目录>
+scene_diff --scene toycar --views 3 --out <目录>
 dg_array_probe -m d3d11|d3d12|gl|vk [--runtime-arrays] [--expect L0-single=ok,...]
 ibl_probe      -m d3d11|d3d12|gl|vk [--expect P0-renderer=ok,...]
 gl_minimal     [-m d3d11|d3d12|gl|vk]
@@ -43,8 +43,10 @@ material_diff
 ```
 
 > ⚠️ **门禁强度不随默认值降低**：`scene_diff` 的默认是"给人看"的简单模式（`--views 1`），门禁在
-> `CMakeLists.txt` 里**写死** `--views 6`（**只此一处**）—— 单张正面会让"只在特定角度可见"的缺陷假绿
-> （实测代价：GL 侧头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
+> `CMakeLists.txt` 里**写死** `--views 3`（**单一真源 = `_sd_gate_views`，只此一处**）—— 单张正面会让
+> "只在特定角度可见"的缺陷假绿（实测代价：GL 侧头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
+> 2026-10-13 由 **6 降 3**（省一半渲染时间）：依据 —— 缺陷靠**任一非正面**方位即可暴露（两次实测翻车
+> 都在 view 1..5 的任意侧后视角上现形），6 方位边际收益递减，真正的兜底是**人眼看落盘 PNG**。
 
 ## 独立构建（第 5 仓形态）
 

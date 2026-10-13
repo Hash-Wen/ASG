@@ -96,20 +96,20 @@ struct RecordTraversal::Impl
     IDeviceContext* context = nullptr;
     ISwapChain* swap_chain = nullptr;
 
-    // F.1 离屏渲染：offscreen = true 时目标是固定离屏纹理，且不做 Present。
-    bool offscreen = false;
-    backend::RenderTarget offscreen_target{};
+    // 固定渲染靶（观察指针，不持有）：非空 ⇒ 本帧渲染到它（F.1 离屏 / v6 `V6.4` 窗口 MSAA），
+    // 否则每帧从交换链现取后备缓冲。见 DgContext::fixed_target 注释（含"不决定是否 Present"）。
+    const backend::RenderTarget* fixed_target = nullptr;
 
     // 渲染路径（提交策略；构造期创建对象，资源在首个带 view 的帧惰性创建）。
     std::unique_ptr<backend::RenderPath> path;
 
-    // 解析本帧渲染目标：窗口模式每帧现取交换链 back buffer（resize 后自动跟随尺寸）；
-    // 离屏模式返回固定离屏目标。
+    // 解析本帧渲染目标：有固定靶就用它（离屏 / 窗口 MSAA）；否则每帧现取交换链 back buffer
+    //（resize 后自动跟随尺寸）。
     backend::RenderTarget resolve_target() const
     {
-        if (offscreen)
+        if (fixed_target != nullptr)
         {
-            return offscreen_target;
+            return *fixed_target;
         }
         backend::RenderTarget target;
         if (swap_chain != nullptr)
@@ -130,8 +130,7 @@ RecordTraversal::RecordTraversal(const DgContext& dg_context) : impl_(std::make_
     impl_->device = dg_context.device;
     impl_->context = dg_context.context;
     impl_->swap_chain = dg_context.swap_chain;
-    impl_->offscreen = dg_context.offscreen;
-    impl_->offscreen_target = dg_context.offscreen_target;
+    impl_->fixed_target = dg_context.fixed_target;
 
     // 创建渲染路径（唯一分叉判定点）：此时 dg_context 的 worker 观察指针仍有效，路径内部
     // addref 保存（RenderEngine 的 raw 数组是栈 buffer，本构造返回后即失效，见
@@ -156,8 +155,11 @@ UserShaderState RecordTraversal::user_shader_state(const std::string& shader_fil
 
 void RecordTraversal::resize(int width, int height)
 {
-    // 离屏模式目标尺寸固定（由 initialize_offscreen 指定），无交换链可 resize。
-    if (impl_->swap_chain && !impl_->offscreen)
+    // 交换链尺寸：窗口 MSAA 档**也有固定靶**（自建多采样靶），但它仍要 Present 到交换链 ⇒
+    // 不能因为"有固定靶"就跳过这里的 Resize。离屏档的交换链只有 GL 后端存在（DG 无「无窗口
+    // 创建设备」API，见 create_opengl 注释），它不参与呈现，resize 它无害。
+    // 固定靶本身由 RenderEngine 负责按新尺寸重建（就地改写，无需通知本类）。
+    if (impl_->swap_chain != nullptr)
     {
         impl_->swap_chain->Resize(static_cast<Uint32>(width), static_cast<Uint32>(height));
     }
@@ -169,8 +171,8 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     {
         return false;
     }
-    // 窗口模式必须有交换链；离屏模式（F.1）由 DgContext::offscreen_target 提供目标。
-    if (!impl_->offscreen && !impl_->swap_chain)
+    // 两种目标来源至少要有一个：固定靶（F.1 离屏 / v6 V6.4 窗口 MSAA）或交换链（窗口模式）。
+    if (impl_->fixed_target == nullptr && impl_->swap_chain == nullptr)
     {
         return false;
     }

@@ -29,6 +29,9 @@ struct RenderTargetDesc
 {
     Diligent::TEXTURE_FORMAT color_format = Diligent::TEX_FORMAT_UNKNOWN;
     Diligent::TEXTURE_FORMAT depth_format = Diligent::TEX_FORMAT_UNKNOWN;
+    // v6 V6.4（MSAA）：渲染目标采样数，PSO 的 `SmplDesc.Count` 与之**必须一致**（DG 会按
+    // 错误处理不一致，不静默）。1 = 关闭（默认，零扰动）。由 RenderEngine 能力协商后写入。
+    Diligent::Uint32 sample_count = 1;
 };
 
 // 一帧的渲染目标（视图 + 尺寸）：窗口 = 交换链当前 back buffer；离屏 = 离屏纹理。
@@ -66,11 +69,14 @@ struct DgContext
     // 渲染目标格式（PSO 创建用）：窗口 / 离屏两模式都由 RenderEngine 计算后传入。
     backend::RenderTargetDesc target_desc;
 
-    // F.1 离屏渲染：offscreen = true 时 RecordTraversal 渲染到 offscreen_target 且不
-    // Present（读回由 RenderEngine::render_to_image 负责）；窗口模式（默认 false）下
-    // 目标由 swap_chain 每帧现取（resize 后自动跟随，无需更新本结构）。
-    bool offscreen = false;
-    backend::RenderTarget offscreen_target;
+    // **固定渲染靶**（两处在用：F.1 离屏 / v6 `V6.4` 窗口 MSAA）：
+    // 非空 ⇒ RecordTraversal 渲染到该靶，而不是每帧从交换链现取后备缓冲。
+    // - **观察指针、不做值拷贝**：指向 `RenderEngine::Impl::fixed_target_`，其生存期覆盖
+    //   RecordTraversal。窗口 resize 时 RenderEngine **就地改写**所指结构（不换地址）⇒
+    //   RecordTraversal 不需要任何"更新靶"的入口。
+    // - ⚠️ 本字段只决定"**画到哪**"，**不**决定"是否 Present"：Present 由 RenderEngine 自己记账
+    //   （离屏不 Present；窗口 MSAA **仍要** Present 到交换链 —— 帧内先把多采样靶 resolve 过去）。
+    const backend::RenderTarget* fixed_target = nullptr;
 
     // v4 F.2 分叉判定依据：是否「不按 draw 重放 per-draw 状态」的 DG GL 后端（legacy 模拟）。
     // true → attribute 折入路径（GlCompatPath）；false → 现代 per-draw uniform 槽（ModernPath）。

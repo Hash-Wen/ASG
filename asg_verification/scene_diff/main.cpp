@@ -5,7 +5,8 @@
 //              |alphamask|alphamask0|alphaopaque]   ← v6 批次 1 半透明 MASK 三联对照
 //              |alphablend|alphablend1|alphablendbase] ← 步骤 2 BLEND（混合 + 透明队列）
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
-//              [--backends vk,d3d12,d3d11,gl] [--threads N] [--modern-tol N] [--gl-tol N]
+//              [--backends vk,d3d12,d3d11,gl] [--threads N] [--msaa N] [--require-cross-over PCT]
+//              [--modern-tol N] [--gl-tol N]
 //              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
 //              [--views N] [--view-list i,j] [--inject-blob BACKEND:WxH]
 //              [--params r,g,b,a] [--shader FILE]
@@ -13,10 +14,12 @@
 //
 //   **视角三档**（2026-09-15；设计意图 = 日常迭代要快，排查靠人眼，机器判据只在需要时全开）：
 //     简单（默认，快）：`--views 1` —— 只比「正面」（= 场景自带机位 = 历史单视角）⇒ 多数问题能出；
-//     严格（门禁用）：  `--views 6` —— 绕焦点水平环 6 个方位，每方位各跑一轮完整四端对拍；
-//                        **ctest 的 gpu 用例内部写死它** ⇒ 门禁强度不随默认值变化而降低；
-//     定向复查：        `--views 6 --view-list 3` —— 只在那一个方位上比。日志会打「方位编号(偏航角)」，
-//                        落盘图名 `_v3` 与角度一一对应 ⇒ **人眼在某侧视角看到异常后的机器确认**。
+//     严格（门禁用）：  `--views 3` —— 绕焦点水平环 3 个方位（0°/120°/240°），每方位各跑一轮完整四端对拍；
+//                        **ctest 的 gpu 用例内部写死它**（**单一真源 = `asg_verification/CMakeLists.txt`
+//                        的 `_sd_gate_views`**）⇒ 门禁强度不随默认值变化而降低。
+//                        （2026-10-13 由 6 降到 3：省一半时间；取舍依据见 CMakeLists 该处注释。）
+//     定向复查：        `--views 3 --view-list 1` —— 只在那一个方位上比。日志会打「方位编号(偏航角)」，
+//                        落盘图名 `_v1` 与角度一一对应 ⇒ **人眼在某侧视角看到异常后的机器确认**。
 //
 //   `--env PATH`：HDR 环境图（**等距柱状 2:1**，`.hdr`）→ 作 IBL 的环境来源（v5 G3）。
 //   挂在场景的环境光上；`AmbientLight::intensity/color` 同时是 IBL 的强度/色调旋钮。省略则用
@@ -124,9 +127,19 @@ struct Options
     std::string out_dir = ".ai_scratch/scene_diff";
     std::vector<Backend> backends{Backend::Vulkan, Backend::D3D12, Backend::D3D11, Backend::OpenGL};
     int worker_threads = 0;
+    // v6 V6.4（MSAA）：离屏靶采样数（1 = 关闭，默认）。只支持 1 / 4 两档；后端不支持时引擎
+    // 自行回落并告警，落盘/比较照常 —— 但脚本侧要断言"确实 4×"时请读 `engine.sample_count()`。
+    uint32_t sample_count = 1;
     int modern_tol = 3;          // 现代三端同源档：逐通道最大差（≤ 3/255）
     int gl_tol = 8;              // GL↔VK 跨实现档：单像素差阈值（统计超限占比用）
     double gl_over_ratio = 0.02; // GL↔VK 允许的超限像素占比（默认 2%，实测校准）
+    // **下限断言**（v6 V6.4 MSAA 生效指纹，默认 0 = 不检查）：GL↔VK 超限占比必须 ≥ 该值。
+    // 用途与理由：`sample_count > 1` 时，四端的 MSAA **采样点布局**不同（GL 出 1/4+3/4 覆盖率、
+    // D3D/VK 只有 1/2，实测见 docs/verification/msaa.md §2）⇒ 边缘像素取值**结构性不同**；
+    // 而 1× 档四端逐位一致（`gpu_rg_*` 已证）。⇒ "差异非零"正是"MSAA 真的在四端都生效"的指纹：
+    // ⚠️ 若某端 MSAA 静默未生效（靶/PSO 没按 N× 建、resolve 没执行），它与另三端的差异会**塌回 1× 档
+    // ≈ 0** ⇒ 本判据当场报警。这是一条**反指纹**断言，与本文件既有的 `--expect-replica differ` 同类。
+    double required_cross_over = 0.0;
     // 成片度门限（默认 0.10%，2026-09-15 实测校准）：超限像素的**最大连通块**占全图比例上限。
     // 动机（"占比"会被面积稀释 → 局部剧烈缺陷假绿）与其**幅度维度已被证伪**的过程，见
     // `k_big_amplitude` 上方注释；校准数据见 `docs/verification/backends_diff.md`。
@@ -145,11 +158,12 @@ struct Options
     int repeat = 1;              // 重复渲染帧数（只保留最后一帧对拍；配合 ASG_BENCH 量吞吐）
     // 环绕方位的**环分辨率**（默认 1 = 简单模式：只比正面）。三种档位：
     //   简单（默认，快）：`--views 1` —— 只比"正面"（= 场景自带机位 = 历史单视角）⇒ 多数问题能出；
-    //   严格（门禁用）：  `--views 6` —— 绕焦点水平环 N 个方位，每个方位各跑一轮完整四端对拍；
+    //   严格（门禁用）：  `--views 3` —— 绕焦点水平环 N 个方位，每个方位各跑一轮完整四端对拍；
     //   定向复查：        `--views N --view-list i,j` —— 只在其第 i/j 个方位上比（见 `view_list`）。
     // 为什么必须有"环"这一维：单张正面会让**只在特定角度可见**的缺陷假绿（实测代价：GL 不剔除背面
     // 导致人物头发发黑，正脸看不到、侧面一眼可见，而当时门禁全绿）。
-    // ⚠️ **ctest 的 gpu 用例一律显式写 `--views 6`** ⇒ 门禁强度不随本默认值变化而降低。
+    // ⚠️ **ctest 的 gpu 用例一律显式写 `--views 3`**（**单一真源 = `asg_verification/CMakeLists.txt`
+    //    的 `_sd_gate_views`**）⇒ 门禁强度不随本默认值变化而降低。2026-10-13 由 6 降 3（省一半时间）。
     int views = 1;
     // 只在这些**环内方位编号**上对拍（空 = 环上全部方位）。编号与 `--views` 的环一致：
     //   第 i 个方位的偏航角 = 360·i/views 度（i = 0 即"正面"，与默认机位**逐位相同**）。
@@ -289,6 +303,10 @@ bool parse_options(int argc, char* argv[], Options& opts)
     {
         opts.worker_threads = std::max(std::atoi(value), 0);
     }
+    if (const char* value = find_option(argc, argv, "--msaa"))
+    {
+        opts.sample_count = static_cast<uint32_t>(std::max(std::atoi(value), 1));
+    }
     if (const char* value = find_option(argc, argv, "--modern-tol"))
     {
         opts.modern_tol = std::max(std::atoi(value), 0);
@@ -300,6 +318,18 @@ bool parse_options(int argc, char* argv[], Options& opts)
     if (const char* value = find_option(argc, argv, "--gl-over"))
     {
         opts.gl_over_ratio = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+    }
+    if (const char* value = find_option(argc, argv, "--require-cross-over"))
+    {
+        opts.required_cross_over = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+    }
+    // 快速失败而非静默忽略：1× 档四端本就逐位一致（`gpu_rg_*` 已证）⇒ 下限判据必然失败，
+    // 那是"用错参数"，不该让人先跑 90 秒再看到一条费解的红。
+    if (opts.required_cross_over > 0.0 && opts.sample_count <= 1)
+    {
+        asg::error("[scene_diff] --require-cross-over 只在 --msaa N（N>1）下有意义；"
+                   "1× 档无 MSAA 采样点布局差异可指纹");
+        return false;
     }
     if (const char* value = find_option(argc, argv, "--max-blob"))
     {
@@ -1764,7 +1794,8 @@ double report_image_stats(const char* tag, const asg::Image& image)
 // 跨实现档用占比而非 max，是因为两条路径的几何边缘像素必然落在不同三角形覆盖上
 //（max 可达 255），但占比极小、视觉无感（见文件头容差说明）。
 bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, const DiffStats& stats,
-                 int tolerance, double over_ratio_limit, double blob_ratio_limit)
+                 int tolerance, double over_ratio_limit, double blob_ratio_limit,
+                 double over_ratio_floor = 0.0)
 {
     if (!stats.valid)
     {
@@ -1773,14 +1804,21 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
         return false;
     }
     const bool over_ok = stats.over_ratio <= over_ratio_limit;
+    // **下限**判据（默认 0 = 不检查）：见 Options::required_cross_over 的"MSAA 生效指纹"说明。
+    const bool floor_ok = stats.over_ratio >= over_ratio_floor;
     const bool blob_ok = stats.blob_ratio <= blob_ratio_limit;
-    const bool pass = over_ok && blob_ok;
+    const bool pass = over_ok && floor_ok && blob_ok;
     asg::info("[scene_diff][{}] {} vs {}: max={} mean={:.3f} over({})={:.4f}%/{:.4f}% "
               "big(>{})={:.4f}% maxblob={}({:.4f}%/{:.4f}%) -> {}",
               stage, ref_tag, cand_tag, stats.max_diff, stats.mean_diff, tolerance,
               stats.over_ratio * 100.0, over_ratio_limit * 100.0, k_big_amplitude,
               stats.big_ratio * 100.0, stats.max_blob, stats.blob_ratio * 100.0,
               blob_ratio_limit * 100.0, pass ? "PASS" : "FAIL");
+    if (over_ratio_floor > 0.0)
+    {
+        asg::info("[scene_diff][{}] {} vs {}: 下限判据 over ≥ {:.4f}%（MSAA 生效指纹）",
+                  stage, ref_tag, cand_tag, over_ratio_floor * 100.0);
+    }
     if (!pass)
     {
         // 把"哪一条判据不达标"直接写出来 —— 同行的数字够诊断，但不该让人反推判定原因。
@@ -1788,6 +1826,11 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
         if (!over_ok)
         {
             why += "占比超限";
+        }
+        if (!floor_ok)
+        {
+            why += why.empty() ? "" : " + ";
+            why += "差异塌回 1× 档（低于下限 ⇒ 该端 MSAA 疑似未生效）";
         }
         if (!blob_ok)
         {
@@ -1809,10 +1852,11 @@ int main(int argc, char* argv[])
     {
         return 1;
     }
-    asg::info("[scene_diff] scene={} size={}x{} backends={} threads={} modern_tol={} gl_tol={} gl_over={}% "
-              "max_blob={}%",
+    asg::info("[scene_diff] scene={} size={}x{} backends={} threads={} msaa={} modern_tol={} gl_tol={} "
+              "gl_over={}% max_blob={}% cross_over_min={}%",
               opts.scene, opts.width, opts.height, opts.backends.size(), opts.worker_threads,
-              opts.modern_tol, opts.gl_tol, opts.gl_over_ratio * 100.0, opts.blob_ratio_limit * 100.0);
+              opts.sample_count, opts.modern_tol, opts.gl_tol, opts.gl_over_ratio * 100.0,
+              opts.blob_ratio_limit * 100.0, opts.required_cross_over * 100.0);
 
     SceneSetup setup;
     if (!build_scene_setup(opts, setup))
@@ -1946,7 +1990,7 @@ int main(int argc, char* argv[])
     int failures = 0; // **跨视角累计**（任一视角失败即整例失败）⇒ 绝不在视角循环内清零
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // 多视角扫描（--views N，默认 6）
+    // 多视角扫描（`--views N`；默认 1，门禁写死 `_sd_gate_views` = 3）
     // ---------------------------------------------------------------------------
     // 同一次运行内绕焦点均匀取 N 个方位，**每个方位各跑一轮"四端渲染 + 全部对拍"**。
     //
@@ -2029,12 +2073,21 @@ int main(int argc, char* argv[])
         // 同时也满足"每个引擎只建一次、渲染完它全部视角"（约束 ①）。
         auto engine_holder = std::make_unique<asg::RenderEngine>(backend);
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
+        asg::RenderSettings settings;
+        settings.sample_count = opts.sample_count;
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
-                                                 static_cast<uint32_t>(opts.worker_threads)))
+                                                 static_cast<uint32_t>(opts.worker_threads), settings))
         {
             asg::error("[scene_diff] {} initialize_offscreen failed", tag);
             render_failed = true;
             continue;
+        }
+        // 请求值 ≠ 实际值时**显式可见**（后端不支持 ⇒ 引擎回落）：否则"这条用例到底跑没跑 4×"
+        // 只能靠人翻日志，而 `--msaa 4` 的期待值断言（中间值 188）会以"画面不对"的形式误导排查方向。
+        if (engine_holder->sample_count() != opts.sample_count)
+        {
+            asg::warn("[scene_diff] {} MSAA 请求 {}× 实际 {}×", tag, opts.sample_count,
+                      engine_holder->sample_count());
         }
         asg::RenderEngine& engine = *engine_holder;
 
@@ -2233,8 +2286,9 @@ int main(int argc, char* argv[])
             {
                 const DiffStats stats = diff_images(*reference, *item.image, opts.gl_tol);
                 // 跨实现档：允许少量边缘像素超限（占比阈值，实测校准，见文件头）。
+                // `--require-cross-over`（`--msaa N` 档）在同一处加**下限**：见其说明。
                 if (!report_pair("cross-impl", "vk", "gl", stats, opts.gl_tol, opts.gl_over_ratio,
-                                 opts.blob_ratio_limit))
+                                 opts.blob_ratio_limit, opts.required_cross_over))
                 {
                     ++failures;
                 }

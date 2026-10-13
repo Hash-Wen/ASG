@@ -13,11 +13,22 @@
 //   gl_minimal -m gl
 //   gl_minimal -m vk
 //
+// MSAA（v6 `V6.4` `M1` 第二步；默认关闭）：
+//   gl_minimal -m d3d12 --msaa 4   # 4× 多采样（窗口路径：自建多采样靶 + 帧内 resolve 回后备缓冲）
+//   ⚠️ 只支持 1 / 4 两档；后端不支持时**回落 1× 并告警**，实际生效值打印在启动日志里。
+//   本文件**直连 DG**（不走 `asg::RenderEngine`），故按 `msaa_probe` 的 `P3` recipe 自建靶：
+//     · D3D 端颜色靶建 `TYPELESS` + **显式 sRGB 的 RTV 视图** + resolve 时**显式指定 sRGB 格式**
+//       （D3D 的交换链图像本身不是 sRGB ⇒ 不这么做会被 `ResolveSubresource` 的格式检查打回，
+//        或静默退化为**编码空间**平均）；
+//     · VK / GL 的交换链图像本就是 sRGB ⇒ 直接按 sRGB 建。
+//   生产实现对照 = `asg_scene_graph/src/backend/render_engine.cpp` 的 `create_window_msaa_targets`。
+//
 // 对照重点：设备/交换链创建四个分支与官方 SampleApp::InitializeDiligentEngine 逐分支
 // 一致；着色器/管线/顶点缓冲/绘制部分与 Tutorial01 几乎逐行一致，是最小的、
 // DG 官方验证过的多后端用例。
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 // GLFW
@@ -30,6 +41,7 @@
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
+#include "Graphics/GraphicsEngine/interface/GraphicsTypes.h"
 #include "Graphics/GraphicsEngine/interface/PipelineState.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/Shader.h"
@@ -148,6 +160,29 @@ Backend parse_backend(int argc, const char* const* argv)
     return Backend::OpenGL;
 }
 
+// 解析 --msaa N（v6 `V6.4` `M1` 第二步）。只支持 1 / 4 两档；缺省 / 非法值 ⇒ 1（关闭）。
+// 注意：这里只解析**请求值**，能否真正生效要等设备就绪后尝试建靶才知道（见 main 的协商段）。
+int parse_msaa(int argc, char* const* argv)
+{
+    int samples = 1;
+    for (int i = 1; i + 1 < argc; ++i)
+    {
+        if (std::strcmp(argv[i], "--msaa") == 0)
+        {
+            const int value = std::atoi(argv[i + 1]);
+            if (value == 1 || value == 4)
+            {
+                samples = value;
+            }
+            else
+            {
+                std::printf("[gl_minimal] --msaa %d unsupported (only 1 / 4) => treating as 1x\n", value);
+            }
+        }
+    }
+    return samples;
+}
+
 // 创建指定后端的 DG 设备/上下文/交换链。
 // 四个分支与官方 SampleApp::InitializeDiligentEngine 逐分支一致（仅精简适配器选择）。
 bool create_device_and_swap_chain(Backend backend, void* native_window, int width, int height,
@@ -261,11 +296,83 @@ bool create_device_and_swap_chain(Backend backend, void* native_window, int widt
     return false;
 }
 
+// 窗口路径 MSAA 靶（v6 `V6.4` `M1` 第二步）：多采样颜色 + 深度，逐帧 resolve 回后备缓冲。
+// recipe 逐条照 `msaa_probe` 的 `P3`（四端实测通过），与生产实现
+// `asg_scene_graph/src/backend/render_engine.cpp` 的 `create_window_msaa_targets` 同源：
+//   · ⚠️ D3D 的交换链图像**本身不是 sRGB**（sRGB 只在 RTV 视图上），而 `ResolveSubresource`
+//     要求源/目标格式**精确相同或 typeless** ⇒ D3D 端颜色靶必须建 `TYPELESS` + 用**显式 sRGB
+//     的 RTV 视图**渲染；VK / GL 的交换链图像本就是 sRGB ⇒ 直接按 sRGB 建、默认视图即可。
+//   · `ClearValue.Format` 显式给 sRGB：typeless 资源靠它让后端知道清屏按哪个格式解析。
+//   · 深度靶同采样数建、**不 resolve**（本示例不开深度测试，理由同生产实现注释）。
+struct WindowMsaaTargets
+{
+    RefCntAutoPtr<ITexture>     color;     // 多采样颜色靶（D3D 下是 typeless）
+    RefCntAutoPtr<ITextureView> color_rtv; // 显式 sRGB 的 RTV 视图
+    RefCntAutoPtr<ITexture>     depth;     // 多采样深度靶
+    RefCntAutoPtr<ITextureView> depth_dsv;
+};
+
+// 不预查能力位 —— **直接尝试创建**，创建结果就是最权威的能力答案（照 `msaa_probe` 的 `P3`）。
+bool create_window_msaa_targets(IRenderDevice* device, Backend backend, Uint32 width, Uint32 height,
+                                Uint32 sample_count, WindowMsaaTargets& out)
+{
+    const bool is_d3d = (backend == Backend::D3D11 || backend == Backend::D3D12);
+
+    TextureDesc color_desc;
+    color_desc.Name = "GLMinimalMsaaColor";
+    color_desc.Type = RESOURCE_DIM_TEX_2D;
+    color_desc.Width = width;
+    color_desc.Height = height;
+    color_desc.MipLevels = 1;
+    color_desc.Format = is_d3d ? TEX_FORMAT_RGBA8_TYPELESS : TEX_FORMAT_RGBA8_UNORM_SRGB;
+    color_desc.ClearValue.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+    color_desc.BindFlags = BIND_RENDER_TARGET;
+    color_desc.SampleCount = sample_count;
+    device->CreateTexture(color_desc, nullptr, &out.color);
+    if (!out.color)
+    {
+        std::printf("[gl_minimal] CreateTexture(msaa color, SampleCount=%u) failed\n", sample_count);
+        return false;
+    }
+
+    // 显式 sRGB 的 RTV 视图（typeless 靶**必须**给定视图格式；非 D3D 端与默认视图等价）。
+    TextureViewDesc color_view;
+    color_view.ViewType = TEXTURE_VIEW_RENDER_TARGET;
+    color_view.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+    out.color->CreateView(color_view, &out.color_rtv);
+    if (!out.color_rtv)
+    {
+        std::printf("[gl_minimal] CreateView(msaa color RTV) failed\n");
+        return false;
+    }
+
+    TextureDesc depth_desc;
+    depth_desc.Name = "GLMinimalMsaaDepth";
+    depth_desc.Type = RESOURCE_DIM_TEX_2D;
+    depth_desc.Width = width;
+    depth_desc.Height = height;
+    depth_desc.MipLevels = 1;
+    // D32_FLOAT 与交换链默认深度格式一致 ⇒ PSO 的 DSVFormat 无需为 MSAA 改动。
+    depth_desc.Format = TEX_FORMAT_D32_FLOAT;
+    depth_desc.ClearValue.Format = TEX_FORMAT_D32_FLOAT;
+    depth_desc.BindFlags = BIND_DEPTH_STENCIL;
+    depth_desc.SampleCount = sample_count;
+    device->CreateTexture(depth_desc, nullptr, &out.depth);
+    if (!out.depth)
+    {
+        std::printf("[gl_minimal] CreateTexture(msaa depth, SampleCount=%u) failed\n", sample_count);
+        return false;
+    }
+    out.depth_dsv = out.depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
+    return out.depth_dsv != nullptr;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
 {
     const auto backend = parse_backend(argc, argv);
+    const int  requested_msaa = parse_msaa(argc, argv);
 
     // 1) GLFW 窗口（各后端均需原生窗口句柄）。
     if (!glfwInit())
@@ -303,14 +410,43 @@ int main(int argc, char* argv[])
     }
     std::printf("[gl_minimal] device created OK (backend=%s)\n", backend_name(backend));
 
+    // 2.5) MSAA（v6 `V6.4` `M1` 第二步）：请求档位 > 1 时自建多采样靶；建不出来就**回落 1× 并告警**。
+    // 必须在建 PSO 之前完成协商 —— PSO 的 `SmplDesc.Count` 必须与实际绑定的靶一致。
+    const Uint32      requested_samples = static_cast<Uint32>(requested_msaa);
+    Uint32            sample_count = 1;
+    WindowMsaaTargets msaa_targets;
+    if (requested_samples > 1)
+    {
+        const auto& swap_chain_desc = swap_chain->GetDesc();
+        if (create_window_msaa_targets(device, backend, swap_chain_desc.Width, swap_chain_desc.Height,
+                                       requested_samples, msaa_targets))
+        {
+            sample_count = requested_samples;
+        }
+        else
+        {
+            std::printf("[gl_minimal] MSAA %u× unsupported on backend=%s => falling back to 1×\n",
+                        requested_samples, backend_name(backend));
+        }
+    }
+    const bool msaa_active = (sample_count > 1);
+    // 启动日志固定打印**实际生效值**（不是请求值）—— 这是本档唯一的"是否真的开了"的凭据。
+    std::printf("[gl_minimal] MSAA effective = %u× (backend=%s, requested=%u)\n", sample_count,
+                backend_name(backend), requested_samples);
+
     // 3) 创建 PSO（Tutorial01 无资源变量，纯程序化三角形）。
     GraphicsPipelineStateCreateInfo pso_ci;
     pso_ci.PSODesc.Name = "GL Minimal triangle PSO";
     pso_ci.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
+    // RTV 格式 = 交换链颜色格式（RGBA8_UNORM_SRGB）——MSAA 时绑的是自建靶的**显式 sRGB 视图**，
+    // 格式与之一致，故 1× / MSAA 可共用同一 PSO。
     pso_ci.GraphicsPipeline.RTVFormats[0] = swap_chain->GetDesc().ColorBufferFormat;
+    // DSV 格式 = 交换链深度格式（DG 默认 D32_FLOAT）；MSAA 时绑自建的多采样 D32_FLOAT 靶。
     pso_ci.GraphicsPipeline.DSVFormat = swap_chain->GetDesc().DepthBufferFormat;
     pso_ci.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    // MSAA：PSO 的采样数必须与实际绑定的 RTV 一致（1× / 4× 共用同一 PSO，故取生效值）。
+    pso_ci.GraphicsPipeline.SmplDesc.Count = static_cast<Uint8>(sample_count);
     pso_ci.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
     pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
 
@@ -531,10 +667,13 @@ int main(int argc, char* argv[])
         // 各后端都要求：Clear/Draw 前必须先绑定渲染目标（对照 asg record_traversal
         // 里 SetRenderTargets 的做法）。Tutorial01 的 SampleBase 在基类统一处理了这步。
         // 注意：PSO 声明的 DSVFormat 取交换链 DepthBufferFormat（D32_FLOAT），Vulkan
-        // 要求绑定 DSV 与 PSO 深度格式严格精确匹配，故此处必须绑定交换链的 DSV 而非
-        // nullptr——绑定空 DSV 会让 Vulkan 报 "Active render pass is incompatible with PSO"。
-        auto* rtv = swap_chain->GetCurrentBackBufferRTV();
-        auto* dsv = swap_chain->GetDepthBufferDSV();
+        // 要求绑定 DSV 与 PSO 深度格式严格精确匹配，故此处必须绑定 DSV 而非 nullptr
+        // ——绑定空 DSV 会让 Vulkan 报 "Active render pass is incompatible with PSO"。
+        // MSAA 生效时改绑自建的多采样靶（颜色用**显式 sRGB 视图**——D3D 下靶是 typeless
+        // 且交换链图像本身不是 sRGB；深度用同采样数的自建 DSV），帧末 resolve 回后备缓冲。
+        auto*         backbuffer_rtv = swap_chain->GetCurrentBackBufferRTV();
+        ITextureView* rtv = msaa_active ? msaa_targets.color_rtv : backbuffer_rtv;
+        ITextureView* dsv = msaa_active ? msaa_targets.depth_dsv : swap_chain->GetDepthBufferDSV();
         context->SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         const float clear_color[] = {0.35f, 0.35f, 0.35f, 1.0f};
         context->ClearRenderTarget(rtv, clear_color, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -612,13 +751,27 @@ int main(int argc, char* argv[])
         draw_attrs.NumVertices = 3;
         context->Draw(draw_attrs);
 
+        // 帧内 resolve：多采样靶 → 后备缓冲（窗口路径；离屏路径才是 resolve 到普通纹理）。
+        if (msaa_active)
+        {
+            ResolveTextureSubresourceAttribs resolve_attribs;
+            resolve_attribs.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            resolve_attribs.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            // ⚠️ 必须**显式**指定 sRGB：D3D 端源是 typeless、目标是 RGBA8_UNORM，不指定 DG 会按
+            // UNORM 解析 ⇒ 编码空间平均（错误的伽马行为）。VK / GL 端靶本就是 sRGB，指定后等价。
+            resolve_attribs.Format = TEX_FORMAT_RGBA8_UNORM_SRGB;
+            context->ResolveTextureSubresource(msaa_targets.color, backbuffer_rtv->GetTexture(),
+                                               resolve_attribs);
+        }
+
         context->Flush();
         swap_chain->Present();
 
         // 渲染若干帧后打印一次（确认绘制已执行），避免刷屏。
         if (frame == 5)
         {
-            std::printf("[gl_minimal] rendered frames OK (backend=%s)\n", backend_name(backend));
+            std::printf("[gl_minimal] rendered frames OK (backend=%s, msaa=%u×)\n", backend_name(backend),
+                        sample_count);
             std::fflush(stdout);
         }
         ++frame;

@@ -360,6 +360,7 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
 **P2 渲染质量（基座留口 + 默认实现）**
 
 6. **抗锯齿**：`SampleCount`/`MSAA`/`SampleDesc` **全仓 0 命中**（全部 =1）。基座给 `RenderSettings{sample_count}`；**FXAA/TAA 属消费方**。⚠️ MSAA × sRGB × 离屏 × staging 读回需 **resolve 后再读**（对拍工具依赖读回）。
+   → ✅ **2026-10-13 已落地（`V6.4`，`C72` 离屏 + `C73` 窗口读回口径 + `C75` 窗口路径与 `--msaa`）**：`RenderSettings`（落 `state` 域）+ 能力协商回落 + 离屏靶 / `resolve` 插在 `CopyTexture` 前 + PSO 采样数与靶同源 + **窗口路径**（自建多采样靶 + 帧内 resolve 回后备缓冲，含 D3D typeless 硬约束）+ `viewer` / `gl_minimal` 的 `--msaa` + 4 条新门禁（`gpu_msaa_diff_{materials,toycar}` / `gpu_msaa_resolve` / `..._floor_meta`）。⚠️ **窗口路径无读回通道 ⇒ 无逐像素判据**（由 `gpu_msaa_*_window` 4 条 + 人眼守）。口径原文 ⇒ `planning/msaa.md`（⚠️ **§6.1 判据修订必读** / **§13 窗口口径**）；实测 ⇒ `verification/msaa.md` §5.1 / §5.2。
 7. **双面缺口的真正方向是反的**：`Material::double_sided` 字段**存在但未消费**（`material.h:44` 注释"本期仅留槽"）；`CullMode` **恒为 `CULL_MODE_NONE`** → 现在"双面"靠**不剔除**实现，**真缺的是单面剔除的性能选项**；且 `FrontCounterClockwise` **全仓 0 命中** → **绕序约定从未显式确认**（隐患）。
    → ✅ **2026-09-12 已补齐**（见 `CHANGELOG.md`「v4 收官补齐」节）：两份内置 PSO + `(shader, double_sided)` 变体键 + **`FrontCounterClockwise = True` 首次显式设定**（依据 glTF 规范：正面 = 逆时针）；反证证明剔除确实生效（**现代端**）；⚠️ **GL 端无实效**——DG 的 GL 后端不应用 PSO 的 `CullMode`（2026-09-12 实测，`gl_backend.md` §8.10）。**本条关闭**。
 8. **实例化 / 阴影 / 天空盒**：均零实现（`NumInstances` / `shadow` / `RESOURCE_DIM_TEX_CUBE` 0 命中）。天空盒可直接用 **`Texture2DArray` + slice** 绕开 cubemap（承接 2026-09-11 实测结论）。
@@ -903,6 +904,10 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 **纪律（v6 开工前提）**：**字段 = 有消费者才进**；预留字段必须**显式标注**。理由即 `io::Options` 的教训 ——
 照 VSG 抄了字段清单，机制只做了 1/3，留下 3 个无人消费的字段 ＝ **假承诺**（比没有更糟）。
 
+> **2026-10-13 增补**：`V6.4`（MSAA）落地时新增的 `RenderSettings` 正是本机制的第一个真实配置块
+> ⇒ 其**命名 / 域归属 / 是否继承 `io::Options`** 已单列一条（见文末「2026-10-13：`RenderSettings`
+> 的命名与归属」），并给 ①「机制名」补了一个实测输入。
+
 ---
 
 ## 2026-10-08 复访：CI（`roadmap_v5` V5.4.4 / MD3）方案 —— **暂缓**（触发 = Diligent 进 vcpkg）
@@ -1024,4 +1029,66 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 - **前置已清**：`libavif` / `aom` / `dav1d` / `libyuv` **四个源码包已落 `.vcpkg/downloads`**
   ⇒ 届时**离线可装**（2026-10-13 实测：无代理重跑 **5/5 `Using cached`**）。
 - **纪律**：即使做也**不进** `external` 门禁（未注册扩展没有可校验的规范形态），只留自断言读入用例。
+
+---
+
+## 2026-10-13：`RenderSettings` 的命名与归属 —— **暂不改名、不继承 `io::Options`**（待配置机制）
+
+**缘起**：`V6.4`（MSAA）落地新增 `RenderSettings{sample_count}` 值类型（落 `state` 域；载体
+`WindowTraits::render_settings`；真源 `RenderEngine::Impl::sample_count_`）。用户提出方向：
+
+> 「`RenderSettings` 理论上来讲应该叫 `RenderOption`，应该从 `Options` 里面继承，放在 `WindowTraits` 或者
+> 其他地方，最上层可接收传入，并可以在统一 `ApplicationOption` 这种全局的地方往外读；但现在还没有一个
+> 整体的 OPT 规划，所以可以在 `WindowTraits` 里面放一个 struct 先顶着，完成后后期从用户操作和其他实现上
+> 入手再规划。」
+
+**结论**：**顶着 ✅ / 改名与继承点 ⏸**（理由见 B —— 代价不对称：现在定父类要立刻付 Object 体系的成本，
+而改名/换父类在无外部用户时是一次性 ~10 行的机械改动，`AGENTS.md` §1.1）。
+
+### A. 现在的形状 = 最终三层骨架（将来不必返工）
+
+| 层 | 现在落点 | 将来对应 |
+|---|---|---|
+| 顶层可传入 | `Viewer` 持 `WindowTraits traits_` ⇒ `window_traits().render_settings.sample_count = 4` | `Application` 提供的默认块 + 每窗口覆盖 |
+| 每引擎覆盖 | `initialize*` 形参（`const RenderSettings& = {}`） | `apply_options(*options)`（拉取） |
+| **实际生效（单一真源）** | `RenderEngine::Impl::sample_count_` | 同上 |
+| 回读生效值 | `RenderEngine::sample_count()` | `capture_options(*options)`（**输出端**） |
+
+### B. 本次为什么不改名、不继承
+
+1. **`io::Options` 语义不同，且已有既成口径**：它是 io 域的 `Inherit<Object, Options>`，成员全是
+   `read/write` 分派相关（`paths` / `reader_writers` / `extension_hint` / 坐标系约定），且 **`D93`** 已钉死
+   "`Options` 是**运行时 IO 配置**、不进 glTF"。渲染设置继承它 ⇒ "IO 插件列表"与"渲染靶属性"共用基类。
+2. **一继承就进 Object/ref_ptr 体系，而当前载体是值类型**：`Options` 有 `clone/compare/read/write` 四个虚函数
+   要实现，而 `WindowTraits` 是**按值拷贝的纯 struct**（`Viewer` 内嵌 `traits_`）⇒ 立刻要改成
+   `ref_ptr<RenderOption>` 或借用指针 = **现在付成本、将来才受益**。
+3. **VSG 原版就是两条线**：`vsg::WindowTraits : public Inherit<Object, WindowTraits>` 直接带
+   `VkSampleCountFlags samples`（`include/vsg/app/WindowTraits.h:96`），与 `vsg::Options`（io）**无继承关系**
+   ⇒ 我们的落点（采样数放 `WindowTraits`）与 VSG 一致，差的只是"值类型 vs Object"。
+4. **`RenderOption` 这个名很可能不是最终名**：本文件「2026-10-08 复访：配置 / Options 机制」的草稿里，
+   配置块命名是 **`TrackballOptions` / `IoOptions` / `WindowOptions`**（**复数**）⇒ 按那套口径本块应叫
+   **`RenderOptions`**。现在改成 `RenderOption`（单数）很可能**再改一次**。
+
+### C. 接到「2026-10-08 复访」时要一并定的点
+
+- **机制名（那条 ①）直接决定本块名**：机制保留 `Options` ⇒ 本块 = `RenderOptions`；机制改叫 `Settings`
+  ⇒ 本块天然是 **`RenderSettings`（= 现状名）**。⇒ **名字等 ① 拍板**，这正是"先不改名"的实质理由。
+- **本块届时需补**：稳定名（`k_options_name`，同时是 JSON 段名）+ 接入 `set/find/derive` 三件套。
+- **⚠️ 本条的显式决策点 —— `WindowTraits` 内嵌 vs 引用**：若机制的对象侧入口是 `apply_options(*options)`，
+  则 `WindowTraits::render_settings` 应改为**持有优先级链上那一层的引用/`ref_ptr`**，而不是内嵌副本。
+  现在的内嵌值只是"单块 + 单层"的最简形态（不堵死）。
+- **纪律沿用**：字段 = 有消费者才进（`sample_count` 的消费者 = `RenderEngine` ✓），不留假承诺字段。
+
+### D. 落地这一版时的口径（已于 `C72` 按此回写）
+
+- 域归属 = **`state`（零依赖纯数据）而非 `app`**：该类型要出现在 `backend` 的公共签名
+  （`RenderEngine::initialize*` 形参）里，而 app 域**依赖** backend（`window_traits.h` include
+  `render_engine.h`）⇒ 落 `app` 会方向倒置。`planning/msaa.md` §5 `1` 原写"值类型落 `app` 域"
+  （`decisions.md` **`D103` ③ 未涉域**，无需改）⇒ 已就地标注 + 记入 `planning/msaa.md` **§12**。
+- **PSO 变体键不加 `sample_count` 维度**（`msaa.md` §5.3 曾预计"变体数 ×2"）：`ScenePipeline` /
+  `ModernPipeline` 是**每引擎一个实例**（`create_render_path` ← `RecordTraversal` ← `RenderEngine`），一个
+  引擎的采样数是常量 ⇒ 缓存键无需该维度。代价只是"开了 MSAA 时那套 PSO 按 4× 建"，**不是**键维度翻倍。
+
+**状态**：⬜ 未排期，随「2026-10-08 复访：配置 / Options 机制」一起进 v6。
+**触发条件** = 该机制开工（或用户明确要"改名/换继承点"）；在那之前：**不改名、不换继承点**。
 

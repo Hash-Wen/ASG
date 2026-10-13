@@ -1,6 +1,6 @@
-# MSAA 落地评估（v6 `V6.4`）—— **待拍板**
+# MSAA 落地评估（v6 `V6.4`）—— **已拍板**，进入落地
 
-> **归属**：`roadmap_v6.md` §B.1 **`V6.4`**（批次 4 首项）｜**日期**：2026-10-13 ｜ **状态**：**评估页（不动代码）**，待拍板 `M0`~`M5`
+> **归属**：`roadmap_v6.md` §B.1 **`V6.4`**（批次 4 首项）｜**日期**：2026-10-13 ｜ **状态**：**`M1`~`M4` 已拍板**（`decisions.md` **`D103`**）；`P0` 探针**全部完成**（`C69` / `C71`）⇒ **进入落地**（`M1` = 两步走，**先离屏**）
 >
 > **上游依据**：`roadmap_v6.md` §C.1 批次 4 顺序（V6.4 → V6.3 → V6.6 → V6.5 → V6.7）与 §C.3 评估门槛（碰 PSO 维度 / 有已实测成本的项，**先出评估页再动代码**）；
 > `docs/decisions/backlog.md` **P2-6**（抗锯齿）；`docs/planning/capability_plan.md`（基座留口）。
@@ -129,24 +129,32 @@
 ⇒ **窗口路径（默认 FBO）+ sRGB + MSAA resolve 落在 DG 的已知脆弱区上**（DG 只能按 RT0 格式特判来兜）。
 ⚠️ 因此 `P3` **不能降级、必须提前测** —— 这与 §3.5.3 的第 2 条结论相反，**以本节为准**。
 
+> ✅ **`P3` 已实测澄清（2026-10-13，见 §4）**：四端窗口路径 resolve 到后备缓冲**同样是线性空间**，
+> 与离屏一致 ⇒ 上述"坏区"在这条路径上**未**表现为色彩空间错（GL 的 `glBlitFramebuffer` 不引入
+> 二次编码）。但实测同时**逼出两条实现硬约束**（D3D 侧 typeless 靶 + 显式 resolve 格式；见 §5 ⚠️）
+> —— 这两条才是这条路真正的坑，**生产实现必须照做**。
+
 ---
 
-## 4. 动手前的未知与探针（必须先测，`M5` 依赖 P1）
+## 4. 探针与未知（`P0` 已执行：`P1` / `P2` / `P3` / `P4` **全部已定论**）
 
-| # | 未知（为什么它是真风险） | 探针设计 |
+| # | 未知（为什么它是真风险） | 探针设计 / 结局 |
 |---|---|---|
-| **P1**（**风险⬇️**，见 §3.5.5 **发现 A**） | **`RGBA8_UNORM_SRGB` 上的 resolve 在哪个空间平均？四端是否一致？** 源码已示 GL 后端**全局开** `FRAMEBUFFER_SRGB` ⇒ **大概率四端都线性**；但 GL 的 "blit + multisample resolve + sRGB" 三者叠加的规范细节**以易踩坑著称**，仍须实测确认 | 程序化**对角线分割**的半黑半白（边缘像素必然部分覆盖）。判据**位置无关**（不依赖覆盖率分布）：取"**非 `0` / `255` 的像素的均值**"与阈值 **158** 比 —— `>` 158 ⇒ 线性空间（sRGB 是**凹函数** ⇒ `sRGB(mean) > mean(sRGB)`，Jensen 不等式）；`<` 158 ⇒ 编码空间。四端各跑一次 |
-| **P2**（**已收窄**，见 §3.5.3） | 只剩"**四端能否建出 MSAA 深度靶 + DSV**"：`ddx_probe` **没建深度** ⇒ 未经实测，GL 端要验 FBO 完整性。⚠️ ~~"深度要不要 resolve"~~ **已定论：不用** | 在 `ddx_probe` 的 MSAA 档上补深度靶 + DSV，四端跑一遍 |
-| **P3**（**风险⬆️，不可降级**，见 §3.5.5 **发现 B**） | **窗口路径（默认 FBO）+ sRGB + MSAA resolve** —— DG 源码里**自己注释承认** "sRGB conversion control for **default framebuffers** is totally broken"（DG issue **#124**），只能按 RT0 格式特判兜 ⇒ 属**已知脆弱区**。⚠️ DG 官方教程给了"resolve 到后备缓冲"的先例，但**没覆盖 GL 的 FBO 0 特例** | `gl_minimal` / `viewer` 加 `--msaa 4` 手动档。**除"能不能跑"，重点看 GL 的画面是否发灰 / 过亮**（sRGB 双重转换的典型症状）⇒ 必须四端各跑并肉眼比对 |
-| **P4** | **读回口径**：`render_to_image` 的 staging 是单采样 ⇒ 必须插 resolve；而**resolve 后再 Map** 的像素与"单采样直渲"在**非边缘区域**是否逐位一致 | 用同一场景跑 `sample_count=1` vs `4`，断言**非边缘区域逐位相同**（边缘允许"超限占比 ≤2%"） |
+| **`P1`** ✅ **已定论**（`C69` 探针，2026-10-13） | ~~`RGBA8_UNORM_SRGB` 上的 resolve 在哪个空间平均？四端是否一致？~~ ⇒ **四端全部线性空间、一致**（D3D11/D3D12/VK 中间值**全为 `188`**；GL 均值 **`181`**） | **已执行**：`msaa_probe --msaa 4`（清黑 + 左下三角 ⇒ 斜边部分覆盖 ⇒ 必出中间值；判据**位置无关**："非 `0`/`255` 像素均值" vs 阈值 `158`）。事实表见 `docs/verification/msaa.md` §1 |
+| **`P2`** ✅ **已定论**（`C69` 探针，2026-10-13） | ~~四端能否建出 MSAA 深度靶 + DSV？~~ ⇒ **四端均可用**，且 MSAA 下深度测试**正确生效**；**深度无需 resolve** | **已执行**：`D32_FLOAT` + `SampleCount=4` + DSV，同一**全屏**三角形**先近后远** ⇒ 全红（另跑 1× 基线守探针自身）。见 `docs/verification/msaa.md` §3 |
+| ⚠️ **新结论（`C69` 附带发现）** | **GL 的 MSAA 采样点布局与 D3D/VK 不同**（GL 出 `1/4`+`3/4` 覆盖率 `137`/`225`；D3D/VK 只有 `1/2` 覆盖率 `188`）⇒ **MSAA 档四端逐像素对拍 `max=0` 原理上不可能** | 影响 §6 判据：四端互拍**只能**走"超限占比"阈值。见 `docs/verification/msaa.md` §2 |
+| **P3** ✅ **已定论**（`C69` 附加探针，2026-10-13） | ~~窗口路径（默认 FBO）+ sRGB + MSAA resolve~~ ⇒ **四端同样线性空间、与离屏 `P1` 一致**（D3D11/D3D12/VK 全 `188`；GL 均值 `182`）⇒ DG 自认的"默认 FBO 的 sRGB 控制坏区"（issue **#124**）在这条路径上**未**表现为色彩空间错 | **已执行**：`msaa_probe --window -m <端> --msaa 4`（开真实窗口 + 交换链 → 建 MSAA 靶 → resolve 到**后备缓冲** → `CopyTexture` 读回 → 同 `P1` 判据；带 1× 基线守读回链）。⚠️ 同时**暴露两条实现硬约束**（见 §5 新增的 ⚠️，必须照做）。事实表见 `docs/verification/msaa.md` §4 / §4.1 |
+| **P4** ✅ **已定论**（`C71`，2026-10-13） | ~~**读回口径**：`render_to_image` 的 staging 是单采样 ⇒ 必须插 resolve；而 **resolve 后再 Map** 的像素与"单采样直渲"在**非边缘区域**是否逐位一致？~~ ⇒ **四端一致：非边缘区域逐位相同**（差异仅 **128/8192 = 1.56%**，且全部落在斜边 **0.18 px** 内）⇒ **上 MSAA 不必重建既有对拍基线** | **已执行**：同 `P1` 几何跑两遍（1× 直渲 vs 4× resolve 到同一单采样靶）逐像素比对；判据 = 差异必须只落在对角线两侧 ~2 px 内 **且** 占比 ≤2%。事实表见 `docs/verification/msaa.md` §5 |
 
 ---
 
 ## 5. 落地设计（四处落点，按依赖顺序）
 
-1. **基座：新建 `RenderSettings{sample_count}`** —— 现全仓**无此类型**。落在 `app` 域（`View` 持有、`RenderEngine` 消费），与 `Camera::Viewport` 同层；默认 `1` ⇒ **零扰动**。
+1. **基座：新建 `RenderSettings{sample_count}`** —— 现全仓**无此类型**。值类型落 `app` 域（⚠️ **落地改为 `state` 域** —— 它要出现在 `backend` 公共签名，见 §12），**载体** = `WindowTraits`（窗口入口）+ `initialize_offscreen(...)` 形参（离屏入口），实际生效值存 `RenderEngine::Impl`（见 §10、`M3`）；默认 `1` ⇒ **零扰动**。（⚠️ **不挂 `View`** —— MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有。）
 2. **资源层（`render_engine.cpp`）**：离屏颜色 / 深度按 `sample_count` 建；`sample_count > 1` 时新增多采样颜色靶，并在 `render_to_image` 的 `CopyTexture`（`:623`）**之前**插入 `ResolveTextureSubresource`。窗口路径同构：自建多采样靶 + resolve 到后备缓冲。
-3. **PSO 层**：变体键 **+1 维** `sample_count` ⇒ 变体数 **×2**（`1` / `4` 两档）：GL 轨 `2×3×2` → `×2`；现代轨 `2×2` → `×2`。⚠️ 这是本项唯一的"结构性代价"。
+   - ⚠️ **`P3` 实测硬约束 ①（D3D 端）**：D3D 的**交换链图像本身不是 sRGB**（sRGB 只在 RTV 视图上），而 `ResolveSubresource` 要求源/目标格式精确相同或 typeless ⇒ 窗口路径的多采样颜色靶在 **D3D 端必须建成 `TEX_FORMAT_RGBA8_TYPELESS`** + 用 **sRGB 的 RTV 视图**渲染（并设 `ClearValue.Format = SRGB`），且 resolve 时 **`ResolveTextureSubresourceAttribs::Format` 必须显式填 `RGBA8_UNORM_SRGB`**（否则 DG 会按目标的 `RGBA8_UNORM` 解析 ⇒ **编码空间平均** ⇒ 中间值变 `128`）。VK / GL 的交换链图像本就是 sRGB ⇒ **无需** typeless。离屏路径源/目标都是 sRGB ⇒ 不涉及本条。
+   - ⚠️ **`P3` 实测硬约束 ②（读回）**：`render_to_image` 为读回而建的 staging 必须与**后备缓冲纹理**同格式（D3D = `RGBA8_UNORM`，GL / VK = `RGBA8_UNORM_SRGB`）—— `CopyTexture` 不做格式转换。
+3. **PSO 层**：变体键 **+1 维** `sample_count` ⇒ 变体数 **×2**（`1` / `4` 两档）：GL 轨 `2×3×2` → `×2`；现代轨 `2×2` → `×2`。⚠️ 这是本项唯一的"结构性代价"。（⚠️ **落地时已修订**：`ScenePipeline`/`ModernPipeline` 是每引擎一个实例 ⇒ 采样数在单实例内是常量，**键不需要加维度**；改为 `RenderTargetDesc::sample_count` 单一真源。见 §12。）
 4. **对拍工具**：`scene_diff` 新增 `--msaa N`（把 `sample_count` 塞进 `RenderSettings`）；`gpu` 侧注册 `gpu_msaa_*` 档。
 
 ---
@@ -156,10 +164,28 @@
 | 判据 | 内容 |
 |---|---|
 | **零扰动（强）** | `sample_count=1`（默认）⇒ 既有全部场景**逐位不变**；且**构造性**成立（不建多采样靶 ⇒ 不进 resolve 分支 ⇒ PSO 变体键退化为原样） |
-| **resolve 真发生（强）** | 程序化"半黑半白"边界：`--msaa 4` 的边缘像素必须落在 **P1 实测钉死的期望值**上（±1），四端一致 ⇒ 同时守住"resolve 确实执行"+"色彩空间一致"两件事 |
+| **resolve 真发生（强）** | 程序化"半黑半白"边界：MSAA 档的边缘像素必须落在**线性侧**（`P1`/`P3` 已实测钉死：D3D11/D3D12/VK 中间值为 `188`；GL 出 `137`/`225` 混合、均值 181/182）⇒ 同时守住"resolve 确实执行"+"色彩空间一致"两件事。⚠️ **该形态只在 DG 层探针可实现**，生产路径改为两条可判定判据 —— 见 **§6.1** |
 | **对拍不劣化** | 四端 `--msaa 4` **互相**一致（⚠️ **不是**与 `1×` 一致 —— MSAA 本就改边缘像素）；阈值沿用跨实现档（超限占比 ≤2%） |
-| **读回正确** | `P4`：`1×` vs `4×` 的**非边缘区域逐位相同** |
-| **PSO 维度生效** | 一条负例（PSO 采样数与绑定靶不匹配）必须**报错** ⇒ 证明确实成了 PSO 维度，而非静默 |
+| **读回正确** | `P4` **已实测成立**（四端一致）：`1×` vs `4×` 的**非边缘区域逐位相同**（差异只在斜边 0.18 px 内、占比 1.56%）⇒ 既有对拍基线**不必重建** |
+| **PSO 维度生效** | ~~一条负例（PSO 采样数与绑定靶不匹配）必须**报错**~~ ⇒ ⚠️ **落地时确认不适用**：§5 `3` 已改为"**靶与 PSO 采样数同源**（都取 `RenderTargetDesc::sample_count`）"⇒ 不一致在**构造上不可能发生**，比负例更强（负例需要故意造错，即往生产代码里塞开关）。见 §6.1 |
+| **口径修订** | ⚠️ 上表"resolve 真发生"一条**在生产路径上不可实现**，落地时改为可判定的两条（详见 §6.1） |
+
+### 6.1 落地时的口径修订（2026-10-13，`P5`）
+
+**① 上表"resolve 真发生"一条不可按原文实现**，两条硬理由：
+
+1. **生产路径造不出 `0`/`255` 平台值**：清屏色固定 `{0.1,0.15,0.3}`，且天空盒**每帧无条件绘制**（背景是程序化天空 / HDR），几何都是着色过的立方体 ⇒ 探针那套"清黑 + 纯白三角"的构造在**库内**没有等价入口（要造它就得往生产代码里塞"清屏色可配 / 关天空"的开关）。
+2. **更根本：覆盖率 `t` 未知 ⇒ 逐像素不可判别**。已知事实是"同一 `t` 下线性平均恒 ≥ 编码平均"（`sRGB` 解码凸 + Jensen），但每个边缘像素的 `t` 由**采样点布局与几何**决定、我们并不掌握 ⇒ "线性族"与"编码族"在 `(P_lo, P_hi)` 区间内**重叠**，任何逐像素阈值都可能误判。探针能判，是因为它有**已知平台值 + 已知覆盖率**。
+
+⇒ **色彩空间属性改由 `P1`/`P3` 守**（DG 层探针，逐端钉死 `188` / GL `181`），而这条守的是**同一个 DG API**（`ResolveTextureSubresource`）。
+
+**② 生产路径判据改为两条（都已落地为门禁）**：
+
+- **对拍不劣化**（上限）：`gpu_msaa_diff_materials` / `gpu_msaa_diff_toycar` = `scene_diff --msaa 4 --views 3`（门禁环分辨率，2026-10-13 由 6 降 3），四端互拍沿用跨实现档阈值（占比 ≤2%）。
+- **"MSAA 真的生效"指纹**（下限）：`gpu_msaa_resolve` = `--msaa 4 --views 1 --require-cross-over 0.02`。理由：`4×` 档四端**采样点布局不同**（§4 那条 ⚠️ 结论）⇒ 边缘取值**结构性不同**，实测 GL↔VK 差异占比 `0.1341%`（toycar `0.1388%`）；而 `1×` 档四端**逐位一致**（`gpu_rg_*` 已证）⇒ 某端 MSAA 若静默未生效（靶 / PSO 没按 `N×` 建、resolve 没执行），它与另三端的差异会**塌回 ≈0** ⇒ 下限判据当场报警。门限 `0.02%` ⇒ **余量 ≈6.7×**；若被打穿，先怀疑"某端没生效"而不是调门限。
+- **元断言**：`gpu_msaa_resolve_floor_meta`（`WILL_FAIL`，下限设成 `1%` » 实测）⇒ 证明下限判据**有牙齿**、不会退化成恒真。
+
+**③ 零扰动**：`--msaa 1` 与不带该参数**产物逐位相同**（已按 SHA256 逐文件核过）；构造性理由见 §10 末。
 
 ---
 
@@ -167,7 +193,7 @@
 
 | 段 | 内容 | 估 |
 |---|---|---|
-| 探针 `P1`~`P3` | 四端 sRGB resolve 语义 + MSAA 深度 + 交换链路径 | 1~1.5 天 |
+| 探针 | ✅ `P1`/`P2`/`P3`（`C69`）+ ✅ `P4` 读回口径（`C71`）—— **`P0` 全部完成，无剩余未知** | 已完成 |
 | 落地 | `RenderSettings` + 离屏/窗口靶 + resolve + PSO 维度 + `scene_diff --msaa` | 1.5~2 天 |
 | 判据 + 回写 | 程序化边界场景 + `gpu_msaa_*` + 本页回写 + `CHANGELOG` | 0.5~1 天 |
 
@@ -175,16 +201,16 @@
 
 ---
 
-## 8. 待拍板 `M0`~`M5`
+## 8. 决策（`M0`~`M5`，**已于 2026-10-13 拍板** = `decisions.md` **`D103`**）
 
-| # | 问题 | 建议 |
+| # | 问题 | **决策（已拍板）** |
 |---|---|---|
-| **M0** | **默认开启吗？** | **默认关闭（`sample_count = 1`）** —— 与 VSG（`WindowTraits::samples` 默认 `VK_SAMPLE_COUNT_1_BIT`）和 three.js（`antialias` 默认 `false`）一致；且"零扰动"是本项目的硬约束。**库默认关 = 把"开"的决定权交给消费方** |
-| **M1** | 范围：只做**离屏路径**，还是**同时做窗口路径**？ | **两步走** —— 先离屏（可机器判定、无窗口依赖、直接服务对拍），窗口路径作为第二步 |
-| **M2** | 档位：只支持 `1 / 4`，还是任意 `1/2/4/8`？ | **采用 DG 官方口径**（§3.5.2）：颜色 ∩ 深度 `SampleCounts` 交集 + 优先 4 → 再 2 → 否则回落 1 并 `warn`。**只硬编码 `1 / 4` 两档**，能力查询仅用于**校验/回落** |
-| **M3** | 配置落点（见 §10） | **`RenderSettings{sample_count}` 值类型**，挂 `WindowTraits::render_settings`（窗口入口）+ `initialize_offscreen(..., settings)` 形参（离屏入口）。**不挂 `View`**（MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有；多视图时挂 `View` 会产生"同一靶两个采样数"的歧义） |
-| **M4** | `render_to_image` / `render_frame` 是否**始终**走 resolve 分支？ | **否** —— 仅 `sample_count > 1` 进 ⇒ 零扰动是**构造性**的 |
-| **M5** | 若 `P1` 发现四端 **sRGB resolve 语义不一致**：以某端为准 + 容差，还是统一到线性空间？ | **必须 P1 实测后再定**（P1 未跑前不给建议 —— 三种处置的代价差一个量级） |
+| **M0** ✅ | **默认开启吗？** | **默认关闭（`sample_count = 1`）** —— 与 VSG（`WindowTraits::samples` 默认 `VK_SAMPLE_COUNT_1_BIT`）和 three.js（`antialias` 默认 `false`）一致；且"零扰动"是本项目的硬约束。**库默认关 = 把"开"的决定权交给消费方** |
+| **M1** ✅ | 范围：只做**离屏路径**，还是**同时做窗口路径**？ | **两步走** —— **先离屏**（可机器判定、无窗口依赖、直接服务对拍），**窗口路径作为第二步**（省 ≈0.5 天，且避免 D3D typeless 特例一开始就混进来） |
+| **M2** ✅ | 档位：只支持 `1 / 4`，还是任意 `1/2/4/8`？ | **采用 DG 官方口径**（§3.5.2）：颜色 ∩ 深度 `SampleCounts` 交集 + 优先 4 → 再 2 → 否则回落 1 并 `warn`。**只硬编码 `1 / 4` 两档**，能力查询仅用于**校验/回落**（PSO 变体数 **×2** 封顶） |
+| **M3** ✅ | 配置落点（见 §10） | **`RenderSettings{sample_count}` 值类型**，挂 `WindowTraits::render_settings`（窗口入口）+ `initialize_offscreen(..., settings)` 形参（离屏入口）。**不挂 `View`**（MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有；多视图时挂 `View` 会产生"同一靶两个采样数"的歧义） |
+| **M4** ✅ | `render_to_image` / `render_frame` 是否**始终**走 resolve 分支？ | **否** —— 仅 `sample_count > 1` 进 ⇒ 零扰动是**构造性**的（`P4` 已实测佐证：1× 档逐位不变） |
+| **M5** ✅ | ~~若 `P1` 发现四端 **sRGB resolve 语义不一致**：以某端为准 + 容差，还是统一到线性空间？~~ | ✅ **已随 `P1` 自动关闭**（四端全部线性空间、一致）⇒ **无需处置**，不引入"以某端为准"的容差 |
 
 ---
 
@@ -252,13 +278,52 @@ if (actual != requested) asg::warn("MSAA {} 不被支持（颜色∩深度={:#x}
 
 | 阶段 | 内容 | 落点 | 判据 | 估 |
 |---|---|---|---|---|
-| **P0 探针** | `P1` sRGB resolve 语义 · `P2` MSAA 深度靶 · `P3` 交换链 resolve | `asg_verification/ddx_probe/`（+ 新增最简探针） | `P1` 边界像素落在 **188 或 128** 之一、**且四端一致**；`P2` 无 DG 错误且深度测试正确 | 1~1.5 天 |
-| **P1 基座** | 新建 `RenderSettings`；`WindowTraits` 挂载；`initialize*` 接收；能力协商 + 回落告警 | `include/asg/app/window_traits.h`、`backend/render_engine.{h,cpp}`、新增头 | **默认 `1` ⇒ 全量门禁逐位不变**（零扰动的机器断言） | 0.5 天 |
-| **P2 资源层** | 离屏靶按 `N` 建 + 插 resolve；窗口自建 MSAA 靶 + resolve 到后备缓冲 | `backend/render_engine.cpp`（`render_to_image` / `render_frame` / 建靶处） | `sample_count == 1` 时**不建** MSAA 靶（构造性） | 1 天 |
-| **P3 PSO 层** | `SmplDesc.Count` + 变体键 **+1 维** | `backend/scene_pipeline.cpp` / `modern_pipeline.cpp` | 负例（采样数与绑定靶不匹配）**必须报错**，不得静默 | 0.5 天 |
-| **P4 工具层** | `--msaa N` 三处 | `asg_verification/scene_diff/main.cpp`、`asg_examples/viewer`、`asg_verification/gl_minimal` | `--msaa 1` 与不带该参数**产物逐位相同** | 0.5 天 |
-| **P5 判据层** | `gpu_msaa_resolve`（`P1` 期望值断言，四端）+ `gpu_msaa_diff`（四端互拍） | `asg_verification/`（门禁注册地）+ 程序化边界场景资产 | 见 §6 | 0.5~1 天 |
-| **P6 收口** | `CHANGELOG` 节点 + `docs/verification/msaa.md`（记 `P1` 实测值）+ `roadmap` / `backlog` 状态 + 回写本页 | — | 门禁全绿 | 0.5 天 |
+| **P0 探针** | ✅ **全部完成**：`P1` sRGB resolve 语义 · `P2` MSAA 深度靶 · `P3` 窗口路径 resolve（`C69`，2026-10-13）· `P4` 读回口径（`C71`，2026-10-13） | `asg_verification/msaa_probe/`（`P3` 走 `--window`；`P4` 随离屏档一起跑） | `P1`/`P3` 四端**全为线性**（D3D11/D3D12/VK=`188`；GL `P1` 均值=`181`、`P3` 均值=`182`）；`P2` 四端均可建 MSAA 深度靶且深度测试正确；`P4` 四端**非边缘逐位相同** | 已完成 |
+| **P1 基座** | ✅ **已完成（2026-10-13）**：新建 `RenderSettings`（落 **`state`** 域，非 `app`；理由见文末口径）；`WindowTraits` 挂载；`initialize*` 接收；能力协商 + 回落告警；新增 `RenderEngine::sample_count()` 读口 | `include/asg/app/window_traits.h`、`backend/render_engine.{h,cpp}`、新增头 | **默认 `1` ⇒ 全量门禁逐位不变**（零扰动的机器断言） | 0.5 天 |
+| **P2 资源层** | ✅ **已完成（2026-10-13）**：**离屏**（`C72`）= 颜色/深度按 `N` 建 + 新增单采样 resolve 靶 + 在 `CopyTexture` 前插 resolve；**窗口**（`C75`）= 自建多采样颜色 + 深度靶，`RecordTraversal` 经固定靶渲染、`render_frame` 帧内 resolve 回后备缓冲，`resize` 就地重建（口径见 §13） | `backend/render_engine.cpp`（`render_to_image` / `render_frame` / 建靶处） | `sample_count == 1` 时**不建** MSAA 靶（构造性） | 1 天 |
+| **P3 PSO 层** | ✅ **已完成（2026-10-13）**：`RenderTargetDesc::sample_count` + 四处 PSO 建点设 `SmplDesc.Count`；⚠️ **变体键不加维度**（每引擎一个管线实例 ⇒ 采样数是常量，理由见文末口径） | `backend/scene_pipeline.cpp` / `modern_pipeline.cpp` | 负例（采样数与绑定靶不匹配）**必须报错**，不得静默 | 0.5 天 |
+| **P4 工具层** | ✅ **已完成（2026-10-13）**：`scene_diff`（`C72`：`--msaa N` + `--require-cross-over`，且 `--msaa 1` 与不带该参数产物 SHA256 逐文件相同）+ **`viewer` / `gl_minimal`（`C75`，`M1` 第二步）** —— `viewer` 走 `WindowTraits::render_settings.sample_count`；`gl_minimal`（直连 DG）按 `P3` 自带靶 + resolve；两者均只支持 `1`/`4`、回落告警、生效值进启动日志 | `asg_verification/scene_diff/main.cpp`、`asg_examples/viewer`、`asg_verification/gl_minimal` | `--msaa 1` 与不带该参数**产物逐位相同** | 0.5 天 |
+| **P5 判据层** | ✅ **已完成（2026-10-13）**：`gpu_msaa_diff_materials` / `gpu_msaa_diff_toycar`（四端互拍 ≤2%）+ `gpu_msaa_resolve`（`--require-cross-over 0.02`，MSAA 生效指纹）+ `gpu_msaa_resolve_floor_meta`（`WILL_FAIL` 元断言） | `asg_verification/CMakeLists.txt`（门禁注册地）+ `scene_diff` 新增 `--require-cross-over` | 见 **§6.1**（原文"半黑白边界"在生产路径不可实现，已改口径） | 0.5~1 天 |
+| **P6 收口** | ✅ **已完成（2026-10-13，`C72`）**：`CHANGELOG` 节点 + `verification/msaa.md` **§5.1**（生产路径实测）+ `roadmap_v6` V6.4 行 / `backlog` P2-6 / `decisions` `D103` 状态与口径 + 本页 §5/§6/§11/§12 回写 | — | 门禁全绿（`gpu` **57/57** + 非 `gpu` **21/21**） | 0.5 天 |
 
-**依赖**：`P0 → P1 → P2 → P3 → P4 → P5 → P6`，**严格串行**（`P0` 决定 `P2` 的实现细节，`P1` 决定 `P5` 的期望值）。
-**总计 ≈ 4~5 天。** `M1` 若选"只离屏"⇒ `P2` 的窗口部分延后，**省 ≈0.5 天**。
+**依赖**：`P0 → P1 → P2 → P3 → P4 → P5 → P6`，**严格串行**（`P0` 决定 `P2` 的实现细节，`P1`/`P4` 决定 `P5` 的期望值）。
+**进度**（2026-10-13 更新）：✅ `P0`（`C69`/`C71`）+ ✅ `P1` + ✅ `P2` + ✅ `P3` + ✅ `P4` + ✅ `P5` + ✅ `P6`（`C72`）
+⇒ **`P0`~`P6` 全部收口**；且 **`M1` 第二步（窗口路径 + `viewer`/`gl_minimal` 的 `--msaa`）已随 `C73`/`C75` 收口** ⇒ **`V6.4` 完成**。
+门禁现状：`gpu` 组 **57/57 绿**（275.29 s；含 4 条 MSAA 生产路径档 + 4 条 `*_window`）、非 `gpu` 组 **21/21 绿**（9.05 s）。
+
+---
+
+## 12. 落地口径（`P1`/`P3` 相对 §5 原设计的两处偏差，2026-10-13）
+
+1. **`RenderSettings` 落 `state` 域，不是 §5 `1` 写的 `app` 域**：该类型要出现在 `backend` 的**公共签名**
+   （`RenderEngine::initialize*` 形参）里，而 `app` 域**依赖** `backend`（`window_traits.h` include
+   `render_engine.h`）⇒ 放 `app` 会造成方向倒置。`state` 是零依赖纯数据（且 `P1` 本就要对 `backend` 可见）。
+2. **PSO 变体键不加 `sample_count` 维度**（§5 `3` 预计"变体数 ×2"）：`ScenePipeline` / `ModernPipeline`
+   是**每引擎一个实例**（`create_render_path` ← `RecordTraversal` ← `RenderEngine`），一个引擎的采样数是
+   常量 ⇒ 缓存键无需该维度。真实代价只是"开了 MSAA 时那套 PSO 按 `N×` 建"，**不是**键维度翻倍。
+   采样数的**单一真源** = `RenderTargetDesc::sample_count`（离屏 = 能力协商后的实际值）⇒ 靶与 PSO 同源，
+   不一致在构造上不可能（这正是 §6 "PSO 维度生效"那条负例不适用、且更强的理由）。
+
+> **名字（`RenderSettings` vs `RenderOption(s)`）**：V6.4 落地时的新增命名**故意不提前定死** —— 它属于
+> 尚未规划的整体 OPT 机制，等机制拍板时一起定。决策记录见 `docs/decisions/backlog.md`
+> 「2026-10-13：`RenderSettings` 的命名与归属」。
+
+---
+
+## 13. 窗口路径落地口径（`M1` 第二步，2026-10-13 = `C75`）
+
+1. **唯一手段 = 自建多采样靶**：交换链图像是单采样（`SwapChainDesc` 无采样字段）⇒ 开 MSAA 只能
+   **自建**颜色 + 深度靶渲染，`render_frame` 帧内 `ResolveTextureSubresource` 回后备缓冲。
+2. **recipe 逐条照 `P3`**（硬约束见 `verification/msaa.md` §4.1）：D3D 端颜色靶建 `TYPELESS` +
+   **显式 sRGB 的 RTV 视图** + resolve **显式指定 sRGB 格式**；VK / GL 直接按 sRGB 建。
+   生产代码里对应的注释就在 `create_window_msaa_targets` 上方 —— **改这段前先读那段注释**。
+3. **靶经"固定靶"交给 `RecordTraversal`**：靶结构是 `Impl` 的成员（`fixed_target_`），traversal 持**观察
+   指针** ⇒ `resize` 只**就地改写内容**、绝不换地址；沿用离屏路径已有的 `use_fixed_target_` 机制，
+   **没有**新增"每帧传靶"的接口（同 §12 `2` 的"单一真源"思路）。
+4. **建不出靶 ⇒ 回落 1× 并告警**（不是静默跳过）：PSO 的 `SmplDesc.Count` 与绑定靶**必须同采样数**，
+   不一致 DG 直接报错 ⇒ 回落是唯一能继续跑的选择；回落同时把 `sample_count_`（**单一真源**）改回 `1`，
+   保证 PSO / 靶 / 读回路径三者一致。
+5. ⚠️ **窗口路径没有读回通道 ⇒ 没有逐像素判据**：生产引擎无法（也不应）从后备缓冲读回做对拍。故其
+   正确性由 **`gpu_msaa_*_window` 4 条**（`msaa_probe --window`，同一条 DG 路）+ **人眼落盘**守。
+   **这是一条明确接受的边界、不是遗漏** —— 将来若有了 `--screenshot` 类能力，再升级成机器判据。
+

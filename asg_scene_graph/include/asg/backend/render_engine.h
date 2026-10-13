@@ -7,6 +7,7 @@
 #include <asg/export.h>
 #include <asg/nodes/node.h>
 #include <asg/state/image.h>
+#include <asg/state/render_settings.h>
 
 namespace asg
 {
@@ -63,8 +64,11 @@ public:
     // vsync 控制 Present 的 SyncInterval（true = 等垂直同步锁帧，false = 立即呈现）。
     // num_worker_threads > 0 时创建对应数量的 deferred context（E.1b，供并行录制；
     // OpenGL 后端不支持 deferred context，内部忽略该值）。
+    // settings（v6 V6.4）：引擎级渲染设置（当前只有 MSAA 采样数）。
+    // 窗口路径的 MSAA 走"自建多采样靶 + 帧内 resolve 回后备缓冲"（DG 交换链无采样字段）；
+    // 落不到的档位由能力协商回落并 `warn`，实际值可经 `sample_count()` 读回。
     bool initialize(void* native_window_handle, int width, int height, bool vsync = true,
-                    uint32_t num_worker_threads = 0);
+                    uint32_t num_worker_threads = 0, const RenderSettings& settings = {});
 
     // F.1 离屏渲染模式：不创建（也不使用）窗口交换链，渲染到内部离屏目标，读回见
     // render_to_image。用于自动对拍基建（tools/scene_diff）。
@@ -72,7 +76,7 @@ public:
     // 的 CreateDeviceAndSwapChainGL），必须传原生窗口句柄以取得 GL context；其余后端忽略
     // 该参数（可传 nullptr）。
     bool initialize_offscreen(int width, int height, void* native_window_handle_for_gl = nullptr,
-                              uint32_t num_worker_threads = 0);
+                              uint32_t num_worker_threads = 0, const RenderSettings& settings = {});
 
     // 离屏渲染一帧并读回像素：返回 RGBA8（sRGB 编码字节）的 asg::Image，不 Present。
     // 非离屏模式 / 渲染失败 / 读回失败返回空 ref_ptr。
@@ -80,6 +84,11 @@ public:
 
     // 是否处于离屏渲染模式（initialize_offscreen 成功后为 true）。
     [[nodiscard]] bool is_offscreen() const noexcept;
+
+    // **实际生效**的 MSAA 采样数（v6 V6.4 能力协商后；未初始化时为 1）。
+    // 存在的理由：请求值与实际值可能不同（后端不支持 ⇒ 回落），而"回落"若只体现为一条日志，
+    // 消费方（对拍工具）就无法判定自己拿到的到底是不是 4× ⇒ 只能人眼看日志。
+    [[nodiscard]] uint32_t sample_count() const noexcept;
 
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
