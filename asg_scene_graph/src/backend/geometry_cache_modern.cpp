@@ -8,6 +8,7 @@
 #include <asg/core/data.h>
 #include <asg/nodes/geometry.h>
 
+#include "upload_stats.h"
 #include "vertex_layout.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
@@ -28,6 +29,9 @@ bool GeometryCacheModern::ensure_cached_buffer(const char* name, const Data* dat
     const bool changed = data->get_modified_count(mc_state);
     if (!cached.buffer || changed)
     {
+        // v6 V6.3 M1：本段 = 索引/顶点缓冲的 GPU 创建（上行耗时口径之一，见 upload_stats.h）。
+        // 计时只放在**未命中分支**内 —— 命中不产生上行，计 0 才是口径本身，不是优化。
+        const UploadScope upload_scope;
         const Diligent::Uint64 data_size = data->data_size();
         Diligent::BufferDesc bd;
         bd.Name = name;
@@ -69,6 +73,8 @@ Diligent::IBuffer* GeometryCacheModern::ensure_interleaved(Geometry& geometry)
     // 数据视为静态：首次创建后永久复用（材质/变换/纹理变化都不影响本缓冲内容）。
     if (!cached.buffer)
     {
+        // v6 V6.3 M1：本段 = CPU 交错打包 + 顶点缓冲创建（上行耗时口径之一，见 upload_stats.h）。
+        const UploadScope upload_scope;
         const auto count = static_cast<size_t>(pos->value_count());
         std::vector<std::uint8_t> packed(count * asg::k_modern_vertex_stride);
 

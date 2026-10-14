@@ -17,6 +17,7 @@
 #include "scene_collect.h"
 // v5 G3 续（2026-09-15）：与现代化端**共用同一套** box filter / mip 链构建（见该文件头注释）。
 #include "mipmap_util.h"
+#include "upload_stats.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
 namespace asg
@@ -84,6 +85,10 @@ TextureBank::~TextureBank() = default;
 bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>& keys, Bank& bank,
                                bool srgb)
 {
+    // v6 V6.3 M1：本函数整体即"重建纹理阵列"（CPU 打包 + 逐层 mip + GPU 创建）⇒ 整段计时。
+    // 调用方按 `images_dirty_` 触发，不会每帧重建（见本文件 `rebuild_banks`）。
+    const UploadScope upload_scope;
+
     // 目标尺寸：所有贴图最大宽高，再向上对齐到 2 的幂（仅全白层时退回 1×1）。
     uint32_t target_w = 1;
     uint32_t target_h = 1;

@@ -170,6 +170,18 @@ add_executable(mt_stress
 target_link_libraries(mt_stress PRIVATE asg::scenegraph)
 asg_verification_deploy_shaders(mt_stress)
 
+# v6 V6.3 M1：资源上行"看得见"的载体（可观测性先行）。定位 = **唯一的数字真源**
+# （p99 / 峰值 / 均值只从它出）；肉眼载体见 asg_examples 的 `model_viewer --stream`。
+# 走 asg 封装（不是直链 DG）⇒ 它测的是"asg 计得对不对"（`RenderEngine::last_upload_ms()`），
+# 与 `upload_probe`（直链 DG，测"DG 能不能"）分工互补，缺一不留。
+# GL 后端需要隐藏窗口提供 GL context（DG 无"无窗口建 GL 设备"API）⇒ 链接 glfw（同 scene_diff）。
+# 用法：upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]
+add_executable(upload_stress
+    upload_stress/main.cpp
+)
+target_link_libraries(upload_stress PRIVATE asg::scenegraph glfw)
+asg_verification_deploy_shaders(upload_stress)
+
 # 多后端最小验证：对照 DG 官方 Tutorial01，独立于 asg backend 验证 Diligent 在
 # D3D11/D3D12/OpenGL/Vulkan 四后端下的程序化三角形绘制链路（用于排查各后端不显示问题）。
 # 直接链接 DG 四后端库 + glfw，不走 asg 的 DgContext 封装。
@@ -719,4 +731,27 @@ if(BUILD_TESTING)
                      --expect "P3-routeA-speedup=ok,P3-routeB-speedup=ok")
     set_tests_properties(gpu_upload_floor_meta
                          PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
+
+    # v6 V6.3 M1（可观测性先行）：`upload_stress` 的**构造性**判据 —— `--stream 0`（不注入新资产）
+    # 时预热后每帧 `upload_ms` 必须**恒 0**（没有新资产就没有上行）。这一条同时钉住两件事：
+    #   ① 计时口径没串台（命中缓存不该被计成上行）；
+    #   ② 新增的计时**没有引入帧间状态泄漏**（上一帧的累加值不许漏到下一帧）。
+    # 帧数刻意小（60 帧 + 10 预热）：本用例判的是**口径**而非性能 ⇒ 跑多了只浪费时间。
+    # 四端都跑：GL 走的是**另一条**缓存实现（geometry_cache / texture_array），必须单独覆盖。
+    foreach(_us_backend d3d11 d3d12 vk gl)
+        add_test(NAME gpu_upload_stress_${_us_backend}
+                 COMMAND $<TARGET_FILE:upload_stress> -m ${_us_backend} --stream 0 --frames 60 --warmup 10
+                         --expect "clean=ok,zero-perturb=ok")
+        set_tests_properties(gpu_upload_stress_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
+    endforeach()
+
+    # **元断言**（同 `gpu_upload_floor_meta` / `gpu_msaa_resolve_floor_meta` 的套路）：`zero-perturb`
+    # 必须**有牙齿** —— `--stream 1`（确实在注入）时这条判据**本身不成立**，故必须判失败。
+    # 若哪天它退化成恒真（或"注入"被静默丢掉），本用例会**意外通过**而报警，而不是留一条看着
+    # 还在工作的空判据。⚠️ 它同时是"注入确实发生了"的反证：若注入完全失效，`upload_ms` 恒 0 ⇒
+    # `zero-perturb` 会意外**通过** ⇒ 本用例红。
+    add_test(NAME gpu_upload_stress_meta
+             COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 1 --frames 20 --warmup 5
+                     --expect "zero-perturb=ok")
+    set_tests_properties(gpu_upload_stress_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
 endif()

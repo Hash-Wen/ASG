@@ -90,6 +90,14 @@ public:
     // 消费方（对拍工具）就无法判定自己拿到的到底是不是 4× ⇒ 只能人眼看日志。
     [[nodiscard]] uint32_t sample_count() const noexcept;
 
+    // 最近一次 render_frame / render_to_image 期间的**上行耗时**（毫秒；v6 `V6.3` 的 `M1`）。
+    // 口径 = 该帧**确实发生上行**的那部分墙钟：CPU 准备（顶点交错打包、mip 链 box filter）
+    // + GPU 创建（CreateBuffer / CreateTexture）；缓存命中（无上行）计 0。
+    // 存在的理由：`ASG_BENCH` 只给"30 帧均值"，而"上传到底卡不卡主线程"要看**逐帧尖峰**
+    // ⇒ 必须有可逐帧读回的值，否则这条能力无法验收（同 `sample_count()` 的理由）。
+    // ⚠️ 进程级累加（见 `src/backend/upload_stats.h`）：多引擎实例会混在一起。
+    [[nodiscard]] double last_upload_ms() const noexcept;
+
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
 

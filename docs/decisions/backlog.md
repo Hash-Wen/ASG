@@ -1092,3 +1092,103 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 **状态**：⬜ 未排期，随「2026-10-08 复访：配置 / Options 机制」一起进 v6。
 **触发条件** = 该机制开工（或用户明确要"改名/换继承点"）；在那之前：**不改名、不换继承点**。
 
+## 2026-10-13：环境贴图**资产 / 容器**（KTX1 cube · 等距柱状 HDR）—— 登记待办（**未排期**）
+
+**缘起**：用户在看 DiligentSamples 的 `GLTFViewer.exe`
+（`F:\...\DiligentEngine\INSTALL\bin\DiligentSamples\Samples\GLTFViewer\Release\`）时问：它自带的天空盒是哪个、
+ASG 现在能不能也加上看。用户当日裁定 =「**标记一下，后续支持**」⇒ 本条只登记，不做。
+
+**事实（已核，非记忆）**：
+
+- 那个天空盒 = `Release/textures/papermill.ktx`（加载点 `GLTFViewer.cpp:728`
+  `LoadEnvironmentMap("textures/papermill.ktx")`；默认背景模式 `BackgroundMode::PrefilteredEnvMap`，
+  `GLTFViewer.hpp:93`，UI 可切 `None / Environment Map / Irradiance / PrefilteredEnvMap`）。
+  ⚠️ 另有一个**不是天空盒**的"白天空"：选中 `White Furnace Test` 时切到程序生成的纯白 cube
+  （`CreateWhiteFurnaceEnvMap`，`GLTFViewer.cpp:357/730`）并关掉默认光强 —— 那是环境测试用。
+- 文件头实测（读 KTX 头，非推测）：**KTX1 / little-endian / `glType 0x140B`(HALF_FLOAT) /
+  `glFormat` RGBA / `glInternalFormat 0x881A`(RGBA16F) / 512×512 / `numFaces = 6` = 立方体图 /
+  10 级 mip / 无 key-value**，16 777 304 B。
+
+**ASG 侧现状 —— 缺口在四处，不是一处**：
+
+1. **输入形态**：`backend/ibl_cache` 只吃**等距柱状 2:1 的 float HDR**（`create_environment_from_image`），
+   且 `sky_ps.hlsl` 的 UV 公式**必须与 DiligentFX 烘焙方逐字一致** ⇒ **cube 输入不能直接喂**，须先重投影到 equirect。
+2. **读侧容器**：io 域只有 `asg::read_hdr`（Radiance `.hdr`）；KTX 支持仅限 glTF **内嵌 KTX v2 2D**
+   （`src/io/image_codec.h`）；**无 KTX1 / DDS / cubemap 文件读取**；DG 的 `CreateTextureFromFile`
+   在本库**从未被使用**（全库 0 命中）。
+3. **写侧**：只有 `write_png`（RGBA8）—— **没有 HDR 写侧** ⇒ 即便读进来也落不了盘（环境资产链目前是**单向**的）。
+4. **资产**：全仓**没有任何 `.hdr` / `.ktx` / `.dds`**；示例默认靠 `IblCache::Sky` 的**程序生成渐变天空**兜底
+   （`ibl_cache.h:71-78`，天顶蓝 / 地平线白 / 地面暗）。
+
+**三条路（按代价升序）**：
+
+- **A（零成本，非 ASG）**：直接跑 `GLTFViewer.exe`（须在该 Release 目录下跑，`models/` `textures/` 是相对路径）
+  —— 今天就能看到 papermill 本体。
+- **B（零代码改动，推荐先做）**：**离线**把 `papermill.ktx` 转成等距柱状 `.hdr`（读 KTX1 六面取 mip 0 → 重投影 → 写 `.hdr`，
+  几十行脚本），再 `model_viewer --env <xx.hdr>` —— ASG 立刻有天空盒 + IBL，且顺带补上"全仓无 HDR 资产"这个缺口。
+- **C（库内原生支持 KTX1 cube 环境图）**：io 解析六面 + **cube→equirect 重投影**（FX 只收 equirect，重投影躲不掉）
+  + 大概率要补 **HDR 写侧**（否则能力仍是单向的）。
+
+**状态**：⬜ **未排期**（2026-10-13 用户裁定「标记一下，后续支持」）。
+**触发条件**：① 需要把**真实拍摄 / 第三方 cubemap 环境图**（`papermill.ktx` 这类）当一等资产；或
+② 要给 ASG 补 HDR 环境资产（此时 **B 先做一次**即可，C 仍可延后）。
+**落点**：桥已整体出局（`C64`）⇒ 只有**库本体**一个落点（与 `libwebp` / `libktx` 同侧；`D102` 的桥判据不适用 —— 它管的是 glTF 扩展）。
+**做 C 时的硬前置**：⚠️ cube→equirect 的重投影约定**必须与 `sky_ps.hlsl`（= FX 的
+`TransformDirectionToSphereMapUV`）对齐** —— `+Y → v = 0`、`SphereMapRow0IsNegativeY = false`；
+不一致 ⇒ 天空盒与物体反射**系统性错位**（且**看不出是谁错**）。
+
+## 2026-10-14：外部尽调文档（workbuddy）评估 —— **暂记**，触发 = **v6 整体收官后**再议
+
+**缘起**：用户提供 2026-10-13 与另一 AI（workbuddy）的「尽调评估 + 宣传 / 开源 / 工程优化」对话整理。用户裁定
+「**不着急，可以暂记一下，等 V6 整体完成后再说**」⇒ 本条只登记；**本次未改任何仓库文件、未出对外材料**。
+原件已存 `.ai_scratch/workbuddy_due_diligence_2026-10-13.md`（`gitignore` 内，防会话临时目录被清）。
+
+**A. 已逐条核实、可信可引用**
+
+- 改名 **2026-09-24**（C2 commit `446a329`；09-25 = C2.5 `pls_*` → `asg_*` 收尾）—— ✅ 文档正确。
+- 提交 **165** / 首提交 **2026-08-30** / 近 30 天 **87**；**无 tag**（`project(... VERSION 0.1.0)` 写死）；
+  项目内**无** `.clang-tidy` / `.clangd` / `.github` / `.codebuddy`；`docs/**/*.md` = **58**；
+  项目代码 **TODO / FIXME / HACK = 0**（全扫命中 239 处**全在第三方** catch2 / stb / assimp / rapidjson）；
+  决策账最新 = **`D103`**；文档引用的 `D21`/`D22`/`D33`/`D52`/`D68`/`D78`/`D82`/`D84`/`D88`/`D90`/`D98`/`D99` **含义逐条对得上**。
+
+**B. 数字对不上 —— 勿对外引用**
+
+口径 = `asg_scene_graph/{include,src}/**` 的 `.h/.cpp` **物理行**（含空行注释），排除 `vcpkg_installed` / `build`。
+
+| 文档 | 实测 | 备注 |
+|---|---|---|
+| 门禁 非 GPU 20 + GPU 46 = **66** | **非 GPU 21 + `gpu` 67 = 88** | 权威源 `docs/verification/README.md:53` / `:108`（2026-10-14 复测：`V6.3` `M1` 增 `gpu_upload_stress_*` 5 条后）；❌ 两个数都错，且已进其「防弹衣」叙事 |
+| 库本体 36,369 行 / 68 文件 | **28,336 行 / 186 文件** | ❌ 内部自相矛盾：`68` 恰 = `src` 下 `.cpp` 数；36k ≈ 含 `tests` + `shaders` + CMake 的全仓量 |
+| 单测 6,958 行 / 36 文件 | 36 文件 ✅ / **5,690 行** | ❌ 行数 |
+| 验证仓 19,295 行 | **9,670 行 / 32 文件** | ❌ 恰 ≈2 倍 ⇒ 疑似重复计数 |
+| 模块分布 backend 6,201 / io 7,665 / core 2,672 / app 1,356 / state 1,000 / nodes 576 / maths 425 | `src`：backend 7,678 / io 6,484 / core 2,096 / app 1,094 / state 890 / nodes 468 / maths 334（缺 `ui` 94）；`src`+`include`：backend 7,812 / io 8,552 / core 5,436 / app 1,504 / state 1,274 / nodes 697 / maths 2,431 | ❌ 对不上**任一**单一口径 |
+| `gltf_read.cpp` 2,684 行 | **2,356 行** | ❌ |
+
+**C. 与既定决策 / 路线图冲突（三处 —— 待议的实质）**
+
+1. **§十二 P0「CI 最小版」推翻 `D99`**（CI 暂缓，触发 = Diligent 进 vcpkg），且**技术上不成立**：非 GPU 组也要**编译库本体**，
+   而库本体链接 DG（`DILIGENT_INSTALL_DIR` 必填）⇒ 上 Actions 仍要解决 DG install 产物 —— 正是 `D99` 说的"90% 成本在这里"。
+2. **§十 把「动画族」当 10 月主线** —— 但 `roadmap_v6.md` **搜不到任何** 动画 / 蒙皮 / morph；`capability_plan.md` 把它列在
+   **「外部建议 / 待触发」**（`:196`「动画 / 蒙皮 / 动画混合 | 外部建议 | 是否有真实需求」、`:179`「动态场景分级（…蒙皮实例…）| 待触发」）。
+   ⇒ 接受该排期 = **把动画族插进 v6 且优先级高于已排项**，属**改方向**，不是"纠正排期"。
+3. **§三「待拍板 `U1`~`U5`」已部分拍板**（2026-10-13：`U1`/`U2`/`U4`/`U5` 定向、`U3` 未定 ⇒ `planning/mt_upload.md` §6 / §9~§13）；
+   另 §三「WebP / KTX2 … **读**」实为 **读 + 写**（`C66`/`C67`），只有 draco / meshopt 是只读。
+
+**D. 一处论证依据被仓库证据推翻**
+
+「MSAA 实际走了 **5 天** + ~10 个 C 条目」：条目数基本对（`C68`~`C78` = **11** 条），但**"5 天"不成立** ——
+这 11 条的 CHANGELOG 日期**全部是 2026-10-13**，对应 5 个 commit（`00e1b3d` → `12ae91d`）也全在 10-13；
+v6 批次 2/3（`C54`~`C67`）落在 10-12~10-13。⇒「动画 ≈ 2~3 个 MSAA」的换算**不能再用**；
+支撑"动画族大"应改用**结构性依据**（7 模块接触面 / GL 把世界矩阵烘焙进顶点与蒙皮冲突 / T1 冻结面 / 四端对拍口径）—— 该文档 §五 / §十 已写对。
+
+**E. 若将来要采纳（均未排期，本次不拍板）**
+
+- §十一 改进点（外部反馈环 / 商业侧探针 / 文档对外皮 / 英语输入面）—— 性质 = **运营与个人节奏**，与库能力正交。
+- §十三 CLion + CodeBuddy 优化（`.clang-tidy` 对齐 `D21~D33` / `AGENTS.md` 拆「常驻核心 + 按需指针」/ 门禁进 AI 闭环）——
+  属**工程基建**，可独立于 v6 排期。
+- 若采纳「动画族」⇒ 按纪律**先出评估页**（接触面 / GL 烘焙冲突 / 是否按 `D78` 先行拒绝 GL / 与 `V6.5` 实例化的顺序），拍板后再改 `roadmap_v6.md`。
+
+**状态**：⬜ **暂记**（2026-10-14 用户裁定「等 V6 整体完成后再说」）。
+**触发条件** = **v6 里程碑整体收官**（届时连同「对外材料数字口径」一并复核；建议先落一份可复现的度量脚本 + 口径说明）。
+**本次未做**：未改仓库代码 / 文档以外的任何东西、未出对外材料、未写 `CHANGELOG`（属登记而非里程碑步骤）。
+

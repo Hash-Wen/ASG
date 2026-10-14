@@ -13,6 +13,7 @@
 
 #include "dg_context.h"
 #include "draw_item.h"
+#include "upload_stats.h"
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/Fence.h"
@@ -161,6 +162,9 @@ struct RenderEngine::Impl
     std::unique_ptr<RecordTraversal> traversal;
 
     bool initialized = false;
+
+    // v6 V6.3 M1：本帧上行耗时（毫秒）。每帧边界取走累加器，见 upload_stats.h。
+    double last_upload_ms_ = 0.0;
 
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
@@ -796,11 +800,14 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     // ⚠️ 必须判返回值：record 返回 false（空 view / 拿不到渲染目标）时**这一帧没画**，下面读回的
     // 是**未初始化**的离屏纹理 ⇒ 直接返回空图（调用方按"渲染失败"处理），而不是把垃圾像素当结果
     // 交给对拍 —— 否则会变成"假 PASS / 假 FAIL"（对拍最怕的静默错误）。
+    // v6 V6.3 M1（上行耗时）：帧边界取走累加器，口径与 render_frame 逐字一致。
+    backend::take_upload_ms();
     if (!impl_->traversal->record(view))
     {
         asg::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
         return {};
     }
+    impl_->last_upload_ms_ = backend::take_upload_ms();
     if (!impl_->offscreen_color || !impl_->offscreen_staging)
     {
         return {};
@@ -894,6 +901,12 @@ uint32_t RenderEngine::sample_count() const noexcept
     return static_cast<uint32_t>(impl_->sample_count_);
 }
 
+double RenderEngine::last_upload_ms() const noexcept
+{
+    // 未初始化时恒 0：没有帧边界就没有"本帧上行"这个概念，不虚构。
+    return impl_->last_upload_ms_;
+}
+
 bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
@@ -903,7 +916,12 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
 
     // 场景为空（view == nullptr）时 RecordTraversal::record 直接返回，不做任何 GL 动作
     //（不初始化/清屏/Flush），见 record_traversal.cpp 注释。首个带 view 的帧才完成惰性初始化。
+    //
+    // v6 V6.3 M1（上行耗时）：帧边界取走累加器 —— 先丢弃可能残留的上一帧（本帧无 view 时
+    // 不计入任何一帧），再记本帧上行耗时供 `last_upload_ms()` 读回。
+    backend::take_upload_ms();
     const bool recorded = impl_->traversal->record(view);
+    impl_->last_upload_ms_ = backend::take_upload_ms();
 
     // v6 V6.4（MSAA）窗口路径：本帧画在**自建多采样靶**上 ⇒ Present 前必须先 resolve 到交换链
     // 后备缓冲（否则屏幕上是上一帧/空白）。

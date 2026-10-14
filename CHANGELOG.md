@@ -14,6 +14,42 @@
 
 ---
 
+## [v6 C80] `V6.3` `M1`（可观测性先行）：`upload_stress` 载体 + 逐帧 `upload_ms` 记账 + 5 条 `gpu` 门禁
+
+**日期**：2026-10-14 ｜ **性质**：**功能**（库侧**只加计时、不改渲染行为**；新增 `asg_verification/upload_stress`；`model_viewer --stream` 肉眼载体）。
+
+**为何先做它**（`planning/mt_upload.md` §7 `M1`）：并行上传**没有画面差异**，收益是"消除卡帧" ⇒ **截图 / 像素对拍当不了判据**（§5.4 反面清单），判据只能是**时间线与记账**；没有"能出数的地方"，`M3` 的收益**无法验收**。
+
+**改动**：
+- **库侧（只计时）**：新增 `src/backend/upload_stats.h` —— `UploadScope` 作用域计时 + **进程级累加器**，覆盖 6 个上行点（几何交错打包 ×2 路径 / 索引 + 顶点缓冲创建 / 纹理创建 + mip / GL 纹理阵列重建）；新增 `RenderEngine::last_upload_ms()`（**帧边界取走累加器**，`render_frame` 与 `render_to_image` 口径逐字一致）。**缓存命中计 0** —— 没发生上行，计 0 才是口径本身。
+- **载体 A（数字真源，`U5`）** = `asg_verification/upload_stress`：每帧注入 N 个全新资产 ⇒ 缓存必未命中；打 `upload_ms` / `frame_ms` 的 p50 / p99 / peak / mean + ASCII 时间线；自判 `clean=ok` / `injected=N` / `zero-perturb=ok`。
+- **载体 B（肉眼，不产数字）** = `model_viewer --stream N`；与 `--quad` 互斥（GL 上多引擎常驻本就不受支持）。
+
+**已认下的两处边界**：① 累加器是**进程级**（多引擎实例会混在一起），当前消费者只有单引擎的 `upload_stress`；② `--stream` 单位是**每帧 N 个**（离屏无 vsync，"每秒"不可复现 ⇒ 当不了判据）。
+
+**门禁**：新增 `gpu_upload_stress_*` **5 条**（四端 `--stream 0` 零扰动口径 + 1 条 `WILL_FAIL` 元断言）⇒ `gpu` 组 **67/67** + 非 `gpu` **21/21**（全量 **88**）。`upload_ms` 的口径与边界见 `src/backend/upload_stats.h` 头注释。
+
+---
+
+## [v6 C79] `V6.3` 拍板进展：`U1`/`U2`/`U4`/`U5` 定向 + 已核坑点（VSG 缓存范式 / GL 释放线程约束）
+
+**日期**：2026-10-13 ｜ **性质**：**文档**（`planning/mt_upload.md` 增 §9~§14 + `roadmap_v6.md` `V6.3` 状态列；**不动代码**）。
+
+**用户定向**：`U1` = **优先三端现代化、GL 端独立考虑**；`U2` = **对齐 VSG**（并要求核坑点）；`U4` = 进 `RenderSettings` 可调值 + 默认给合适值；`U5` = **`A+B`**；`U3` **未定**。
+
+**本次新增的两条已核事实（本来只是"怀疑"）**：
+
+1. ⚠️ **VSG 没有 `ResourceCache`**（本地基准全仓 0 命中）—— 保活靠"**持有者持 `ref_ptr`**"（`utils/SharedObjects.h:80-81`），GPU 资源**挂对象自身的 per-device 槽**（`vk_buffer<T>`，`state/Image.h:90`）；其光追 BLAS 缓存恰是**裸指针 Key 不保活**的反面范式（`raytracing/BuildAccelerationStructureTraversal.h:53-54`）⇒ `U2` ① 与 VSG 同款，分叉只在"资源放哪"。
+2. ⚠️ **GL 端创建与释放都必须在"持有 current context 的渲染线程"**：创建失败判据 = `GLObjectWrapper.hpp:93`；`~GLObjWrapper` → `glDelete*` **零 context / 线程保护**（`:96-103`）；GL **不支持 deferred / 多 immediate context**（`EngineFactoryOpenGL.cpp:216-226`）⇒ **淘汰建议四端统一走帧末延迟队列**（顺带得"释放路径零线程假设"）。
+
+**已定形态**：三端走路线 `B`（准备 + 创建都并行 + deferred 搬运）、GL 走路线 `A`（准备并行 / 创建与淘汰串行）；"创建放哪"是**策略开关而非结构分叉**；记账单一真源；加速比门限**按后端分别定标**。缓存持 `ref_ptr` 保活且**单向（禁环）**；`RenderEngine` 销毁顺序加固（缓存 / 路径持 `ref_ptr<IRenderDevice>`）+ **停线程 → `deviceWaitIdle` → 析构**（对齐 `vsg::Viewer::~Viewer`，`app/Viewer.cpp:41-49`）。
+
+**`U5` 分工（防"两套口径"）**：`upload_stress` = **唯一数字真源**（p99 / 峰值 / 门禁）；`model_viewer --stream` = **只做肉眼载体、不产数字**（定位由"压测"改"用法演示"，且仅单窗口路径生效）。
+
+**下一步**：`M1`（`upload_stress` + 逐帧 `upload_ms` / `frame_ms` + ASCII 时间线，**不改库行为**）—— 不依赖 `U1`~`U4`，可立即开工。详见 `planning/mt_upload.md` §7 / §14。
+
+---
+
 ## [v6 C78] 把 `--msaa` 补齐到 `model_viewer`（三例齐：`viewer` / `gl_minimal` / `model_viewer`）
 
 **日期**：2026-10-13 ｜ **性质**：示例仓小改动（`asg_examples/model_viewer/main.cpp`）；`C75` 的**收尾补口** —— 那里只按 `roadmap` 原文给了 `viewer` / `gl_minimal` 两例，而**看模型边缘锯齿最直观的恰恰是 `model_viewer`**。

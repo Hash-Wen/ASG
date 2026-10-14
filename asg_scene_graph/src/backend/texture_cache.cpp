@@ -14,6 +14,7 @@
 // v5 G3 续（2026-09-15）：box filter 与 mip 链构建抽到 `mipmap_util.h` —— 与 GL 端 texture array
 // **共用同一套实现**（避免"两套 mip 算法悄悄不一致"换成新的跨端差异；见该文件头注释）。
 #include "mipmap_util.h"
+#include "upload_stats.h"
 
 namespace asg
 {
@@ -43,6 +44,9 @@ bool TextureCache::create_texture(const asg::Image& image, Cached& out, bool srg
     {
         return false;
     }
+
+    // v6 V6.3 M1：本段 = 纹理的 CPU 准备（mip 链 box filter）+ GPU 创建（上行耗时口径之一）。
+    const UploadScope upload_scope;
 
     // 逐级 box filter 生成 mip 链（level 0 = 原图；直到 1×1）。**单点实现**见 `mipmap_util.h`。
     const std::vector<std::vector<std::uint8_t>> levels =
