@@ -61,7 +61,12 @@
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
 #include <asg/core/array2d.h>
+#include <asg/io/file_system.h> // exe 目录兜底：executable_file_path / file_exists（与 model_viewer 同款）
+#include <asg/io/gltf_reader_writer.h> // `--model`：真实底场景走库内原生 glTF 读器
 #include <asg/io/logger.h>
+#include <asg/io/options.h>
+#include <asg/io/path.h>
+#include <asg/io/read.h>
 #include <asg/maths/box.h>
 #include <asg/maths/vec3.h>
 #include <asg/maths/vec4.h>
@@ -84,10 +89,13 @@ namespace
 // 零扰动判据要求 `--stream 0` 时**逐帧精确为 0**，故 0.01 足够把两者分开。
 constexpr double k_upload_visible_ms = 0.01;
 
-// 注入资产的规模：正方体半边长 / 贴图边长。**尽量小但要"真实"** ——
-// 目的是让"一次上行"的耗时落在可观测区间，不是压爆内存。
+// 注入资产的规模：正方体半边长 / 贴图边长（后者可被 `--asset-tex N` 覆盖）。
+// 默认 64 是"尽量小但要真实"—— 让"一次上行"落在可观测区间，不是压爆内存。要对齐
+// `upload_probe` 的**上行探针口径**（256² RGBA8 + 全 mip 链）就传 `--asset-tex 256`。
+// ⚠️ 仍留一处口径差：探针的几何是 **128KB 顶点缓冲**，本工具的注入几何只是 24 顶点正方体
+//（见 `docs/verification/upload_probe.md`）⇒ 两者**不可逐项对照**，只可各自做"前后对比"。
 constexpr float k_asset_half_size = 0.35f;
-constexpr uint32_t k_asset_tex_size = 64;
+constexpr uint32_t k_default_asset_tex_size = 64;
 
 // ASCII 时间线：一行多少帧（前缀 = 该行首帧的帧号）。
 constexpr size_t k_line_chars = 80;
@@ -100,6 +108,8 @@ struct Options
     int warmup = 60;  // 前 N 帧不计入统计（含首帧惰性初始化 / PSO 建立 / IBL 烘焙）
     int width = 640;
     int height = 360;
+    uint32_t asset_tex = k_default_asset_tex_size; // 注入贴图边长（`--asset-tex N`）
+    std::string model;                             // `--model <gltf>`：真实底场景（默认空 = 只用注入资产）
     bool frame_timeline = false;
     std::vector<std::pair<std::string, std::string>> expect;
 };
@@ -156,15 +166,19 @@ bool has_flag(int argc, char** argv, const char* name)
 void print_usage()
 {
     std::printf("usage: upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]\n"
-                "                     [--size WxH] [--frame-timeline]\n"
+                "                     [--size WxH] [--model FILE.gltf] [--asset-tex N]\n"
+                "                     [--frame-timeline]\n"
                 "                     [--expect clean=ok,injected=480,zero-perturb=ok]\n"
                 "\n"
-                "  --stream N   每帧注入 N 个全新资产（新几何 + 新贴图；0 = 不注入 = 零扰动基线，默认 0）\n"
-                "  --frames M   总帧数（默认 600）\n"
-                "  --warmup W   前 W 帧不计入统计（默认 60）\n"
-                "  --size WxH   离屏尺寸（默认 640x360；读回是常量底噪，故故意取小）\n"
+                "  --stream N    每帧注入 N 个全新资产（新几何 + 新贴图；0 = 不注入 = 零扰动基线，默认 0）\n"
+                "  --frames M    总帧数（默认 600）\n"
+                "  --warmup W    前 W 帧不计入统计（默认 60）\n"
+                "  --size WxH    离屏尺寸（默认 640x360；读回是常量底噪，故故意取小）\n"
+                "  --model FILE  真实底场景（库内 glTF 读器；默认空 = 只用注入资产）。用来回答\n"
+                "                \"同一把开关接到具体场景上会怎样\"；载入落在 --warmup 内，不破坏零扰动。\n"
+                "  --asset-tex N 注入贴图边长（默认 64；对齐 upload_probe 的上行探针口径用 256）\n"
                 "\n"
-                "  退出码：0 = 自判通过且 --expect 全符；1 = 自判失败；2 = --expect 不符。\n");
+                "  退出码：0 = 自判通过且 --expect 全符；1 = 自判失败或参数/资产出错；2 = --expect 不符。\n");
 }
 
 // GL 后端必须有 GL context：用隐藏的 GLFW 窗口提供 HWND（DG 自己建 context）。
@@ -199,22 +213,22 @@ void* window_handle_of(GLFWwindow*)
 #endif
 
 // 注入用贴图：每张都**新建**（新像素数组 ⇒ 新 `Image*` ⇒ 缓存必然未命中）。
-// 颜色按 id 变化，好让 B 侧（model_viewer）肉眼看出"在长新东西"。
-asg::ref_ptr<asg::Image> make_asset_image(uint32_t id)
+// 颜色按 id 变化只为可读性（本工具**不看画面**，颜色不影响计时）。
+asg::ref_ptr<asg::Image> make_asset_image(uint32_t id, uint32_t tex_size)
 {
-    auto pixels = asg::Array2D<asg::ubvec4>::create(k_asset_tex_size, k_asset_tex_size);
+    auto pixels = asg::Array2D<asg::ubvec4>::create(tex_size, tex_size);
     auto* dst = pixels->data();
     const auto r = static_cast<std::uint8_t>((id * 37u) % 200u);
     const auto g = static_cast<std::uint8_t>((id * 61u) % 220u);
     const auto b = static_cast<std::uint8_t>((id * 97u) % 190u);
-    for (uint32_t y = 0; y < k_asset_tex_size; ++y)
+    for (uint32_t y = 0; y < tex_size; ++y)
     {
-        for (uint32_t x = 0; x < k_asset_tex_size; ++x)
+        for (uint32_t x = 0; x < tex_size; ++x)
         {
-            // 8×8 棋盘两色块：贴图像素本身有结构（不是纯色），mip 链的 box filter 才有真实
+            // 8 像素一格的两色棋盘：像素本身有结构（不是纯色），mip 链的 box filter 才有真实
             // 工作量 —— 纯色会让"CPU 准备"这一段偏轻。
             const bool on = ((x / 8) + (y / 8)) % 2 == 0;
-            dst[static_cast<size_t>(y) * k_asset_tex_size + x] =
+            dst[static_cast<size_t>(y) * tex_size + x] =
                 on ? asg::ubvec4{static_cast<std::uint8_t>(128 + r / 2), g, b, 255}
                    : asg::ubvec4{r, static_cast<std::uint8_t>(128 + g / 2), 255, 255};
         }
@@ -227,7 +241,7 @@ asg::ref_ptr<asg::Image> make_asset_image(uint32_t id)
 
 // 注入用几何：把位置**烘进包围盒**（而不是套 MatrixTransform）—— 少一层节点，让"每帧新增
 // 资产"的成本集中在几何/纹理上行本身，而不是场景图变换。
-asg::ref_ptr<asg::Geometry> make_asset_geometry(uint32_t id)
+asg::ref_ptr<asg::Geometry> make_asset_geometry(uint32_t id, uint32_t tex_size)
 {
     const auto radius = 2.4f + 0.35f * static_cast<float>(id % 5);
     const float angle = static_cast<float>(id % 32) * 0.19634954f; // 2π/32
@@ -238,7 +252,7 @@ asg::ref_ptr<asg::Geometry> make_asset_geometry(uint32_t id)
     auto geometry = asg::create_box(asg::box{center - half, center + half});
     // 走 Geometry 的隐式材质（image/sampler）：material 留空 ⇒ backend 回退到 image/sampler
     //（见 nodes/geometry.h 注释）。这样"新贴图"就是新 `Image*`，缓存键必然未命中。
-    geometry->image = make_asset_image(id);
+    geometry->image = make_asset_image(id, tex_size);
     return geometry;
 }
 
@@ -306,6 +320,20 @@ int main(int argc, char** argv)
             return 1;
         }
     }
+    if (const char* value = find_option(argc, argv, "--asset-tex"))
+    {
+        const int tex = std::atoi(value);
+        if (tex < 8 || tex > 2048)
+        {
+            asg::error("[upload_stress] --asset-tex expects 8..2048 (got '{}')", value);
+            return 1;
+        }
+        opts.asset_tex = static_cast<uint32_t>(tex);
+    }
+    if (const char* value = find_option(argc, argv, "--model"))
+    {
+        opts.model = value;
+    }
     opts.frame_timeline = has_flag(argc, argv, "--frame-timeline");
     if (const char* value = find_option(argc, argv, "--expect"))
     {
@@ -335,6 +363,36 @@ int main(int argc, char** argv)
 
     const char* tag = backend_tag(opts.backend);
 
+    // `--model`：可选的真实底场景（**默认关** = 只用注入资产）。
+    // 为什么要有这一维：空 Group 的基线最干净，但**不具代表性**；"同一把开关接到具体场景上会
+    // 怎样"需要真实资产当底（资产见 `asg_verification/assets/{ToyCar,FlightHelmet}`）。
+    // ⚠️ 载入发生在第 0 帧、落在 `--warmup` 内 ⇒ **不破坏零扰动判据**（`--stream 0` 预热后仍恒 0）。
+    // 放在这里（GLFW 之前）是为了失败时直接返回、不必回收隐藏窗口。
+    asg::ref_ptr<asg::Node> base_model;
+    if (!opts.model.empty())
+    {
+        asg::Path model_file(opts.model);
+        const asg::Path exe_candidate = asg::file_path(asg::executable_file_path()) / asg::Path(opts.model);
+        if (asg::file_exists(exe_candidate))
+        {
+            model_file = exe_candidate; // 相对路径先按 exe 目录解析（与 model_viewer 同款）
+        }
+        auto read_options = asg::Options::create(asg::GltfReaderWriter::create());
+        auto result = asg::read(model_file, read_options);
+        if (!result.is_ok())
+        {
+            asg::error("[upload_stress] --model '{}' failed to load: {}", model_file.string(),
+                       result.status().to_string());
+            return 1; // 失败即退出：静默降级成"空场景"会让后面的数字悄悄失去意义
+        }
+        base_model = result.value().cast<asg::Node>();
+        if (!base_model)
+        {
+            asg::error("[upload_stress] --model '{}' did not produce a scene node", model_file.string());
+            return 1;
+        }
+    }
+
     // GL 需要 GL context：glfwInit + 隐藏窗口必须在建引擎之前。
     const bool need_gl = opts.backend == asg::RenderEngine::Backend::OpenGL;
     GLFWwindow* gl_window = nullptr;
@@ -353,8 +411,12 @@ int main(int argc, char** argv)
         }
     }
 
-    // ── 场景：一个 Group 当根，注入的资产逐帧 append 到它下面 ────────────────────
+    // ── 场景：一个 Group 当根，注入的资产（与可选的 `--model` 底场景）挂在它下面 ────
     auto scene = asg::Group::create();
+    if (base_model)
+    {
+        scene->add_child(base_model);
+    }
 
     // 固定相机（本工具不看画面、只看计时；但摆位要罩住注入区域，让场景更接近真实负载）。
     auto camera = asg::Camera::create();
@@ -379,8 +441,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{}", tag, opts.frames, opts.warmup,
-              opts.stream, opts.width, opts.height);
+    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{} asset_tex={} model={}", tag,
+              opts.frames, opts.warmup, opts.stream, opts.width, opts.height, opts.asset_tex,
+              base_model ? opts.model : "-");
 
     // ── 主循环 ─────────────────────────────────────────────────────────────────
     std::vector<double> upload_samples;
@@ -400,7 +463,7 @@ int main(int argc, char** argv)
         // 注入发生在**渲染之前** ⇒ 新资产在本帧的预热/遍历里被创建（正是要测的那一帧）。
         for (int i = 0; i < opts.stream; ++i)
         {
-            scene->add_child(make_asset_geometry(injected));
+            scene->add_child(make_asset_geometry(injected, opts.asset_tex));
             ++injected;
         }
 

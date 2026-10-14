@@ -14,12 +14,6 @@
 //                                         # 后端不支持时引擎回落并告警）。--quad 下同值应用各端。
 //                                         # ⚠️ MSAA 修的是**几何边缘**锯齿 ⇒ 要看效果盯**模型轮廓边**
 //                                         #    （斜边最明显）；贴图内部的摩尔纹不归它管（那是 mip 的事）。
-//   model_viewer --stream 60              # v6 V6.3（M1）**肉眼载体**：每 60 帧往场景里追加 1 个
-//                                         # 新资产（新几何 + 新贴图 ⇒ 缓存未命中 ⇒ 该帧真发生上行）。
-//                                         # 窗口 ~60fps ⇒ 60 帧 ≈ 每秒 1 个。**本路径不产数字** ——
-//                                         # p99 / 峰值只从 asg_verification/upload_stress 出
-//                                         # （见 docs/planning/mt_upload.md §13）。仅单窗口路径生效
-//                                         # （与 --quad 同用直接报错：四宫格会同时驱动 4 个引擎）。
 //
 // 资源：examples 构建时把**同仓** `model_viewer/assets/box.gltf` 拷到运行目录的 model_viewer_demo/。
 // （该资产由 `.ai_scratch/gen_box_gltf.ps1` 程序化生成：24 顶点立方体 + 面法线 + 内嵌棋盘格贴图，
@@ -45,14 +39,9 @@
 #include <asg/io/image_file.h>         // 桥出局：--env 的 HDR 读入改走库内公共 API
 #include <asg/io/read.h>
 #include <asg/core/array.h>
-#include <asg/core/array2d.h>
-#include <asg/core/inherit.h>
-#include <asg/core/visitor.h>
-#include <asg/maths/box.h>
 #include <asg/maths/vec3.h>
 #include <asg/maths/mat4.h>
 #include <asg/nodes/geometry.h>
-#include <asg/nodes/geometry_builder.h>
 #include <asg/nodes/group.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
@@ -61,7 +50,6 @@
 #include <asg/state/render_settings.h>
 
 #include <algorithm>
-#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -175,12 +163,11 @@ asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
 }
 
 // ⚠️ **带值选项一律登记在此** —— 漏登记 ⇒ 它的**值**会被当成"最后一个非选项参数" = 模型路径
-//（症状：`--stream 60` 静默失效，然后报 `failed to load '60'`）。这个坑已经踩过两次
-//（v5 G3 的 `--env`、v6 `V6.4` 的 `--msaa` / `V6.3` `M1` 的 `--stream`）⇒ 改成查表，
-// 新增带值选项**只改这一处**。`-q` / `--quad` 无值，不在此列。
+//（症状：选项**静默失效**，然后报一个莫名其妙的 `failed to load '<值>'`）。这个坑已踩过两次
+//（v5 G3 的 `--env`、v6 `V6.4` 的 `--msaa`；`V6.3` `M1` 的 `--stream` 也踩了，该选项已废弃）
+// ⇒ 改成查表，新增带值选项**只改这一处**。`-q` / `--quad` 无值，不在此列。
 constexpr const char* k_value_options[] = {
-    "-m",     "--mode",     "--threads", "--msaa",
-    "--env",  "--env-intensity", "--stream",
+    "-m", "--mode", "--threads", "--msaa", "--env", "--env-intensity",
 };
 
 // 取命令行最后一个非选项参数作为模型路径（跳过各选项及其值）。
@@ -200,7 +187,7 @@ const char* parse_model(int argc, char* argv[])
         }
         if (takes_value)
         {
-            ++i; // 连它的值一起跳过（如 `-m d3d12` / `--stream 60` / `--env sky.hdr`）
+            ++i; // 连它的值一起跳过（如 `-m d3d12` / `--env sky.hdr` / `--msaa 4`）
             continue;
         }
         if (std::strcmp(argv[i], "-q") == 0 || std::strcmp(argv[i], "--quad") == 0)
@@ -413,98 +400,6 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// v6 V6.3 M1（**方案 B = 肉眼载体**）：每 N 帧往共享场景里追加一个新资产。
-//
-// 定位（`docs/planning/mt_upload.md` §13）：本路径**不产数字** —— p99 / 峰值等只从
-// `asg_verification/upload_stress`（方案 A = 数字真源）出；这里只回答"肉眼能不能看出在
-// 流式加载"。⇒ 两份注入器**各写一份是刻意的**（示例仓不能依赖验证仓，共享代码无处安放）。
-//
-// 为什么挂在 FrameEvent 上：`Viewer::run()` 是**阻塞循环**，外部没有"每帧钩子"；而 FrameEvent
-// 正是 asg 为"按帧推进"提供的唯一入口（Trackball 的惯性 / 视点缓动就靠它）。
-// ⚠️ 本处理器**绝不置位 `handled`**：FrameEvent 还要喂给 Trackball 推进惯性，置位会短路掉
-//    后续处理器 ⇒ 相机手感直接退化（一个"加个演示"的动作弄坏手感，是最典型的自伤）。
-// ⚠️ 注入发生在 `handle_events` 阶段、**早于**本帧的场景遍历 ⇒ 新节点会在**本帧**被收集并
-//    上行（这正是"能看见一次卡顿"的原因，也是本载体的意义）。
-// ---------------------------------------------------------------------------
-asg::ref_ptr<asg::Geometry> make_stream_asset(std::uint32_t id)
-{
-    const auto radius = 1.6f + 0.6f * static_cast<float>(id % 4);
-    const float angle = static_cast<float>(id % 16) * 0.39269908f; // 2π/16
-    const float y = 0.3f + 0.7f * static_cast<float>((id / 16) % 3);
-    const asg::vec3 center{radius * std::cos(angle), y, radius * std::sin(angle)};
-    const asg::vec3 half{0.3f, 0.3f, 0.3f};
-
-    auto geometry = asg::create_box(asg::box{center - half, center + half});
-
-    // 新贴图（新像素数组 ⇒ 新 `Image*` ⇒ 缓存必然未命中）。两色棋盘 + 随 id 变的色调
-    // —— 目的是**肉眼一眼能看见**"又长出来一个"。
-    constexpr std::uint32_t k_tex = 128;
-    auto pixels = asg::Array2D<asg::ubvec4>::create(k_tex, k_tex);
-    auto* dst = pixels->data();
-    const auto r = static_cast<std::uint8_t>((id * 53u) % 200u);
-    const auto g = static_cast<std::uint8_t>((id * 89u) % 220u);
-    const auto b = static_cast<std::uint8_t>((id * 131u) % 190u);
-    for (std::uint32_t py = 0; py < k_tex; ++py)
-    {
-        for (std::uint32_t px = 0; px < k_tex; ++px)
-        {
-            const bool on = ((px / 16) + (py / 16)) % 2 == 0;
-            dst[static_cast<size_t>(py) * k_tex + px] =
-                on ? asg::ubvec4{r, g, b, 255} : asg::ubvec4{255, 255, 255, 255};
-        }
-    }
-    // format 沿用库内程序化纹理的口径（37 = VK_FORMAT_R8G8B8A8_UNORM）。
-    auto image = asg::Image::create(pixels);
-    image->format = 37;
-    geometry->image = image;
-    return geometry;
-}
-
-class StreamInjector : public asg::Inherit<asg::Visitor, StreamInjector>
-{
-public:
-    StreamInjector(asg::ref_ptr<asg::Group> scene, int frames_per_asset)
-        : scene_(std::move(scene)), frames_per_asset_(frames_per_asset)
-    {
-    }
-
-    static asg::ref_ptr<StreamInjector> create(asg::ref_ptr<asg::Group> scene, int frames_per_asset)
-    {
-        return asg::ref_ptr<StreamInjector>(new StreamInjector(std::move(scene), frames_per_asset));
-    }
-
-    void apply(asg::FrameEvent& event) override
-    {
-        if (frames_per_asset_ <= 0 || !scene_)
-        {
-            return;
-        }
-        if (event.frame_count_ % static_cast<std::uint64_t>(frames_per_asset_) != 0)
-        {
-            return;
-        }
-        scene_->add_child(make_stream_asset(injected_));
-        ++injected_;
-        // 每 10 个留一条日志：让"确实在流式加载"可查（本载体不产数字，只留痕迹）。
-        if (injected_ % 10u == 0u)
-        {
-            asg::info("[model_viewer] --stream: 已注入 {} 个新资产（每 {} 帧 1 个）", injected_,
-                      frames_per_asset_);
-        }
-    }
-
-    const char* class_name() const noexcept override { return "StreamInjector"; }
-
-protected:
-    ~StreamInjector() override = default;
-
-private:
-    asg::ref_ptr<asg::Group> scene_;
-    int frames_per_asset_ = 0;
-    std::uint32_t injected_ = 0;
-};
-
 } // namespace
 
 int main(int argc, char* argv[])
@@ -568,15 +463,19 @@ int main(int argc, char* argv[])
     // 观察方向：从 +x,+y,+z 方向略侧视以显立体，eye 按 dist 落位。
     const asg::vec3 eye = center + asg::normalize(asg::vec3{0.6f, 0.4f, 1.0f}) * dist;
 
-    // near/far 按模型尺度适配：过大模型不被远平面裁剪；near 若取 dist - radius 会
-    // 恰好顶在初始视点到球面前点处，滚轮一放大相机往前移就被近平面削掉。故按
-    // (dist - radius) 的 5% 取（≈1.08r*5%≈5.4%半径，已允许贴近模型观察；反深度
-    // 投影下该近远比值精度足够），并以 0.1% 半径兜底避免模型过小时 near 过小。
-    const float z_near = std::max((dist - radius) * 0.05f, radius * 0.001f);
-    const float z_far = dist + radius * 2.0f;
+    // near/far **按"允许的缩放范围"预留**，而不是贴着初始观察距离取。
+    // ⚠️ 曾经的量法 `near=(dist-radius)*5%` / `far=dist+2*radius` 只在"不缩放"时成立：滚轮
+    // 缩放只改 `eye`、**从不更新投影**（`Trackball::zoom` —— 与 VSG 一致，VSG 把 near/far
+    // 完全交给消费方，`vsg/app/ProjectionMatrix.h` 里它们就是静态字段）。实测初始
+    // `dist=1.80 / radius=0.87`（即 `far=3.53`）下：拉远约 **4~5 格**（每格 10%）模型远端开始
+    // 被切、约 **9~10 格整个模型消失**；拉近约 **7 格** `eye` 进入模型内部被近平面剖开（看着
+    // 像"翻过来"）。⇒ 引擎走**反深度投影**（`GREATER` + 清 0.0，见 backend 的 PSO 注释）⇒
+    // 大 near/far 比值**不牺牲精度**，直接给足余量，任意缩放都不再被裁。
+    const float z_near = std::max(radius * 0.01f, 1e-4f);
+    const float z_far = radius * 1000.0f;
 
-    asg::info("[model_viewer] model AABB center=({:.2f},{:.2f},{:.2f}) size=({:.2f},{:.2f},{:.2f}) radius={:.2f} dist={:.2f}",
-              center.x, center.y, center.z, size.x, size.y, size.z, radius, dist);
+    asg::info("[model_viewer] model AABB center=({:.2f},{:.2f},{:.2f}) size=({:.2f},{:.2f},{:.2f}) radius={:.2f} dist={:.2f} near={:.4f} far={:.1f}",
+              center.x, center.y, center.z, size.x, size.y, size.z, radius, dist, z_near, z_far);
 
     auto camera = asg::Camera::create();
     camera->set_perspective(k_fov_y, k_aspect, z_near, z_far);
@@ -610,40 +509,10 @@ int main(int argc, char* argv[])
         env_intensity = static_cast<float>(std::strtod(value, nullptr));
     }
 
-    // v6 V6.3 M1（方案 B）：`--stream N` = 每 N 帧注入 1 个新资产（窗口 ~60fps ⇒ N=60 ≈ 每秒 1 个）。
-    // ⚠️ 刻意**不用**"每秒 N 个"当单位：窗口帧率受 vsync / 负载影响，"每秒"不可复现；
-    //    数字侧（upload_stress）那边离屏无 vsync，更没有"每秒"可言 ⇒ 两边统一用**帧数**。
-    int stream_every_frames = 0;
-    if (const char* value = find_option(argc, argv, "--stream"))
-    {
-        stream_every_frames = std::max(0, std::atoi(value));
-    }
-
     // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
     if (parse_quad(argc, argv))
     {
-        // `--stream` 只在单窗口路径生效：四宫格会**同时**驱动 4 个引擎，而 GL 上多引擎常驻
-        // 本就不受支持（troubleshooting/gl_backend.md §8.14）⇒ 显式报错，不静默忽略
-        //（静默忽略会让人以为"流式加载没效果"，排查方向直接跑偏）。
-        if (stream_every_frames > 0)
-        {
-            asg::error("[model_viewer] --stream 与 --quad 不能同时使用：本载体只在单窗口路径生效，"
-                       "四宫格会同时驱动 4 个引擎（GL 上多引擎常驻不受支持）。见 "
-                       "docs/planning/mt_upload.md §13");
-            return 1;
-        }
         return run_quad(camera, scene, worker_threads, msaa, environment, env_intensity);
-    }
-
-    // v6 V6.3 M1（方案 B）第一步：注入器只能往**容器**里 `add_child` ⇒ 模型根不是 `Group` 时
-    // 先包一层。单 mesh 的 glTF（默认 `box.gltf` 就是）读出来直接是 `Geometry`，而 `Geometry`
-    // 不持有子节点 ⇒ 不包的话 `--stream` 只能被静默忽略（已实际踩到）。
-    // `Group` 自身无渲染状态 ⇒ 包一层**不改画面**（等价于恒等变换，与 `Transform` 的既有用法同）。
-    if (stream_every_frames > 0 && dynamic_cast<asg::Group*>(scene.get()) == nullptr)
-    {
-        auto wrapper = asg::Group::create();
-        wrapper->add_child(scene);
-        scene = wrapper;
     }
 
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
@@ -658,19 +527,6 @@ int main(int argc, char* argv[])
 
     viewer->add_event_handler(asg::CloseHandler::create());
     viewer->add_event_handler(asg::Trackball::create(camera));
-
-    // v6 V6.3 M1（方案 B：肉眼载体）—— 数字只从 `asg_verification/upload_stress` 出。
-    if (stream_every_frames > 0)
-    {
-        // ⚠️ 走到这里 `scene` **必是** `Group`（上面已按需包了一层）⇒ 用 `assert` 钉住这条
-        // 不变量，而不是再写一个"静默忽略"的 else —— 静默忽略正是上面那个坑难查的原因。
-        auto* root_group = dynamic_cast<asg::Group*>(scene.get());
-        assert(root_group != nullptr);
-        viewer->add_event_handler(
-            StreamInjector::create(asg::ref_ptr<asg::Group>(root_group), stream_every_frames));
-        asg::info("[model_viewer] --stream {}：每 {} 帧注入 1 个新资产（新几何 + 新贴图）",
-                  stream_every_frames, stream_every_frames);
-    }
 
     viewer->run();
     return 0;
