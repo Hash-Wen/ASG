@@ -14,6 +14,18 @@
 
 ---
 
+## [v6 C81] `V6.3` `M1` 载体 B 实跑暴露的两处**静默失败**：`--stream` 的值被当成模型路径 / 模型根非 `Group` 时只 warn 然后忽略
+
+**日期**：2026-10-14 ｜ **性质**：**修复**（`asg_examples/model_viewer`；库侧未动）。缘起 = 照 `C80` 给的命令实跑 `model_viewer -m d3d11 --stream 60` **直接失败** ⇒ 两处都不是"功能没写"，而是"写了却静默没生效"。
+
+1. **`--stream` 的值被当成模型路径**：`parse_model` 靠"逐个 `strcmp` 跳过带值选项"实现，新增的 `--stream` **漏登记** ⇒ `60` 被当成"最后一个非选项参数"= 模型路径 ⇒ `failed to load '60'`。同一坑此前已踩过一次（`--msaa`，`C78`）⇒ 本次**改成查表**（`k_value_options`），新增带值选项**只改一处**；`-q`/`--quad` 无值不在此列。
+2. **模型根不是 `Group` 时 `--stream` 只 warn 然后忽略**：默认 `box.gltf` 是单 mesh ⇒ 读出来直接是 `Geometry`（不持有子节点）⇒ 注入器无处 `add_child`，只打一条 warn，画面上**什么都不会发生**（"看着像提醒、实际等于没做"）。改为：`--stream > 0` 且根非 `Group` 时**先包一层 `Group`**（`Group` 本身无渲染状态 ⇒ **不改画面**），随后用 `assert` 钉住"走到那里必是 `Group`"。
+
+**验收（实跑，非推断）**：`model_viewer -m d3d11 --stream 5` ⇒ `model AABB center=(0,0,0) size=(1,1,1)`（模型正常加载）+ `--stream: 已注入 10/20/…/170 个新资产`（8 s 内持续注入），stderr 无 warn。
+**教训**：像 `--stream` 这种"加完没实跑"的选项最容易**静默失效**；工具/载体改动必须按"用户会打的那条命令"跑一遍才算写完。
+
+---
+
 ## [v6 C80] `V6.3` `M1`（可观测性先行）：`upload_stress` 载体 + 逐帧 `upload_ms` 记账 + 5 条 `gpu` 门禁
 
 **日期**：2026-10-14 ｜ **性质**：**功能**（库侧**只加计时、不改渲染行为**；新增 `asg_verification/upload_stress`；`model_viewer --stream` 肉眼载体）。

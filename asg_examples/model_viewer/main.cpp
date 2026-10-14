@@ -61,6 +61,7 @@
 #include <asg/state/render_settings.h>
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -173,32 +174,38 @@ asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
     return asg::RenderEngine::Backend::Vulkan;
 }
 
+// ⚠️ **带值选项一律登记在此** —— 漏登记 ⇒ 它的**值**会被当成"最后一个非选项参数" = 模型路径
+//（症状：`--stream 60` 静默失效，然后报 `failed to load '60'`）。这个坑已经踩过两次
+//（v5 G3 的 `--env`、v6 `V6.4` 的 `--msaa` / `V6.3` `M1` 的 `--stream`）⇒ 改成查表，
+// 新增带值选项**只改这一处**。`-q` / `--quad` 无值，不在此列。
+constexpr const char* k_value_options[] = {
+    "-m",     "--mode",     "--threads", "--msaa",
+    "--env",  "--env-intensity", "--stream",
+};
+
 // 取命令行最后一个非选项参数作为模型路径（跳过各选项及其值）。
 const char* parse_model(int argc, char* argv[])
 {
     const char* result = nullptr;
     for (int i = 1; i < argc; ++i)
     {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
+        bool takes_value = false;
+        for (const char* name : k_value_options)
         {
-            ++i; // 跳过 -m/--mode 的值（如 d3d12）
+            if (std::strcmp(argv[i], name) == 0)
+            {
+                takes_value = true;
+                break;
+            }
+        }
+        if (takes_value)
+        {
+            ++i; // 连它的值一起跳过（如 `-m d3d12` / `--stream 60` / `--env sky.hdr`）
             continue;
         }
         if (std::strcmp(argv[i], "-q") == 0 || std::strcmp(argv[i], "--quad") == 0)
         {
             continue; // --quad 无参数
-        }
-        if (std::strcmp(argv[i], "--threads") == 0 || std::strcmp(argv[i], "--msaa") == 0)
-        {
-            ++i; // 跳过带值选项的值（--threads N / --msaa N）
-            continue;
-        }
-        // ⚠️ v5 G3：`--env` / `--env-intensity` 都带值，必须一并跳过 —— 否则 `--env` 的**值**
-        //（.hdr 路径）会被当成"最后一个非选项参数"= 模型路径，静默把模型换成 hdr。
-        if (std::strcmp(argv[i], "--env") == 0 || std::strcmp(argv[i], "--env-intensity") == 0)
-        {
-            ++i;
-            continue;
         }
         result = argv[i]; // 非选项参数视为模型路径（取最后一个）
     }
@@ -628,6 +635,17 @@ int main(int argc, char* argv[])
         return run_quad(camera, scene, worker_threads, msaa, environment, env_intensity);
     }
 
+    // v6 V6.3 M1（方案 B）第一步：注入器只能往**容器**里 `add_child` ⇒ 模型根不是 `Group` 时
+    // 先包一层。单 mesh 的 glTF（默认 `box.gltf` 就是）读出来直接是 `Geometry`，而 `Geometry`
+    // 不持有子节点 ⇒ 不包的话 `--stream` 只能被静默忽略（已实际踩到）。
+    // `Group` 自身无渲染状态 ⇒ 包一层**不改画面**（等价于恒等变换，与 `Transform` 的既有用法同）。
+    if (stream_every_frames > 0 && dynamic_cast<asg::Group*>(scene.get()) == nullptr)
+    {
+        auto wrapper = asg::Group::create();
+        wrapper->add_child(scene);
+        scene = wrapper;
+    }
+
     // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
     auto viewer = asg::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
@@ -644,17 +662,14 @@ int main(int argc, char* argv[])
     // v6 V6.3 M1（方案 B：肉眼载体）—— 数字只从 `asg_verification/upload_stress` 出。
     if (stream_every_frames > 0)
     {
-        if (auto* root_group = dynamic_cast<asg::Group*>(scene.get()))
-        {
-            viewer->add_event_handler(
-                StreamInjector::create(asg::ref_ptr<asg::Group>(root_group), stream_every_frames));
-            asg::info("[model_viewer] --stream {}：每 {} 帧注入 1 个新资产（新几何 + 新贴图）",
-                      stream_every_frames, stream_every_frames);
-        }
-        else
-        {
-            asg::warn("[model_viewer] --stream 需要 Group 根节点，当前模型的根不是 Group ⇒ 已忽略");
-        }
+        // ⚠️ 走到这里 `scene` **必是** `Group`（上面已按需包了一层）⇒ 用 `assert` 钉住这条
+        // 不变量，而不是再写一个"静默忽略"的 else —— 静默忽略正是上面那个坑难查的原因。
+        auto* root_group = dynamic_cast<asg::Group*>(scene.get());
+        assert(root_group != nullptr);
+        viewer->add_event_handler(
+            StreamInjector::create(asg::ref_ptr<asg::Group>(root_group), stream_every_frames));
+        asg::info("[model_viewer] --stream {}：每 {} 帧注入 1 个新资产（新几何 + 新贴图）",
+                  stream_every_frames, stream_every_frames);
     }
 
     viewer->run();
