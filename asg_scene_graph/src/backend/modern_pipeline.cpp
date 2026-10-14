@@ -11,6 +11,7 @@
 #include <asg/state/sampler.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cstring>
 #include <string>
 
@@ -349,7 +350,7 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
 }
 
 Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file, bool double_sided,
-                                                  bool transparent, bool create_if_missing)
+                                                  bool transparent, Pass pass)
 {
     if (shader_file.empty())
     {
@@ -364,11 +365,14 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     {
         return nullptr; // 已判定不合格：不再重复加载/报错（预热阶段会对每个 draw × 路径调用一次）
     }
-    if (!create_if_missing)
+    if (pass == Pass::Record)
     {
         // 录制期（worker 线程）只查缓存：缓存写入集中在主线程预热阶段。
         return nullptr;
     }
+    // v6 V6.3 M2 α：PSO 创建只允许发生在预热阶段（走到这里必是 Prewarm）——把"录制期不得
+    // 创建 GPU 资源"这条硬约束写成可执行断言。
+    assert(pass == Pass::Prewarm);
     // 用户着色程序：**同一入口自动分轨**（契约文档 §1 / §7）——
     //   文件给了 `#pragma vertex` → T2b（用户 VS + 用户 PS）；
     //   否则 → T2a（复用内置 vs_shader_，只换 PS；含"无 pragma、整文件即 PS"的最简写法）。
@@ -621,8 +625,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
                                                               Diligent::ITextureView* ibl_prefiltered_srv,
                                                               Diligent::ITextureView* ibl_brdf_srv,
                                                               Diligent::ISampler* sampler,
-                                                              Diligent::ISampler* ibl_sampler,
-                                                              bool create_if_missing)
+                                                              Diligent::ISampler* ibl_sampler, Pass pass)
 {
     if (pso == nullptr || path_index >= num_srbs_ || base_srv == nullptr || emissive_srv == nullptr ||
         mr_srv == nullptr || occlusion_srv == nullptr || normal_srv == nullptr || sampler == nullptr)
@@ -635,7 +638,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
     auto cached = material_srbs_.find(key);
     if (cached == material_srbs_.end())
     {
-        if (!create_if_missing)
+        if (pass == Pass::Record)
         {
             asg::error("[modern] material SRB not prewarmed (path {}); draw skipped", path_index);
             return nullptr;
@@ -650,6 +653,10 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>& srb = srb_list[path_index];
     if (!srb)
     {
+        // v6 V6.3 M2 α：SRB 创建只允许发生在预热阶段。录制期走到这里意味着"预热漏了某个
+        // (path, 材质)"—— 正是 `mt_upload.md` §15 说的漂移（此前只能靠上面那条运行期 error
+        // 在**别的**分支发现，现在直接在**发生点**断言）。
+        assert(pass == Pass::Prewarm);
         pso->CreateShaderResourceBinding(&srb, true);
         if (!srb)
         {

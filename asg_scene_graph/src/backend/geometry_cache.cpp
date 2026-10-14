@@ -2,6 +2,7 @@
 
 #include "geometry_cache.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -56,19 +57,146 @@ bool GeometryCache::ensure_cached_buffer(const char* name, const Data* data, Cac
         cached.buffer = std::move(new_buffer);
         cached.capacity = data_size;
         cached.modified = mc_state.count;
+        // v6 V6.3 M2 保活：索引缓冲的键就是该 `Data` ⇒ 条目持它以钉住键（上游 release 不悬垂）。
+        cached.keep_alive.clear();
+        cached.keep_alive.emplace_back(data);
     }
     return true;
 }
 
-Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
-                                                     float emissive_slice, float mr_slice,
-                                                     float occlusion_slice, float normal_slice,
-                                                     const asg::mat4& world)
+// ---------------------------------------------------------------------------
+// v6 V6.3 M3a：顶点打包的**纯数据**实现
+//
+// 从原 `ensure_interleaved` 的内联段整体拎出来。它是本文件最重的 CPU 工作，而它
+// **不碰 `device_`、不碰缓存表、不记账** ⇒ 可以完整地在 worker 线程上跑
+//（`prepare_interleaved` 只是它的薄壳）。
+//
+// 放匿名命名空间：只服务本文件，不进头（调用方一律经 `prepare_interleaved`）。
+// ⚠️ `in` 里的指针是**只读观察指针**，生命周期由调用方保证（见 VertexPrepInput 注释）。
+// ---------------------------------------------------------------------------
+namespace
 {
+std::vector<std::uint8_t> pack_vertices(const GeometryCache::VertexPrepInput& in)
+{
+    const std::size_t count = in.vertex_count;
+    std::vector<std::uint8_t> packed(count * asg::k_vertex_stride);
+
+    // ST：法线是方向（不受平移影响），但非均匀缩放下不能直接乘世界矩阵 3x3
+    // 线性部分——那样法线会随缩放歪斜、不再垂直于表面。正确做法是乘该线性
+    // 部分的**逆转置**（inverse transpose）：对纯旋转/均匀缩放其退化为原 3x3
+    // 变换（结果一致），对非均匀缩放则保持法线语义。逆矩阵每个几何求一次，
+    // 顶点循环只做 3x3 乘向量 + 归一化。
+    const asg::mat3 normal_matrix = asg::transpose(asg::inverse_3x3(in.world));
+    auto transform_direction = [&normal_matrix](const asg::vec3& n) {
+        const asg::vec3 out = normal_matrix * n;
+        const float len = asg::length(out);
+        return (len > 1e-6f) ? asg::vec3{out.x / len, out.y / len, out.z / len} : out;
+    };
+
+    const float white[3] = {1.0f, 1.0f, 1.0f};
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        std::uint8_t* dst = packed.data() + i * asg::k_vertex_stride;
+        // 位置：p_world = world * p（齐次乘，含平移；矩阵库 operator* 处理 w=1）。
+        asg::vec3 p;
+        std::memcpy(&p, in.position + i * in.position_stride, sizeof(float) * 3);
+        p = in.world * p;
+        auto* out_pos = reinterpret_cast<float*>(dst + asg::k_pos_offset);
+        out_pos[0] = p.x;
+        out_pos[1] = p.y;
+        out_pos[2] = p.z;
+        if (in.tex_coord != nullptr)
+        {
+            std::memcpy(dst + asg::k_uv_offset, in.tex_coord + i * in.tex_coord_stride, sizeof(float) * 2);
+        }
+        else
+        {
+            std::memset(dst + asg::k_uv_offset, 0, sizeof(float) * 2);
+        }
+        // color = 顶点色（无则白）× 材质 base_color_factor.rgb（E3-b）。
+        if (in.color != nullptr)
+        {
+            const float* src = reinterpret_cast<const float*>(in.color + i * in.color_stride);
+            auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
+            out[0] = src[0] * in.factor_rgb[0];
+            out[1] = src[1] * in.factor_rgb[1];
+            out[2] = src[2] * in.factor_rgb[2];
+        }
+        else
+        {
+            auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
+            out[0] = white[0] * in.factor_rgb[0];
+            out[1] = white[1] * in.factor_rgb[1];
+            out[2] = white[2] * in.factor_rgb[2];
+        }
+        // E.4 normal + ST 世界变换：源法线（无则兜底 (0,1,0)）经 3x3 线性部分变换
+        // 并归一化。attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
+        asg::vec3 n{0.0f, 1.0f, 0.0f};
+        if (in.normal != nullptr)
+        {
+            std::memcpy(&n, in.normal + i * in.normal_stride, sizeof(float) * 3);
+        }
+        n = transform_direction(n);
+        auto* out_normal = reinterpret_cast<float*>(dst + asg::k_normal_offset);
+        out_normal[0] = n.x;
+        out_normal[1] = n.y;
+        out_normal[2] = n.z;
+        // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
+        //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
+        std::memcpy(dst + asg::k_slice_offset, &in.base_slice, sizeof(float));
+        // v4 F.2b：自发光贴图 slice + 自发光系数（系数为逐几何常量，按顶点冗余表达，
+        // 与 GL 的 attribute 折入惯例一致）。
+        std::memcpy(dst + asg::k_emissive_slice_offset, &in.emissive_slice, sizeof(float));
+        // v5 G2：MR 贴图 array slice（ATTRIB9；无 MR 贴图时为白层 → 采样 (1,1) 零扰动）。
+        std::memcpy(dst + asg::k_mr_slice_offset, &in.mr_slice, sizeof(float));
+        auto* out_emissive = reinterpret_cast<float*>(dst + asg::k_emissive_offset);
+        out_emissive[0] = in.emissive_rgb[0];
+        out_emissive[1] = in.emissive_rgb[1];
+        out_emissive[2] = in.emissive_rgb[2];
+        // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7，float4）——GL 无 per-draw
+        // uniform 通道，故与 emissive 同路线（逐几何常量按顶点冗余）。
+        std::memcpy(dst + asg::k_params_offset, in.params, sizeof(in.params));
+        // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8，float2）——与 emissive/params 同路线
+        //（DG GL 无 per-draw uniform 通道；逐几何常量按顶点冗余表达）。
+        auto* out_pbr = reinterpret_cast<float*>(dst + asg::k_pbr_offset);
+        out_pbr[0] = in.metallic;
+        out_pbr[1] = in.roughness;
+        // v6 批次 1：半透明（ATTRIB10，float3）——x = **有效** cutoff（非 MASK ⇒ 0 ⇒
+        // shader 的 `clip(a - 0)` 永不触发，既有画面逐位不变的构造性保证）；y = 主色系数
+        // alpha（GL 端主色只折 RGB，见上方 out_color；glTF 语义 alpha = 贴图 .a × 系数 .a）；
+        // z = BLEND 开关（1.0 ⇒ PS 输出真 alpha 供 PSO 混合）。
+        auto* out_alpha = reinterpret_cast<float*>(dst + asg::k_alpha_offset);
+        out_alpha[0] = in.alpha_cutoff;
+        out_alpha[1] = in.alpha_factor;
+        out_alpha[2] = in.blend_flag;
+        // v6 批次 3 步 1：遮蔽（ATTRIB11，float2）——x = array slice（无贴图 = 白层 ⇒ 采样
+        // .r = 1），y = 遮蔽强度（规范默认 1.0）。PS 只乘环境 / 间接光项（glTF 语义；
+        // 对齐现代端 record.hlsl:167-170）。
+        auto* out_occlusion = reinterpret_cast<float*>(dst + asg::k_occlusion_offset);
+        out_occlusion[0] = in.occlusion_slice;
+        out_occlusion[1] = in.occlusion_strength;
+        // v6 批次 3 步 2：法线贴图（ATTRIB12，float2）——x = array slice（无贴图 = 白层，反正
+        // y = 0 时 PS 短路、采样值不参与结果），y = **有效**法线强度（**无贴图 ⇒ 0**）。
+        // PS 侧 `asg_normal_map`：y == 0 ⇒ 首行直接返回几何法线 ⇒ 逐位不变（构造性零扰动）。
+        auto* out_normal_map = reinterpret_cast<float*>(dst + asg::k_normal_map_offset);
+        out_normal_map[0] = in.normal_slice;
+        out_normal_map[1] = in.normal_scale;
+    }
+    return packed;
+}
+} // namespace
+
+GeometryCache::VertexStage GeometryCache::begin_interleaved(Geometry& geometry, float base_slice,
+                                                            float emissive_slice, float mr_slice,
+                                                            float occlusion_slice, float normal_slice,
+                                                            const asg::mat4& world, VertexJob& out_job)
+{
+    out_job = VertexJob{};
+
     Data* pos = geometry.vertex_array.get();
     if (pos == nullptr || !pos->data_available())
     {
-        return nullptr;
+        return VertexStage::Invalid;
     }
 
     const void* image_key = nullptr;
@@ -176,152 +304,101 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
     // 顶点里折的就是它，键必须与折入值同源。
     const float normal_scale = effective_normal_scale(geometry);
     const std::array<std::uint32_t, 1> normal_key{bits_of(normal_scale)};
-    auto& cached = vertex_buffers_[{pos,
-                                    uv != nullptr ? uv : nullptr,
-                                    col != nullptr ? col : nullptr,
-                                    nrm != nullptr ? nrm : nullptr,
-                                    geometry.material.get(),
-                                    image_key,
-                                    emissive_image_key,
-                                    mr_image_key,
-                                    occlusion_image_key,
-                                    normal_image_key,
-                                    world_key,
-                                    factor_key,
-                                    emissive_key,
-                                    params_key,
-                                    pbr_key,
-                                    alpha_key,
-                                    occlusion_key,
-                                    normal_key}];
 
-    // 数据视为静态（DataVariance::StaticData），首次创建后永久复用。
+    auto make_key = [&]() {
+        return VertexBufferKey{pos,
+                               uv,
+                               col,
+                               nrm,
+                               geometry.material.get(),
+                               image_key,
+                               emissive_image_key,
+                               mr_image_key,
+                               occlusion_image_key,
+                               normal_image_key,
+                               world_key,
+                               factor_key,
+                               emissive_key,
+                               params_key,
+                               pbr_key,
+                               alpha_key,
+                               occlusion_key,
+                               normal_key};
+    };
+
+    auto& cached = vertex_buffers_[make_key()];
+    if (cached.buffer)
+    {
+        // 命中：数据视为静态（DataVariance::StaticData），首次创建后永久复用。
+        out_job.hit_buffer = cached.buffer.RawPtr();
+        return VertexStage::Ready;
+    }
+
+    // 未命中：填键 + **打包输入**（阶段 B 只依赖这些值 / 只读指针，不依赖缓存与 device）。
+    out_job.key = make_key();
+    out_job.geometry = &geometry;
+
+    VertexPrepInput& prep = out_job.prep;
+    prep.position = static_cast<const std::uint8_t*>(pos->data_pointer());
+    prep.position_stride = pos->value_size(); // 期望 12（vec3）
+    prep.vertex_count = static_cast<std::size_t>(pos->value_count());
+    const auto* uv_ptr = (uv != nullptr && uv->data_available())
+        ? static_cast<const std::uint8_t*>(uv->data_pointer())
+        : nullptr;
+    prep.tex_coord = uv_ptr;
+    prep.tex_coord_stride = uv_ptr ? uv->value_size() : 0u; // 期望 8（vec2）
+    prep.color = col_ptr;
+    prep.color_stride = col_esz;
+    prep.normal = nrm_ptr;
+    prep.normal_stride = nrm_esz;
+    prep.world = world;
+    prep.base_slice = base_slice;
+    prep.emissive_slice = emissive_slice;
+    prep.mr_slice = mr_slice;
+    prep.occlusion_slice = occlusion_slice;
+    prep.normal_slice = normal_slice;
+    prep.factor_rgb[0] = factor_rgb[0];
+    prep.factor_rgb[1] = factor_rgb[1];
+    prep.factor_rgb[2] = factor_rgb[2];
+    prep.emissive_rgb[0] = emissive_rgb[0];
+    prep.emissive_rgb[1] = emissive_rgb[1];
+    prep.emissive_rgb[2] = emissive_rgb[2];
+    prep.params[0] = params.value[0];
+    prep.params[1] = params.value[1];
+    prep.params[2] = params.value[2];
+    prep.params[3] = params.value[3];
+    prep.metallic = metallic;
+    prep.roughness = roughness;
+    prep.alpha_cutoff = alpha_cutoff;
+    prep.alpha_factor = factor.w;
+    prep.blend_flag = blend_flag;
+    prep.occlusion_strength = occlusion_strength;
+    prep.normal_scale = normal_scale;
+    return VertexStage::NeedPrep;
+}
+
+void GeometryCache::prepare_interleaved(VertexJob& job) const
+{
+    // ⚠️ 本函数**只允许纯数据**：不碰 `device_`、不碰 `vertex_buffers_`、不记账
+    //（`upload_ms` 是进程级非原子累加器，worker 上写即数据竞争）。
+    job.packed = pack_vertices(job.prep);
+}
+
+Diligent::IBuffer* GeometryCache::commit_interleaved(VertexJob& job)
+{
+    auto& cached = vertex_buffers_[job.key];
     if (!cached.buffer)
     {
-        // v6 V6.3 M1：本段 = CPU 交错打包（含世界矩阵/材质折入）+ 顶点缓冲创建
-        // （上行耗时口径之一，见 upload_stats.h）。
+        // v6 V6.3 M1：本段 = 顶点缓冲的 GPU 创建（上行耗时口径之一，见 upload_stats.h）。
+        // ⚠️ **只允许渲染线程**（GL 的 `CreateBuffer` 需要 current context）。
         const UploadScope upload_scope;
-        const auto count = static_cast<size_t>(pos->value_count());
-        std::vector<std::uint8_t> packed(count * asg::k_vertex_stride);
-
-        const auto* pos_ptr = static_cast<const std::uint8_t*>(pos->data_pointer());
-        const auto pos_esz = pos->value_size(); // 期望 12（vec3）
-
-        const auto* uv_ptr = (uv != nullptr && uv->data_available())
-            ? static_cast<const std::uint8_t*>(uv->data_pointer())
-            : nullptr;
-        const auto uv_esz = uv_ptr ? uv->value_size() : 0u; // 期望 8（vec2）
-
-        const float white[3] = {1.0f, 1.0f, 1.0f};
-
-        // ST：法线是方向（不受平移影响），但非均匀缩放下不能直接乘世界矩阵 3x3
-        // 线性部分——那样法线会随缩放歪斜、不再垂直于表面。正确做法是乘该线性
-        // 部分的**逆转置**（inverse transpose）：对纯旋转/均匀缩放其退化为原 3x3
-        // 变换（结果一致），对非均匀缩放则保持法线语义。逆矩阵每个几何求一次，
-        // 顶点循环只做 3x3 乘向量 + 归一化。
-        const asg::mat3 normal_matrix = asg::transpose(asg::inverse_3x3(world));
-        auto transform_direction = [&normal_matrix](const asg::vec3& n) {
-            const asg::vec3 out = normal_matrix * n;
-            const float len = asg::length(out);
-            return (len > 1e-6f) ? asg::vec3{out.x / len, out.y / len, out.z / len} : out;
-        };
-
-        for (size_t i = 0; i < count; ++i)
-        {
-            std::uint8_t* dst = packed.data() + i * asg::k_vertex_stride;
-            // 位置：p_world = world * p（齐次乘，含平移；矩阵库 operator* 处理 w=1）。
-            asg::vec3 p;
-            std::memcpy(&p, pos_ptr + i * pos_esz, sizeof(float) * 3);
-            p = world * p;
-            auto* out_pos = reinterpret_cast<float*>(dst + asg::k_pos_offset);
-            out_pos[0] = p.x;
-            out_pos[1] = p.y;
-            out_pos[2] = p.z;
-            if (uv_ptr)
-            {
-                std::memcpy(dst + asg::k_uv_offset, uv_ptr + i * uv_esz, sizeof(float) * 2);
-            }
-            else
-            {
-                std::memset(dst + asg::k_uv_offset, 0, sizeof(float) * 2);
-            }
-            // color = 顶点色（无则白）× 材质 base_color_factor.rgb（E3-b）。
-            if (col_ptr)
-            {
-                const float* src = reinterpret_cast<const float*>(col_ptr + i * col_esz);
-                auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
-                out[0] = src[0] * factor_rgb[0];
-                out[1] = src[1] * factor_rgb[1];
-                out[2] = src[2] * factor_rgb[2];
-            }
-            else
-            {
-                auto* out = reinterpret_cast<float*>(dst + asg::k_color_offset);
-                out[0] = white[0] * factor_rgb[0];
-                out[1] = white[1] * factor_rgb[1];
-                out[2] = white[2] * factor_rgb[2];
-            }
-            // E.4 normal + ST 世界变换：源法线（无则兜底 (0,1,0)）经 3x3 线性部分变换
-            // 并归一化。attribute 路线天然适配（GL 无 per-draw 状态可依赖）。
-            asg::vec3 n{0.0f, 1.0f, 0.0f};
-            if (nrm_ptr)
-            {
-                std::memcpy(&n, nrm_ptr + i * nrm_esz, sizeof(float) * 3);
-            }
-            n = transform_direction(n);
-            auto* out_normal = reinterpret_cast<float*>(dst + asg::k_normal_offset);
-            out_normal[0] = n.x;
-            out_normal[1] = n.y;
-            out_normal[2] = n.z;
-            // slice 放内存末尾：与 DG AUTO offset（依 InputLayout element 序连续）一致
-            //（slice 若插在 color 前会令 ATTRIB2 读到 slice → 贴图偏红/错乱）。
-            std::memcpy(dst + asg::k_slice_offset, &base_slice, sizeof(float));
-            // v4 F.2b：自发光贴图 slice + 自发光系数（系数为逐几何常量，按顶点冗余表达，
-            // 与 GL 的 attribute 折入惯例一致）。
-            std::memcpy(dst + asg::k_emissive_slice_offset, &emissive_slice, sizeof(float));
-            // v5 G2：MR 贴图 array slice（ATTRIB9；无 MR 贴图时为白层 → 采样 (1,1) 零扰动）。
-            std::memcpy(dst + asg::k_mr_slice_offset, &mr_slice, sizeof(float));
-            auto* out_emissive = reinterpret_cast<float*>(dst + asg::k_emissive_offset);
-            out_emissive[0] = emissive_rgb[0];
-            out_emissive[1] = emissive_rgb[1];
-            out_emissive[2] = emissive_rgb[2];
-            // v4 F.4 收尾（验证实例）：自定义参数折入顶点（ATTRIB7，float4）——GL 无 per-draw
-            // uniform 通道，故与 emissive 同路线（逐几何常量按顶点冗余）。
-            std::memcpy(dst + asg::k_params_offset, params.value, sizeof(params.value));
-            // v5 G2：PBR metallic/roughness 折入顶点（ATTRIB8，float2）——与 emissive/params 同路线
-            //（DG GL 无 per-draw uniform 通道；逐几何常量按顶点冗余表达）。
-            auto* out_pbr = reinterpret_cast<float*>(dst + asg::k_pbr_offset);
-            out_pbr[0] = metallic;
-            out_pbr[1] = roughness;
-            // v6 批次 1：半透明（ATTRIB10，float3）——x = **有效** cutoff（非 MASK ⇒ 0 ⇒
-            // shader 的 `clip(a - 0)` 永不触发，既有画面逐位不变的构造性保证）；y = 主色系数
-            // alpha（GL 端主色只折 RGB，见上方 out_color；glTF 语义 alpha = 贴图 .a × 系数 .a）；
-            // z = BLEND 开关（1.0 ⇒ PS 输出真 alpha 供 PSO 混合）。
-            auto* out_alpha = reinterpret_cast<float*>(dst + asg::k_alpha_offset);
-            out_alpha[0] = alpha_cutoff;
-            out_alpha[1] = factor.w;
-            out_alpha[2] = blend_flag;
-            // v6 批次 3 步 1：遮蔽（ATTRIB11，float2）——x = array slice（无贴图 = 白层 ⇒ 采样
-            // .r = 1），y = 遮蔽强度（规范默认 1.0）。PS 只乘环境 / 间接光项（glTF 语义；
-            // 对齐现代端 record.hlsl:167-170）。
-            auto* out_occlusion = reinterpret_cast<float*>(dst + asg::k_occlusion_offset);
-            out_occlusion[0] = occlusion_slice;
-            out_occlusion[1] = occlusion_strength;
-            // v6 批次 3 步 2：法线贴图（ATTRIB12，float2）——x = array slice（无贴图 = 白层，反正
-            // y = 0 时 PS 短路、采样值不参与结果），y = **有效**法线强度（**无贴图 ⇒ 0**）。
-            // PS 侧 `asg_normal_map`：y == 0 ⇒ 首行直接返回几何法线 ⇒ 逐位不变（构造性零扰动）。
-            auto* out_normal_map = reinterpret_cast<float*>(dst + asg::k_normal_map_offset);
-            out_normal_map[0] = normal_slice;
-            out_normal_map[1] = normal_scale;
-        }
-
         Diligent::BufferDesc bd;
         bd.Name = "InterleavedVertexBuffer";
-        bd.Size = static_cast<Diligent::Uint64>(packed.size());
+        bd.Size = static_cast<Diligent::Uint64>(job.packed.size());
         bd.Usage = Diligent::USAGE_IMMUTABLE;
         bd.BindFlags = Diligent::BIND_VERTEX_BUFFER;
         Diligent::BufferData init_data;
-        init_data.pData = packed.data();
+        init_data.pData = job.packed.data();
         init_data.DataSize = bd.Size;
 
         Diligent::RefCntAutoPtr<Diligent::IBuffer> new_buffer;
@@ -333,7 +410,41 @@ Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float b
         cached.buffer = std::move(new_buffer);
         cached.capacity = bd.Size;
     }
+    // v6 V6.3 M2 保活：顶点条目持**顶层源对象** `Geometry` —— 键里的指针（四个数组 / `material` /
+    // 五张贴图像素 `Data`）全部由它派生，持它一次性钉住全部键引用（上游 release 后仍可安全命中）。
+    // 只在插入路径上写一次（命中路径 keep_alive 已就位，重复 push 会白涨引用计数）。
+    if (cached.keep_alive.empty() && job.geometry != nullptr)
+    {
+        cached.keep_alive.emplace_back(job.geometry);
+    }
     return cached.buffer.RawPtr();
+}
+
+Diligent::IBuffer* GeometryCache::ensure_interleaved(Geometry& geometry, float base_slice,
+                                                     float emissive_slice, float mr_slice,
+                                                     float occlusion_slice, float normal_slice,
+                                                     const asg::mat4& world)
+{
+    // v6 V6.3 M3a：三段式的**同步等价串联**（同一份代码，不复制逻辑）。录制路径仍走这里
+    //（预热已建 ⇒ `begin` 命中即返回，与拆分前逐位等价）。
+    VertexJob job;
+    const VertexStage stage = begin_interleaved(geometry, base_slice, emissive_slice, mr_slice,
+                                                occlusion_slice, normal_slice, world, job);
+    if (stage == VertexStage::Invalid)
+    {
+        return nullptr;
+    }
+    if (stage == VertexStage::Ready)
+    {
+        return job.hit_buffer;
+    }
+    {
+        // v6 V6.3 M1：本段 = CPU 交错打包（上行耗时口径之一）。**同步路径在此记账**；并行路径
+        // 同一段墙钟由编排器在 `prep_pool.parallel_for` 外面记（阶段 B 本身不记账，见其注释）。
+        const UploadScope upload_scope;
+        prepare_interleaved(job);
+    }
+    return commit_interleaved(job);
 }
 
 Diligent::IBuffer* GeometryCache::ensure_index(const Data* indices)

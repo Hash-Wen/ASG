@@ -13,6 +13,7 @@
 #include "shader_loader.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdio>
 #include <string>
 
@@ -441,8 +442,7 @@ bool ScenePipeline::create()
 }
 
 Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_file, bool double_sided,
-                                                    asg::AddressMode address, bool transparent,
-                                                    bool create_if_missing)
+                                                    asg::AddressMode address, bool transparent, Pass pass)
 {
     if (shader_file.empty())
     {
@@ -457,10 +457,13 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
     {
         return nullptr; // 已判定不合格：不再重复加载/报错
     }
-    if (!create_if_missing)
+    if (pass == Pass::Record)
     {
         return nullptr; // 录制期（worker）只查缓存：缓存写入集中在主线程预热
     }
+    // v6 V6.3 M2 α：把「录制期不得创建 GPU 资源」从注释变成**可执行断言**（GL 上 worker 建
+    // 资源必崩，见 mt_upload.md §9）。走到这里只可能是预热阶段。
+    assert(pass == Pass::Prewarm);
     if (!has_pso_template_ || !vs_shader_)
     {
         asg::error("[gl] t1_pso_for called before create()");

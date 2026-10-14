@@ -276,7 +276,7 @@ bool IblCache::create_environment_texture(const float* pixels, Diligent::Uint32 
 IblCache::BakeResult IblCache::bake_if_changed(const asg::Image* environment_image)
 {
     // 变更检测：同一张环境图（含"两次都为空 = 程序天空"）→ 不重烘（每帧调用 = 一次指针比较）。
-    if (ever_baked_ && baked_from_ == environment_image)
+    if (ever_baked_ && baked_from_.get() == environment_image)
     {
         return BakeResult::Unchanged;
     }
@@ -291,6 +291,7 @@ IblCache::BakeResult IblCache::bake_if_changed(const asg::Image* environment_ima
     ensure_fallbacks();
 
     ever_baked_ = true;
+    // v6 V6.3 M2 保活：持强引用（见 ibl_cache.h 注释）——下次变更检测比较的是**有效指针**。
     baked_from_ = environment_image;
 
     // 幂等：重烘时先释放旧产物（三张图整体替换）。

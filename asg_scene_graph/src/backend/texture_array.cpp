@@ -17,6 +17,7 @@
 #include "scene_collect.h"
 // v5 G3 续（2026-09-15）：与现代化端**共用同一套** box filter / mip 链构建（见该文件头注释）。
 #include "mipmap_util.h"
+#include "prep_pool.h"
 #include "upload_stats.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 
@@ -78,7 +79,10 @@ void bilinear_resize_rgba8(const uint8_t* src, uint32_t src_w, uint32_t src_h, u
 
 } // namespace
 
-TextureBank::TextureBank(Diligent::IRenderDevice* device) : device_(device) {}
+TextureBank::TextureBank(Diligent::IRenderDevice* device, PrepPool* prep_pool)
+    : device_(device), prep_pool_(prep_pool)
+{
+}
 
 TextureBank::~TextureBank() = default;
 
@@ -136,11 +140,28 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
 
     // 为每个 slice 准备初始数据（先全白填充，再对真实贴图缩放覆盖）。
     std::vector<std::vector<std::uint8_t>> slices(num_layers, std::vector<std::uint8_t>(layer_bytes, 255));
-    for (Diligent::Uint32 i = 0; i < num_images; ++i)
+    // v6 V6.3 M3a：逐层独立（各写自己的 `slices[i]`，无共享）⇒ 可摊到 worker，**同帧汇合**。
+    // 工作量口径 = 目标层字节数（重采样是 O(target_w×target_h)，源尺寸只影响采样步长）。
+    if (prep_pool_ != nullptr)
     {
-        const auto* pixel = static_cast<const asg::Data*>(keys[i]);
-        bilinear_resize_rgba8(static_cast<const uint8_t*>(pixel->data_pointer()), pixel->width(),
-                              pixel->height(), slices[i].data(), target_w, target_h);
+        const std::size_t resize_bytes = static_cast<std::size_t>(num_images) * layer_bytes;
+        prep_pool_->parallel_for(num_images, resize_bytes,
+                                 [&keys, &slices, target_w, target_h](std::size_t index)
+                                 {
+                                     const auto* pixel = static_cast<const asg::Data*>(keys[index]);
+                                     bilinear_resize_rgba8(static_cast<const std::uint8_t*>(pixel->data_pointer()),
+                                                           pixel->width(), pixel->height(), slices[index].data(),
+                                                           target_w, target_h);
+                                 });
+    }
+    else
+    {
+        for (Diligent::Uint32 i = 0; i < num_images; ++i)
+        {
+            const auto* pixel = static_cast<const asg::Data*>(keys[i]);
+            bilinear_resize_rgba8(static_cast<const uint8_t*>(pixel->data_pointer()), pixel->width(),
+                                  pixel->height(), slices[i].data(), target_w, target_h);
+        }
     }
 
     // v5 G3 续（2026-09-15）：为每个 slice 生成**完整 mip 链** —— 修掉「GL 端贴图无 mip 链」
@@ -149,12 +170,31 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
     //  "两套 mip 算法不一致"的新差异。
     // 上传顺序遵 DG 约定：**slice 主序、mip 次序**（子资源下标 = `slice * MipLevels + mip`），
     // 依据 = GraphicsEngineOpenGL 的 `Texture2DArray_GL/TextureCubeArray_GL` 与 WebGPU 实现的取址方式。
+    // v6 V6.3 M3a：同样逐层独立 ⇒ 并行产出 `chains[i]`，再由本线程顺序拼接进扁平的 `mips`
+    //（拼接只是 move ⇒ O(层数)；让 worker 直接 `push_back` 到共享的 `mips` 才是数据竞争）。
+    // 工作量口径 = 源层字节数 × 4/3（box filter 读 level 0 全量，之后逐级减半）。
+    std::vector<std::vector<std::vector<std::uint8_t>>> chains(num_layers);
+    if (prep_pool_ != nullptr)
+    {
+        const std::size_t mip_bytes = static_cast<std::size_t>(num_layers) * layer_bytes * 4 / 3;
+        prep_pool_->parallel_for(num_layers, mip_bytes,
+                                 [&slices, &chains, target_w, target_h](std::size_t index)
+                                 {
+                                     chains[index] = backend::build_mip_chain_rgba8(slices[index].data(), target_w,
+                                                                                    target_h);
+                                 });
+    }
+    else
+    {
+        for (Diligent::Uint32 i = 0; i < num_layers; ++i)
+        {
+            chains[i] = backend::build_mip_chain_rgba8(slices[i].data(), target_w, target_h);
+        }
+    }
     std::vector<std::vector<std::uint8_t>> mips;
     mips.reserve(static_cast<size_t>(num_layers) * mip_count);
-    for (Diligent::Uint32 i = 0; i < num_layers; ++i)
+    for (auto& chain : chains)
     {
-        std::vector<std::vector<std::uint8_t>> chain =
-            backend::build_mip_chain_rgba8(slices[i].data(), target_w, target_h);
         for (auto& level : chain)
         {
             mips.push_back(std::move(level));
@@ -209,9 +249,14 @@ bool TextureBank::rebuild_bank(const char* name, const std::vector<const void*>&
     bank.texture = std::move(new_array);
     bank.srv = std::move(new_srv);
     bank.slice_of_image.clear();
+    // v6 V6.3 M2 保活：层序映射（键 = 像素 `Data` 指针）与它持有的强引用**整体替换** ——
+    // 这样"键有效"与"键对应的数据还在"始终同进同退，不会出现半新半旧。
+    bank.held.clear();
+    bank.held.reserve(num_images);
     for (Diligent::Uint32 i = 0; i < num_images; ++i)
     {
         bank.slice_of_image[keys[i]] = i;
+        bank.held.emplace_back(static_cast<const asg::Data*>(keys[i]));
     }
     bank.white_slice = num_images; // 末层全白兜底
     bank.ready = true;

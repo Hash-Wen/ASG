@@ -111,10 +111,11 @@ public:
     //     **VS 复用内置 vs_shader_**（用户只写 PS，见 contract §1 T2a）；
     //   - double_sided：**PSO 状态**维度（剔除模式），故同一 shader 的单面/双面各一份 PSO；
     //   - transparent：**PSO 状态**维度（v6 批次 1 步骤 2：混合开关 + 深度写），同理各一份；
-    //   - create_if_missing：true 仅**主线程预热阶段**用；false = 录制期只查缓存，
-    //     未命中返回 nullptr（调用方应回退内置 PSO 或跳过该 draw）。
+    //   - pass：两态（v6 V6.3 M2 α，语义见 `dg_context.h` 的 `Pass`）。`Pass::Prewarm` 仅
+    //     **主线程预热阶段**用；`Pass::Record`（录制期）只查缓存，未命中返回 nullptr
+    //     （调用方应回退内置 PSO 或跳过该 draw）。取代原先的 `bool create_if_missing`。
     Diligent::IPipelineState* pso_for(const std::string& shader_file, bool double_sided,
-                                      bool transparent, bool create_if_missing);
+                                      bool transparent, Pass pass);
 
     // ---------------------------------------------------------------------
     // v5 G3：**天空盒背景**（全屏三角形，单独一遍）
@@ -136,7 +137,7 @@ public:
     // 同一 SRB（跨 PSO 错绑，见 F.4b-2 审查结论）。
     // 创建时绑定：SceneAttribs/LightParams/DrawItem(本路径槽 buffer) + base/emissive/mr/occlusion/normal
     // 纹理 + 采样器 + IBL 三张全局图（v5 G3）。
-    // create_if_missing 语义同 pso_for。
+    // pass 语义同 pso_for（+ 录制期走到 SRB 创建分支会断言失败：那是"预热漏了该 (path, 材质)"）。
     //
     // IBL 说明：三张图**不进 SRB 缓存键**——它们全局唯一、整帧不变（不随材质变化），加进键只会
     // 平白放大缓存。绑定时机：首帧烘焙后、任何材质 SRB 创建之前，故不存在"缓存命中但绑定过期"。
@@ -153,7 +154,7 @@ public:
                                                    Diligent::ITextureView* ibl_brdf_srv,
                                                    Diligent::ISampler* sampler,
                                                    Diligent::ISampler* ibl_sampler,
-                                                   bool create_if_missing);
+                                                   Pass pass);
 
     // 写入**一块**槽（≤ k_draw_item_slots_per_block 项）：Map(DISCARD) 该块 → 写 [0, count) → Unmap。
     // 每块每帧只写一次；**写块必须先于引用该块的任何 CommitShaderResources**（D3D11 约束 ③）。

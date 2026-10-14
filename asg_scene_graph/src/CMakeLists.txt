@@ -108,6 +108,7 @@ add_library(asg SHARED
     backend/scene_pipeline.cpp
     backend/modern_pipeline.cpp
     backend/shader_loader.cpp
+    backend/prep_pool.cpp
     backend/dg_context.h
     backend/shader_contract.h
     backend/draw_item.h
@@ -121,6 +122,7 @@ add_library(asg SHARED
     backend/modern_pipeline.h
     backend/shader_loader.h
     backend/sampler_util.h
+    backend/prep_pool.h
     backend/texture_cache.h
     backend/ibl_cache.h
     backend/scene_collect.h

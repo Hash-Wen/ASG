@@ -171,11 +171,12 @@ target_link_libraries(mt_stress PRIVATE asg::scenegraph)
 asg_verification_deploy_shaders(mt_stress)
 
 # v6 V6.3 M1：资源上行"看得见"的载体（可观测性先行）。定位 = **唯一的数字真源**
-# （p99 / 峰值 / 均值只从它出）；肉眼载体见 asg_examples 的 `model_viewer --stream`。
+# （p99 / 峰值 / 均值只从它出；`C82` 起 B 载体 `model_viewer --stream` 已实测否决并删除）。
 # 走 asg 封装（不是直链 DG）⇒ 它测的是"asg 计得对不对"（`RenderEngine::last_upload_ms()`），
 # 与 `upload_probe`（直链 DG，测"DG 能不能"）分工互补，缺一不留。
 # GL 后端需要隐藏窗口提供 GL context（DG 无"无窗口建 GL 设备"API）⇒ 链接 glfw（同 scene_diff）。
 # 用法：upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]
+#       [--model FILE.gltf] [--asset-tex N] [--release] [--frame-timeline] [--expect k=v,...]
 add_executable(upload_stress
     upload_stress/main.cpp
 )
@@ -754,4 +755,62 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 1 --frames 20 --warmup 5
                      --expect "zero-perturb=ok")
     set_tests_properties(gpu_upload_stress_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
+
+    # v6 V6.3 M2（生命周期契约）：`upload_stress --release` 的**上游 release 模式**（悬垂用例）——
+    # 每帧渲染后把注入资产的上游引用丢掉（缓存成为唯一持有者），并抽查"渲染后几何引用计数严格
+    # 增大" = 缓存确实持源对象强引用。缓存只存裸指针时这一条必红 ⇒ 保活被**机器判**。
+    # 四端都跑：GL 走 `geometry_cache` + `texture_array`，现代三端走 `geometry_cache_modern` +
+    # `texture_cache` —— 两套缓存实现各自的保活都要被覆盖（单跑一端会漏掉另一半）。
+    foreach(_us_backend d3d11 d3d12 vk gl)
+        add_test(NAME gpu_upload_stress_release_${_us_backend}
+                 COMMAND $<TARGET_FILE:upload_stress> -m ${_us_backend} --stream 2 --frames 40 --warmup 5
+                         --release --expect "clean=ok,keepalive=ok")
+        set_tests_properties(gpu_upload_stress_release_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
+    endforeach()
+
+    # **元断言**：`keepalive` 必须**有牙齿** —— 不带 `--release` 时这条判据本身不成立（没有上游
+    # 释放这回事）⇒ 必须判失败。若哪天它退化成恒真，本用例会**意外通过**而报警。
+    add_test(NAME gpu_upload_stress_release_meta
+             COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 2 --frames 10 --warmup 2
+                     --expect "keepalive=ok")
+    set_tests_properties(gpu_upload_stress_release_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
+
+    # v6 V6.3 M3a（**收益判据**）：`--prep-bench` 顺序跑两次自身（串行档 / 自动并行档），比较
+    # `upload_ms`。⚠️ 本组与上面所有 `upload_stress` 用例**性质不同**：那些是"构造性"判据
+    #（零扰动 / 保活 —— 错了就是错了），本组是**性能判据** —— 判"并行档确实更快"。
+    #
+    # 口径（为什么两端取不同的统计量）：
+    #   - 现代三端（d3d11 / vk）取 **p50**：每帧都在准备新贴图 ⇒ 帧帧有上行，p50 是稳定量。
+    #     实测 run-to-run 抖动 ±3%；而 **p99 不可用** —— 它在串行档自己就从 1.7 跳到 8.9 ms
+    #     （5 倍噪声，见 `docs/planning/mt_upload.md` §5.3 判据 `4` 的实测定标）。
+    #   - GL 端取 **peak**：它走 `TextureBank`，只在 dirty 时重建**整个** array ⇒ 绝大多数帧
+    #     `upload_ms ≈ 0`（实测 p50 恒 1.7 ms、比值 0.80x = 完全无意义），收益全压在重建那一帧。
+    #
+    # 阈值 1.15 = **保守下限**，实测：d3d11 1.54~1.63x / vk 1.36~1.64x / gl(peak) 1.31~1.60x。
+    # ⚠️ d3d12 **不注册**：注入 ≥4 张新贴图会撞 D3D12 的 GPU 可见 sampler 描述符堆
+    #   （`Failed to allocate 8 GPU-visible Sampler descriptor(s)`）—— 既有缺陷，且它挡的正是
+    #   "d3d12 上量收益"这件事，见 `backlog.md`「D3D12 sampler 描述符堆」。
+    # ⚠️ GL 的 peak 实测在 403~488 ms 之间摆动（比 p50 粗一档）⇒ 若出现偶发红，正确做法是
+    #   改成"多轮取中位"，**不是**下调阈值（下调只会把判据变成摆设）。
+    #
+    # 成本：每条 = 两次完整运行 + 两次进程启动（因为要"干净设备 + 空缓存"才可比）。frames 刻意取小：
+    # 判的是**比值**，不是绝对值。
+    foreach(_us_backend d3d11 vk)
+        add_test(NAME gpu_upload_stress_prep_${_us_backend}
+                 COMMAND $<TARGET_FILE:upload_stress> -m ${_us_backend} --stream 20 --frames 40 --warmup 5
+                         --asset-tex 256 --prep-bench --expect "prep-speedup=1.15")
+        set_tests_properties(gpu_upload_stress_prep_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
+    endforeach()
+    add_test(NAME gpu_upload_stress_prep_gl
+             COMMAND $<TARGET_FILE:upload_stress> -m gl --stream 20 --frames 40 --warmup 5
+                     --asset-tex 256 --prep-bench --expect "prep-speedup-peak=1.15")
+    set_tests_properties(gpu_upload_stress_prep_gl PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # **元断言**（同 `gpu_upload_stress_meta` 的套路）：`prep-speedup` 必须**有牙齿** —— 门槛抬到
+    # 100x 时它必须判失败。若哪天它退化成恒真（或并行被静默关掉、比值恒 1.0），本用例会**意外通过**
+    # 而报警，而不是留一条看着还在工作的空判据。
+    add_test(NAME gpu_upload_stress_prep_meta
+             COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 20 --frames 40 --warmup 5
+                     --asset-tex 256 --prep-bench --expect "prep-speedup=100")
+    set_tests_properties(gpu_upload_stress_prep_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
 endif()

@@ -10,11 +10,14 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <thread>
 #include <utility>
 
 #include "material_util.h"
+#include "prep_pool.h"
 #include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
+#include "upload_stats.h"
 #include "Graphics/GraphicsEngine/interface/CommandList.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
@@ -38,7 +41,8 @@ constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 ModernPath::ModernPath(const DgContext& dg_context) :
     device_(dg_context.device),
     target_desc_(dg_context.target_desc),
-    context_(dg_context.context)
+    context_(dg_context.context),
+    prep_pool_(dg_context.prep_pool)
 {
     bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -212,6 +216,74 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     // 槽块每帧都会被重新 Map（换新动态分配）→ 绑定刷新备忘按帧清空（主线程，早于任何 worker）。
     pipeline_->begin_frame_slot_binding();
 
+    // 阶段 1a'（v6 V6.3 M3a）：**贴图 CPU 准备** —— 与阶段 1c 同款三段式，且必须**早于**阶段 1b
+    // 的 SRB 预热：否则 1b 里的 `ensure_srv` 会把 mip 链同步算掉，等于白拆。
+    // 为什么先做这一步：mip 链 box filter 是 CPU 准备的**主体**（`verification/upload_probe.md`
+    // 实测 CPU 准备占串行成本 40~91%），而顶点打包只是零头（24 顶点盒 = KB 级）。
+    {
+        std::vector<TextureCache::TextureJob> tex_jobs;
+        // 一张图可能被多个 draw 引用 ⇒ 未命中的 job **还没进**缓存表，必须在本段自行去重，
+        // 否则同一张图会被重复打包（`begin_texture` 的注释也是这条）。
+        std::set<std::pair<const void*, bool>> seen;
+        auto collect = [&](const asg::Image* image, bool linear)
+        {
+            if (image == nullptr || !seen.emplace(image, linear).second)
+            {
+                return;
+            }
+            tex_jobs.emplace_back();
+            if (texture_cache_->begin_texture(image, linear, tex_jobs.back()) !=
+                TextureCache::TextureStage::NeedPrep)
+            {
+                tex_jobs.pop_back(); // 命中 / 不可用 ⇒ 不需要 B/C
+            }
+        };
+        for (const auto& item : items)
+        {
+            if (item.geometry == nullptr)
+            {
+                continue;
+            }
+            const Geometry& geometry = *item.geometry;
+            collect(base_color_image(geometry), /*linear=*/false);
+            collect(emissive_image(geometry), /*linear=*/false);
+            collect(metallic_roughness_image(geometry), /*linear=*/true);
+            collect(occlusion_image(geometry), /*linear=*/true);
+            collect(normal_image(geometry), /*linear=*/true);
+        }
+        if (!tex_jobs.empty())
+        {
+            std::size_t tex_bytes = 0;
+            for (const auto& job : tex_jobs)
+            {
+                tex_bytes += static_cast<std::size_t>(job.width) * job.height * 4;
+            }
+            if (prep_pool_ != nullptr)
+            {
+                // v6 V6.3 M1：上行耗时口径 = 墙钟（CPU 准备 + GPU 创建）。阶段 B 不记账
+                //（worker 上写进程级累加器即数据竞争）⇒ 在 `parallel_for` 外面记这一段。
+                const UploadScope upload_scope;
+                prep_pool_->parallel_for(tex_jobs.size(), tex_bytes,
+                                         [this, &tex_jobs](std::size_t index)
+                                         {
+                                             texture_cache_->prepare_texture(tex_jobs[index]);
+                                         });
+            }
+            else
+            {
+                const UploadScope upload_scope;
+                for (auto& job : tex_jobs)
+                {
+                    texture_cache_->prepare_texture(job);
+                }
+            }
+            for (auto& job : tex_jobs)
+            {
+                texture_cache_->commit_texture(job);
+            }
+        }
+    }
+
     // 阶段 1b：**主线程预热**材质资源——独立纹理（TextureCache）与 per-material SRB 都要写缓存，
     // 必须在任何 worker 线程启动前建齐（worker 录制期只查缓存，见 ModernPipeline::material_srb）。
     {
@@ -231,7 +303,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 // v6 批次 1 步骤 2：透明（BLEND）同为 PSO 状态 ⇒ 变体也要预热。
                 const bool transparent = uses_alpha_blend(geometry);
                 Diligent::IPipelineState* pso =
-                    pipeline_->pso_for(shader_name(geometry), two_sided, transparent, true);
+                    pipeline_->pso_for(shader_name(geometry), two_sided, transparent, Pass::Prewarm);
                 if (pso == nullptr)
                 {
                     pso = pipeline_->pso(two_sided, transparent);
@@ -245,8 +317,62 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                                         texture_cache_->ensure_srv_linear(normal_image(geometry)),
                                         ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                         ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
-                                        ibl_sampler_, /*create_if_missing=*/true);
+                                        ibl_sampler_, Pass::Prewarm);
             }
+        }
+    }
+
+    // 阶段 1c（v6 V6.3 M3a）：**顶点/索引缓冲预热** —— 三段式（查键 → 并行打包 → 本线程创建）。
+    // 为什么必须在预热段补上：`draw_item` 在 **worker 线程**上跑，它内部也会调 `ensure_interleaved`；
+    // 未命中时那条路径 ① 在非渲染线程建 GPU 资源、② 累加 `upload_ms`（进程级**非原子**全局）——
+    // 后者是**真的数据竞争**（N 个 worker 同时 `+=` 同一个 double）。预热后录制期只命中缓存，
+    // 两条风险一并消除 —— 这正是"worker 录制期只查缓存"的本意。
+    // ⚠️ 上限取 `draw_count`（已按槽容量截断）⇒ 不为被跳过的 draw 白建缓冲。
+    std::vector<GeometryCacheModern::VertexJob> prep_jobs;
+    prep_jobs.reserve(draw_count);
+    for (size_t i = 0; i < draw_count; ++i)
+    {
+        Geometry* geometry = items[i].geometry;
+        if (geometry == nullptr)
+        {
+            continue;
+        }
+        prep_jobs.emplace_back();
+        const GeometryCacheModern::VertexStage stage =
+            geometry_cache_->begin_interleaved(*geometry, prep_jobs.back());
+        if (stage != GeometryCacheModern::VertexStage::NeedPrep)
+        {
+            prep_jobs.pop_back(); // 命中 / 无顶点数据 ⇒ 不需要 B/C
+        }
+        // 索引缓冲的 CPU 侧只是取指针（无打包工作），无并行价值 ⇒ 仍在阶段 A 同步建。
+        if (geometry->indices && geometry->indices->data_available())
+        {
+            geometry_cache_->ensure_index(geometry->indices.get());
+        }
+    }
+    if (!prep_jobs.empty() && prep_pool_ != nullptr)
+    {
+        // v6 V6.3 M1：上行耗时口径 = 墙钟（CPU 准备 + GPU 创建）。阶段 B 自身不记账
+        //（worker 上写全局累加器就是上面那条竞争）⇒ 由本线程在 `parallel_for` 外面记。
+        // 工作量口径（只服务成本线）：顶点数 × **读入的源字节数**（四路分离数组的 stride 之和）。
+        std::size_t vertex_bytes = 0;
+        for (const auto& job : prep_jobs)
+        {
+            const auto& prep = job.prep;
+            vertex_bytes += prep.vertex_count *
+                            (prep.position_stride + (prep.tex_coord != nullptr ? prep.tex_coord_stride : 0) +
+                             (prep.color != nullptr ? prep.color_stride : 0) +
+                             (prep.normal != nullptr ? prep.normal_stride : 0));
+        }
+        const UploadScope upload_scope;
+        prep_pool_->parallel_for(prep_jobs.size(), vertex_bytes,
+                                 [this, &prep_jobs](std::size_t index)
+                                 {
+                                     geometry_cache_->prepare_interleaved(prep_jobs[index]);
+                                 });
+        for (auto& job : prep_jobs)
+        {
+            geometry_cache_->commit_interleaved(job);
         }
     }
 
@@ -356,7 +482,8 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     const bool two_sided = double_sided(geometry);
     // v6 批次 1 步骤 2：BLEND 档走 transparent PSO 变体（开混合 + 不写深度）。
     const bool transparent = uses_alpha_blend(geometry);
-    Diligent::IPipelineState* pso = pipeline_->pso_for(shader_name(geometry), two_sided, transparent, false);
+    Diligent::IPipelineState* pso =
+        pipeline_->pso_for(shader_name(geometry), two_sided, transparent, Pass::Record);
     if (pso == nullptr)
     {
         pso = pipeline_->pso(two_sided, transparent);
@@ -370,7 +497,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
                                 texture_cache_->ensure_srv_linear(normal_image(geometry)),
                                 ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                 ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc), ibl_sampler_,
-                                /*create_if_missing=*/false);
+                                Pass::Record);
     if (srb == nullptr)
     {
         return false;

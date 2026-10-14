@@ -31,26 +31,20 @@ TextureCache::TextureCache(Diligent::IRenderDevice* device) : device_(device) {}
 
 TextureCache::~TextureCache() = default;
 
-bool TextureCache::create_texture(const asg::Image& image, Cached& out, bool srgb)
+bool TextureCache::create_texture(const asg::Image& image, bool srgb,
+                                  const std::vector<std::vector<std::uint8_t>>& levels, Cached& out)
 {
-    const auto* pixels = dynamic_cast<const asg::Array2D<asg::ubvec4>*>(image.data.get());
-    if (pixels == nullptr)
-    {
-        return false;
-    }
-    const std::uint32_t width = pixels->width();
-    const std::uint32_t height = pixels->height();
-    if (width == 0 || height == 0)
+    const std::uint32_t width = image.width();
+    const std::uint32_t height = image.height();
+    if (width == 0 || height == 0 || levels.empty())
     {
         return false;
     }
 
-    // v6 V6.3 M1：本段 = 纹理的 CPU 准备（mip 链 box filter）+ GPU 创建（上行耗时口径之一）。
+    // v6 V6.3 M1：本段 = 纹理的 **GPU 创建**（上行耗时口径之一）。CPU 侧的 mip 链已由阶段 B
+    // 算好（`prepare_texture`）—— 它的墙钟由编排器在 `parallel_for` 外面记，见 texture_cache.h
+    // 的三段式说明；同步路径则在 `ensure_srv_impl` 里为阶段 B 单独记一次。
     const UploadScope upload_scope;
-
-    // 逐级 box filter 生成 mip 链（level 0 = 原图；直到 1×1）。**单点实现**见 `mipmap_util.h`。
-    const std::vector<std::vector<std::uint8_t>> levels =
-        build_mip_chain_rgba8(reinterpret_cast<const std::uint8_t*>(pixels->data()), width, height);
 
     TextureDesc td;
     td.Name = "IndependentTexture";
@@ -83,6 +77,65 @@ bool TextureCache::create_texture(const asg::Image& image, Cached& out, bool srg
     }
     out.srv = out.texture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     return out.srv != nullptr;
+}
+
+TextureCache::TextureStage TextureCache::begin_texture(const asg::Image* image, bool linear,
+                                                       TextureJob& out_job)
+{
+    out_job = TextureJob{};
+    if (image == nullptr || !image->data || !image->data->data_available())
+    {
+        return TextureStage::Invalid;
+    }
+    auto& cache = linear ? cache_linear_ : cache_;
+    if (cache.find(image) != cache.end())
+    {
+        return TextureStage::Ready; // 含"此前建失败"的空条目（避免每帧重试，见 commit_texture）
+    }
+    const auto* pixels = dynamic_cast<const asg::Array2D<asg::ubvec4>*>(image->data.get());
+    if (pixels == nullptr)
+    {
+        return TextureStage::Invalid;
+    }
+    const std::uint32_t width = pixels->width();
+    const std::uint32_t height = pixels->height();
+    if (width == 0 || height == 0)
+    {
+        return TextureStage::Invalid;
+    }
+    out_job.image = image;
+    out_job.srgb = !linear;
+    out_job.level0 = reinterpret_cast<const std::uint8_t*>(pixels->data());
+    out_job.width = width;
+    out_job.height = height;
+    return TextureStage::NeedPrep;
+}
+
+void TextureCache::prepare_texture(TextureJob& job) const
+{
+    // ⚠️ 只允许纯数据：不碰 `device_`、不碰缓存表、不记账（见 texture_cache.h 的三段式说明）。
+    job.levels = build_mip_chain_rgba8(job.level0, job.width, job.height);
+}
+
+Diligent::ITextureView* TextureCache::commit_texture(TextureJob& job)
+{
+    auto& cache = job.srgb ? cache_ : cache_linear_;
+    Cached created;
+    if (!create_texture(*job.image, job.srgb, job.levels, created))
+    {
+        asg::warn("[modern] failed to create independent texture ({}x{}); using white fallback",
+                  job.image->width(), job.image->height());
+        // v6 V6.3 M2 保活：失败也持源 `Image` —— 键留在表里（避免每帧重试）就必须保证
+        // 键指针有效，否则上游 release 后新对象复用同一地址会**误命中**这条空条目。
+        auto& stored = cache[job.image];
+        stored = Cached{};
+        stored.source = job.image;
+        return white_srv_impl(/*linear=*/!job.srgb);
+    }
+    auto& stored = cache[job.image];
+    stored = std::move(created);
+    stored.source = job.image; // 保活（见 Cached::source 注释）
+    return stored.srv;
 }
 
 Diligent::ITextureView* TextureCache::white_srv()
@@ -139,27 +192,26 @@ Diligent::ITextureView* TextureCache::ensure_srv_linear(const asg::Image* image)
 
 Diligent::ITextureView* TextureCache::ensure_srv_impl(const asg::Image* image, bool linear)
 {
-    if (image == nullptr || !image->data || !image->data->data_available())
+    // v6 V6.3 M3a：三段式的**同步等价串联**（录制路径与任何非预热路径仍走这里；预热已完成
+    // ⇒ 命中即返回，与拆分前逐位一致）。
+    TextureJob job;
+    const TextureStage stage = begin_texture(image, linear, job);
+    if (stage == TextureStage::Invalid)
     {
         return white_srv_impl(linear);
     }
-    auto& cache = linear ? cache_linear_ : cache_;
-    auto it = cache.find(image);
-    if (it != cache.end())
+    if (stage == TextureStage::Ready)
     {
-        return it->second.srv;
+        auto& cache = linear ? cache_linear_ : cache_;
+        return cache[image].srv; // 空条目（此前建失败）⇒ nullptr，与拆分前一致
     }
-    Cached created;
-    if (!create_texture(*image, created, /*srgb=*/!linear))
     {
-        asg::warn("[modern] failed to create independent texture ({}x{}); using white fallback",
-                  image->width(), image->height());
-        cache[image] = Cached{}; // 记空，避免每帧重试
-        return white_srv_impl(linear);
+        // v6 V6.3 M1：本段 = 纹理的 **CPU 准备**（mip 链 box filter）。同步路径在此记账；
+        // 并行路径同一段墙钟由编排器在 `parallel_for` 外面记（阶段 B 本身不记账）。
+        const UploadScope upload_scope;
+        prepare_texture(job);
     }
-    auto& stored = cache[image];
-    stored = std::move(created);
-    return stored.srv;
+    return commit_texture(job);
 }
 
 } // namespace backend

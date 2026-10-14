@@ -114,10 +114,12 @@ public:
     // T1 契约轨（`asg_*()` ABI，docs/planning/t1_contract_abi.md）：按 shader 文件名为材质取独立 PSO
     // ——**VS 复用内置 GL VS**（record_vs_gl.hlsl），PS 为 asg 的 T1 包装入口（同上拼装）。
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
-    // ⚠️ 创建 GPU 资源 → 必须**主线程**调用（worker 录制期传 create_if_missing=false 只查缓存）。
+    // ⚠️ 创建 GPU 资源 → 必须**主线程**调用。`pass` 取代原先的 `bool create_if_missing`
+    //（v6 V6.3 M2 `α`，两态语义见 `dg_context.h` 的 `Pass`）：`Pass::Record`（worker 录制期）
+    // 只查缓存、绝不创建；未命中返回 nullptr 由调用方回退内置。
     // `transparent`：v6 批次 1 步骤 2（BLEND 档）——混合开关与深度写同为 PSO 状态 ⇒ 各一份 PSO。
     Diligent::IPipelineState* t1_pso_for(const std::string& shader_file, bool double_sided,
-                                         asg::AddressMode address, bool transparent, bool create_if_missing);
+                                         asg::AddressMode address, bool transparent, Pass pass);
     // 指定用户 shader（文件名，相对 shaders/）在本管线的落地状态（v4 F.4 收尾）。
     // T1 轨：成功建 PSO → t1_psos_；被契约校验拒绝（含非 T1 的 T2 文件）→ rejected_shaders_。
     [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const

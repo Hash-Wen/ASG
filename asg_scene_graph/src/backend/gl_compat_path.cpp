@@ -18,6 +18,8 @@
 #include <utility>
 
 #include "material_util.h"
+#include "prep_pool.h"
+#include "upload_stats.h"
 
 #include "Graphics/GraphicsEngine/interface/CommandList.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
@@ -42,7 +44,8 @@ constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     device_(dg_context.device),
     target_desc_(dg_context.target_desc),
-    context_(dg_context.context)
+    context_(dg_context.context),
+    prep_pool_(dg_context.prep_pool)
 {
     // [bench] ASG_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
     bench_ = std::getenv("ASG_BENCH") != nullptr;
@@ -61,7 +64,9 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
 
     // E3-s-a：ScenePipeline 的 SRB 数 = 每录制路径一个（单线程 1 + 每 worker 1）。
     const size_t srb_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
-    texture_bank_ = std::make_unique<TextureBank>(dg_context.device);
+    // v6 V6.3 M3a：把并行派发件交给 TextureBank —— GL 端最贵的 CPU 准备就在它内部
+    //（逐层 bilinear_resize + 逐层 mip 链），实测 `upload_stress --stream 20` 的重建峰值 600 ms+。
+    texture_bank_ = std::make_unique<TextureBank>(dg_context.device, dg_context.prep_pool);
     geometry_cache_ = std::make_unique<GeometryCache>(dg_context.device);
     pipeline_ = std::make_unique<ScenePipeline>(dg_context.device, dg_context.target_desc, srb_count);
     ibl_cache_ = std::make_unique<IblCache>(device_, context_);
@@ -113,7 +118,7 @@ void GlCompatPath::resolve_material_psos(const FrameInput& input)
             continue;
         }
         Diligent::IPipelineState* pso =
-            pipeline_->t1_pso_for(name, two_sided, address, transparent, /*create_if_missing=*/true);
+            pipeline_->t1_pso_for(name, two_sided, address, transparent, Pass::Prewarm);
         if (pso != nullptr)
         {
             t1_psos_[item.geometry] = {name, two_sided, address, transparent, pso};
@@ -459,18 +464,54 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
 
     // 主线程预热顶点/索引 IMMUTABLE 缓存（并行段 worker 仅只读缓存；dynamic 数据变动会触发
     // 重建，多线程路径暂不处理）。世界矩阵一并传入烘焙。
+    //
+    // v6 V6.3 M3a：拆成**三段式** —— 阶段 A（此处）算键 + 查缓存 + 收集未命中；阶段 B（worker）
+    // 纯数据打包；阶段 C（回到本线程）`CreateBuffer`。额度恒 `0 = 不限` ⇒ 同帧汇合，画面可见性
+    // 与拆分前逐位相同（`--stream 0` 无未命中 ⇒ 一个任务都不派发）。
+    std::vector<GeometryCache::VertexJob> prep_jobs;
     for (size_t i = 0; i < count; ++i)
     {
         Geometry* geometry = draw_items[i].geometry;
-        geometry_cache_->ensure_interleaved(*geometry, texture_bank_->resolve_base_slice(*geometry),
-                                            texture_bank_->resolve_emissive_slice(*geometry),
-                                            texture_bank_->resolve_mr_slice(*geometry),
-                                            texture_bank_->resolve_occlusion_slice(*geometry),
-                                            texture_bank_->resolve_normal_slice(*geometry),
-                                            draw_items[i].world);
+        prep_jobs.emplace_back();
+        const GeometryCache::VertexStage stage = geometry_cache_->begin_interleaved(
+            *geometry, texture_bank_->resolve_base_slice(*geometry),
+            texture_bank_->resolve_emissive_slice(*geometry), texture_bank_->resolve_mr_slice(*geometry),
+            texture_bank_->resolve_occlusion_slice(*geometry), texture_bank_->resolve_normal_slice(*geometry),
+            draw_items[i].world, prep_jobs.back());
+        if (stage != GeometryCache::VertexStage::NeedPrep)
+        {
+            prep_jobs.pop_back(); // 命中 / 无顶点数据 ⇒ 不需要 B/C
+        }
+        // 索引缓冲的 CPU 侧只是取指针（无打包工作），无并行价值 ⇒ 仍在阶段 A 同步建。
         if (geometry->indices && geometry->indices->data_available())
         {
             geometry_cache_->ensure_index(geometry->indices.get());
+        }
+    }
+    if (!prep_jobs.empty() && prep_pool_ != nullptr)
+    {
+        // v6 V6.3 M1：上行耗时口径 = **墙钟**（CPU 准备 + GPU 创建）。阶段 B 自身不记账
+        //（`upload_ms` 是进程级非原子累加器，worker 上写即数据竞争）⇒ 由本线程在
+        // `parallel_for` 外面记这一段，与同步路径逐值可比。
+        // 工作量口径（只服务成本线）：顶点数 × **读入的源字节数**（四路分离数组的 stride 之和）。
+        std::size_t vertex_bytes = 0;
+        for (const auto& job : prep_jobs)
+        {
+            const auto& prep = job.prep;
+            vertex_bytes += prep.vertex_count *
+                            (prep.position_stride + (prep.tex_coord != nullptr ? prep.tex_coord_stride : 0) +
+                             (prep.color != nullptr ? prep.color_stride : 0) +
+                             (prep.normal != nullptr ? prep.normal_stride : 0));
+        }
+        const UploadScope upload_scope;
+        prep_pool_->parallel_for(prep_jobs.size(), vertex_bytes,
+                                 [this, &prep_jobs](std::size_t index)
+                                 {
+                                     geometry_cache_->prepare_interleaved(prep_jobs[index]);
+                                 });
+        for (auto& job : prep_jobs)
+        {
+            geometry_cache_->commit_interleaved(job);
         }
     }
     // 均分：前 rem 个 worker 各多领 1 个。

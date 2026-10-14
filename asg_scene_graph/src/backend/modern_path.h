@@ -78,6 +78,10 @@ private:
     // 不参与每帧录制，故与 worker_contexts_ 分开）。
     Diligent::IDeviceContext* context_ = nullptr;
 
+    // v6 V6.3 M3a：CPU 准备的并行派发件（观察指针，生命周期归 RenderEngine；可为 nullptr ⇒
+    // 退化为串行）。用于**主线程预热段**把顶点打包摊到 worker（同帧汇合）。
+    PrepPool* prep_pool_ = nullptr;
+
     // worker 并行录制用的 deferred contexts（构造期 addref 保存）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts_;
 

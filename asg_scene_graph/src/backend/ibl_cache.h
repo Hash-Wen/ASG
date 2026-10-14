@@ -40,6 +40,8 @@
 #include <memory>
 #include <string>
 
+#include <asg/core/ref_ptr.h>
+
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/Texture.h"
@@ -186,9 +188,14 @@ private:
     std::string last_error_;
 
     // 环境来源与变更检测（v5 G3：环境图可在运行期更换 —— 换了就自动重烘一次）。
-    Sky sky_{};                        // 无环境图时的程序天空参数（默认 = 室外白天）
-    bool ever_baked_ = false;          // 是否烘过（首次必烘，含"空来源"）
-    const asg::Image* baked_from_ = nullptr; // 上次烘焙所用的环境图（同一指针 → 跳过）
+    Sky sky_{};               // 无环境图时的程序天空参数（默认 = 室外白天）
+    bool ever_baked_ = false; // 是否烘过（首次必烘，含"空来源"）
+    // v6 V6.3 M2 保活（`mt_upload.md` §4.2）：持**上次烘焙所用的环境图**的强引用 ——
+    // 变更检测靠指针比较，持它就保证被比较的指针永不悬垂（`ever_baked_` 仍必要：区分
+    // "从未烘过"与"以空来源烘过"）。上游 release 后新 `Image` 无法复用同一地址 ⇒ 不会把
+    // 新图误判成"同一张、跳过重烘"。
+    asg::ref_ptr<const asg::Image> baked_from_;
+
 };
 
 } // namespace backend

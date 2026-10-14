@@ -14,6 +14,34 @@
 
 ---
 
+## [v6 C84] `V6.3` `M3a` CPU 准备上 worker：贴图 mip 链三段式（现代三端）+ `TextureBank` 逐层并行（GL）+ 小任务成本线 + 收益判据门禁
+
+**日期**：2026-10-14 ｜ **性质**：**性能**（`src/backend/` 准备路径；新增 4 条 `gpu` 门禁）。
+
+1. **贴图 CPU 准备三段式**（`TextureCache`，现代三端）：`begin_texture`（渲染线程查缓存）/ `prepare_texture`（纯数据 box filter，可上 worker）/ `commit_texture`（建纹理 + 插表 + 保活）；`create_texture` 收敛为"只做 GPU 创建"；`ensure_srv_impl` 改为**同步等价串联**（既有路径行为逐位不变）。`ModernPath` 新增**阶段 1a'**：按 `(image, 格式)` 去重收集未命中贴图 → 并行 mip 链 → 主线程逐张建纹理，**必须早于阶段 1b 的 SRB 预热**（否则 `ensure_srv` 又把 mip 算掉）。
+2. **`TextureBank` 逐层并行**（GL）：`rebuild_bank` 的逐层 `bilinear_resize_rgba8` 与逐层 `build_mip_chain_rgba8` 上 worker（后者先并行产 `chains[i]`、再由本线程 move 拼接进扁平 `mips` —— 让 worker 直接 `push_back` 到共享容器才是竞争）。数据依据：`upload_stress --stream 20` 的重建峰值 **598~645 ms**，是 M3 最贵的"卡帧"来源。
+3. **小任务成本线**（`planning/mt_upload.md` §9 ①）：`PrepPool::parallel_for` 增 `total_work_bytes` 参数 + `k_min_parallel_work_bytes = 1 MB`；`count < 2` 或总量低于成本线 ⇒ 调用线程串行（**不建池**）。依据 = 实测负收益：`--stream 2`（顶点 KB 级）时并行档 p50 稳定**劣化 +14%**（1.30 → 1.48 ms），派发/汇合开销吃掉了全部收益。
+4. **收益判据门禁**（`upload_stress --prep-bench`）：本进程当调度器，顺序跑两次自身（`--prep-workers 1` / `0`）取**干净设备 + 空缓存**的两档样本，比较 `upload_ms` 的 **p50**（现代三端）或 **peak**（GL —— 它只在 dirty 时重建整个 array，p50 恒 1.7 ms、比值 0.80x 无意义）；判据键 `prep-speedup` / `prep-speedup-peak`。⚠️ p99 **不可用**（串行档自己就从 1.7 跳到 8.9 ms）。
+
+**验收（实跑，非推断）**：`--stream 20 --asset-tex 256`，`upload_ms` 两档比 —— d3d11 p50 **1.51~1.61x**（12.70→7.90 / 12.48→8.28）、vk p50 **1.36~1.64x**（13.29→9.19 / 15.278→9.322）、gl peak **1.31~1.60x**（598.6→403.5 / 641.3→488.0）；GL 剩余 403 ms 平台期 = GPU `CreateTexture` 上传（主线程，属 `M5`）。小批次负收益已消除（`--stream 2`：1.33 vs 1.26 ms，持平）。**判据有牙齿**：`--expect prep-speedup=3.0` → 实测 1.581x ⇒ UNMATCHED + 退出码 2。门禁新增 `gpu_upload_stress_prep_{d3d11,vk,gl}` + 1 条 `WILL_FAIL` 元断言（`prep-speedup=100`）⇒ `gpu` 组 **76** 条（`-R upload_stress` 14/14）；整组实跑 75/76，唯一失败 `gpu_upload_d3d12` 单独重跑通过 = **整组连跑偶发**（同日 `gpu_rg_grid_t0` 同现象）。⚠️ **d3d12 不注册**本判据：注入 ≥4 张新贴图会撞 GPU 可见 sampler 描述符堆（既有缺陷，见 `backlog.md`）。
+
+**承接**：`M3b`（跨帧摊开 + 分帧额度 `U4`）与 `β`（阶段持有者）；GL 端剩余 GPU 侧成本归 `M5`。
+
+## [v6 C83] `V6.3` `M2` 生命周期契约：缓存持源对象保活 + 销毁顺序加固 + `Pass` 两态类型化 + `--release` 悬垂用例
+
+**日期**：2026-10-14 ｜ **性质**：**加固 + 功能**（`src/backend/` 生命周期契约；新增 5 条 `gpu` 门禁）。
+
+1. **缓存持源对象保活**（`planning/mt_upload.md` §4.2 / §10.2 `Q1`，对齐 VSG"持有者持 `ref_ptr`"范式）：四类缓存条目改为持上游源对象强引用 —— 几何 `GeometryCache` / `GeometryCacheModern` 的顶点条目持 `Geometry`（键的输入决定者全部由它派生）、索引条目持 `Data`；`TextureCache` 持 `Image`（**失败条目也持**，否则键失效后新对象复用同址会误命中）；`TextureBank` 五个 bank 持像素 `Data`；`IblCache::baked_from_` 由裸 `const Image*` 改 `ref_ptr<const Image>`。此前"键 = 裸指针 + 不持引用"⇒ 上游一 `release` 缓存即持悬垂键。**只允许单向引用**（场景对象绝不反向持缓存/SRB）已写进注释。
+2. **销毁顺序加固**（§10.2 `Q3`）：`RenderEngine::Impl` 新增**显式析构**，函数体内按"先收 GPU 资源持有者（`traversal` → 固定靶观察指针 → 窗口 MSAA 靶 → 离屏靶 → 交换链 / deferred contexts）、后留 `device`"收口 ⇒ 顺序**不再依赖成员声明顺序**；末尾断言兜底防将来重排成员。此前"缓存先于 `device` 析构"只靠声明顺序、无任何断言。
+3. **`Pass` 两态类型化**（§15 `α`）：新增 `backend::Pass { Prewarm, Record }` 取代跨 TU 手工传递的 `bool create_if_missing`（3 处签名 + 4 个调用点）；`pso_for` / `t1_pso_for` / `material_srb` 的**创建分支**加 `assert(pass == Pass::Prewarm)` —— 把"录制期不得创建 GPU 资源"（GL 上 worker 建资源必崩）从注释变成可执行断言。⚠️ `β`（阶段持有者）仍推到 `M3`（§15 结论不变）。
+4. **悬垂用例进判据**：`upload_stress` 增 `--release`（上游 release 模式，需 `--stream >= 1`）—— 每帧渲染后丢掉注入资产的上游引用（`Group` 无 `remove_child` ⇒ 换新顶层场景），并抽查"渲染后几何引用计数**严格增大**" = 缓存确实拿住强引用；自判键 `keepalive=ok`（与 `zero-perturb` 同套路：**不带 `--release` 时必须 UNMATCHED**）。
+
+**验收（实跑，非推断）**：**保活判据有牙齿**（反证实测）：临时停用 `GeometryCache` 的保活 ⇒ `-m gl --release` 逐帧 `保活不成立 (2 -> 2)`、`keepalive_failures=20/20`、退出码 **1**；恢复后四端 `--release --stream 2 --frames 40 --warmup 5` 全 `pass`（`keepalive_probes=40 failures=0`）+ M1 零扰动回归仍 `pass`。`gpu` 组 **72/72**（284.7 s；新增 `gpu_upload_stress_release_{d3d11,d3d12,vk,gl}` 4 条 + 元断言 1 条）+ 非 `gpu` **21/21** ⇒ 全量 **93**。
+
+**承接**：`M3`（CPU 准备挪出主线程 + 分帧额度 `U4`）与 `β` 同源落地，见 `planning/mt_upload.md` §7 / §15。
+
+---
+
 ## [v6 C82] `V6.3` `M1` 收口：`B` 载体实测否决并删除；`A` 增 `--model` / `--asset-tex`；`model_viewer` 近远平面按缩放范围预留
 
 **日期**：2026-10-14 ｜ **性质**：**重构 + 修复**（示例 `model_viewer` 净减 ~130 行；验证工具 `upload_stress` 能力补齐；**库侧未动**）。

@@ -12,7 +12,11 @@
 //
 // 解耦：本组件只产纹理与 SRV，不认识材质/SRB（绑定由 ModernPipeline/ModernPath 负责）。
 
+#include <cstdint>
 #include <map>
+#include <vector>
+
+#include <asg/core/ref_ptr.h>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
@@ -46,9 +50,48 @@ public:
     // sRGB 版**分离**（同一 Image 在两套缓存里各有一份纹理，格式不同）。
     Diligent::ITextureView* ensure_srv_linear(const asg::Image* image);
 
+    // ---------------------------------------------------------------------
+    // v6 V6.3 M3a：贴图 CPU 准备的**三段式**（对齐 `GeometryCacheModern` 的 begin/prepare/commit）
+    // ---------------------------------------------------------------------
+    // 为什么拆：mip 链 box filter 是 CPU 准备的**主体**（`verification/upload_probe.md` 实测：
+    // CPU 准备占串行成本 40~91%），而它此前整段挂在 `ensure_srv` 里同步做 ⇒ 新贴图首次出现时
+    // 是主线程上的可见卡顿。拆开后只有阶段 B（纯数据降采样）能上 worker：
+    // 阶段 A（查缓存）与阶段 C（建纹理、插表、保活）仍是渲染线程的活。
+    //
+    // ⚠️ 阶段 B 只读 `level0` 指向的源像素、只写自己的 `job.levels`：不碰 `device_`、不碰缓存表、
+    //    不记账（`upload_ms` 是进程级非原子累加器，worker 上写即数据竞争 ⇒ 并行批次的那段墙钟
+    //    由编排器在 `parallel_for` 外面记，同 `GeometryCacheModern::prepare_interleaved`）。
+    enum class TextureStage
+    {
+        Ready,    // 命中（含"此前建失败"的空条目）：不需要 B/C
+        NeedPrep, // 未命中：`job` 已填，走 B → C
+        Invalid,  // 无像素 / 非 RGBA8：调用方走白纹理兜底
+    };
+
+    // 一次贴图预热的**流转件**：`begin` 在渲染线程填，`prepare` 在 worker 上跑，`commit` 回渲染线程。
+    struct TextureJob
+    {
+        const asg::Image* image = nullptr;    // 阶段 A：缓存键 + 保活对象
+        bool srgb = true;                     // 阶段 A：颜色（sRGB）还是数据（UNORM）
+        const std::uint8_t* level0 = nullptr; // 阶段 A：**只读**观察指针（源 Image 生命周期由调用方保证）
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        std::vector<std::vector<std::uint8_t>> levels; // 阶段 B：完整 mip 链（各级像素）
+    };
+
+    // 阶段 A —— **渲染线程**：查缓存 + 填 `job`。`linear` 语义同 `ensure_srv_linear`。
+    // ⚠️ 同一帧内同一 `(image, linear)` 只允许取到一个 `NeedPrep`：未命中的 job 还**没进**缓存表，
+    //    重复调用会重复打包 ⇒ 调用方自行去重（见 `ModernPath` 的收集段）。
+    TextureStage begin_texture(const asg::Image* image, bool linear, TextureJob& out_job);
+
+    // 阶段 B —— **任意线程**：纯数据 box filter。
+    void prepare_texture(TextureJob& job) const;
+
+    // 阶段 C —— **渲染线程**：建纹理 + 插表 + 保活。返回该 image 的 SRV（失败 → 白纹理兜底）。
+    Diligent::ITextureView* commit_texture(TextureJob& job);
+
     // 共享 1×1 白纹理 SRV（无贴图几何兜底；sRGB 白 = 采样返回 1.0）。
-    Diligent::ITextureView* white_srv();
-    // 线性白色兜底（语义同上，格式 UNORM；无 MR 贴图时乘 1.0f 浮点精确 → 零扰动）。
+    Diligent::ITextureView* white_srv();    // 线性白色兜底（语义同上，格式 UNORM；无 MR 贴图时乘 1.0f 浮点精确 → 零扰动）。
     Diligent::ITextureView* white_srv_linear();
 
 private:
@@ -56,10 +99,16 @@ private:
     {
         Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
         Diligent::RefCntAutoPtr<Diligent::ITextureView> srv;
+        // v6 V6.3 M2 保活（`mt_upload.md` §4.2）：条目持**源 `Image`** 的强引用 ——
+        // 缓存键 = `Image` 指针 ⇒ 上游 release 后键不会指向已释放内存。
+        // ⚠️ 单向引用：`Image` 是纯数据，绝不反向持本缓存。白纹理条目 source 为空。
+        asg::ref_ptr<const asg::Image> source;
     };
 
-    // 创建含 mip 链的独立纹理（CPU box filter；失败返回 false）。srgb 决定像素格式。
-    bool create_texture(const asg::Image& image, Cached& out, bool srgb);
+    // 建含 mip 链的独立纹理 —— **只做 GPU 创建**（CPU mip 链已由阶段 B 算好，见 `levels`）。
+    // `levels[0]` = level 0；级数即 `MipLevels`。失败返回 false。srgb 决定像素格式。
+    bool create_texture(const asg::Image& image, bool srgb,
+                        const std::vector<std::vector<std::uint8_t>>& levels, Cached& out);
 
     // ensure_srv(_linear) / white_srv(_linear) 的共用实现（linear 表示不按 sRGB 采）。
     Diligent::ITextureView* ensure_srv_impl(const asg::Image* image, bool linear);

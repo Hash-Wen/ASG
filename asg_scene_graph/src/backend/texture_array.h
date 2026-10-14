@@ -24,6 +24,8 @@
 #include <map>
 #include <vector>
 
+#include <asg/core/ref_ptr.h>
+
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/Texture.h"
@@ -32,6 +34,7 @@
 namespace asg
 {
 
+class Data;
 class Geometry;
 class Image;
 class View;
@@ -39,11 +42,15 @@ class View;
 namespace backend
 {
 
+class PrepPool; // v6 V6.3 M3a：CPU 准备的并行派发件（定义见 prep_pool.h）
+
 class TextureBank
 {
 public:
     // device：DG 渲染设备观察指针（生命周期归 RenderEngine）。
-    explicit TextureBank(Diligent::IRenderDevice* device);
+    // prep_pool（v6 V6.3 M3a）：准备工作的并行派发件**观察指针**（生命周期归 RenderEngine）；
+    // nullptr ⇒ 全程串行（与 M3a 之前**逐位等价**）。本组件只用它摊 resize / mip 两段纯数据。
+    explicit TextureBank(Diligent::IRenderDevice* device, PrepPool* prep_pool = nullptr);
     ~TextureBank();
     TextureBank(const TextureBank&) = delete;
     TextureBank& operator=(const TextureBank&) = delete;
@@ -78,6 +85,11 @@ private:
         std::map<const void*, Diligent::Uint32> slice_of_image;
         Diligent::Uint32 white_slice = 0;
         bool ready = false;
+        // v6 V6.3 M2 保活（`mt_upload.md` §4.2）：`slice_of_image` 的键是**贴图像素 `Data`**
+        // ⇒ 本 array 持这些 `Data` 的强引用，键就不会指向已释放内存
+        //（上游 release 后新像素数据无法复用同一地址 ⇒ 不会误命中旧 slice）。
+        // 与 `slice_of_image` 同序（按 keys 顺序），一起在 rebuild 成功时整体替换。
+        std::vector<asg::ref_ptr<const asg::Data>> held;
     };
 
     // 用给定贴图数据指针集合建 array（含末层全白兜底）。srgb 决定像素格式（颜色贴图 true；
@@ -88,6 +100,8 @@ private:
     float resolve_slice(Bank& bank, const Image* image);
 
     Diligent::IRenderDevice* device_ = nullptr;
+    // v6 V6.3 M3a：CPU 准备并行派发件（可为 nullptr ⇒ 串行）。见构造参数注释。
+    PrepPool* prep_pool_ = nullptr;
 
     Bank base_;
     Bank emissive_;

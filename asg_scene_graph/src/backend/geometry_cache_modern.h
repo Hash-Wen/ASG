@@ -8,10 +8,16 @@
 // 不再触发顶点重打（结构红利，F.3 的容量与吞吐扩展的基础）。
 //
 // 顶点数据视为静态（DataVariance::StaticData）：首次创建后复用（索引按 modified 计数重建）。
+//
+// v6 `V6.3` `M3a`：与 `GeometryCache` 同构拆成**三段式**（`begin` / `prepare` / `commit`），
+// 把纯数据的交错打包挪出渲染线程；`ensure_interleaved` 保留为三段的同步等价串联。
 
 #include <cstdint>
 #include <map>
 #include <tuple>
+#include <vector>
+
+#include <asg/core/ref_ptr.h>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
@@ -35,8 +41,58 @@ public:
     GeometryCacheModern(const GeometryCacheModern&) = delete;
     GeometryCacheModern& operator=(const GeometryCacheModern&) = delete;
 
+    // 顶点缓存键：pos/uv/color/normal 四个数据指针。**不含**世界矩阵/材质/纹理 slice
+    // —— 这些走 per-draw uniform 槽，故同几何多实例可共享顶点缓冲。
+    // ⚠️ **公开**（`M3a` 起）：三段式的 `VertexJob` 要带着它跨「编排器 → worker → 编排器」流转。
+    using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*>;
+
+    // 顶点打包的**纯输入**（`M3a`）：值 + 只读观察指针，不含 device、不含缓存状态
+    //（现代端不烘矩阵/材质，故字段比 GL 版少得多）。
+    struct VertexPrepInput
+    {
+        const std::uint8_t* position = nullptr;
+        std::uint64_t position_stride = 0;
+        const std::uint8_t* tex_coord = nullptr;
+        std::uint64_t tex_coord_stride = 0;
+        const std::uint8_t* color = nullptr;
+        std::uint64_t color_stride = 0;
+        const std::uint8_t* normal = nullptr;
+        std::uint64_t normal_stride = 0;
+        std::size_t vertex_count = 0;
+    };
+
+    // 一次顶点预热的流转件（语义同 `GeometryCache::VertexJob`）。
+    struct VertexJob
+    {
+        VertexBufferKey key{};
+        Geometry* geometry = nullptr;
+        VertexPrepInput prep{};
+        std::vector<std::uint8_t> packed;
+        Diligent::IBuffer* hit_buffer = nullptr;
+    };
+
+    // 阶段 A 的三态结果（同 `GeometryCache::VertexStage`：`IBuffer*` 单返回分不清
+    // "命中" 与 "这个几何没有顶点数据"）。
+    enum class VertexStage
+    {
+        Ready,
+        NeedPrep,
+        Invalid,
+    };
+
+    // 阶段 A —— **渲染线程**：算键 + 查缓存。
+    VertexStage begin_interleaved(Geometry& geometry, VertexJob& out_job);
+
+    // 阶段 B —— **任意线程**（worker 可调）：纯数据打包，填 `job.packed`。
+    // ⚠️ 不碰 `device_`、不碰缓存表、**不记账**（`upload_ms` 是进程级非原子累加器）。
+    void prepare_interleaved(VertexJob& job) const;
+
+    // 阶段 C —— **渲染线程**：IMMUTABLE 创建 + 插表 + 保活。返回缓冲（失败 nullptr）。
+    Diligent::IBuffer* commit_interleaved(VertexJob& job);
+
     // 打包并返回 geometry 的 raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44）。
     // 无顶点数据 / 创建失败返回 nullptr（调用方跳过该 draw）。
+    // `M3a` 起 = `begin` → `prepare` → `commit` 的同步串联（录制路径仍在用：预热已建 ⇒ 命中即返回）。
     Diligent::IBuffer* ensure_interleaved(Geometry& geometry);
 
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
@@ -49,6 +105,11 @@ private:
         Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
         Diligent::Uint64 capacity = 0;
         std::uint32_t modified = ~0u;
+        // v6 V6.3 M2 保活（`mt_upload.md` §4.2；对齐 VSG"持有者持 ref_ptr"范式）：
+        // 顶点条目持 `Geometry`（键 = pos/uv/color/normal 四个数组，全部由它派生）；
+        // 索引条目持该 `Data`（键就是它）。⇒ 键不会指向已释放内存。
+        // ⚠️ 只允许单向引用：场景对象**绝不**反向持缓存/SRB（否则成环永久泄漏）。
+        std::vector<asg::ref_ptr<const asg::Object>> keep_alive;
     };
 
     // 确保 DG 缓冲与数据匹配（IMMUTABLE；Data::get_modified_count 判断变化）。
@@ -57,9 +118,6 @@ private:
 
     Diligent::IRenderDevice* device_ = nullptr;
 
-    // 顶点缓存键：pos/uv/color/normal 四个数据指针。**不含**世界矩阵/材质/纹理 slice
-    // —— 这些走 per-draw uniform 槽，故同几何多实例可共享顶点缓冲。
-    using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*>;
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。

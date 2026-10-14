@@ -13,6 +13,7 @@
 
 #include "dg_context.h"
 #include "draw_item.h"
+#include "prep_pool.h"
 #include "upload_stats.h"
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
@@ -27,6 +28,7 @@
 #include "Platforms/interface/NativeWindow.h"
 #include "Primitives/interface/DebugOutput.h"
 
+#include <cassert>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -112,11 +114,65 @@ struct RenderEngine::Impl
 {
     explicit Impl(Backend b) : backend(b) {}
 
+    // 销毁顺序加固（v6 V6.3 M2；`docs/planning/mt_upload.md` §10.2 `Q3`）
+    // -------------------------------------------------------------------
+    // 为什么需要显式析构：Impl 的成员按**逆声明序**析构。"GPU 资源持有者先于 `device` 释放"
+    // 目前**只靠成员声明顺序**（`device` 声明在最前 ⇒ 最后析构），**没有任何断言兜底** ——
+    // 一旦将来重排成员（例如把持缓存的 `traversal` 挪到 `device` 之前），就会变成 `device` 先亡、
+    // 缓存与靶再在**已释放的设备**上释放 GPU 资源 ⇒ 静默 UB / 崩溃。
+    // 显式析构函数的**函数体先于任何成员析构执行** ⇒ 在这里按"先收 GPU 资源持有者、后留
+    // `device`"显式收口，顺序不再依赖声明顺序；末尾断言兜底，防将来有人在别处又把它们填回来。
+    ~Impl()
+    {
+        // 1) CPU 准备的 worker 线程：**最先停**。它不碰 GPU，但必须赶在 `device` / `context`
+        //    之前（§10.2 `Q3` ②「停线程 → 等 device 空闲 → 再析构」；`gl_backend.md` §8.11 有
+        //    worker context 悬垂的前车之鉴）。`shutdown()` 幂等，且 `IThreadPool::Release` 会 join。
+        prep_pool.shutdown();
+        // 2) 绘制链路：内部持几何 / 纹理 / IBL 缓存 + 全部 PSO / SRB —— 最大宗的 GPU 资源。
+        traversal.reset();
+        // 3) 固定靶结构里的观察指针先断（它指向下面两块靶，避免留下悬垂 raw）。
+        fixed_target_.rtv = nullptr;
+        fixed_target_.dsv = nullptr;
+        use_fixed_target_ = false;
+        // 4) 窗口 MSAA 自建靶（RTV / DSV / 纹理）。
+        window_msaa_rtv = nullptr;
+        window_msaa_dsv = nullptr;
+        window_msaa_color = nullptr;
+        window_msaa_depth = nullptr;
+        // 5) 离屏靶（RTV / DSV / 纹理 / staging / resolve / fence）。
+        offscreen_rtv = nullptr;
+        offscreen_dsv = nullptr;
+        offscreen_color = nullptr;
+        offscreen_depth = nullptr;
+        offscreen_staging = nullptr;
+        offscreen_resolve = nullptr;
+        offscreen_readback_fence = nullptr;
+        // 6) 交换链与 worker deferred contexts（同样持 `device` 引用）。
+        swap_chain = nullptr;
+        deferred_contexts.clear();
+
+        // 兜底断言：显式释放后这些持有者必须已空 —— 若非空，它们仍会在 `device` **之后**析构
+        //（正是本节要防的雷）。走到这里 `device` / `context` 必须还在（成员析构随后进行）。
+        assert(!prep_pool.created());
+        assert(traversal == nullptr);
+        assert(!swap_chain);
+        assert(deferred_contexts.empty());
+        assert(!offscreen_color && !offscreen_rtv && !offscreen_depth && !offscreen_dsv &&
+               !offscreen_staging && !offscreen_resolve && !offscreen_readback_fence);
+        assert(!window_msaa_color && !window_msaa_rtv && !window_msaa_depth && !window_msaa_dsv);
+        assert(!initialized || device);
+    }
+
     Backend backend;
 
     RefCntAutoPtr<IRenderDevice> device;
     RefCntAutoPtr<IDeviceContext> context;
     RefCntAutoPtr<ISwapChain> swap_chain;
+
+    // v6 V6.3 M3a：CPU 准备的并行派发件（DG `IThreadPool` 薄封装，**惰性**创建 —— 没有未命中
+    // 就不起线程 ⇒ `--stream 0` 零扰动）。声明位在 `device` 之后 ⇒ 逆序析构时先于 `device`；
+    // 显式析构函数体第一条另有 `shutdown()`（双保险 + 断言，见上方 dtor）。
+    backend::PrepPool prep_pool;
 
     // E.1b：worker 并行录制用的 deferred contexts（仅 VK/D3D12/D3D11；OpenGL 不支持，
     // 数量恒为 0）。生命周期归本类；E.1c 由 RenderEngine 编排 worker 录制/回放。
@@ -590,6 +646,9 @@ struct RenderEngine::Impl
             dg_context.worker_contexts = raw.data();
             dg_context.num_worker_contexts = static_cast<Uint32>(raw.size());
         }
+        // v6 V6.3 M3a：CPU 准备的并行派发件（观察指针，生命周期归本 Impl；析构序见 Impl 的
+        // 显式析构第 1 条）。四端通用 —— 准备是纯数据，与 GL 的"worker 不能建资源"不冲突。
+        dg_context.prep_pool = &prep_pool;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
         initialized = true;
@@ -629,6 +688,10 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     {
         impl_->requested_worker_threads = num_worker_threads;
     }
+
+    // v6 V6.3 M3a：CPU 准备并行度（`0` = 自动 / `1` = 串行 / `N` = N）。四端**都**适用 ——
+    // 准备阶段是纯数据（不碰设备），GL 的"worker 不能建资源"约束不影响它（§9 ① vs ②）。
+    impl_->prep_pool.set_workers(settings.prep_workers);
 
     bool ok = false;
     switch (impl_->backend)
@@ -733,6 +796,9 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     {
         impl_->requested_worker_threads = num_worker_threads;
     }
+
+    // v6 V6.3 M3a：CPU 准备并行度（同窗口路径；离屏工具 `A` 靠它做串行/并行 A/B）。
+    impl_->prep_pool.set_workers(settings.prep_workers);
 
     bool ok = false;
     switch (impl_->backend)

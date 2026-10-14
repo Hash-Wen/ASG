@@ -22,6 +22,9 @@ namespace asg
 namespace backend
 {
 
+// CPU 准备的并行派发件（定义见 prep_pool.h）。此处只前向声明 —— dg_context 是纯句柄传递结构。
+class PrepPool;
+
 // 渲染目标格式（PSO 的 RTVFormats/DSVFormat 来源）：窗口模式取交换链 desc，
 // 离屏模式取离屏纹理格式。F.1（对拍基建）起 PSO 不再直接依赖 ISwapChain，
 // 见 docs/planning/roadmap_v4.md §3 MD7。
@@ -42,6 +45,22 @@ struct RenderTarget
     Diligent::ITextureView* dsv = nullptr;
     Diligent::Uint32 width = 0;
     Diligent::Uint32 height = 0;
+};
+
+// v6 V6.3 M2（`docs/planning/mt_upload.md` §15 α）：渲染**阶段**的两态具名类型。
+//
+// 取代此前跨 TU 手工传递的 `bool create_if_missing`（`true` = 预热 / `false` = 录制）：
+// 布尔字面量在调用点自证不了含义 —— 同一次 `render_frame` 里相隔十几行的"预热段 / 录制段"
+// 可以互传错，而编译器帮不上忙（前车之鉴 = `modern_pipeline.cpp` 那句运行期
+// `error("material SRB not prewarmed … draw skipped")`：漂移只能到运行期才被发现）。
+//
+// 具名类型带来两件事：① "传错阶段"在编译期就难以表达；② 管线在建资源的分支里可以
+// `assert(pass == Pass::Prewarm)` —— 把"**录制期不得创建 GPU 资源**"这条硬约束
+//（GL 上 worker 建资源必崩，见 §9）从注释变成可执行断言。
+enum class Pass
+{
+    Prewarm, // 主线程预热：允许创建 GPU 资源（PSO / 纹理 / SRB），必须早于任何 worker 录制
+    Record,  // 录制：只许命中缓存，**不得创建**（未命中 → 回退内置 PSO / 跳过该 draw）
 };
 
 } // namespace backend
@@ -82,6 +101,13 @@ struct DgContext
     // true → attribute 折入路径（GlCompatPath）；false → 现代 per-draw uniform 槽（ModernPath）。
     // 由 RenderEngine 在装配 DgContext 时设置（见 create_render_path，唯一分叉点）。
     bool legacy_gl = false;
+
+    // v6 V6.3 M3a：CPU 准备的并行派发件（**观察指针**，生命周期归 RenderEngine 的 Impl；
+    // 构造期由 `create_traversal` 装配，此时该对象已存在且析构时先于 device 停线程）。
+    // 用途：路径的预热段把"纯数据的打包"摊到 worker 上（`parallel_for` = 同帧汇合，不做跨帧
+    // 摊开 —— 那是 `M3b` 的分帧额度）。nullptr = 不可用（退化为串行，绝不丢工作）。
+    // 四端通用：准备阶段不碰设备，与 GL 的"worker 不得建资源"（§9 ②）不冲突。
+    backend::PrepPool* prep_pool = nullptr;
 };
 
 } // namespace asg

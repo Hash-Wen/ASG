@@ -32,12 +32,18 @@
 //
 // 用法：
 //   upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]
-//                 [--size WxH] [--frame-timeline] [--expect clean=ok,zero-perturb=ok]
+//                 [--size WxH] [--frame-timeline] [--release]
+//                 [--expect clean=ok,zero-perturb=ok,keepalive=ok]
 //
 // 判据键：`clean=ok`（每帧都渲染成功）/ `injected=N`（注入总数相符）/
-//         `zero-perturb=ok`（**仅 `--stream 0` 有意义**：预热后每帧 `upload_ms` 必须恒 0）。
-// 退出码：0 = 自判通过且 `--expect` 全符；1 = 自判失败（渲染失败 / 参数错 / 零扰动不成立）；
-//         2 = `--expect` 与实测不符。
+//         `zero-perturb=ok`（**仅 `--stream 0` 有意义**：预热后每帧 `upload_ms` 必须恒 0）/
+//         `keepalive=ok`（**仅 `--release` 有意义**：见下）。
+//
+// v6 V6.3 M2（生命周期契约）的**悬垂用例**：`--release`（上游 release 模式，需 `--stream >= 1`）
+// —— 每帧渲染后把注入资产的上游引用丢掉（缓存成为唯一持有者），并抽查"渲染后几何引用计数
+// 严格增大" = 缓存确实持源对象强引用。缓存只存裸指针时这一条必红 ⇒ 判据有牙齿。
+// 退出码：0 = 自判通过且 `--expect` 全符；1 = 自判失败（渲染失败 / 参数错 / 零扰动不成立 /
+//         保活不成立）；2 = `--expect` 与实测不符。
 // ---------------------------------------------------------------------------
 
 // NOMINMAX / WIN32_LEAN_AND_MEAN：GLFW 头会引入 windows.h，其 min/max 宏会破坏
@@ -110,7 +116,19 @@ struct Options
     int height = 360;
     uint32_t asset_tex = k_default_asset_tex_size; // 注入贴图边长（`--asset-tex N`）
     std::string model;                             // `--model <gltf>`：真实底场景（默认空 = 只用注入资产）
+    // v6 V6.3 M3a：CPU 准备的并行度（`--prep-workers N`；直接透传给 `RenderSettings::prep_workers`）。
+    //   0 = 自动（默认，= 引擎解算的硬件并发数 − 1 上限 8）；1 = **串行基线**（A/B 对照用）；
+    //   N = 强制 N。串行档不建池、不起线程 ⇒ 行为 = `M3a` 之前，是判据 `4` 的对照组。
+    uint32_t prep_workers = 0;
+    // v6 V6.3 M2：**上游 release** 模式（悬垂用例）—— 每帧渲染后把注入资产的上游引用丢掉，
+    // 于是"缓存成为唯一持有者"。M2 的保活契约要求缓存持源对象强引用，本模式把它变成可自判：
+    // 渲染后抽查几何的引用计数必须**严格大于**渲染前（= 缓存确实拿住了一个强引用）。
+    bool release = false;
     bool frame_timeline = false;
+    // v6 V6.3 M3a：**收益判据的调度模式**（`--prep-bench`）。本进程当调度器：顺序启动两次自身
+    //（`--prep-workers 1` = 串行档 / `0` = 自动档），各采 `upload_ms` 的 **p50**，比较后由
+    // `--expect prep-speedup=<floor>` 判定。为什么这样实现见 `run_prep_bench_child()` 的注释。
+    bool prep_bench = false;
     std::vector<std::pair<std::string, std::string>> expect;
 };
 
@@ -167,8 +185,8 @@ void print_usage()
 {
     std::printf("usage: upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]\n"
                 "                     [--size WxH] [--model FILE.gltf] [--asset-tex N]\n"
-                "                     [--frame-timeline]\n"
-                "                     [--expect clean=ok,injected=480,zero-perturb=ok]\n"
+                "                     [--release] [--frame-timeline]\n"
+                "                     [--expect clean=ok,injected=480,zero-perturb=ok,keepalive=ok]\n"
                 "\n"
                 "  --stream N    每帧注入 N 个全新资产（新几何 + 新贴图；0 = 不注入 = 零扰动基线，默认 0）\n"
                 "  --frames M    总帧数（默认 600）\n"
@@ -177,6 +195,16 @@ void print_usage()
                 "  --model FILE  真实底场景（库内 glTF 读器；默认空 = 只用注入资产）。用来回答\n"
                 "                \"同一把开关接到具体场景上会怎样\"；载入落在 --warmup 内，不破坏零扰动。\n"
                 "  --asset-tex N 注入贴图边长（默认 64；对齐 upload_probe 的上行探针口径用 256）\n"
+                "  --prep-workers N\n"
+                "                CPU 准备的并行度（M3a；透传 RenderSettings::prep_workers）：\n"
+                "                0 = 自动（默认，硬件并发数-1 上限 8）/ 1 = **串行基线**（A/B 对照）/ N = 强制 N\n"
+                "  --release     上游 release 模式（悬垂用例；需 --stream >= 1）：每帧渲染后把注入资产的\n"
+                "                上游引用丢掉，缓存成为唯一持有者；并抽查\"渲染后几何引用计数严格增大\"\n"
+                "                = 缓存确实持源对象强引用（M2 保活契约）。判据键：keepalive=ok\n"
+                "  --prep-bench  收益判据（v6 V6.3 M3a；需 --stream >= 1）：顺序跑两次自身（串行档 /\n"
+                "                自动并行档各一次），比较 upload_ms 的 p50 并打印 speedup。两次是同一台机器\n"
+                "                相邻执行，实测 p50 的 run-to-run 抖动 ±3%，远小于要判的 1.5x 差距。\n"
+                "                判据键：prep-speedup=<下限>\n"
                 "\n"
                 "  退出码：0 = 自判通过且 --expect 全符；1 = 自判失败或参数/资产出错；2 = --expect 不符。\n");
 }
@@ -282,6 +310,97 @@ double percentile(const std::vector<double>& sorted, double q)
     return sorted[std::min(index, sorted.size() - 1)];
 }
 
+// 一档的采样结果（v6 V6.3 M3a）。
+// 为什么要两个统计量：**现代三端**每帧都在准备新贴图（帧帧有上行）⇒ 收益落在 `p50`；
+// **GL 端**走 `TextureBank`，只在 dirty 时重建**整个** array —— 绝大多数帧 `upload_ms ≈ 0`，
+// p50 恒在 1.5 ms 附近，重建那一帧的 600 ms 只体现在 `peak`。⇒ 判据键分两个：
+// `prep-speedup`（p50 比）/ `prep-speedup-peak`（peak 比）。
+struct PrepBenchSample
+{
+    double p50 = -1.0;
+    double peak = -1.0;
+};
+
+// ── v6 V6.3 M3a：`--prep-bench` 的子进程跑法 ─────────────────────────────────
+// 起一个自身的子进程跑**一档**（串行 / 自动并行），回读它的 `upload_ms` **p50**。
+//
+// 为什么用"再起子进程"而不是"同进程跑两遍"：后者要把 main 里
+// `场景 + 视图 + 引擎 + 主循环 + 统计` 整段（~250 行，且与判据变量耦合）抽成函数；而子进程
+// 每条都是一次**干净**的设备 + 空缓存运行（不继承上一档的几何/贴图/SRB 缓存 —— 那会让第二档
+// 的数字失去可比性），代价只是几十毫秒的进程启动。两次相邻执行 ⇒ 环境噪声基本共模。
+//
+// 命令行组装：原样转发 argv，但**剔除**
+//   - `--prep-bench`（防递归）、
+//   - `--expect`（判据由父进程做；且子进程不认 `prep-speedup` 键）、
+//   - `--prep-workers`（档位由本函数指定）。
+// 子进程固定带 `--expect clean=ok`：渲染失败必须在子进程里就红，否则 p50 会来自残缺样本。
+//
+// 返回 = 该档的 p50 / peak（ms）；子进程失败 / 采不到样本 ⇒ 负值（调用方判红）。
+PrepBenchSample run_prep_bench_child(int argc, char** argv, uint32_t workers, const char* tag)
+{
+    std::string cmd = "\"" + asg::executable_file_path().string() + "\"";
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if (arg == "--prep-bench")
+        {
+            continue;
+        }
+        if (arg == "--prep-workers" || arg == "--expect")
+        {
+            ++i; // 连带跳过它的值
+            continue;
+        }
+        cmd += " ";
+        cmd += arg;
+    }
+    cmd += " --prep-workers " + std::to_string(workers);
+    cmd += " --expect clean=ok";
+
+    asg::info("[upload_stress][{}] prep-bench child: --prep-workers {}", tag, workers);
+    FILE* pipe = _popen(cmd.c_str(), "r");
+    if (pipe == nullptr)
+    {
+        asg::error("[upload_stress][{}] prep-bench: failed to spawn child ('{}')", tag, cmd);
+        return PrepBenchSample{};
+    }
+
+    static const std::string k_p50_key = "upload_ms: p50=";
+    static const std::string k_peak_key = "peak=";
+    PrepBenchSample sample;
+    char buffer[4096];
+    while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr)
+    {
+        const std::string line(buffer);
+        const size_t at = line.find(k_p50_key);
+        if (at != std::string::npos)
+        {
+            sample.p50 = std::atof(line.c_str() + at + k_p50_key.size());
+            const size_t peak_at = line.find(k_peak_key, at);
+            if (peak_at != std::string::npos)
+            {
+                sample.peak = std::atof(line.c_str() + peak_at + k_peak_key.size());
+            }
+        }
+        // 原样转发子进程输出：门禁失败时 `--output-on-failure` 要能看到两档的完整日志。
+        std::fputs(buffer, stdout);
+    }
+    const int rc = _pclose(pipe);
+    if (rc != 0)
+    {
+        asg::error("[upload_stress][{}] prep-bench: child --prep-workers {} 退出码 {}", tag, workers, rc);
+        return PrepBenchSample{};
+    }
+    if (sample.p50 <= 0.0 || sample.peak <= 0.0)
+    {
+        asg::error("[upload_stress][{}] prep-bench: child --prep-workers {} 没采到 upload_ms 样本"
+                   "（--stream >= 1 才有上行）",
+                   tag, workers);
+        return PrepBenchSample{};
+    }
+    return sample;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -330,11 +449,23 @@ int main(int argc, char** argv)
         }
         opts.asset_tex = static_cast<uint32_t>(tex);
     }
+    if (const char* value = find_option(argc, argv, "--prep-workers"))
+    {
+        const int workers = std::atoi(value);
+        if (workers < 0 || workers > 64)
+        {
+            asg::error("[upload_stress] --prep-workers expects 0..64 (got '{}')", value);
+            return 1;
+        }
+        opts.prep_workers = static_cast<uint32_t>(workers);
+    }
     if (const char* value = find_option(argc, argv, "--model"))
     {
         opts.model = value;
     }
+    opts.release = has_flag(argc, argv, "--release");
     opts.frame_timeline = has_flag(argc, argv, "--frame-timeline");
+    opts.prep_bench = has_flag(argc, argv, "--prep-bench");
     if (const char* value = find_option(argc, argv, "--expect"))
     {
         const std::string all(value);
@@ -360,8 +491,78 @@ int main(int argc, char** argv)
         asg::error("[upload_stress] --warmup({}) must be < --frames({})", opts.warmup, opts.frames);
         return 1;
     }
+    if (opts.release && opts.stream <= 0)
+    {
+        asg::error("[upload_stress] --release 需要 --stream >= 1（没有上游资产可释放，判据不成立）");
+        return 1;
+    }
 
     const char* tag = backend_tag(opts.backend);
+
+    // ── `--prep-bench`（v6 V6.3 M3a 收益判据）：本进程只当**调度器**，跑完两档就返回 ──────────
+    // 判据键 `prep-speedup=<下限>`：比值 = 串行档 p50 / 自动并行档 p50。
+    // 为什么用 p50 而不是 p99：实测本机 p99 在**串行档自己**就从 1.7 跳到 8.9 ms（5 倍噪声），
+    // 而 p50 的 run-to-run 抖动只有 ±3% —— 判据必须用能稳定复现的那个统计量。
+    if (opts.prep_bench)
+    {
+        if (opts.stream <= 0)
+        {
+            asg::error("[upload_stress] --prep-bench 需要 --stream >= 1（没有上行就没有可比的 upload_ms）");
+            return 1;
+        }
+        if (opts.release)
+        {
+            asg::error("[upload_stress] --prep-bench 与 --release 互斥（后者每帧换场景，统计口径不同）");
+            return 1;
+        }
+        const PrepBenchSample serial = run_prep_bench_child(argc, argv, /*workers=*/1, tag);
+        if (serial.p50 <= 0.0)
+        {
+            return 1;
+        }
+        const PrepBenchSample parallel = run_prep_bench_child(argc, argv, /*workers=*/0, tag);
+        if (parallel.p50 <= 0.0)
+        {
+            return 1;
+        }
+        const double speedup = serial.p50 / parallel.p50;
+        const double speedup_peak = serial.peak / parallel.peak;
+        asg::info("[upload_stress][{}] prep-bench: p50 {:.3f} -> {:.3f} ms ({:.3f}x) / peak {:.3f} -> {:.3f} ms ({:.3f}x)",
+                  tag, serial.p50, parallel.p50, speedup, serial.peak, parallel.peak, speedup_peak);
+
+        // 判据：只认 `prep-speedup`（p50 比）与 `prep-speedup-peak`（peak 比）两个键 —— 现代三端
+        // 判前者、GL 判后者；其余键走非 bench 模式的自判（见下方 `--expect` 段）。
+        bool bench_ok = true;
+        bool any_key = false;
+        for (const auto& [key, value] : opts.expect)
+        {
+            double actual = 0.0;
+            if (key == "prep-speedup")
+            {
+                actual = speedup;
+            }
+            else if (key == "prep-speedup-peak")
+            {
+                actual = speedup_peak;
+            }
+            else
+            {
+                continue;
+            }
+            any_key = true;
+            const bool matched = actual >= std::atof(value.c_str());
+            asg::info("[upload_stress][{}] --expect {}={} (actual {:.3f}x) -> {}", tag, key, value, actual,
+                      matched ? "matched" : "UNMATCHED");
+            bench_ok = bench_ok && matched;
+        }
+        if (!any_key)
+        {
+            // 没给判据键就不是门禁（只是想看点数字）⇒ 不当失败，但日志里说清。
+            asg::info("[upload_stress][{}] prep-bench: 未给 prep-speedup / prep-speedup-peak 判据键，仅打印数字",
+                      tag);
+        }
+        return bench_ok ? 0 : 2;
+    }
 
     // `--model`：可选的真实底场景（**默认关** = 只用注入资产）。
     // 为什么要有这一维：空 Group 的基线最干净，但**不具代表性**；"同一把开关接到具体场景上会
@@ -411,26 +612,37 @@ int main(int argc, char** argv)
         }
     }
 
-    // ── 场景：一个 Group 当根，注入的资产（与可选的 `--model` 底场景）挂在它下面 ────
-    auto scene = asg::Group::create();
-    if (base_model)
-    {
-        scene->add_child(base_model);
-    }
-
+    // ── 相机：两模式共用（`--release` 每帧换新 scene/view，但相机复用）────────────────
     // 固定相机（本工具不看画面、只看计时；但摆位要罩住注入区域，让场景更接近真实负载）。
     auto camera = asg::Camera::create();
     camera->set_perspective(1.0471976f, static_cast<float>(opts.width) / static_cast<float>(opts.height), 0.1f,
                             200.0f);
     camera->set_look_at(asg::vec3{0.0f, 2.4f, 8.0f}, asg::vec3{0.0f, 1.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f});
 
-    auto view = asg::View::create(camera, scene);
-    attach_lights(*view);
+    // ── 场景：一个 Group 当根，注入的资产（与可选的 `--model` 底场景）挂在它下面 ────
+    // 非 `--release`：**一个场景持续累积**（"场景只增不减"的既有口径，见文件头）。
+    // `--release`：每帧在循环内换新顶层场景 ⇒ 旧场景随局部引用释放 ⇒ **上游 release**
+    //（`Group` 没有 remove_child API，换新是当前唯一能"丢上游"的方式）。
+    asg::ref_ptr<asg::Group> scene;
+    asg::ref_ptr<asg::View> view;
+    if (!opts.release)
+    {
+        scene = asg::Group::create();
+        if (base_model)
+        {
+            scene->add_child(base_model);
+        }
+        view = asg::View::create(camera, scene);
+        attach_lights(*view);
+    }
 
     // ── 引擎：同一时刻只活一个（GL 上多引擎常驻本就不受支持，见
     //    troubleshooting/gl_backend.md §8.14；本工具本就是单引擎）──────────────────
     asg::RenderEngine engine(opts.backend);
-    if (!engine.initialize_offscreen(opts.width, opts.height, window_handle_of(gl_window)))
+    asg::RenderSettings settings;
+    settings.prep_workers = opts.prep_workers; // 未传 = 0 = 自动（M3a 的收益默认生效）
+    if (!engine.initialize_offscreen(opts.width, opts.height, window_handle_of(gl_window), /*num_worker_threads=*/0,
+                                    settings))
     {
         asg::error("[upload_stress] {} initialize_offscreen({}x{}) failed", tag, opts.width, opts.height);
         if (gl_window != nullptr)
@@ -441,8 +653,9 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{} asset_tex={} model={}", tag,
-              opts.frames, opts.warmup, opts.stream, opts.width, opts.height, opts.asset_tex,
+    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{} asset_tex={} prep_workers={} model={}",
+              tag, opts.frames, opts.warmup, opts.stream, opts.width, opts.height, opts.asset_tex,
+              opts.prep_workers == 0 ? -1 : static_cast<int>(opts.prep_workers),
               base_model ? opts.model : "-");
 
     // ── 主循环 ─────────────────────────────────────────────────────────────────
@@ -455,17 +668,39 @@ int main(int argc, char** argv)
     uint32_t injected = 0;
     uint32_t render_failures = 0;
     uint32_t nonzero_after_warmup = 0; // 零扰动判据的反例计数
+    uint32_t keepalive_probes = 0;     // `--release`：抽查次数（缓存保活判据的分母）
+    uint32_t keepalive_failures = 0;   // `--release`：保活不成立的次数
     double upload_peak = 0.0;
     double frame_peak = 0.0;
 
     for (int frame = 0; frame < opts.frames; ++frame)
     {
+        // `--release`：换新顶层场景 ⇒ 上一帧资产的上游引用在此释放（缓存成为唯一持有者）。
+        asg::ref_ptr<asg::Geometry> probe; // 本帧抽查对象（本地持有 ⇒ 既是"上游持有"也能读引用计数）
+        if (opts.release)
+        {
+            scene = asg::Group::create();
+            if (base_model)
+            {
+                scene->add_child(base_model);
+            }
+            view = asg::View::create(camera, scene);
+            attach_lights(*view);
+        }
+
         // 注入发生在**渲染之前** ⇒ 新资产在本帧的预热/遍历里被创建（正是要测的那一帧）。
         for (int i = 0; i < opts.stream; ++i)
         {
-            scene->add_child(make_asset_geometry(injected, opts.asset_tex));
+            asg::ref_ptr<asg::Geometry> geometry = make_asset_geometry(injected, opts.asset_tex);
+            scene->add_child(geometry);
+            if (opts.release && i == 0)
+            {
+                probe = geometry; // 抽查对象（本地引用使"上游"确实持有它）
+            }
             ++injected;
         }
+        // 渲染前的引用计数：此刻持有者 = 本地 `probe` + 场景（`geometry` 局部引用已随循环体结束释放）。
+        const size_t probe_refs_before = probe ? probe->reference_count() : 0;
 
         const auto frame_start = std::chrono::steady_clock::now();
         asg::ref_ptr<asg::Image> image = engine.render_to_image(view);
@@ -476,6 +711,23 @@ int main(int argc, char** argv)
         if (!image)
         {
             ++render_failures;
+        }
+
+        // `--release` 保活抽查（v6 V6.3 M2）：渲染把几何喂进缓存 ⇒ 缓存必须**持源对象强引用**
+        // ⇒ 计数严格增大（多出来的那个引用就是缓存拿的）。不增 = 缓存只存裸指针 = 悬垂风险，
+        // 这里直接判失败（自判，不靠 `--expect`）。
+        if (opts.release && probe)
+        {
+            ++keepalive_probes;
+            const size_t probe_refs_after = probe->reference_count();
+            if (probe_refs_after <= probe_refs_before)
+            {
+                ++keepalive_failures;
+                asg::error("[upload_stress][{}] 保活不成立（frame {}）：渲染后 Geometry 引用计数未增 "
+                           "({} -> {}) —— 缓存未持源对象强引用，上游 release 后即悬垂",
+                           tag, frame, probe_refs_before, probe_refs_after);
+            }
+            probe.reset(); // 丢掉抽查引用；场景引用在下一帧换场景时释放
         }
 
         if (frame >= opts.warmup)
@@ -517,6 +769,12 @@ int main(int argc, char** argv)
 
     asg::info("[upload_stress][{}] injected={} render_failures={} samples={}", tag, injected, render_failures,
               upload_samples.size());
+    if (opts.release)
+    {
+        // 上游 release 模式：released = 每帧注入的资产都在下次换场景时被上游释放（= injected）。
+        asg::info("[upload_stress][{}] release: released={} keepalive_probes={} keepalive_failures={}", tag,
+                  injected, keepalive_probes, keepalive_failures);
+    }
     asg::info("[upload_stress][{}] upload_ms: p50={:.3f} p99={:.3f} peak={:.3f} mean={:.3f} frames_with_upload={}",
               tag, upload_p50, upload_p99, upload_peak, count > 0.0 ? upload_sum / count : 0.0,
               nonzero_after_warmup);
@@ -560,6 +818,14 @@ int main(int argc, char** argv)
                    nonzero_after_warmup);
         self_ok = false;
     }
+    // `--release` 的**保活契约**也自判（v6 V6.3 M2）：它是本模式的"构造性"结论 ——
+    // 缓存若不持源对象，抽查必然先失败。0 次抽查 = 判据根本没跑（参数错），也红。
+    if (opts.release && (keepalive_probes == 0 || keepalive_failures != 0))
+    {
+        asg::error("[upload_stress][{}] --release 保活自判失败：probes={} failures={}", tag, keepalive_probes,
+                   keepalive_failures);
+        self_ok = false;
+    }
     if (!self_ok)
     {
         return 1;
@@ -582,6 +848,12 @@ int main(int argc, char** argv)
             // 只对 `--stream 0` 有意义：`--stream > 0` 时这条判据本身不成立 ⇒ 报不符
             //（否则会变成"随手加个 --stream 也能过"的假绿）。
             matched = (value == "ok") && (opts.stream == 0) && (nonzero_after_warmup == 0);
+        }
+        else if (key == "keepalive")
+        {
+            // 只对 `--release` 有意义（v6 V6.3 M2）：没有上游释放时本判据不成立 ⇒ 报不符。
+            // 与 `zero-perturb` 同一套路 —— 这条的元断言就是"不带 --release 时必须 UNMATCHED"。
+            matched = (value == "ok") && opts.release && keepalive_probes > 0 && keepalive_failures == 0;
         }
         else
         {

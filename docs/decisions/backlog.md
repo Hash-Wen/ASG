@@ -356,6 +356,7 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
    **仍余**：与 `CULL_MODE_NONE` 的相互影响（双面透明需两次绘制 / 单面则正面朝外）的独立对拍用例。
 5. **多线程资源上行**：`src/backend/` **零 mutex** → `GeometryCache`/`TextureCache` **未同步，后台线程调用即 UB**；上传为**首帧一次性**（无暂存队列/分帧）；缓存键**存裸指针**（对象销毁→悬垂）。
    → **asg 该给机制**（线程安全上行通道 + **驻留预算/回收** + 生命周期契约）；**不该给策略**（LOD 规则 / 瓦片金字塔 / 四叉树 / 视锥剔除 = 消费方领域逻辑）。
+   - ✅ **"缓存键存裸指针"已消（2026-10-14，`C83`，v6 `V6.3` `M2`）**：四类缓存条目改持上游源对象 `ref_ptr`（几何持 `Geometry` / 索引持 `Data` / 纹理持 `Image` / `TextureBank` 持像素 `Data` / IBL 持环境 `Image`），且**单向禁环**；判据 `upload_stress --release` 的 `keepalive=ok`（反证实测有牙齿）。⚠️ **仍未消**：`零 mutex`（属 `M3` 通道）与**驻留预算 / 回收**（属 `M4`，`U3` 待拍板）—— 保活只解决"悬垂"，**不解决"只增不减"**。
 
 **P2 渲染质量（基座留口 + 默认实现）**
 
@@ -1209,4 +1210,19 @@ v6 批次 2/3（`C54`~`C67`）落在 10-12~10-13。⇒「动画 ≈ 2~3 个 MSAA
 - 无下限是 **VSG 同款行为**（`vsg/app/Trackball.h` 完全不碰 near/far，`zoom` 亦无钳制）⇒ 加护栏 = **asg 扩展、偏离字面一致性**，故必须由用户拍板。
 - 候选：`dist = max(dist, radius*0.05f)` 一行即可；代价 = 与 VSG 不再逐字一致。
 - **状态**：⬜ **待拍板**（`V6.12` ③，2026-09 起挂账）。**触发** = `V6.12` 动手时一并拍。
+
+---
+
+## 2026-10-14：D3D12 GPU 可见 sampler 描述符堆会被"新材质组合"吃光（登记待办 · 属 `U3`）
+
+**现象**：`upload_stress -m d3d12 --stream N`（每帧注入 N 个**全新**材质/贴图组合）在 **N ≥ 4** 时必崩：
+`ERROR: [dg] Debug assertion failed in Diligent::ShaderResourceCacheD3D12::Initialize(), ... Failed to allocate 8 GPU-visible Sampler descriptor(s). Consider increasing GPUDescriptorHeapSize[1] in EngineD3D12CreateInfo.`
+
+**定性（已做对照）**：与贴图尺寸 / mip 链 / `M3a` 改动**无关** —— `--asset-tex 8` 同样复现、`--prep-workers 1`（串行档）同样复现、SRB/sampler 创建路径本页未改。根因 = **per-material SRB 只增不减**（`material_srb` 的缓存键随材质组合增长）把有限的 GPU 可见 sampler 堆耗尽。现有门禁只覆盖到 `--stream 2`（`gpu_upload_stress_release_*`）⇒ 未暴露。
+
+**为什么归 `U3`（预算 / 回收，仍未拍板）**：这是"缓存只增不减"在 d3d12 上的**硬失败**形态，不只是内存数字 ⇒ 抬 `GPUDescriptorHeapSize[1]` 只抬高上限、**不解决根因**；真解法是 `U3` 的帧末淘汰队列。
+
+**影响**：`V6.3` `M3a` 的收益判据在 d3d12 上**无法注册**（能触发并行的批量正好撞堆）；反过来，`M4`（预算 / 回收）在 d3d12 上拿到了**可复现的验收靶**。
+
+**同日另记（环境性偶发）**：整组连跑偶发单条红 —— `gpu_upload_d3d12`（75/76）；`gpu_rg_grid_t0` 见本页 2026-10-08 既有条目。**单独重跑均通过** ⇒ 与单条判据无关，是"整组连续占用 GPU"下的偶发，建议观察是否与机器负载相关。
 
