@@ -14,6 +14,19 @@
 
 ---
 
+## [v6 C88] `V6.6` 补齐「剔除确实生效」的判别用例（开放面片 A/B + 元断言）
+
+**日期**：2026-10-14 ｜ **性质**：**新增判据**（`asg_verification/scene_diff` 新场景 `backface` / `backfacebase` + 2 条 `gpu` 门禁）。
+
+1. **补的缺口**：`V6.6` 的「单面剔除 + 绕序确认」其实早已落地（v4 收官 + 2026-09-15 的 GL 单面变体 PS），但**"剔除确实生效"一直没有判别力** —— 封闭体上"背面被正面挡住" ⇒ 剔除前后**逐位相同**（2026-09-15 实测撞回来，`troubleshooting/gl_backend.md` §8.10）。缺口登记在 `backlog.md` P2-7「遗留（可选）」与 `planning/target_format_mapping.md` §3.12。
+2. **判别器 = 两块水平开放面片**（一块正面朝上、一块背面朝上，只差索引顺序），着色法线都折成 +Y ⇒ 两侧受光一致，"差在哪"就只剩"哪一块被剔除"。轨道相机仰角恒为正、只绕世界 Y 轴转 ⇒ **三个视角始终在面片上方** ⇒ 背面那块**每个视角都被剔除**。
+3. **判据对**（照 `t1_params_set` / `t1_params_identity` 的范式）：
+   - `gpu_backface_diff`：主场景 `double_sided=false` / 基线 `true` ⇒ 四端 × 三视角**必须不同**（实测差区 **0.69~0.74%**、`max=37`）。
+   - `gpu_backface_identity`（登记进 `_asg_will_fail`）：A/B 塌缩成"两侧都双面" ⇒ **必然逐位相同**（实测 `max=0`）⇒ `differ` **必须判失败** ⇒ 反证上面那条不是空转。
+4. ⚠️ **它不可被四端一致性替代**：若剔除在四端**同时**静默失效（`CullMode` 被写回 `NONE` / GL 的 `SV_IsFrontFace` 变体选错 / PSO 变体键丢了 `double_sided` 维度），四端会一起退回"双面"画面 ⇒ 跨端照旧一致、**一条告警都没有**。
+
+**验收**：两条新用例各自通过（元断言内部确实 `max=0` 判失败、`WILL_FAIL` 反转）；整组 `gpu` **86/86**（448.9 s）+ 非 `gpu` **21/21** = 全量 **107**（`asg_verification/CMakeLists.txt` 4 处 + `scene_diff/main.cpp` 6 处）。**剩余**：`V6.6` 只余 **阴影**（有向光起步）。
+
 ## [v6 C87] `M3a` 遗留收口：`--prep-bench` 的 GL `peak` 判据改为「交替多轮取中位」
 
 **日期**：2026-10-14 ｜ **性质**：**判据加固（无产品行为变化）**（只改 `asg_verification/upload_stress` + 其 CMake 注释）。

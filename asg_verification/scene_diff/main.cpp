@@ -4,6 +4,7 @@
 //   scene_diff [--scene toycar|materials|transform|custom|customvs|t1|t1base|t1mr|lights|grid
 //              |alphamask|alphamask0|alphaopaque]   ← v6 批次 1 半透明 MASK 三联对照
 //              |alphablend|alphablend1|alphablendbase] ← 步骤 2 BLEND（混合 + 透明队列）
+//              |backface|backfacebase] ← v6 V6.6 剔除判别（开放面片 A/B，配 --expect-replica differ）
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,d3d11,gl] [--threads N] [--msaa N] [--require-cross-over PCT]
 //              [--modern-tol N] [--gl-tol N]
@@ -477,11 +478,12 @@ bool parse_options(int argc, char* argv[], Options& opts)
         }
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
             opts.scene != "alphamask" && opts.scene != "alphamask0" && opts.scene != "alphablend" &&
-            opts.scene != "alphablend1" && opts.scene != "ao" && opts.scene != "normal")
+            opts.scene != "alphablend1" && opts.scene != "ao" && opts.scene != "normal" &&
+            opts.scene != "backface" && opts.scene != "backfacebase")
         {
             asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
-                       "alphamask / alphamask0 / alphablend / alphablend1 / ao / normal "
-                       "(replica baseline)");
+                       "alphamask / alphamask0 / alphablend / alphablend1 / ao / normal / backface / "
+                       "backfacebase (replica baseline)");
             return false;
         }
     }
@@ -683,6 +685,85 @@ asg::ref_ptr<asg::Geometry> make_colored_box(asg::vec4 factor)
     material->metallic_factor = 0.0f;
     geometry->material = material;
     return geometry;
+}
+
+// ---------------------------------------------------------------------------
+// v6 `V6.6`「单面剔除」判别场景（开放面片 A/B，2026-10-14）
+// ---------------------------------------------------------------------------
+// 一块**水平开放四边形**（2 个三角形，落在 y=0 平面）。`front_facing_from_above` 决定**绕序**：
+// true ⇒ 几何法线（右手定则）朝 **+Y**（从上方看是正面）；false ⇒ 朝 −Y（从上方看是**背面**）。
+// 着色法线一律折成 **+Y**（朝上方相机）—— 法线是**独立**的顶点数据、与绕序无关 ⇒ 两块面片受光
+// 完全一致，"画面差在哪"就**只**剩"哪一块被剔除"，判据里不含第二个变量。
+//
+// ⚠️ **为什么用开放面片、而不是封闭体**（这一步是 `V6.6` 的硬前置）：封闭体上"剔除前后画面
+//    必然相同"（背面被正面挡住）⇒ **零判别力**，既可能对也可能错。这是 2026-09-15 实测撞回来的
+//    教训（`troubleshooting/gl_backend.md` §8.10：封闭体上改动前后逐位相同、`over=0.1940%`
+//    一字未变）。而**轨道相机的 y 分量恒为正**（`orbit_dir0` 的 y=0.35；`aim_orbit_camera` 只绕
+//    **世界 Y 轴**转，仰角不变）⇒ 三个视角**始终在面片上方** ⇒ "从上方看是背面"的那一块
+//    **每个视角都被剔除** ⇒ 与基线必然不同、且差值 = 一整块面片的面积（不是几个像素）。
+asg::ref_ptr<asg::Geometry> make_backface_quad(bool front_facing_from_above)
+{
+    // 半宽 1.6：面片在 19° 仰角下投影成一条"薄片"，尺寸取大一些让差区在 1280×720 上足够醒目
+    //（实测半宽 1.0 时差区只有 0.30%，1.6 时 ≈0.75%）。
+    auto vertices = asg::Vec3Array::create({asg::vec3{-1.6f, 0.0f, -1.6f}, asg::vec3{1.6f, 0.0f, -1.6f},
+                                            asg::vec3{1.6f, 0.0f, 1.6f}, asg::vec3{-1.6f, 0.0f, 1.6f}});
+    auto texcoords = asg::Vec2Array::create({asg::vec2{0.0f, 0.0f}, asg::vec2{1.0f, 0.0f},
+                                             asg::vec2{1.0f, 1.0f}, asg::vec2{0.0f, 1.0f}});
+    auto normals = asg::Vec3Array::create(4u);
+    for (auto& normal : *normals)
+    {
+        normal = asg::vec3{0.0f, 1.0f, 0.0f};
+    }
+    // 绕序：顶点序 `[0,1,2]` 的几何法线 = (p1−p0)×(p2−p0) = **−Y**（即"从上方看是背面"）⇒ 取反序
+    // 即得 +Y。两块面片**只差这一处索引顺序**。
+    auto indices = front_facing_from_above ? asg::UShortArray::create({0u, 2u, 1u, 0u, 3u, 2u})
+                                          : asg::UShortArray::create({0u, 1u, 2u, 0u, 2u, 3u});
+
+    auto geometry = asg::Geometry::create();
+    geometry->vertex_array = vertices;
+    geometry->tex_coord_array = texcoords;
+    geometry->normal_array = normals;
+    geometry->indices = indices;
+
+    auto material = asg::Material::create();
+    material->base_color_factor = asg::vec4{0.85f, 0.85f, 0.85f, 1.0f};
+    material->metallic_factor = 0.0f; // 电介质（同 `make_colored_box` 的理由）
+    material->double_sided = true;    // 由 `build_backface` 按 A/B 覆盖
+    geometry->material = material;
+    return geometry;
+}
+
+// 同一几何 / 相机 / 灯光，**只有 `double_sided` 一个自由度**：主场景（`double_sided=false`）配
+// 副本基线（`=true`）+ `--expect-replica differ` ⇒ 断言"**剔除确实吃掉了那块背面面片**"。
+//
+// ⚠️ **它防的是什么**（与 `build_occlusion` 同一条理由）：四端对拍只能判"四端一致" —— 若剔除在
+//    四端**同时**静默失效（`CullMode` 被写回 `NONE`、GL 的 `SV_IsFrontFace` 变体选错/被绕过、
+//    `PBR_PSOKey` 里 `double_sided` 维度丢失 ⇒ 全是双面 PSO），四端会**一起**退回"双面"画面
+//    ⇒ 跨端依旧一致、门禁全绿、**一条告警都没有**。本场景是唯一能抓住这种「共同静默失效」的判据。
+//    （`backlog.md` P2-7 的"遗留（可选）"、`planning/target_format_mapping.md` §3.12 均登记了这条缺口。）
+SceneSetup build_backface(float aspect, bool double_sided)
+{
+    auto root = asg::Group::create();
+
+    // 两块面片左右排开（x = ∓1.8，半宽 1.6 ⇒ 中间留缝 0.4，互不遮挡）：
+    //   +x 那块 = **正面朝上**（任何视角都看得见）；−x 那块 = **背面朝上**（剔除档下整块消失）。
+    // 两块都留着（而不是只放背面那块）：一旦哪天"正面也被剔掉"（绕序/前后判定整体反了），
+    // 画面**同样**会与基线不同 —— 只放一块时这种情况与"剔除正常工作"**无法区分**。
+    const float offsets[2] = {-1.8f, 1.8f};
+    const bool front_facing[2] = {false, true};
+    for (int i = 0; i < 2; ++i)
+    {
+        auto mt = asg::MatrixTransform::create(asg::translate(asg::vec3{offsets[i], 0.0f, 0.0f}));
+        auto geometry = make_backface_quad(front_facing[i]);
+        geometry->material->double_sided = double_sided;
+        mt->add_child(geometry);
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, 6.0f, aspect, &setup);
+    return setup;
 }
 
 // ---------------------------------------------------------------------------
@@ -1414,6 +1495,18 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_normal(aspect, /*with_normal=*/false);
         return true;
     }
+    if (opts.scene == "backface")
+    {
+        // v6 `V6.6` 剔除判别场景（开放面片，单面材质）：配 `--expect-replica differ` 用。
+        out = build_backface(aspect, /*double_sided=*/false);
+        return true;
+    }
+    if (opts.scene == "backfacebase")
+    {
+        // 剔除场景的**基线版**（双面材质）：副本对拍的基线，也可单独跑（对照图）。
+        out = build_backface(aspect, /*double_sided=*/true);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -1423,7 +1516,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
                "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase/ao/aobase/"
-               "normal/normalbase)",
+               "normal/normalbase/backface/backfacebase)",
                opts.scene);
     return false;
 }
@@ -1915,7 +2008,12 @@ int main(int argc, char* argv[])
                               (opts.scene == "alphamask" && opts.expect_replica_differ) ||
                               (opts.scene == "alphablend" && opts.expect_replica_differ) ||
                               (opts.scene == "ao" && opts.expect_replica_differ) ||
-                              (opts.scene == "normal" && opts.expect_replica_differ);
+                              (opts.scene == "normal" && opts.expect_replica_differ) ||
+                              (opts.scene == "backface" && opts.expect_replica_differ) ||
+                              // `backfacebase` **恒建**基线（照 `alphamask0` 的范式）：主场景与基线
+                              // 都是双面 ⇒ 二者**必然逐位相同** ⇒ 它是 `--expect-replica differ`
+                              // 的**元断言**（WILL_FAIL）：一旦 differ 检查退化成恒真，本用例报警。
+                              opts.scene == "backfacebase";
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -1943,7 +2041,12 @@ int main(int argc, char* argv[])
                                               ? ((base_setup =
                                                       build_normal(aspect, /*with_normal=*/false)),
                                                  true)
-                                              : ((base_setup = build_custom("", aspect)), true);
+                                              : (opts.scene == "backface" || opts.scene == "backfacebase")
+                                                    ? ((base_setup = build_backface(
+                                                            aspect, /*double_sided=*/true)),
+                                                       true)
+                                                    : ((base_setup = build_custom("", aspect)),
+                                                       true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");

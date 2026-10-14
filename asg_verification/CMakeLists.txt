@@ -475,6 +475,26 @@ if(BUILD_TESTING)
     gpu_case(gpu_normal_diff --scene normal --expect-replica differ
             --out ${_scene_diff_out}/normal-diff)
 
+    # v6 `V6.6`「单面剔除」判别用例（2026-10-14）—— 补上 `backlog.md` P2-7 "遗留（可选）" 与
+    # `planning/target_format_mapping.md` §3.12 登记的那条缺口：**"剔除确实生效"此前没有判别力**。
+    #   场景 = 两块**水平开放面片**（一块正面朝上、一块背面朝上，着色法线都朝上）+ 轨道相机
+    #   （仰角恒为正、只绕世界 Y 轴转 ⇒ 三视角都在面片上方）。主场景 `double_sided=false`
+    #   （背面那块**必然整块消失**）/ 基线 `double_sided=true` ⇒ 两版**必须不同**，且差值 =
+    #   一整块面片的面积。
+    #   ⚠️ 为什么不用封闭体：封闭体上"背面被正面挡住"⇒ 剔除前后**逐位相同**、**零判别力**
+    #   （2026-09-15 实测教训，`troubleshooting/gl_backend.md` §8.10）。
+    #   ⚠️ 为什么它**不可被四端一致性替代**：若剔除在四端**同时**静默失效（`CullMode` 被写回
+    #   `NONE` / GL 的 `SV_IsFrontFace` 变体选错 / PSO 变体键丢了 `double_sided` 维度），
+    #   四端会一起退回"双面"画面 ⇒ 跨端照旧一致、**一条告警都没有**。本用例是唯一能抓住它的。
+    gpu_case(gpu_backface_diff --scene backface --expect-replica differ
+            --out ${_scene_diff_out}/backface-diff)
+    # **元断言**（同 `gpu_t1_params_identity` 的套路，应登记进 `_asg_will_fail`）：A/B 塌缩成
+    # "两侧都双面" ⇒ 二者**必然逐位相同** ⇒ `--expect-replica differ` **必须判失败**。
+    # 它保证上面那条不是空转：differ 检查一旦退化成恒真（或 `double_sided` 维度从 PSO 变体键里
+    # 掉了 ⇒ 两侧都拿到双面 PSO），本用例会**意外通过**而报警。
+    gpu_case(gpu_backface_identity --scene backfacebase --expect-replica differ
+            --out ${_scene_diff_out}/backface-identity)
+
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
     set(_rg_scenes materials transform grid)
@@ -558,7 +578,8 @@ if(BUILD_TESTING)
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
-    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity gpu_msaa_resolve_floor_meta)
+    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity gpu_msaa_resolve_floor_meta
+                       gpu_backface_identity)
     if(_have_toycar)
         list(APPEND _asg_will_fail gpu_blob_criterion)
     endif()
