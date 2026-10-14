@@ -813,4 +813,51 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 20 --frames 40 --warmup 5
                      --asset-tex 256 --prep-bench --expect "prep-speedup=100")
     set_tests_properties(gpu_upload_stress_prep_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
+
+    # v6 V6.3 M3b（**跨帧摊开 + 分帧额度** `U4`）：判据分两层 ——
+    #   ① **构造性**判据（确定性，实测四端逐位可复现）：`--budget N` 小于"每帧新增资源数"（= 2N
+    #      个：每资产 1 贴图 + 1 顶点缓冲）时**必然**有资源被挡住 ⇒ 判据键 `budget=ok`（有资源被挡住
+    #      **且**有 draw 因此被跳过）；再加 `deferred-at-least=N` 量化下限，防"只挡住 1 个就绿"。
+    #      ⚠️ GL 端**显式忽略**额度（贴图走整张 `Texture2DArray` 重建 ⇒ 剪细分批只会让"重建整张"
+    #      发生更多次，是净负收益；GL 侧剩余成本归 `M5`）⇒ 同一开关在 GL 上必须表现为
+    #      `budget=ignored`（零扰动口径不变）。两端各自钉住自己的口径，互为反证。
+    #   ② **收益**判据（性能，同 `M3a` 的 `--prep-bench` 套路）：`--budget-bench` 顺序跑不限档 /
+    #      限额档各一次（干净设备 + 空缓存才可比），比 `upload_ms` 的 **p50**。
+    #      ⚠️ 判 p50 而**不**判 peak（与 `M3a` 对 p99 的结论同源）：peak 是单帧极值，实测同参数
+    #      run-to-run 抖动达 **4 倍**（1.5x~6.2x），拿它当门槛只会得到一条偶发红的判据；p50 稳定在
+    #      4~6x（实测 d3d11 4.25x / vk 6.13x），阈值 2.0 留足余量。
+    foreach(_us_backend d3d11 d3d12 vk)
+        add_test(NAME gpu_upload_stress_budget_${_us_backend}
+                 COMMAND $<TARGET_FILE:upload_stress> -m ${_us_backend} --stream 2 --frames 40 --warmup 5
+                         --budget 1 --expect "clean=ok,budget=ok,deferred-at-least=100")
+        set_tests_properties(gpu_upload_stress_budget_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
+    endforeach()
+    # GL：额度必须被**显式忽略**（启动日志也有那条 `[gl_compat_path] upload budget N ignored ...`）。
+    add_test(NAME gpu_upload_stress_budget_gl
+             COMMAND $<TARGET_FILE:upload_stress> -m gl --stream 4 --frames 40 --warmup 10
+                     --budget 1 --expect "clean=ok,budget=ignored")
+    set_tests_properties(gpu_upload_stress_budget_gl PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # **元断言**（同 `zero-perturb` / `keepalive` 的套路）：`budget` 判据必须**有牙齿** ——
+    # 非 GL 端判 `budget=ignored` 必须失败（额度确实生效了，不可能"被忽略"）。若哪天额度被静默
+    # 关掉（或 `--budget` 被吞掉），本用例会**意外通过**而报警。
+    add_test(NAME gpu_upload_stress_budget_meta
+             COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 4 --frames 20 --warmup 5
+                     --budget 1 --expect "budget=ignored")
+    set_tests_properties(gpu_upload_stress_budget_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
+
+    # 收益判据（性能）。⚠️ d3d12 **不注册**：`--asset-tex 256` + 每帧 20 张新贴图会撞它的 GPU 可见
+    # sampler 描述符堆（既有缺陷，见 `backlog.md`「D3D12 sampler 描述符堆」，`M3a` 同款理由）。
+    foreach(_us_backend d3d11 vk)
+        add_test(NAME gpu_upload_stress_budget_bench_${_us_backend}
+                 COMMAND $<TARGET_FILE:upload_stress> -m ${_us_backend} --stream 20 --frames 40 --warmup 5
+                         --asset-tex 256 --budget 4 --budget-bench --expect "budget-speedup=2.0")
+        set_tests_properties(gpu_upload_stress_budget_bench_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
+    endforeach()
+
+    # **元断言**：`budget-speedup` 同样要有牙齿 —— 门槛抬到 100x 时必须判失败。
+    add_test(NAME gpu_upload_stress_budget_bench_meta
+             COMMAND $<TARGET_FILE:upload_stress> -m d3d11 --stream 20 --frames 40 --warmup 5
+                     --asset-tex 256 --budget 4 --budget-bench --expect "budget-speedup=100")
+    set_tests_properties(gpu_upload_stress_budget_bench_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
 endif()

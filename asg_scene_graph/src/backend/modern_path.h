@@ -82,6 +82,11 @@ private:
     // 退化为串行）。用于**主线程预热段**把顶点打包摊到 worker（同帧汇合）。
     PrepPool* prep_pool_ = nullptr;
 
+    // v6 V6.3 M3b：分帧额度（每帧最多新建几个未命中资源；`0` = 不限 = 现状）。构造期从
+    // `DgContext` 抄一份（同 `prep_pool_` 的做法 —— 它在引擎初始化时定死，不需要每帧入口）。
+    // 语义与兜底呈现见 `RenderSettings::upload_budget_per_frame` / `planning/mt_upload.md` §16。
+    std::uint32_t upload_budget_per_frame_ = 0;
+
     // worker 并行录制用的 deferred contexts（构造期 addref 保存）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IDeviceContext>> worker_contexts_;
 

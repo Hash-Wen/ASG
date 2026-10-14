@@ -36,13 +36,19 @@ using namespace Diligent;
 // 清屏颜色（深蓝灰）——与 GlCompatPath 保持一致（跨端对拍的可比前提）。
 constexpr float k_clear_color[] = {0.1f, 0.15f, 0.3f, 1.0f};
 
+// 分帧额度 `0` 的哨兵 = 不限（见 `RenderSettings::upload_budget_per_frame`）。
+// 用哨兵而不在循环里判 `budget == 0`：让预热段只有一条路径（"还剩几个"），`0`（默认）时
+// 永远走不满 ⇒ 与改动前**构造性**逐位相同，而不是靠测。
+constexpr std::size_t k_unlimited_upload_budget = static_cast<std::size_t>(-1);
+
 } // namespace
 
 ModernPath::ModernPath(const DgContext& dg_context) :
     device_(dg_context.device),
     target_desc_(dg_context.target_desc),
     context_(dg_context.context),
-    prep_pool_(dg_context.prep_pool)
+    prep_pool_(dg_context.prep_pool),
+    upload_budget_per_frame_(dg_context.upload_budget_per_frame)
 {
     bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -216,8 +222,16 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     // 槽块每帧都会被重新 Map（换新动态分配）→ 绑定刷新备忘按帧清空（主线程，早于任何 worker）。
     pipeline_->begin_frame_slot_binding();
 
+    // 分帧额度（v6 V6.3 M3b，`U4`）：本帧最多新建几个**未命中**资源（贴图 + 顶点缓冲，合计）。
+    // 为什么只需"还剩几个"这一个变量、**不需要任何待办队列**：额度只决定"这一帧收不收这个 job"，
+    // 没被收的未命中资源下一帧仍会被重新收集到（未命中 = 还没进缓存表）—— 分帧因此是**无状态**的。
+    // 口径与兜底呈现见 `RenderSettings::upload_budget_per_frame` / `planning/mt_upload.md` §16。
+    std::size_t budget_left = upload_budget_per_frame_ == 0
+                                  ? k_unlimited_upload_budget
+                                  : static_cast<std::size_t>(upload_budget_per_frame_);
+
     // 阶段 1a'（v6 V6.3 M3a）：**贴图 CPU 准备** —— 与阶段 1c 同款三段式，且必须**早于**阶段 1b
-    // 的 SRB 预热：否则 1b 里的 `ensure_srv` 会把 mip 链同步算掉，等于白拆。
+    // 的 SRB 预热：否则 1b 里的贴图查询会把 mip 链同步算掉（`M3b` 起 1b 已是只查不建），等于白拆。
     // 为什么先做这一步：mip 链 box filter 是 CPU 准备的**主体**（`verification/upload_probe.md`
     // 实测 CPU 准备占串行成本 40~91%），而顶点打包只是零头（24 顶点盒 = KB 级）。
     {
@@ -236,7 +250,16 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 TextureCache::TextureStage::NeedPrep)
             {
                 tex_jobs.pop_back(); // 命中 / 不可用 ⇒ 不需要 B/C
+                return;
             }
+            // 真未命中：先问额度。`begin_texture` 不插缓存表 ⇒ 本帧不收，下一帧仍会被收到。
+            if (budget_left == 0)
+            {
+                tex_jobs.pop_back();
+                ++deferred_uploads;
+                return;
+            }
+            --budget_left;
         };
         for (const auto& item : items)
         {
@@ -284,8 +307,12 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         }
     }
 
-    // 阶段 1b：**主线程预热**材质资源——独立纹理（TextureCache）与 per-material SRB 都要写缓存，
-    // 必须在任何 worker 线程启动前建齐（worker 录制期只查缓存，见 ModernPipeline::material_srb）。
+    // 阶段 1b：**主线程预热**材质资源——per-material SRB 要写缓存，必须在任何 worker 线程启动前
+    // 建齐（worker 录制期只查缓存，见 ModernPipeline::material_srb）。
+    // v6 V6.3 M3b：贴图查询改用 **`find_srv`（只查不建）** —— 阶段 1a' 是本路径唯一的贴图创建点。
+    // 被分帧额度挡住的贴图这里拿白纹理兜底（**逐帧"长出来"**，下一帧 1a' 会把它建出来 ⇒ SRB 键
+    // 含 5 个 SRV，届时自然换到真纹理的那份 SRB，不会被占位 SRB 锁死）。
+    // `0 = 不限`（默认）时 1a' 已建齐 ⇒ 这里必命中 ⇒ 与改动前逐位相同。
     {
         const size_t path_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
         for (size_t path = 0; path < path_count; ++path)
@@ -310,11 +337,11 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 }
                 const asg::Sampler* sampler_desc =
                     geometry.material ? geometry.material->sampler.get() : nullptr;
-                pipeline_->material_srb(path, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
-                                        texture_cache_->ensure_srv(emissive_image(geometry)),
-                                        texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
-                                        texture_cache_->ensure_srv_linear(occlusion_image(geometry)),
-                                        texture_cache_->ensure_srv_linear(normal_image(geometry)),
+                pipeline_->material_srb(path, pso, texture_cache_->find_srv(base_color_image(geometry)),
+                                        texture_cache_->find_srv(emissive_image(geometry)),
+                                        texture_cache_->find_srv_linear(metallic_roughness_image(geometry)),
+                                        texture_cache_->find_srv_linear(occlusion_image(geometry)),
+                                        texture_cache_->find_srv_linear(normal_image(geometry)),
                                         ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                         ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
                                         ibl_sampler_, Pass::Prewarm);
@@ -323,11 +350,12 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     }
 
     // 阶段 1c（v6 V6.3 M3a）：**顶点/索引缓冲预热** —— 三段式（查键 → 并行打包 → 本线程创建）。
-    // 为什么必须在预热段补上：`draw_item` 在 **worker 线程**上跑，它内部也会调 `ensure_interleaved`；
-    // 未命中时那条路径 ① 在非渲染线程建 GPU 资源、② 累加 `upload_ms`（进程级**非原子**全局）——
-    // 后者是**真的数据竞争**（N 个 worker 同时 `+=` 同一个 double）。预热后录制期只命中缓存，
-    // 两条风险一并消除 —— 这正是"worker 录制期只查缓存"的本意。
+    // 为什么必须在预热段补上：`draw_item` 在 **worker 线程**上跑，它内部只查缓存（`find_interleaved`），
+    // 未命中 ⇒ 跳过该 draw。预热后录制期只命中缓存（`M3a` 之前那条"worker 上顺手建"的路径连同
+    // 它在非渲染线程建资源 + `++upload_ms` 的**数据竞争**（N 个 worker 同写同一 double）一并消失）。
     // ⚠️ 上限取 `draw_count`（已按槽容量截断）⇒ 不为被跳过的 draw 白建缓冲。
+    // v6 V6.3 M3b：本条循环受 `budget_left` 约束 —— 额度用尽的未命中几何**本帧不建**，其 draw
+    // 由 `find_interleaved` 返回 nullptr 而**跳过**（几何没有兜底：没有顶点缓冲就没有什么可画）。
     std::vector<GeometryCacheModern::VertexJob> prep_jobs;
     prep_jobs.reserve(draw_count);
     for (size_t i = 0; i < draw_count; ++i)
@@ -343,7 +371,18 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         if (stage != GeometryCacheModern::VertexStage::NeedPrep)
         {
             prep_jobs.pop_back(); // 命中 / 无顶点数据 ⇒ 不需要 B/C
+            continue;
         }
+        // 真未命中：先问额度（`begin_interleaved` 未命中只在表里留空条目，不建缓冲 ⇒ 本帧不收，
+        // 下一帧仍会被收到）。索引缓冲**不进额度计数**：它的 CPU 侧只是取指针、没有打包工作，
+        // 且被挡住的几何本帧不画 ⇒ 连着不建索引也不会少画什么。
+        if (budget_left == 0)
+        {
+            prep_jobs.pop_back();
+            ++deferred_uploads;
+            continue;
+        }
+        --budget_left;
         // 索引缓冲的 CPU 侧只是取指针（无打包工作），无并行价值 ⇒ 仍在阶段 A 同步建。
         if (geometry->indices && geometry->indices->data_available())
         {
@@ -437,7 +476,12 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             const size_t written = pipeline_->write_slot_block(input.context, 0, block, block_items);
             for (size_t k = 0; k < written; ++k)
             {
-                draw_item(input.context, 0, items[first + k], block, k, current_pso);
+                // v6 V6.3 M3b：`false` = 该 draw 被跳过（资源未就绪 / 无顶点数据）—— 单线程路径
+                // 就在渲染线程上，可直接累加进程级计数（并行路径见 record_parallel 的按 worker 汇总）。
+                if (!draw_item(input.context, 0, items[first + k], block, k, current_pso))
+                {
+                    ++skipped_draws;
+                }
             }
             if (written < block_items.size())
             {
@@ -477,7 +521,8 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
 
     // 该材质的 SRB（独立纹理 + per-material 采样器 + MVP/灯参/本路径槽缓冲）。
     // 无贴图几何用共享白纹理兜底；无 material 时用默认采样器。
-    // 仅查缓存（材质资源已在主线程预热阶段建齐）——worker 线程不写缓存。
+    // v6 V6.3 M3b：贴图走 **`find_srv`（只查不建）** —— 与阶段 1b 用同一组 SRV，故 SRB 键一致、
+    // 必命中；被额度挡住的贴图这里也是白兜底（与 1b 一致）。worker 线程**不建资源、不写缓存**。
     // 自定义 PS（T2a）：PSO 已在主线程预热阶段建好；录制期只查缓存，未命中回退内置 PSO。
     const bool two_sided = double_sided(geometry);
     // v6 批次 1 步骤 2：BLEND 档走 transparent PSO 变体（开混合 + 不写深度）。
@@ -490,11 +535,11 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     }
     const asg::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
     Diligent::IShaderResourceBinding* srb =
-        pipeline_->material_srb(path_index, pso, texture_cache_->ensure_srv(base_color_image(geometry)),
-                                texture_cache_->ensure_srv(emissive_image(geometry)),
-                                texture_cache_->ensure_srv_linear(metallic_roughness_image(geometry)),
-                                texture_cache_->ensure_srv_linear(occlusion_image(geometry)),
-                                texture_cache_->ensure_srv_linear(normal_image(geometry)),
+        pipeline_->material_srb(path_index, pso, texture_cache_->find_srv(base_color_image(geometry)),
+                                texture_cache_->find_srv(emissive_image(geometry)),
+                                texture_cache_->find_srv_linear(metallic_roughness_image(geometry)),
+                                texture_cache_->find_srv_linear(occlusion_image(geometry)),
+                                texture_cache_->find_srv_linear(normal_image(geometry)),
                                 ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
                                 ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc), ibl_sampler_,
                                 Pass::Record);
@@ -515,7 +560,9 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     pipeline_->set_draw_item_offset(srb, path_index, block, slot);
 
     // raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44；同一几何的多个实例共享）。
-    IBuffer* vertex_buffer = geometry_cache_->ensure_interleaved(geometry);
+    // v6 V6.3 M3b：**只查不建** —— 预热段（阶段 1c）是本路径唯一的顶点缓冲创建点；未命中
+    //（本帧被分帧额度挡住）⇒ **跳过该 draw**。几何没有兜底：顶点缓冲缺失就没有顶点可画。
+    IBuffer* vertex_buffer = geometry_cache_->find_interleaved(geometry);
     if (vertex_buffer == nullptr)
     {
         return false;
@@ -574,6 +621,9 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
     const size_t rem = count % num_workers;
 
     std::vector<RefCntAutoPtr<ICommandList>> lists(num_workers);
+    // v6 V6.3 M3b：被跳过的 draw 数**按 worker 分槽**汇总，join 后由渲染线程一次性并入进程级计数
+    //（`skipped_draws` 是非原子全局 ⇒ worker 直接 `+=` 就是数据竞争，同 `upload_ms` 的教训）。
+    std::vector<std::size_t> skipped(num_workers, 0);
     std::vector<std::thread> threads;
     threads.reserve(num_workers);
 
@@ -581,8 +631,10 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
     // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐 draw（材质 SRB + SetBufferOffset + Draw）→
     // FinishCommandList。槽号取 worker 区间内相对序号（每路径一块槽缓冲）。
     auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &draw_items, &slot_data,
-                         &lists, &input](IDeviceContext* worker_ctx, size_t w, size_t begin, size_t end) {
+                         &lists, &skipped, &input](IDeviceContext* worker_ctx, size_t w, size_t begin,
+                                                   size_t end) {
         ITextureView* rt_view = rtv;
+        std::size_t local_skipped = 0; // 只本线程可写（M3b：见 skipped 的说明）
         worker_ctx->Begin(0);
         {
             MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
@@ -643,13 +695,17 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             const size_t written = pipeline_->write_slot_block(worker_ctx, w, block, block_items);
             for (size_t k = 0; k < written; ++k)
             {
-                draw_item(worker_ctx, w, draw_items[first + k], block, k, current_pso);
+                if (!draw_item(worker_ctx, w, draw_items[first + k], block, k, current_pso))
+                {
+                    ++local_skipped; // v6 V6.3 M3b：见 record_parallel 顶部 skipped 的说明
+                }
             }
             if (written < block_items.size())
             {
                 break; // 写块失败（已报错）：停止后续块
             }
         }
+        skipped[w] = local_skipped;
         worker_ctx->FinishCommandList(&lists[w]);
     };
 
@@ -671,6 +727,12 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
         {
             t.join();
         }
+    }
+
+    // v6 V6.3 M3b：worker 已全部 join ⇒ 由**渲染线程**把各槽的跳过数并入进程级计数（见 skipped 说明）。
+    for (std::size_t one : skipped)
+    {
+        skipped_draws += one;
     }
 
     std::vector<ICommandList*> list_ptrs(num_workers);

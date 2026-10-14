@@ -25,6 +25,7 @@
 // ---------------------------------------------------------------------------
 
 #include <chrono>
+#include <cstdint>
 
 namespace asg
 {
@@ -39,6 +40,37 @@ inline double take_upload_ms() noexcept
 {
     const double value = upload_ms_accumulator;
     upload_ms_accumulator = 0.0;
+    return value;
+}
+
+// ---------------------------------------------------------------------------
+// v6 `V6.3` `M3b`：分帧额度的两个**本帧窗口**计数
+// ---------------------------------------------------------------------------
+// 为什么要**逐帧**可读（而不是只给"整轮合计"）：额度的效果全在**帧的时间形状**上 ——
+// "额度到底有没有咬住""被跳过的就是那几帧"必须能逐帧看，否则判据只剩"肉眼盯帧时间"，
+// 而同 `upload_ms` 的理由（`ASG_BENCH` 只给均值）。
+//
+// ⚠️ 与 `upload_ms` 同一个已知边界：**多引擎实例会混在一起**（`--quad` 四宫格）。
+// ⚠️ 都是**非原子**全局 ⇒ 只允许**渲染线程**写（`M3b` 的教训：并行录制各 worker 的跳过数
+//    先在本地累加、join 后由渲染线程并入，见 `ModernPath::record_parallel`）。
+
+// 本帧因分帧额度**未建**（留到后续帧）的未命中资源数：贴图 + 顶点缓冲（索引缓冲不计数）。
+inline std::uint64_t deferred_uploads = 0;
+
+// 本帧**被跳过**的 draw 数（资源未就绪 / 无顶点数据；见 `ModernPath::draw_item` 的返回语义）。
+inline std::uint64_t skipped_draws = 0;
+
+inline std::uint64_t take_deferred_uploads() noexcept
+{
+    const std::uint64_t value = deferred_uploads;
+    deferred_uploads = 0;
+    return value;
+}
+
+inline std::uint64_t take_skipped_draws() noexcept
+{
+    const std::uint64_t value = skipped_draws;
+    skipped_draws = 0;
     return value;
 }
 

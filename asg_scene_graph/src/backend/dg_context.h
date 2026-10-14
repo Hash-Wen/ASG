@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <cstdint>
+
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/PipelineState.h"
@@ -108,6 +110,11 @@ struct DgContext
     // 摊开 —— 那是 `M3b` 的分帧额度）。nullptr = 不可用（退化为串行，绝不丢工作）。
     // 四端通用：准备阶段不碰设备，与 GL 的"worker 不得建资源"（§9 ②）不冲突。
     backend::PrepPool* prep_pool = nullptr;
+
+    // v6 V6.3 M3b：分帧额度（`RenderSettings::upload_budget_per_frame`；`0` = 不限 = 现状）。
+    // **值类型**（同 `sync_interval`）—— 它在引擎初始化时定死，各路径构造时抄一份自己的成员即可。
+    // 消费方 = 现代路径的预热段；**GL 路径显式忽略**（理由见 `render_settings.h` 的语义说明）。
+    std::uint32_t upload_budget_per_frame = 0;
 };
 
 } // namespace asg

@@ -222,6 +222,16 @@ struct RenderEngine::Impl
     // v6 V6.3 M1：本帧上行耗时（毫秒）。每帧边界取走累加器，见 upload_stats.h。
     double last_upload_ms_ = 0.0;
 
+    // v6 V6.3 M3b：分帧额度的两个本帧读数（同 `last_upload_ms_` 的口径：帧边界取走累加器）。
+    std::uint64_t last_deferred_uploads_ = 0;
+    std::uint64_t last_skipped_draws_ = 0;
+
+    // v6 V6.3 M3b：**生效**的分帧额度（`RenderSettings::upload_budget_per_frame`；`0` = 不限）。
+    // 单独立一份的理由与 `sample_count_` 相同：它是"请求 → 生效"链路上的一环，诊断时要有处可查，
+    // 而不是只藏在路径的成员里。下发时机 = `initialize*`，早于 `create_*`（`create_traversal`）⇒
+    // 装配 DgContext 时读到的就是生效值。
+    std::uint32_t upload_budget_per_frame_ = 0;
+
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
 
@@ -649,6 +659,9 @@ struct RenderEngine::Impl
         // v6 V6.3 M3a：CPU 准备的并行派发件（观察指针，生命周期归本 Impl；析构序见 Impl 的
         // 显式析构第 1 条）。四端通用 —— 准备是纯数据，与 GL 的"worker 不能建资源"不冲突。
         dg_context.prep_pool = &prep_pool;
+        // v6 V6.3 M3b：分帧额度（值拷贝；路径构造时抄走自己的成员）。四端都下发 —— **是否采纳
+        // 由路径自己决定**：现代路径采纳，GL 路径显式忽略（理由见 `render_settings.h`）。
+        dg_context.upload_budget_per_frame = upload_budget_per_frame_;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
         initialized = true;
@@ -692,6 +705,10 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // v6 V6.3 M3a：CPU 准备并行度（`0` = 自动 / `1` = 串行 / `N` = N）。四端**都**适用 ——
     // 准备阶段是纯数据（不碰设备），GL 的"worker 不能建资源"约束不影响它（§9 ① vs ②）。
     impl_->prep_pool.set_workers(settings.prep_workers);
+
+    // v6 V6.3 M3b：分帧额度（`0` = 不限 = 默认 = 现状）。**必须在下方 create_* 之前**（
+    // `create_traversal` 装配 DgContext 时读它，路径构造期抄走）。
+    impl_->upload_budget_per_frame_ = settings.upload_budget_per_frame;
 
     bool ok = false;
     switch (impl_->backend)
@@ -799,6 +816,8 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
 
     // v6 V6.3 M3a：CPU 准备并行度（同窗口路径；离屏工具 `A` 靠它做串行/并行 A/B）。
     impl_->prep_pool.set_workers(settings.prep_workers);
+    // v6 V6.3 M3b：分帧额度（同窗口路径；`0` = 不限 = 默认）。早于下方 create_*（同窗口路径）。
+    impl_->upload_budget_per_frame_ = settings.upload_budget_per_frame;
 
     bool ok = false;
     switch (impl_->backend)
@@ -867,13 +886,18 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     // 是**未初始化**的离屏纹理 ⇒ 直接返回空图（调用方按"渲染失败"处理），而不是把垃圾像素当结果
     // 交给对拍 —— 否则会变成"假 PASS / 假 FAIL"（对拍最怕的静默错误）。
     // v6 V6.3 M1（上行耗时）：帧边界取走累加器，口径与 render_frame 逐字一致。
+    // v6 V6.3 M3b：分帧额度的两个本帧计数同口径取走。
     backend::take_upload_ms();
+    backend::take_deferred_uploads();
+    backend::take_skipped_draws();
     if (!impl_->traversal->record(view))
     {
         asg::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
         return {};
     }
     impl_->last_upload_ms_ = backend::take_upload_ms();
+    impl_->last_deferred_uploads_ = backend::take_deferred_uploads();
+    impl_->last_skipped_draws_ = backend::take_skipped_draws();
     if (!impl_->offscreen_color || !impl_->offscreen_staging)
     {
         return {};
@@ -973,6 +997,18 @@ double RenderEngine::last_upload_ms() const noexcept
     return impl_->last_upload_ms_;
 }
 
+uint64_t RenderEngine::last_deferred_uploads() const noexcept
+{
+    // v6 V6.3 M3b：本帧被分帧额度挡住的资源数（口径同 `last_upload_ms`，未初始化时恒 0）。
+    return impl_->last_deferred_uploads_;
+}
+
+uint64_t RenderEngine::last_skipped_draws() const noexcept
+{
+    // v6 V6.3 M3b：本帧被跳过的 draw 数（同上）。
+    return impl_->last_skipped_draws_;
+}
+
 bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
@@ -985,9 +1021,14 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
     //
     // v6 V6.3 M1（上行耗时）：帧边界取走累加器 —— 先丢弃可能残留的上一帧（本帧无 view 时
     // 不计入任何一帧），再记本帧上行耗时供 `last_upload_ms()` 读回。
+    // v6 V6.3 M3b：分帧额度的两个本帧计数同口径取走（`last_deferred_uploads()` / `last_skipped_draws()`）。
     backend::take_upload_ms();
+    backend::take_deferred_uploads();
+    backend::take_skipped_draws();
     const bool recorded = impl_->traversal->record(view);
     impl_->last_upload_ms_ = backend::take_upload_ms();
+    impl_->last_deferred_uploads_ = backend::take_deferred_uploads();
+    impl_->last_skipped_draws_ = backend::take_skipped_draws();
 
     // v6 V6.4（MSAA）窗口路径：本帧画在**自建多采样靶**上 ⇒ Present 前必须先 resolve 到交换链
     // 后备缓冲（否则屏幕上是上一帧/空白）。

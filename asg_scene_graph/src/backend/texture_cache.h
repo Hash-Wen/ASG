@@ -51,6 +51,22 @@ public:
     Diligent::ITextureView* ensure_srv_linear(const asg::Image* image);
 
     // ---------------------------------------------------------------------
+    // v6 V6.3 M3b：**只查不建**（录制期用）
+    // ---------------------------------------------------------------------
+    // 与 `ensure_srv(_linear)` 的**唯一**差别 = 未命中时**不创建**，直接给白纹理兜底：
+    //   - `Ready`（命中，含"此前建失败"的空条目）→ 缓存里那个 SRV（可能就是 nullptr）；`Invalid`
+    //     （无像素 / 非 RGBA8）→ 白兜底 —— 这两种结果与 `ensure_srv` 逐位相同；
+    //   - `NeedPrep`（真未命中）→ **白兜底**（`ensure_srv` 会当场建，这里不建）。
+    //
+    // 为什么需要：① 分帧额度生效时，本帧被挡住的贴图**不该**在录制期被顺手建出来（那会把刚削掉的
+    // 尖刺加回来；且录制期在 worker 线程上建资源直接违反 §9 的硬约束）；② 它让"**预热段是唯一创建
+    // 点**"从注释变成可执行事实（与 `Pass::Record` 的语义对齐，见 `dg_context.h`）。
+    // 额度 `0`（不限，默认）时预热段必然建齐 ⇒ 录制期一律命中 ⇒ 与改动前逐位相同。
+    // ⚠️ 命中"此前建失败"的空条目时返回 nullptr（与 `ensure_srv` 一致，调用方自会走兜底）。
+    Diligent::ITextureView* find_srv(const asg::Image* image);
+    Diligent::ITextureView* find_srv_linear(const asg::Image* image);
+
+    // ---------------------------------------------------------------------
     // v6 V6.3 M3a：贴图 CPU 准备的**三段式**（对齐 `GeometryCacheModern` 的 begin/prepare/commit）
     // ---------------------------------------------------------------------
     // 为什么拆：mip 链 box filter 是 CPU 准备的**主体**（`verification/upload_probe.md` 实测：
@@ -112,6 +128,9 @@ private:
 
     // ensure_srv(_linear) / white_srv(_linear) 的共用实现（linear 表示不按 sRGB 采）。
     Diligent::ITextureView* ensure_srv_impl(const asg::Image* image, bool linear);
+
+    // find_srv(_linear) 的共用实现（**只查不建**，见上方说明）。
+    Diligent::ITextureView* find_srv_impl(const asg::Image* image, bool linear);
     Diligent::ITextureView* white_srv_impl(bool linear);
 
     Diligent::IRenderDevice* device_ = nullptr;

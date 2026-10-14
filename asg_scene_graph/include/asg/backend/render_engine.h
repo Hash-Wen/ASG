@@ -98,6 +98,16 @@ public:
     // ⚠️ 进程级累加（见 `src/backend/upload_stats.h`）：多引擎实例会混在一起。
     [[nodiscard]] double last_upload_ms() const noexcept;
 
+    // 最近一次渲染期间**被分帧额度挡住**（本帧不建、留到后续帧）的未命中资源数（v6 `V6.3` `M3b`）。
+    // 口径 = 贴图 + 顶点缓冲（索引缓冲不计数，见 `RenderSettings::upload_budget_per_frame`）；
+    // 额度 `0`（不限，默认）时恒 0 —— 即"额度确实咬住了"这件事**可机器判定**，不必靠肉眼看帧时间。
+    [[nodiscard]] uint64_t last_deferred_uploads() const noexcept;
+
+    // 最近一次渲染期间**被跳过**的 draw 数（同上）：资源本帧未就绪（被额度挡住）或无顶点数据。
+    // 存在的理由：几何没有兜底 —— 分帧生效时"这一帧少画了几个"是**预期**行为，把它变成可读数字，
+    // 就不必用"画面少东西"来判断（那样既不可重复、也无法进门禁）。
+    [[nodiscard]] uint64_t last_skipped_draws() const noexcept;
+
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
 

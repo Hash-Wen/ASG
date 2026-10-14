@@ -180,6 +180,30 @@ Diligent::ITextureView* TextureCache::white_srv_impl(bool linear)
     return slot.srv;
 }
 
+Diligent::ITextureView* TextureCache::find_srv(const asg::Image* image)
+{
+    return find_srv_impl(image, /*linear=*/false);
+}
+
+Diligent::ITextureView* TextureCache::find_srv_linear(const asg::Image* image)
+{
+    return find_srv_impl(image, /*linear=*/true);
+}
+
+Diligent::ITextureView* TextureCache::find_srv_impl(const asg::Image* image, bool linear)
+{
+    // **只查不建**（v6 V6.3 M3b）：与 `ensure_srv_impl` 只差 `NeedPrep` 那一步 —— 未命中时
+    // 不建纹理、不算 mip、不记账（见 texture_cache.h 的说明），直接给白纹理兜底。
+    TextureJob job;
+    const TextureStage stage = begin_texture(image, linear, job);
+    if (stage == TextureStage::Ready)
+    {
+        auto& cache = linear ? cache_linear_ : cache_;
+        return cache[image].srv; // 空条目（此前建失败）⇒ nullptr，与 ensure_srv_impl 一致
+    }
+    return white_srv_impl(linear); // Invalid（无像素 / 非 RGBA8）或 NeedPrep（本帧不建）⇒ 兜底
+}
+
 Diligent::ITextureView* TextureCache::ensure_srv(const asg::Image* image)
 {
     return ensure_srv_impl(image, /*linear=*/false);

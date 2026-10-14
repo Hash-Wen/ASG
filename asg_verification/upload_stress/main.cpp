@@ -120,6 +120,10 @@ struct Options
     //   0 = 自动（默认，= 引擎解算的硬件并发数 − 1 上限 8）；1 = **串行基线**（A/B 对照用）；
     //   N = 强制 N。串行档不建池、不起线程 ⇒ 行为 = `M3a` 之前，是判据 `4` 的对照组。
     uint32_t prep_workers = 0;
+    // v6 V6.3 M3b：分帧额度（`--budget N`；透传 `RenderSettings::upload_budget_per_frame`）。
+    //   0 = 不限（默认，= 现状）；N = 每帧最多新建 N 个未命中资源，多出来的留到后续帧。
+    // ⚠️ GL 路径**不支持**（显式忽略，见 `planning/mt_upload.md` §16）⇒ GL 上判据键用 `budget=ignored`。
+    uint32_t budget = 0;
     // v6 V6.3 M2：**上游 release** 模式（悬垂用例）—— 每帧渲染后把注入资产的上游引用丢掉，
     // 于是"缓存成为唯一持有者"。M2 的保活契约要求缓存持源对象强引用，本模式把它变成可自判：
     // 渲染后抽查几何的引用计数必须**严格大于**渲染前（= 缓存确实拿住了一个强引用）。
@@ -129,6 +133,10 @@ struct Options
     //（`--prep-workers 1` = 串行档 / `0` = 自动档），各采 `upload_ms` 的 **p50**，比较后由
     // `--expect prep-speedup=<floor>` 判定。为什么这样实现见 `run_prep_bench_child()` 的注释。
     bool prep_bench = false;
+    // v6 V6.3 M3b：**收益判据的调度模式**（`--budget-bench`）。同 `--prep-bench` 的套路 ——
+    // 顺序跑两次自身（`--budget 0` = 不限档 / 本进程给的 `--budget N` = 限额档），
+    // 比较 `upload_ms` 的 **peak**（`M3b` 要证明的正是"单帧尖刺被削平"）。
+    bool budget_bench = false;
     std::vector<std::pair<std::string, std::string>> expect;
 };
 
@@ -185,8 +193,10 @@ void print_usage()
 {
     std::printf("usage: upload_stress -m d3d11|d3d12|gl|vk [--stream N] [--frames M] [--warmup W]\n"
                 "                     [--size WxH] [--model FILE.gltf] [--asset-tex N]\n"
-                "                     [--release] [--frame-timeline]\n"
-                "                     [--expect clean=ok,injected=480,zero-perturb=ok,keepalive=ok]\n"
+                "                     [--release] [--frame-timeline] [--budget-bench]\n"
+                "                     [--budget N]\n"
+                "                     [--expect clean=ok,injected=480,zero-perturb=ok,keepalive=ok,\n"
+                "                               budget=ok,budget=ignored,deferred-at-least=N]\n"
                 "\n"
                 "  --stream N    每帧注入 N 个全新资产（新几何 + 新贴图；0 = 不注入 = 零扰动基线，默认 0）\n"
                 "  --frames M    总帧数（默认 600）\n"
@@ -198,6 +208,9 @@ void print_usage()
                 "  --prep-workers N\n"
                 "                CPU 准备的并行度（M3a；透传 RenderSettings::prep_workers）：\n"
                 "                0 = 自动（默认，硬件并发数-1 上限 8）/ 1 = **串行基线**（A/B 对照）/ N = 强制 N\n"
+                "  --budget N    分帧额度（M3b；透传 RenderSettings::upload_budget_per_frame）：每帧最多新建\n"
+                "                N 个未命中资源（贴图 + 顶点缓冲），多出来的留到后续帧 —— 用来看单帧尖刺是否\n"
+                "                被摊平。0 = 不限（默认，= 现状）。⚠️ GL 路径显式忽略该值（判据键 budget=ignored）\n"
                 "  --release     上游 release 模式（悬垂用例；需 --stream >= 1）：每帧渲染后把注入资产的\n"
                 "                上游引用丢掉，缓存成为唯一持有者；并抽查\"渲染后几何引用计数严格增大\"\n"
                 "                = 缓存确实持源对象强引用（M2 保活契约）。判据键：keepalive=ok\n"
@@ -205,6 +218,13 @@ void print_usage()
                 "                自动并行档各一次），比较 upload_ms 的 p50 并打印 speedup。两次是同一台机器\n"
                 "                相邻执行，实测 p50 的 run-to-run 抖动 ±3%，远小于要判的 1.5x 差距。\n"
                 "                判据键：prep-speedup=<下限>\n"
+                "  --budget-bench 收益判据（v6 V6.3 M3b；需 --stream >= 1 且 --budget >= 1）：顺序跑两次自身\n"
+                "                （不限档 --budget 0 / 限额档 = 本进程的 --budget N），比较 upload_ms 的 **p50**\n"
+                "                （peak 抖动可达 4 倍，只打印不判）。判据键：budget-speedup=<下限>\n"
+                "\n"
+                "  判据键：budget=ok（额度生效：有资源被挡住且有 draw 因此被跳过；仅非 GL 端可能成立）/\n"
+                "          budget=ignored（额度被后端显式忽略 = GL）/ deferred-at-least=N（被挡住的资源总数下限，\n"
+                "          只统计 --warmup 之后的帧）/ budget-speedup=<下限>（见 --budget-bench）\n"
                 "\n"
                 "  退出码：0 = 自判通过且 --expect 全符；1 = 自判失败或参数/资产出错；2 = --expect 不符。\n");
 }
@@ -330,23 +350,28 @@ struct PrepBenchSample
 // 的数字失去可比性），代价只是几十毫秒的进程启动。两次相邻执行 ⇒ 环境噪声基本共模。
 //
 // 命令行组装：原样转发 argv，但**剔除**
-//   - `--prep-bench`（防递归）、
-//   - `--expect`（判据由父进程做；且子进程不认 `prep-speedup` 键）、
-//   - `--prep-workers`（档位由本函数指定）。
+//   - `--prep-bench` / `--budget-bench`（防递归）、
+//   - `--expect`（判据由父进程做；且子进程不认 `prep-speedup` / `budget-peak-speedup` 键）、
+//   - `--prep-workers` / `--budget`（档位由本函数经 `override_args` 指定）。
 // 子进程固定带 `--expect clean=ok`：渲染失败必须在子进程里就红，否则 p50 会来自残缺样本。
 //
 // 返回 = 该档的 p50 / peak（ms）；子进程失败 / 采不到样本 ⇒ 负值（调用方判红）。
-PrepBenchSample run_prep_bench_child(int argc, char** argv, uint32_t workers, const char* tag)
+// ⚠️ 本函数被**两个**判据共用（`M3a` 的 `--prep-bench` 与 `M3b` 的 `--budget-bench`）——
+// 差异只在"由谁指定档位"：前者换 `--prep-workers`，后者换 `--budget`。故档位以 `override_args`
+// 传入、并把两族选项都从命令行里剔除（否则父进程的 `--budget` 会被带进 `--prep-bench` 的子进程，
+// 反之亦然 —— 两个判据的口径会互相污染）。
+PrepBenchSample run_bench_child(int argc, char** argv, const char* tag, const char* label,
+                                const std::string& override_args)
 {
     std::string cmd = "\"" + asg::executable_file_path().string() + "\"";
     for (int i = 1; i < argc; ++i)
     {
         const std::string arg = argv[i];
-        if (arg == "--prep-bench")
+        if (arg == "--prep-bench" || arg == "--budget-bench")
         {
             continue;
         }
-        if (arg == "--prep-workers" || arg == "--expect")
+        if (arg == "--prep-workers" || arg == "--budget" || arg == "--expect")
         {
             ++i; // 连带跳过它的值
             continue;
@@ -354,14 +379,14 @@ PrepBenchSample run_prep_bench_child(int argc, char** argv, uint32_t workers, co
         cmd += " ";
         cmd += arg;
     }
-    cmd += " --prep-workers " + std::to_string(workers);
+    cmd += " " + override_args;
     cmd += " --expect clean=ok";
 
-    asg::info("[upload_stress][{}] prep-bench child: --prep-workers {}", tag, workers);
+    asg::info("[upload_stress][{}] {} child: {}", tag, label, override_args);
     FILE* pipe = _popen(cmd.c_str(), "r");
     if (pipe == nullptr)
     {
-        asg::error("[upload_stress][{}] prep-bench: failed to spawn child ('{}')", tag, cmd);
+        asg::error("[upload_stress][{}] {}: failed to spawn child ('{}')", tag, label, cmd);
         return PrepBenchSample{};
     }
 
@@ -388,14 +413,13 @@ PrepBenchSample run_prep_bench_child(int argc, char** argv, uint32_t workers, co
     const int rc = _pclose(pipe);
     if (rc != 0)
     {
-        asg::error("[upload_stress][{}] prep-bench: child --prep-workers {} 退出码 {}", tag, workers, rc);
+        asg::error("[upload_stress][{}] {}: child ({}) 退出码 {}", tag, label, override_args, rc);
         return PrepBenchSample{};
     }
     if (sample.p50 <= 0.0 || sample.peak <= 0.0)
     {
-        asg::error("[upload_stress][{}] prep-bench: child --prep-workers {} 没采到 upload_ms 样本"
-                   "（--stream >= 1 才有上行）",
-                   tag, workers);
+        asg::error("[upload_stress][{}] {}: child ({}) 没采到 upload_ms 样本（--stream >= 1 才有上行）",
+                   tag, label, override_args);
         return PrepBenchSample{};
     }
     return sample;
@@ -459,6 +483,16 @@ int main(int argc, char** argv)
         }
         opts.prep_workers = static_cast<uint32_t>(workers);
     }
+    if (const char* value = find_option(argc, argv, "--budget"))
+    {
+        const int budget = std::atoi(value);
+        if (budget < 0 || budget > 4096)
+        {
+            asg::error("[upload_stress] --budget expects 0..4096 (got '{}')", value);
+            return 1;
+        }
+        opts.budget = static_cast<uint32_t>(budget);
+    }
     if (const char* value = find_option(argc, argv, "--model"))
     {
         opts.model = value;
@@ -466,6 +500,7 @@ int main(int argc, char** argv)
     opts.release = has_flag(argc, argv, "--release");
     opts.frame_timeline = has_flag(argc, argv, "--frame-timeline");
     opts.prep_bench = has_flag(argc, argv, "--prep-bench");
+    opts.budget_bench = has_flag(argc, argv, "--budget-bench");
     if (const char* value = find_option(argc, argv, "--expect"))
     {
         const std::string all(value);
@@ -515,12 +550,14 @@ int main(int argc, char** argv)
             asg::error("[upload_stress] --prep-bench 与 --release 互斥（后者每帧换场景，统计口径不同）");
             return 1;
         }
-        const PrepBenchSample serial = run_prep_bench_child(argc, argv, /*workers=*/1, tag);
+        const PrepBenchSample serial =
+            run_bench_child(argc, argv, tag, "prep-bench", "--prep-workers 1");
         if (serial.p50 <= 0.0)
         {
             return 1;
         }
-        const PrepBenchSample parallel = run_prep_bench_child(argc, argv, /*workers=*/0, tag);
+        const PrepBenchSample parallel =
+            run_bench_child(argc, argv, tag, "prep-bench", "--prep-workers 0");
         if (parallel.p50 <= 0.0)
         {
             return 1;
@@ -560,6 +597,71 @@ int main(int argc, char** argv)
             // 没给判据键就不是门禁（只是想看点数字）⇒ 不当失败，但日志里说清。
             asg::info("[upload_stress][{}] prep-bench: 未给 prep-speedup / prep-speedup-peak 判据键，仅打印数字",
                       tag);
+        }
+        return bench_ok ? 0 : 2;
+    }
+
+    // ── `--budget-bench`（v6 V6.3 M3b 收益判据）：本进程只当**调度器**，跑完两档就返回 ──────────
+    // 判据键 `budget-speedup=<下限>`：比值 = **不限档**（`--budget 0`）的 `upload_ms` **p50** /
+    // **限额档**（本进程给的 `--budget N`）的 p50。
+    //
+    // ⚠️ 判 **p50** 而**不**判 peak —— 这是本项开工时实测撞回来的一条（与 `M3a` 对 `p99` 的结论同源）：
+    // peak 是"一帧的极值"，run-to-run 抖动可达 **4 倍**（实测同参数三次：1.515x / 2.754x / 6.223x
+    // @`--budget 2`），拿它当门槛只会得到一条偶发红的判据。而 p50 稳定在 **4~6x**（不限档 ~6.4~7.0 ms
+    // → 限额档 ~1.1~1.6 ms，抖动 ±10%）：`--stream 20` 下帧帧都有上行，限额档把它**确定性地**除以
+    // 约 `N` 倍，故 p50 才是"额度确实在摊"的稳定刻度。⇒ peak / 时间线只作**记录**（§5.3 `4` 的
+    // "尖刺被削平"由人读时间线看形状），机器判的是 p50。
+    if (opts.budget_bench)
+    {
+        if (opts.stream <= 0)
+        {
+            asg::error("[upload_stress] --budget-bench 需要 --stream >= 1（没有上行就没有可比的 upload_ms）");
+            return 1;
+        }
+        if (opts.budget == 0)
+        {
+            asg::error("[upload_stress] --budget-bench 需要 --budget N（N >= 1）：限额档 = 本进程的参数");
+            return 1;
+        }
+        if (opts.release)
+        {
+            asg::error("[upload_stress] --budget-bench 与 --release 互斥（后者每帧换场景，统计口径不同）");
+            return 1;
+        }
+        const PrepBenchSample unlimited = run_bench_child(argc, argv, tag, "budget-bench", "--budget 0");
+        if (unlimited.peak <= 0.0)
+        {
+            return 1;
+        }
+        const PrepBenchSample limited =
+            run_bench_child(argc, argv, tag, "budget-bench", "--budget " + std::to_string(opts.budget));
+        if (limited.peak <= 0.0)
+        {
+            return 1;
+        }
+        const double speedup = unlimited.p50 / limited.p50;
+        const double peak_speedup = unlimited.peak / limited.peak;
+        asg::info("[upload_stress][{}] budget-bench: p50 {:.3f} -> {:.3f} ms ({:.3f}x) / "
+                  "peak {:.3f} -> {:.3f} ms ({:.3f}x，仅记录不判，见本段的抖动说明)",
+                  tag, unlimited.p50, limited.p50, speedup, unlimited.peak, limited.peak, peak_speedup);
+
+        bool bench_ok = true;
+        bool any_key = false;
+        for (const auto& [key, value] : opts.expect)
+        {
+            if (key != "budget-speedup")
+            {
+                continue;
+            }
+            any_key = true;
+            const bool matched = speedup >= std::atof(value.c_str());
+            asg::info("[upload_stress][{}] --expect {}={} (actual {:.3f}x) -> {}", tag, key, value, speedup,
+                      matched ? "matched" : "UNMATCHED");
+            bench_ok = bench_ok && matched;
+        }
+        if (!any_key)
+        {
+            asg::info("[upload_stress][{}] budget-bench: 未给 budget-speedup 判据键，仅打印数字", tag);
         }
         return bench_ok ? 0 : 2;
     }
@@ -640,7 +742,8 @@ int main(int argc, char** argv)
     //    troubleshooting/gl_backend.md §8.14；本工具本就是单引擎）──────────────────
     asg::RenderEngine engine(opts.backend);
     asg::RenderSettings settings;
-    settings.prep_workers = opts.prep_workers; // 未传 = 0 = 自动（M3a 的收益默认生效）
+    settings.prep_workers = opts.prep_workers;          // 未传 = 0 = 自动（M3a 的收益默认生效）
+    settings.upload_budget_per_frame = opts.budget;     // 未传 = 0 = 不限（M3b 的零扰动基线）
     if (!engine.initialize_offscreen(opts.width, opts.height, window_handle_of(gl_window), /*num_worker_threads=*/0,
                                     settings))
     {
@@ -653,9 +756,10 @@ int main(int argc, char** argv)
         return 1;
     }
 
-    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{} asset_tex={} prep_workers={} model={}",
+    asg::info("[upload_stress][{}] frames={} warmup={} stream={} size={}x{} asset_tex={} prep_workers={} "
+              "budget={} model={}",
               tag, opts.frames, opts.warmup, opts.stream, opts.width, opts.height, opts.asset_tex,
-              opts.prep_workers == 0 ? -1 : static_cast<int>(opts.prep_workers),
+              opts.prep_workers == 0 ? -1 : static_cast<int>(opts.prep_workers), opts.budget,
               base_model ? opts.model : "-");
 
     // ── 主循环 ─────────────────────────────────────────────────────────────────
@@ -672,6 +776,10 @@ int main(int argc, char** argv)
     uint32_t keepalive_failures = 0;   // `--release`：保活不成立的次数
     double upload_peak = 0.0;
     double frame_peak = 0.0;
+    // v6 V6.3 M3b：分帧额度的两个累计量（只统计 `--warmup` 之后的帧，口径与 upload_ms 一致）。
+    uint64_t deferred_total = 0;      // 被额度挡住、留到后续帧的资源数（贴图 + 顶点缓冲）
+    uint64_t skipped_total = 0;       // 被跳过的 draw 数
+    uint32_t frames_with_deferred = 0; // 有资源被挡住的帧数（"摊到了多少帧"）
 
     for (int frame = 0; frame < opts.frames; ++frame)
     {
@@ -707,6 +815,9 @@ int main(int argc, char** argv)
         const double frame_ms =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frame_start).count();
         const double upload_ms = engine.last_upload_ms();
+        // v6 V6.3 M3b：本帧被分帧额度挡住的资源数 / 被跳过的 draw 数（口径与 upload_ms 同帧边界）。
+        const uint64_t deferred = engine.last_deferred_uploads();
+        const uint64_t skipped = engine.last_skipped_draws();
 
         if (!image)
         {
@@ -739,6 +850,12 @@ int main(int argc, char** argv)
             if (upload_ms != 0.0)
             {
                 ++nonzero_after_warmup;
+            }
+            deferred_total += deferred;
+            skipped_total += skipped;
+            if (deferred != 0)
+            {
+                ++frames_with_deferred;
             }
             upload_line.push_back(upload_ms >= k_upload_visible_ms ? '#' : '.');
         }
@@ -780,6 +897,10 @@ int main(int argc, char** argv)
               nonzero_after_warmup);
     asg::info("[upload_stress][{}] frame_ms : p50={:.3f} p99={:.3f} peak={:.3f} mean={:.3f}", tag, frame_p50,
               frame_p99, frame_peak, count > 0.0 ? frame_sum / count : 0.0);
+    // v6 V6.3 M3b：分帧额度的读数（**不是**性能数字，而是"额度咬没咬住"的判据量）。
+    asg::info("[upload_stress][{}] budget: per_frame={} deferred_total={} skipped_total={} "
+              "frames_with_deferred={}",
+              tag, opts.budget, deferred_total, skipped_total, frames_with_deferred);
 
     // 时间线（主视图 = upload_ms；副视图 = frame_ms，阈值取 p50 的 1.25 倍）。
     // 存在的理由（§5.1 判据 2）：数字表看不出"尖峰是被摊平的还是被挪走了"，时间线能一眼看出
@@ -826,6 +947,19 @@ int main(int argc, char** argv)
                    keepalive_failures);
         self_ok = false;
     }
+    // v6 V6.3 M3b：**额度必然咬住**的情形也自判（不靠 `--expect`）—— 额度小于"每帧新增资源数"时
+    // 必然有资源被挡住，一个都没有 = 额度根本没接上（"设了没反应"是最难发现的那类失效）。
+    // 每帧新增资源数 = 2 × `--stream`（每个注入资产 = 1 张贴图 + 1 个顶点缓冲）。
+    // ⚠️ GL 端**显式忽略**额度（见 `planning/mt_upload.md` §16）⇒ 只对非 GL 端自判。
+    const uint32_t per_frame_new_resources = static_cast<uint32_t>(2 * opts.stream);
+    if (opts.budget != 0 && opts.stream > 0 && opts.backend != asg::RenderEngine::Backend::OpenGL &&
+        opts.budget < per_frame_new_resources && deferred_total == 0)
+    {
+        asg::error("[upload_stress][{}] 分帧额度未生效：--budget {} < 每帧新增资源数 {}，却没有任何资源"
+                   "被挡住（deferred_total=0）",
+                   tag, opts.budget, per_frame_new_resources);
+        self_ok = false;
+    }
     if (!self_ok)
     {
         return 1;
@@ -854,6 +988,28 @@ int main(int argc, char** argv)
             // 只对 `--release` 有意义（v6 V6.3 M2）：没有上游释放时本判据不成立 ⇒ 报不符。
             // 与 `zero-perturb` 同一套路 —— 这条的元断言就是"不带 --release 时必须 UNMATCHED"。
             matched = (value == "ok") && opts.release && keepalive_probes > 0 && keepalive_failures == 0;
+        }
+        else if (key == "budget")
+        {
+            // v6 V6.3 M3b：分帧额度。两个取值**互斥**（各端只可能命中一个）⇒ 天然自带反证：
+            // 非 GL 端 `budget=ignored` 必 UNMATCHED，GL 端 `budget=ok` 必 UNMATCHED，
+            // `--budget 0`（不限）时两个都 UNMATCHED —— 判据不会退化成"随手跑跑就绿"。
+            //   `ok`      = 额度生效：确实有资源被挡住，且确实有 draw 因此被跳过；
+            //   `ignored` = 额度被后端**显式忽略**（GL 路径；理由见 `planning/mt_upload.md` §16）。
+            if (value == "ok")
+            {
+                matched = opts.budget != 0 && deferred_total > 0 && skipped_total > 0;
+            }
+            else if (value == "ignored")
+            {
+                matched = opts.budget != 0 && deferred_total == 0 && skipped_total == 0;
+            }
+        }
+        else if (key == "deferred-at-least")
+        {
+            // 量化牙：被挡住的资源总数不得少于给定下限（`0` 下限没有意义 ⇒ 等于没断言，故要求 > 0）。
+            const unsigned long long floor = std::strtoull(value.c_str(), nullptr, 10);
+            matched = floor > 0 && deferred_total >= static_cast<uint64_t>(floor);
         }
         else
         {

@@ -14,6 +14,20 @@
 
 ---
 
+## [v6 C86] `V6.3` `M3b` 跨帧摊开 + 分帧额度：无状态分帧 + 只查不建兜底 + GL 显式忽略
+
+**日期**：2026-10-14 ｜ **性质**：**功能 + 性能**（`state` 公共配置 + `src/backend/` 预热/录制路径；新增 8 条 `gpu` 门禁）。
+
+1. **公共配置**：`RenderSettings::upload_budget_per_frame`（`0` = 不限 = **默认** = 现状）—— `U4` 取 §12 候选 ⓵；不做"首帧豁免"（理由见 `planning/mt_upload.md` §12 末尾）。接线：`RenderEngine::Impl::upload_budget_per_frame_` → `DgContext` → 路径构造期抄一份（同 `prep_pool` / `sync_interval` 的做法）。
+2. **无状态分帧**（本步最重要的发现）：额度只决定"这一帧收不收这个 job" —— 两个 `begin_*` 未命中时**不插缓存表** ⇒ 没被收的资源下一帧被**自然重新收集**。故**无待办队列、无跨帧可变状态**（`β` 阶段持有者因此仍不需要，§15 末尾）。截断点 = `ModernPath::render_frame` 阶段 1a'（贴图）/ 1c（几何）的收集循环，额度**先给贴图、再给几何**，索引缓冲不计数。`0` 用哨兵表示"不限"⇒ 零扰动是**构造性**的。
+3. **兜底呈现（本轮新定口径）**：被挡住的资源在引入帧 —— 贴图 → **白纹理**（逐帧"长出来"）、几何 → **跳过该 draw**。实现 = 新增"只查不建"入口 `TextureCache::find_srv(_linear)` / `GeometryCacheModern::find_interleaved`，并把**阶段 1b 与录制期**都改走它们 ⇒ "**预热段是唯一创建点**"成为可执行事实（与 `Pass::Record` 同语义），顺带消掉"录制期在 worker 上建资源"的潜在竞争。SRB 不会被占位锁死（`MaterialKey` 含 5 个 SRV ⇒ 真纹理就绪后自然换新 SRB）。
+4. **GL 端显式忽略**额度（不是遗漏）：贴图走整张 `Texture2DArray`、创建/搬运都在渲染线程 ⇒ 剪细分批只会让"重建整张"发生更多次（单次 peak 598~645 ms）。构造期记一条 `[gl_compat_path] upload budget N ignored …`；GL 侧剩余成本归 `M5`。
+5. **载体与判据**（`upload_stress`，§13 的 `A`）：新增 `--budget N` 与 `--budget-bench`；`RenderEngine::last_deferred_uploads()` / `last_skipped_draws()` 两个逐帧读数（帧边界取走，同 `last_upload_ms()`）。判据键 `budget=ok` / `budget=ignored` / `deferred-at-least=N` / `budget-speedup=<下限>`；`--prep-bench` 的子进程套路抽象为 `run_bench_child`，两个 bench 共用（互相剔除对方的档位选项）。
+
+**验收（实跑，非推断）**：构造性 —— `--stream 2 --budget 1`：`deferred_total=2415 / skipped_total=1610`，**d3d11 / d3d12 / vk 逐位一致**；GL `deferred_total=0`（忽略档）。收益 —— `--stream 20 --asset-tex 256 --budget 4 --budget-bench`：`upload_ms` p50 d3d11 **6.953 → 1.635 ms（4.25x）**、vk **8.654 → 1.411 ms（6.13x）**，阈值 2.0 有余量；⚠️ **peak 不可判**（同参数三次 1.515x / 2.754x / 6.223x，4 倍抖动 —— 与 `M3a` 对 p99 的结论同源）⇒ peak 只记录。新增 `gpu_upload_stress_budget_{d3d11,d3d12,vk,gl,meta}` + `gpu_upload_stress_budget_bench_{d3d11,vk,meta}` **8 条** ⇒ `gpu` **84** + 非 `gpu` **21** = 全量 **105**（整组实跑 **84/84** / **21/21**）。
+
+**承接**：`M4`（预算 / 回收，卡 `U3`）/ `M5`（worker 创建 / deferred 搬运）按需；⚠️ `M3a` 遗留的 `--prep-bench` GL peak 偶发红（本轮 4 次里 1 次）建议单独收口（处置 = 多轮取中位，见 `planning/mt_upload.md` §16.5）。
+
 ## [v6 C85] `AGENTS.md` §7 增补第 13 条「构建纪律：改了公共头就必须全量构建」/ Build-Discipline Rule #13
 
 **日期**：2026-10-14 ｜ **依据**：当日实测教训（`gpu` 组 **30/72** 假失败、排查被引向代码）。

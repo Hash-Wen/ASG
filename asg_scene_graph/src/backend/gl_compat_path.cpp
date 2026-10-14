@@ -51,6 +51,17 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 
+    // v6 V6.3 M3b：分帧额度在 GL 路径上**不适用**（不是遗漏）—— 它的贴图走整张 `Texture2DArray`
+    // 重建，而创建与搬运都在渲染线程（路线 A，`§9`）⇒ 剪细分批只会让"重建整张"发生更多次，
+    // 是净负收益；GL 侧剩余的 GPU 侧成本归 `M5`。这里**显式**记一条，不静默忽略（否则
+    // "设了 --budget 却没反应"会被当成 bug 排查）。
+    if (dg_context.upload_budget_per_frame != 0)
+    {
+        asg::info("[gl_compat_path] upload budget {} ignored on the GL path (texture bank rebuilds as a "
+                  "whole); see planning/mt_upload.md §16",
+                  dg_context.upload_budget_per_frame);
+    }
+
     // E.1c：从 DgContext 数组 addref 复制 worker deferred contexts（持有强引用，录制线程
     // 生命周期内对象存活；本容器析构自动 Release，与 RenderEngine 侧的引用计数协作）。
     if (dg_context.worker_contexts != nullptr)

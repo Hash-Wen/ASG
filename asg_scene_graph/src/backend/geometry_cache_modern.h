@@ -92,8 +92,14 @@ public:
 
     // 打包并返回 geometry 的 raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44）。
     // 无顶点数据 / 创建失败返回 nullptr（调用方跳过该 draw）。
-    // `M3a` 起 = `begin` → `prepare` → `commit` 的同步串联（录制路径仍在用：预热已建 ⇒ 命中即返回）。
+    // `M3a` 起 = `begin` → `prepare` → `commit` 的同步串联（预热段仍在用）。
     Diligent::IBuffer* ensure_interleaved(Geometry& geometry);
+
+    // **只查不建**（v6 V6.3 M3b）：录制期用 —— 未命中（含"本帧被分帧额度挡住"）返回 nullptr，
+    // 调用方**跳过该 draw**。几何不像贴图那样有兜底：顶点缓冲缺失就没有顶点可画。
+    // 语义 = `begin_interleaved` 的三态里**只有 `Ready`** 才给缓冲（`Invalid` / `NeedPrep` 都 → nullptr）。
+    // 额度 `0`（不限，默认）时预热段会建齐 ⇒ 这里必命中 ⇒ 与改动前逐位相同。
+    Diligent::IBuffer* find_interleaved(Geometry& geometry);
 
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);

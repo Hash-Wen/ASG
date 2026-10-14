@@ -234,6 +234,15 @@ Diligent::IBuffer* GeometryCacheModern::ensure_interleaved(Geometry& geometry)
     return commit_interleaved(job);
 }
 
+Diligent::IBuffer* GeometryCacheModern::find_interleaved(Geometry& geometry)
+{
+    // **只查不建**（v6 V6.3 M3b）：阶段 A（算键 + 查缓存）本身就是只读的，未命中即返回 nullptr ——
+    // 不打包、不建缓冲、不记账（`VertexJob` 只带一个空 vector，构造无分配）。
+    VertexJob probe;
+    const VertexStage stage = begin_interleaved(geometry, probe);
+    return stage == VertexStage::Ready ? probe.hit_buffer : nullptr;
+}
+
 Diligent::IBuffer* GeometryCacheModern::ensure_index(const Data* indices)
 {
     if (indices == nullptr || !indices->data_available())
