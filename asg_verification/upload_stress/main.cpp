@@ -425,6 +425,51 @@ PrepBenchSample run_bench_child(int argc, char** argv, const char* tag, const ch
     return sample;
 }
 
+// 取中位（就地排序）。
+// 为什么是"中位"而不是"平均"：平均会被单次离群值拉偏（GL 的 per-run peak 在 403~660 ms 之间摆动），
+// 中位只要求大多数轮次正常 —— 而这正是偶发红的成因（一对倒霉样本撞在一起）。
+double median_of(std::vector<double>& values)
+{
+    std::sort(values.begin(), values.end());
+    return values[values.size() / 2];
+}
+
+// **交错跑两档 + 各取中位**（`M3a` 的 GL `peak` 判据实测偶发红 ⇒ 这是它的处置，见
+// `planning/mt_upload.md` §16.5）。为什么**交错**（A,B,A,B,A,B）而不只是"各跑 N 轮再比"：
+// 两档是**先后**测的，机器状态若在测量窗口之间漂移（热降频 / 他进程），比值就被直接污染 ——
+// 交错让漂移摊到两档上、再被中位吃掉。⚠️ **不是**下调阈值：下调只会把判据变成摆设（同 p99 的教训）。
+std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(int argc, char** argv, const char* tag,
+                                                                 const char* label,
+                                                                 const std::string& args_a,
+                                                                 const std::string& args_b, int rounds)
+{
+    std::vector<double> a_p50s;
+    std::vector<double> a_peaks;
+    std::vector<double> b_p50s;
+    std::vector<double> b_peaks;
+    for (int i = 0; i < rounds; ++i)
+    {
+        const PrepBenchSample a = run_bench_child(argc, argv, tag, label, args_a);
+        if (a.p50 <= 0.0)
+        {
+            return {PrepBenchSample{}, PrepBenchSample{}}; // 任一轮失败 ⇒ 整体判红
+        }
+        const PrepBenchSample b = run_bench_child(argc, argv, tag, label, args_b);
+        if (b.p50 <= 0.0)
+        {
+            return {PrepBenchSample{}, PrepBenchSample{}};
+        }
+        a_p50s.push_back(a.p50);
+        a_peaks.push_back(a.peak);
+        b_p50s.push_back(b.p50);
+        b_peaks.push_back(b.peak);
+    }
+    return {PrepBenchSample{median_of(a_p50s), median_of(a_peaks)},
+            PrepBenchSample{median_of(b_p50s), median_of(b_peaks)}};
+}
+
+// （单档取中位的入口不需要单独留着：bench 判据一律用上面的**交错**版 —— 少一条没人走的路径。）
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -538,6 +583,9 @@ int main(int argc, char** argv)
     // 判据键 `prep-speedup=<下限>`：比值 = 串行档 p50 / 自动并行档 p50。
     // 为什么用 p50 而不是 p99：实测本机 p99 在**串行档自己**就从 1.7 跳到 8.9 ms（5 倍噪声），
     // 而 p50 的 run-to-run 抖动只有 ±3% —— 判据必须用能稳定复现的那个统计量。
+    // ⚠️ **判 `peak` 时两档交替各跑 3 轮取中位**（`C87`）：GL 判的是 `peak`，而 per-run peak 在
+    // 403~660 ms 之间摆动，单轮跑出过偶发红（0.961x，2026-10-14）⇒ 见 `run_bench_child_pair`。
+    // 判 `p50`（现代三端，抖动 ±3%）不设额外轮数。
     if (opts.prep_bench)
     {
         if (opts.stream <= 0)
@@ -550,22 +598,26 @@ int main(int argc, char** argv)
             asg::error("[upload_stress] --prep-bench 与 --release 互斥（后者每帧换场景，统计口径不同）");
             return 1;
         }
-        const PrepBenchSample serial =
-            run_bench_child(argc, argv, tag, "prep-bench", "--prep-workers 1");
-        if (serial.p50 <= 0.0)
-        {
-            return 1;
-        }
-        const PrepBenchSample parallel =
-            run_bench_child(argc, argv, tag, "prep-bench", "--prep-workers 0");
-        if (parallel.p50 <= 0.0)
+        // 轮数按**判哪个统计量**定（见上面的说明）：判 `peak`（GL）才需要多轮取中位；判 `p50` 的档
+        // 实测 run-to-run 抖动只有 ±3% ⇒ 1 轮足够，不必为此多付 2/3 的门禁时间。
+        const bool judges_peak =
+            std::any_of(opts.expect.begin(), opts.expect.end(),
+                        [](const std::pair<std::string, std::string>& one) {
+                            return one.first == "prep-speedup-peak";
+                        });
+        const int k_prep_bench_rounds = judges_peak ? 3 : 1;
+        const auto [serial, parallel] = run_bench_child_pair(argc, argv, tag, "prep-bench", "--prep-workers 1",
+                                                             "--prep-workers 0", k_prep_bench_rounds);
+        if (serial.p50 <= 0.0 || parallel.p50 <= 0.0)
         {
             return 1;
         }
         const double speedup = serial.p50 / parallel.p50;
         const double speedup_peak = serial.peak / parallel.peak;
-        asg::info("[upload_stress][{}] prep-bench: p50 {:.3f} -> {:.3f} ms ({:.3f}x) / peak {:.3f} -> {:.3f} ms ({:.3f}x)",
-                  tag, serial.p50, parallel.p50, speedup, serial.peak, parallel.peak, speedup_peak);
+        asg::info("[upload_stress][{}] prep-bench: p50 {:.3f} -> {:.3f} ms ({:.3f}x) / peak {:.3f} -> {:.3f} ms "
+                  "({:.3f}x) [交替各 {} 轮取中位]",
+                  tag, serial.p50, parallel.p50, speedup, serial.peak, parallel.peak, speedup_peak,
+                  k_prep_bench_rounds);
 
         // 判据：只认 `prep-speedup`（p50 比）与 `prep-speedup-peak`（peak 比）两个键 —— 现代三端
         // 判前者、GL 判后者；其余键走非 bench 模式的自判（见下方 `--expect` 段）。

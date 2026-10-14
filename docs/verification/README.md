@@ -107,7 +107,7 @@
 | external **12 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
 | audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
-| **gpu 84 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（**62 条 276.9 s**（2026-10-13）+ **`gpu_upload_stress_*` 5 条 ≈5.0 s** + **`gpu_upload_stress_release_*` 5 条 ≈2 s**（2026-10-14）+ **`gpu_upload_stress_prep_*` 4 条 ≈39 s**（2026-10-14；其中 3 条各跑**两次**完整运行）+ **`gpu_upload_stress_budget_*` 5 条 + `..._bench_*` 3 条 ≈33 s**（2026-10-14；其中 4 条各跑**两次**完整运行）⇒ **84 条实测 358.5 s**（2026-10-14，整组 84/84 全绿）；⚠️ 同日本机负载偏高时整跑 341.7 / 366.6 s） |
+| **gpu 84 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（**62 条 276.9 s**（2026-10-13）+ **`gpu_upload_stress_*` 5 条 ≈5.0 s** + **`gpu_upload_stress_release_*` 5 条 ≈2 s**（2026-10-14）+ **`gpu_upload_stress_prep_*` 4 条 ≈63 s**（2026-10-14；其中 **GL 那条判 `peak` ⇒ 3 轮 × 2 档 = 六次**完整运行（`C87` 判据加固，改前 21 s），其余 3 条各**两次**）+ **`gpu_upload_stress_budget_*` 5 条 + `..._bench_*` 3 条 ≈33 s**（2026-10-14；其中 4 条各跑**两次**完整运行）⇒ **84 条实测 358.5 s**（2026-10-14，`C86` 收口整组 84/84 全绿）；`C87` 后 `upload_stress` 22 条 93.9 s（改前 ≈46 s）⇒ 整组约 **+48 s**；⚠️ 同日本机负载偏高时整跑 341.7 / 366.6 / **595.9 s**（后者其中 `gpu_t2b` 整组连跑偶发红、单独重跑通过） |
 | 演示出窗（四例，**非门禁**） | 画面正确性 = **人眼抽验** | 本机（需 GPU） | 用户 | `asg_examples` 四 exe（V5.3.3） |
 
 **两条硬约束**（均为实测教训）：
