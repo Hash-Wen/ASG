@@ -14,6 +14,21 @@
 
 ---
 
+## [v6 C95] `V6.16` 补记：`WindowTraits` 其余字段**不入链**的判据与回来条件（不动代码）
+
+**日期**：2026-10-16 ｜ **性质**：**文档**（`X6` 的边界留档）。依据 = `decisions.md` **D106**；承接 `C94`。
+
+`C94` 把 `WindowTraits::render_settings` 改持配置链时，**刻意未**把 `WindowTraits` 的其余字段一并搬进链（问题来源 = "`width` / `height` / `vsync` / `num_worker_threads` 为何不并入 `Settings`？"），本条把判据与回来条件留档。
+
+1. **入链判据** = 跨运行稳定 + 可由 env / 文件 / CLI 三层供给 + **与实例无关** + 可序列化成 JSON 值（块内禁止容器字段 ⇒ 运行时指针天然排除）；否则留作**本次创建的实参 / 实例标识**。
+2. **逐字段结论**：`native_window_handle` **机制上排除**；`width` / `height` 属**实参**（同进程多窗口 / 多离屏靶，`mt_stress` 即 `traits.width/height = ...` 传参）⇒ 进链会造出"链里一个值、调用传另一个值"的**第二处真源**；`vsync` / `num_worker_threads` / `backend` = **候选但暂不搬**（当前各只有一处真源、无消费者；且键名进链即成**对外契约** = `D106` 口径 ⑥ 的唯一不可逆项）。
+3. **搬之前必须先解决**：`num_worker_threads`（`E.1b` **录制**并行度）与 `RenderSettings::prep_workers`（`M3a` **准备**并行度）是**两个阶段** ⇒ 需先定键名（如 `record_workers`）与关系；`vsync` 是**呈现策略**而非靶属性（块注释要讲清）。
+4. **回来条件**：出现"**必须由 env / 文件供给**"的消费者（部署环境统一关 vsync；CI 固定 `record_workers = 1` 做 A/B），或需"配置文件决定 `backend`"。
+
+**详见**：`decisions/backlog.md`「2026-10-16」；`planning/config_options.md` §5「不入链的参数」行。
+
+---
+
 ## [v6 C94] `V6.16` `C3` 后半（`X6`）：`WindowTraits::render_settings` 改持配置链 + `RenderSettings` 成为真配置块
 
 **日期**：2026-10-16 ｜ **性质**：**代码**（`state` 域 +1 源；`app` / `backend` 公共签名换类型；三个示例 + 两个验证工具改道）。门禁数**不变** = 108（新用例归入既有 `asg_config` 组）。依据 = `decisions.md` **D106** 口径 ⑥（`X6`）。

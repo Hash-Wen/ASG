@@ -7,6 +7,42 @@
 
 ---
 
+## 2026-10-16：`WindowTraits` 其余字段是否并入配置链（判据 + 回来条件）
+
+**背景**：`V6.16` `X6`（`CHANGELOG` **`C94`**）把 `WindowTraits::render_settings` 从"内嵌 `RenderSettings`
+副本"改为持 **`ref_ptr<Settings>` 配置链**（`RenderSettings` 成为链上的 `"render"` 段）。当时**刻意未**把
+`WindowTraits` 的其余字段一并搬进链，本条目留档判据与回来条件。
+
+**判据（两类）**：入链 = 跨运行稳定 + 可由 env / 文件 / CLI 三层供给 + **与实例无关** + **可序列化成 JSON 值**
+（块内禁止容器字段 ⇒ 运行时指针天然排除）；否则留作**本次创建的实参 / 实例标识**。
+
+- `native_window_handle` —— **不进**（运行时指针，机制上不可序列化）。
+- `width` / `height` —— **不进**（本次实参：同进程可建多窗口 / 多离屏靶，`mt_stress` 即
+  `traits.width/height = ...` 传参 ⇒ 进链会造出"链里一个值、调用传另一个值"的**第二处真源**）。
+- `vsync`（Present 的 `SyncInterval`）—— **候选，暂不搬**（当前只有一处真源，无消费者）。
+- `num_worker_threads`（`E.1b` **录制**并行度）—— **候选，暂不搬**；搬之前必须先定**键名与关系**：它与
+  `RenderSettings::prep_workers`（`M3a` **准备**并行度）是**两个不同阶段**的并行度，同段并存需如
+  `record_workers` 这样的键名 + 一句关系说明，否则段里两个 worker 键语义打架。
+- `backend`（引擎工厂选择）—— **候选但更敏感**：现行口径是示例 / 门禁**显式 `-m d3d11`**（对拍靠显式指定）
+  ⇒ 让配置文件决定后端要**单独拍板**。
+- `title` —— 纯实例数据，不进。
+
+**为何暂不搬**：这几个字段当前**只有一处真源**（`WindowTraits` 字段 → `window.cpp` 直传引擎）⇒ 没有 `X6`
+要消的那种"第二处真源"，也没有 `apply_options` 双入口；而每个键一旦进链即成**对外契约**
+（`decisions.md` `D106` 口径 ⑥ 的唯一不可逆项）⇒ 没有消费者就不提前承担。
+
+**回来条件**（出现任一条即动手）：① 出现"**必须由 env / 文件供给**"的消费者（例：部署环境统一关 vsync；
+CI 固定 `record_workers = 1` 做 A/B 对照）；② 需要"配置文件决定 `backend`"（按机器切换 / 打包分发）。
+
+**搬的形状**（低成本、不堵死）：给对应块加成员 + **删掉** `WindowTraits` 那个字段 + **删掉** `initialize*`
+那个形参（`AGENTS.md` §1.1「不保留向后兼容」）⇒ 纯加法 / 替换，不是重构。顺带清理：
+`checker_texture/main.cpp:120` 与 `material_diff/main.cpp:129` 的 `vsync = true` 是**显式写默认值**（无用代码）。
+
+**状态**：未排期（2026-10-16 拍板"后期再统一处理"）。对应 `planning/config_options.md` §5 的
+「不入链的参数（`WindowTraits` 其余字段）」行。
+
+---
+
 ## 2026-09-08：资产格式与工程配置化方向（备忘）
 
 **背景**：讨论中提到环境变量（`PLS_BENCH` / `PLS_DG_INFO` / `PLS_SHADER_PATH`）散落各处，
