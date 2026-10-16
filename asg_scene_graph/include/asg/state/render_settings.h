@@ -23,6 +23,11 @@ namespace asg
 // ---------------------------------------------------------------------------
 struct RenderSettings
 {
+    // 配置块稳定短名（`decisions.md` **D106** 口径 ②；**同时是 JSON 段名 = 对外契约**）。
+    // 已登记于 `config/block_names.h` 的集中名字表 ⇒ `SettingBlock<RenderSettings>` 成立。
+    // ⚠️ 改**类名**不破配置；改**本串**才是破坏性变更（本机制唯一不可逆项）。
+    static constexpr const char* k_options_name = "render";
+
     // MSAA 采样数：1 = 关闭（默认，零扰动）。
     // 只支持 1 / 4 两档（`V6.4` `M2`，DG 官方口径）；落不到的档位由引擎能力协商回落并告警。
     uint32_t sample_count = 1;

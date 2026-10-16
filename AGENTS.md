@@ -37,7 +37,7 @@ ASG（Agnostic Scene Graph）是一个**个人渲染场景图（scene graph）�
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台，D3D11/D3D12/OpenGL/Vulkan/Metal）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（**86** 条）+ 非 GPU 组（**21** 条）全绿（全量 **107** = v6 `V6.3` `M1` 增 `gpu_upload_stress_*` 5 条 + `M2` 增 `gpu_upload_stress_release_*` 5 条 + `M3a` 增 `gpu_upload_stress_prep_*` 4 条 + `M3b` 增 `gpu_upload_stress_budget*` **8** 条 + `V6.6` 增 `gpu_backface_*` 2 条；⚠️ v4 F.4 收尾时为 31 + 17 = 48，现行规模与运行环境见 `docs/verification/README.md` §6）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**当前里程碑 = v6「质量 / 能力线」**（`docs/planning/roadmap_v6.md`，`decisions.md` **D100**）—— v5「五大目标」**已条件收官**（2026-10-09，活跃剩余 0）——**目标形态已由 D80 的「四库」修订为「五仓 + 总集」**：`asg`（总集）+ `asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**（见 **D96**）。**v5 已交付**：V5.0 / V5.1 / V5.2 / V5.3 / V5.4.2 / V5.6 全部完成（`CHANGELOG` C3~C45）；质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移**已移交 v6**（`D100`）；**G5 拆仓已暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：`add_subdirectory` 组装、不上 `FetchContent`；远端 = **GitHub 私库**。⇒ 现行交接见 `docs/planning/roadmap_v6.md`（其 §D = v5 结转账）；v4 收官时遗留的承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball 已按 VSG 原版重写（**C37**），仅剩 ③ 缩放无下限（待拍板）/ ④ 指针捕获（跨平台未验证）⇒ `roadmap_v6.md` §B.3 **V6.12**；`Camera::Viewport` 死代码**已接上**（**C38**）。**v6 `C64`（2026-10-12）：数据桥整体摘除（「桥出局」）** —— `asg_data_bridge` 只剩占位仓、不再产出 target；模型统一走库内原生 `GltfReaderWriter`（**只吃 glTF**），HDR 读入 / PNG 落盘走库内 `asg::read_hdr` / `asg::write_png`；示例 `data_bridge_demo` 删除、`model_viewer` 默认资产换为同仓 `assets/box.gltf`；`gpu_uv_tiled` 注销（资产 `female02` 随之移出）。详见 `CHANGELOG` **C64** 与 `docs/decisions/backlog.md`「2026-10-12：数据桥已摘除」。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组（**86** 条）+ 非 GPU 组（**22** 条）全绿（全量 **108** = v6 `V6.3` `M1` 增 `gpu_upload_stress_*` 5 条 + `M2` 增 `gpu_upload_stress_release_*` 5 条 + `M3a` 增 `gpu_upload_stress_prep_*` 4 条 + `M3b` 增 `gpu_upload_stress_budget*` **8** 条 + `V6.6` 增 `gpu_backface_*` 2 条；⚠️ v4 F.4 收尾时为 31 + 17 = 48，现行规模与运行环境见 `docs/verification/README.md` §6）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**当前里程碑 = v6「质量 / 能力线」**（`docs/planning/roadmap_v6.md`，`decisions.md` **D100**）—— v5「五大目标」**已条件收官**（2026-10-09，活跃剩余 0）——**目标形态已由 D80 的「四库」修订为「五仓 + 总集」**：`asg`（总集）+ `asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**（见 **D96**）。**v5 已交付**：V5.0 / V5.1 / V5.2 / V5.3 / V5.4.2 / V5.6 全部完成（`CHANGELOG` C3~C45）；质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移**已移交 v6**（`D100`）；**G5 拆仓已暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：`add_subdirectory` 组装、不上 `FetchContent`；远端 = **GitHub 私库**。⇒ 现行交接见 `docs/planning/roadmap_v6.md`（其 §D = v5 结转账）；v4 收官时遗留的承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball 已按 VSG 原版重写（**C37**），仅剩 ③ 缩放无下限（待拍板）/ ④ 指针捕获（跨平台未验证）⇒ `roadmap_v6.md` §B.3 **V6.12**；`Camera::Viewport` 死代码**已接上**（**C38**）。**v6 `C64`（2026-10-12）：数据桥整体摘除（「桥出局」）** —— `asg_data_bridge` 只剩占位仓、不再产出 target；模型统一走库内原生 `GltfReaderWriter`（**只吃 glTF**），HDR 读入 / PNG 落盘走库内 `asg::read_hdr` / `asg::write_png`；示例 `data_bridge_demo` 删除、`model_viewer` 默认资产换为同仓 `assets/box.gltf`；`gpu_uv_tiled` 注销（资产 `female02` 随之移出）。详见 `CHANGELOG` **C64** 与 `docs/decisions/backlog.md`「2026-10-12：数据桥已摘除」。
 
 ---
 
@@ -81,7 +81,8 @@ asg_scene_graph/
 │   ├── maths/                  #   数学（vec/mat/quat/transform…）
 │   ├── nodes/                  #   场景图（Node/Group/Geometry）
 │   ├── state/                  #   渲染状态纯数据（Image/Sampler）
-│   ├── io/                     #   日志 + 序列化（Logger、Input/Output、ascii/binary 格式、ObjectFactory）
+│   ├── io/                     #   日志 + 序列化（Logger、Input/Output、ascii/binary/**JSON** 格式、ObjectFactory）
+│   ├── config/                 #   配置机制（`Settings` 可派生上下文 + `Configuration` 原始输入 env/文件/CLI + 块名字表；**D106**）
 │   ├── ui/                     #   事件数据（UIEvent/WindowEvent/PointerEvent/KeyEvent/ScrollWheelEvent/FrameEvent）+ Keyboard 按键状态机
 │   ├── app/                    #   应用控制（Viewer/View/Camera/Window/Trackball/CloseHandler）
 │   └── backend/                #   Diligent 渲染后端（render_engine/record_traversal）
@@ -107,7 +108,8 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 | `maths` | 数学：`Vec2/3/4`、`Mat2/3/4`、`Quat`、`Transform`、几何体（`Box`/`Plane`/`Sphere`）等 | 零 |
 | `nodes` | 场景图数据结构：`Node`/`Group`/`Geometry`（分离数组：vertex/texcoord/color + indices + image/sampler 纹理挂载） | 零（纯数据，不依赖图形 API） |
 | `state` | 渲染状态纯数据：`Image`/`Sampler`（对齐 VSG `vsg/state`） | 零（纯数据，不依赖图形 API） |
-| `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary 格式类（**io 域 1~9 阶段已完成**，见 `docs/reference/vsg_migration/08_io_mapping.md`） | 零 |
+| `io` | 日志 + 序列化：`Logger`（D1 已落地）+ `Input`/`Output` 抽象、`Options`、`ObjectFactory`、`ReaderWriter`、ascii/binary/**JSON** 格式类（**io 域 1~9 阶段已完成** + `C92` 新增 JSON 后端，见 `docs/reference/vsg_migration/08_io_mapping.md`） | 零 |
+| `config` | **配置机制**（`decisions.md` **D106**）：`Settings`（可派生上下文：`set<T>` / `find<T>`（**逐键合并**本层→父层）/ `derive`）+ **`Configuration`**（原始输入：env / 文件 / CLI 三层收集 → `build()` 组链）+ 块名字表与编译期把关（`config/block_names.h`）；**零业务字段**，各功能自带**值类型配置块**（如 `state::RenderSettings`） | **仅 `io`**（块的 JSON 编解码走 io 域的 `Input`/`Output`，含 **JSON 后端**）⇒ 单向 `config → io`，`io` 不认识 `config` |
 | `ui` | 事件数据：`UIEvent`/`WindowEvent`/`PointerEvent`/`KeyEvent`/`ScrollWheelEvent`/**`FrameEvent`** + **`Keyboard` 按键状态机**（对齐 VSG `vsg/ui`） | 零（`Keyboard` 是 ui 域唯一 .cpp；其余为纯数据 header-only） |
 | `app` | 应用控制：`Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`（对齐 VSG `vsg/app`） | 通过 backend 接口间接使用 Diligent |
 | `backend` | Diligent 渲染后端：`RenderEngine` 封装 DG 设备/交换链 + `RecordTraversal` 遍历绘制 | Diligent（PRIVATE） |
@@ -115,6 +117,7 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 **关键约束**：
 
 - `core` / `maths` / `nodes` / `state` / `io` / `ui` 六个域**零外部依赖**，不依赖任何图形 API。
+- `config` 域**只依赖 `io`**（单向）：`io` 只提供通道（`Input`/`Output`），**不得**认识 `Settings`（否则成环）。
 - `backend` 是**唯一 include Diligent 头文件的域**，Diligent 以 PRIVATE 方式链接，不泄漏给使用方。
 - `app` 域（对齐 VSG `vsg/app`）承载 `Viewer`/`View`/`Camera`/`Window`/`Trackball`/`CloseHandler`，通过 `backend` 接口间接使用 Diligent（见 `docs/planning/archive/roadmap_v2.md`）。
 - **`asg_data_bridge` 工程**（对齐 vsgXchange）：⚠️ **当前是占位仓（v6 `C64`「桥出局」，2026-10-12）** —— 原实现（assimp 模型导入 + stb 图片读写，ReaderWriter 插件式，命名空间 `asg::db`）**已整体摘除**，目录只剩 `README.md` + 一个**不产出 target** 的 `CMakeLists.txt`。能力分流去向：模型加载 → 库内原生 `GltfReaderWriter`（只吃 glTF）；HDR 读入 / PNG 落盘 → 库内 `asg::read_hdr` / `asg::write_png`（`asg/io/image_file.h`）。重启条件见 `docs/decisions/backlog.md`「2026-10-12：数据桥已摘除」。**库 vs 桥的边界判据（`D102`）**：看「**是不是 Khronos 注册（Ratified）的 glTF 扩展**」—— 是 ⇒ **库本体**（`EXT_texture_webp` / `KHR_texture_basisu` / `KHR_draco_mesh_compression` / `EXT_meshopt_compression`）；否（未注册 / 厂商私有，如 `EXT_texture_avif`）⇒ **桥**。
@@ -281,7 +284,7 @@ cmake --preset default
 cmake --build --preset default
 
 # 测试（组织/tag/命名规范见 asg_scene_graph/tests/README.md）
-ctest --preset default                    # 全部（非 GPU 组 17 条 + GPU 集成组 gpu 31 条 = 48；GPU 组 ≈245s）
+ctest --preset default                    # 全部（非 GPU 组 22 条 + GPU 集成组 gpu 86 条 = 108；GPU 组 ≈449s）
 ctest --preset default -R asg_core        # 只跑 core 域组
 ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
 asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
@@ -309,7 +312,7 @@ clang-format -i <file>
 | 行为准则 / 编码约定 | `AGENTS.md` | 低频，慎重 |
 | 通用 C++ 规范（参考） | `docs/standards/cpp_project_standard.md` | 低频 |
 | 架构决策（ADR） | `docs/decisions/architecture.md` §4 | 决策落定即追加 |
-| **项目级决策总账** | `docs/decisions/decisions.md`（D1~**D100** + P 待定） | 决策落定 / 状态演进时 |
+| **项目级决策总账** | `docs/decisions/decisions.md`（D1~**D106** + P 待定） | 决策落定 / 状态演进时 |
 | **对外概览**（里程碑 / 能力 / 目标格式 / 依赖） | `README.md`（根） | 每个里程碑结束 + 对外能力或目标格式变更时 |
 | 里程碑技术决策（局部编号 MD） | 当前 roadmap §3 | 决策落定即追加 |
 | 当前规划 / 里程碑状态 | **`docs/planning/roadmap_v6.md`（现行：质量 / 能力线，`decisions.md` **D100**）** + `docs/planning/roadmap_v5.md`（**已条件收官 2026-10-09**；G5 详案保留为重启原案，`D98`）+ `docs/planning/roadmap_v4.md`（**已收官 2026-09-12**） | 每步完成 |

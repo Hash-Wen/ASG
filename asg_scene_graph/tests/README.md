@@ -35,16 +35,17 @@ TEST_CASE("core/array3d.h 3D 访问/拷贝/比较", "[core][array3d][data][compa
 # CTest 组
 ctest --preset default -R asg_core    # 只跑 [core] 组
 ctest --preset default -R asg_app     # 只跑 [app] 组（camera 的缩放投影重算）
+ctest --preset default -R asg_config  # 只跑 [config] 组（Settings 的链 / 派生 + 块名把关）
 ctest --preset default -R asg_all     # 全量
 ctest --preset default -N             # 列出已注册测试
 
 # GPU 集成组（**非本目录单测**：跑 asg_verification/scene_diff / dg_array_probe / ibl_probe，注册在 asg_verification/CMakeLists.txt，
-#             label=gpu，31 条；**串行 ≈3~4 min**，跑法与并行取舍见 §3.1）
+#             label=gpu，**86 条**；**串行 ≈449 s**，跑法与并行取舍见 §3.1）
 ctest --preset default -L gpu         # 只跑 GPU 集成组
 ctest --preset default -LE gpu        # 跳过 GPU 组（只跑本目录单测，快）
 
 # 外部校验组（**非单测**：跑官方 Khronos glTF-Validator 校我们导出的 `.gltf`；
-#            注册在 tests/CMakeLists.txt，label=external，8 条、秒级）
+#            注册在 tests/CMakeLists.txt，label=external，12 条、秒级）
 #            ⚠️ 仅当 configure 时找到校验器才注册（顶层 CMakeLists 的 ASG_GLTF_VALIDATOR；
 #               未找到 ⇒ 该用例不存在，`-LE external` 只是把"跳过"写明）
 ctest --preset default -L external    # 只跑外部校验组
@@ -72,7 +73,7 @@ asg_tests --list-tags                 # 列出全部 tag
 |---|---|---|
 | 改一处后的日常验证 | 直接调工具：`scene_diff --scene <s> --views 1`（定向复查加 `--view-list i`） | 秒级 |
 | 提交前 | `ctest --preset default -LE gpu`（单测+文档）+ `ctest --preset default -j 4 -R gpu_<受影响>` | 毫秒 + ~30 s |
-| 全量（含严格）串行 | `ctest --preset default` | **≈5 min**（**88 条** = 非 GPU 21 + gpu 67；gpu 组 **62 条 276.9 s**（2026-10-13，视角环 6→3 后）+ **`gpu_upload_stress_*` 5 条 ≈5.0 s**（2026-10-14）） |
+| 全量（含严格）串行 | `ctest --preset default` | **≈8 min**（**108 条** = 非 GPU **22** + gpu **86**；gpu 组 **86 条 448.9 s**（2026-10-14，含 `gpu_backface_*` 2 条）） |
 | 全量（含严格）并行 | `ctest --preset default -j 4` | **93.8 s**（48 条时代的实测值，未随条数更新；**有假红风险**，见下） |
 | 手工严格（不进 CTest） | `scene_diff --views 6 [--view-list 1,3]` | 定向 = 1/3 成本 |
 

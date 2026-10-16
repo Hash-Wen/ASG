@@ -14,6 +14,40 @@
 
 ---
 
+## [v6 C92] `V6.16` 配置 / `Settings` 机制：**JSON 后端 + 类型化接口 + 三层组链**（`C2` 落地）
+
+**日期**：2026-10-15 ｜ **性质**：**代码**（io 域 +2 头 +2 源；`config` 域接上类型化接口；门禁数**不变** = 108，用例归入既有 `asg_io` 组）。依据 = `decisions.md` **D106** 的 `B3` 裁定（JSON 版 `Input`/`Output`）。
+
+1. **io 域新增 JSON 格式后端**（与 ascii / binary **并列**）：`include/asg/io/{json_output,json_input}.h` + `src/io/{json_output,json_input}.cpp`。**实现走 PIMPL** ⇒ 公共头**零** `rapidjson::*` ⇒ `rapidjson` 敞口**未扩**（仍只经 `asg/io/extras.h` 可见，`X4` 约束保持）。
+2. **`JsonOutput`**：把「属性名 + 值」累积成**一个 JSON 对象**；成员用 `std::map` 收集 ⇒ **键序字典序**是**实现自带**的（**不依赖块书写顺序**）；数值走 rapidjson `dtoa`（最短且往返无损）；`vec3` = number 数组；`Path` = UTF-8 字符串；⚠️ `bool` 经基类的 `int8_t` 通道 ⇒ JSON 里是**整数 `0`/`1`**（`Output` 无 bool 通道，VSG 同款 —— 已记入设计页 §4.1，要 `true`/`false` 请用枚举）。
+3. **`JsonInput`**：**按键查**（块成员顺序无关）⇒ **字段缺失天然表现为 `match` 返回 false** = 保持块内默认值；**多层叠加构造**（文档顺序 = 链的**根 → 本层**，查找从**本层往前**）⇒ **逐键继承**；**fail-closed**：解析失败 / 类型不符 / 形状不符 ⇒ `warn` + **不改动目标**，`null` ⇒ `warn` + 视为缺失；`unconsumed_keys()` = 判据 4「段内键未知」的现成依据。
+4. **对象图按 `warn + 不支持` 兜住**（`write(const Object*)` / `read()`）—— 配置块没有对象引用（已知裁剪，设计页 §9.3-C6）。
+5. **`Settings::set<T>` / `find<T>` 落地**（`config/settings.h`）：`set` 写整段；**`find` = 逐键合并**（多层 `Document` 叠加）—— 设计页 **§4.3** 记录的 `C2` 语义细化：若"整段取最近层"，"文件层设 A、CLI 层设 B"会**互相丢掉对方未提及的键**。
+6. **`config::Configuration` = 原始输入收集器**（三层的第一层，"**不认识业务块**"）：`add_from_environment` / `add_from_file` / `add_from_command_line` / `add_from_text`（按 `SettingsSource` 归层，同层后加入者覆盖同名段）⇒ `build()` 组链 **默认层（空）→ env → 文件 → CLI**，返回**链顶**；`io::split_json_sections`（顶层段名 → 段文本；PIMPL ⇒ 敞口未扩）承载拆段。
+7. **输入语法（最简口径，设计页 §3.7）**：**文件** = 顶层对象 `{"render":{…}}`；**env** = `ASG_SETTINGS_<段名大写>` = 段 JSON 文本（**逐段查** ⇒ 跨平台无 `environ` hack、**天然 fail-closed**）；**CLI** = `--<段名>=<JSON>`（**只吃已登记段名**，其余**原样留给调用方** —— 命令行是共享命名空间，故**不** warn）。
+8. **验收**：`tests/io/json_test.cpp`（往返**逐字节相等** + **must-differ 反向断言** + fail-closed + 多层叠加 + 未认领键）· `tests/config/settings_test.cpp`（类型化往返 + 逐键合并）· `tests/config/configuration_test.cpp`（**判据 2** 四层逐层压过 + 抽掉上层回落 + **零扰动**（链全空 ⇒ `nullopt`）+ **判据 4** 未知段名 + CLI 边界 + 拆段）；非 GPU 组 **22/22 全绿**（2026-10-15；门禁数**不变** = 108，新用例归入既有 `asg_io` / `asg_config` 组）。
+
+**详见**：`planning/config_options.md` §4.3 / §8；`decisions.md` **D106**。
+
+---
+
+## [v6 C91] `V6.16` 配置 / `Settings` 机制**开工**：新 `config` 域（`C1` 落地）
+
+**日期**：2026-10-15 ｜ **性质**：**代码**（新域 `config`；新增 1 条 CTest 组 ⇒ 非 GPU 21 → **22**、全量 107 → **108**）。依据 = `decisions.md` **D106** + `planning/config_options.md`（`C0` 的 `P1` 探针裁定 `B2` = 新开 `config` 域）。
+
+1. **新开 `config` 域（第 9 个域）**：单向依赖 `config → io`（`io` 只做通道、**不认识** `Settings`，否则成环）；接入成本 = `src/CMakeLists.txt` 一行源登记（`install(DIRECTORY)` / `install(EXPORT)` 自动覆盖，**无需**动导出包）。
+2. **`Settings`（机制本体，零业务字段）**：链（`derive()` = `parent = this`，**不复制**本层块）+ 文本层（`set_block_text` / `find_block_text`（本层→父层）/ `has_block` / `clear_block`）+ 段名合法性判定（`is_block_name_known` = 判据 4 的现成依据）。**不引入任何基类**（配置块侧，对齐用户"否掉胖基类"口径）。
+3. **名字表 + 编译期双向把关**（`config/block_names.h`）：`consteval block_names_unique()` + `static_assert`（重名即编译失败）；`SettingBlock` concept（漏登记即编译失败）。⚠️ `block_registered` 用 `HasOptionsName` + `if constexpr` 保护 —— 否则对"根本没有名字"的类型（如 `int`）会在 concept 求值处**硬错**，`!SettingBlock<T>` 的反向断言就写不出来。
+4. **第一个真实块接线**：`state::RenderSettings` 加 `static constexpr const char* k_options_name = "render"`（**段名 = 对外契约**：改类名不破配置）。
+5. **判据 3 已钉住**（`tests/config/settings_test.cpp`，4 用例）：派生一层不污染父层 / 近层压过远层 / **整链缺失即失败**（不得静默回默认值）/ `has_block` 与 `clear_block` 只作用于本层。
+6. **验收**：`asg_config` 组注册（`tests/CMakeLists.txt`），非 GPU 组 **22/22 全绿**（9.0 s，2026-10-15）；新文件已入库（`asset_tracking_audit` 过）。
+
+⚠️ **本轮到 `C1` 为止**：`set<T>` / `find<T>` 的**类型化**接口**随 `C2` 的 JSON 后端**（io 域新写 JSON 版 `Input`/`Output`）落地 —— 其全部内容 = "编码 / 解码 + 调本层文本接口"，单独交付只会制造悬空符号。
+
+**详见**：`planning/config_options.md`（§8 拆步）；`decisions.md` **D106**。
+
+---
+
 ## [v6 C90] `V6.16` 配置 / Options 机制**设计要点页**（不动代码）：形态已定，三问待拍板
 
 **日期**：2026-10-15 ｜ **性质**：**文档**（设计页 `planning/config_options.md`；无代码 / 无门禁变化）。

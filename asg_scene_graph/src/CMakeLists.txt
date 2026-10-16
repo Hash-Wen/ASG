@@ -72,10 +72,14 @@ add_library(asg SHARED
     io/ascii_output.cpp
     io/binary_input.cpp
     io/binary_output.cpp
+    io/json_output.cpp
+    io/json_input.cpp
     io/extras.cpp
     io/gltf.cpp
     io/gltf_read.cpp
     io/gltf_reader_writer.cpp
+    config/settings.cpp
+    config/configuration.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp

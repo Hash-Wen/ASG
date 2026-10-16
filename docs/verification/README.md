@@ -103,7 +103,7 @@
 
 | 门禁组 | 内容 | 运行环境 | 谁跑 | 一条命令 |
 |---|---|---|---|---|
-| 单元 **5** 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / **`asg_app`**） | Catch2 单测（`asg_app` = camera 缩放重算 + **Trackball 三键语义 / 视点 / Keyboard**，C32 / C37） | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
+| 单元 **6** 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / **`asg_app`** / **`asg_config`**） | Catch2 单测（`asg_app` = camera 缩放重算 + **Trackball 三键语义 / 视点 / Keyboard**，C32 / C37；`asg_config` = 配置链 / 派生不污染父层 + 块名编译期把关，**C91**） | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
 | external **12 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
 | audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
@@ -115,7 +115,7 @@
 1. **`gpu` 组不上托管 CI**（MD3）⇒ **CI 绿 ≠ 渲染没坏**；渲染回归**只能**由本机跑（四端对拍、探针、基准都在此）。
 2. **external 组需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG.md` **C26/C27/C28**）⇒
    关键环境用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`；
-   **对照基准：非 GPU 组 = 21 条**，出现 **9** 即"工具丢了"（= 21 − 12 条 `external` 官校用例**全不注册**）。
+   **对照基准：非 GPU 组 = 22 条**，出现 **10** 即"工具丢了"（= 22 − 12 条 `external` 官校用例**全不注册**）。
 
 **当前状态（2026-10-09）**：**托管 CI ⏸ 暂缓**（`decisions.md` **D99**，触发 = **Diligent 进入 vcpkg**）⇒
 表中"托管 CI"是**目标口径**，现阶段**全部在本机跑**。远端仓**已建**（**GitHub 私库 `Hash-Wen/ASG`**，`main` 已推；

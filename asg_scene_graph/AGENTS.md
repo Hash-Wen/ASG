@@ -18,7 +18,7 @@
 `asg` 的**库本体**：场景图（scene graph）+ 多后端渲染（Diligent Engine）+ app 层。C++20，命名空间
 `asg::`，**单库 `asg`（SHARED）**，导出宏 `ASG_API`；安装后被消费的 CMake 目标为 **`asg::scenegraph`**。
 
-八个功能域：`core` / `maths` / `nodes` / `state` / `io` / `ui` / `app` / `backend`。
+九个功能域：`core` / `maths` / `nodes` / `state` / `io` / **`config`** / `ui` / `app` / `backend`。
 其中 **`backend` 是唯一 include Diligent 的域**（PRIVATE，不泄漏给使用方）。
 
 ## 2. 构建 / 测试 / 门禁
@@ -41,7 +41,7 @@ ctest --preset default -C Debug -L gpu     # GPU 集成组（需本机 GPU；≈
 - **官校需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG` C26/C27/C28）⇒
   工具位置 = 本仓 `.tools/gltf_validator/`（见该目录 `README.md`）；关键环境用
   `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`，把"缺失"变成 configure **报错**。
-- **对照基准**：非 GPU 组 **17** 条（本仓注册 13 条 + 总集独有的 4 条文档/审计）；出现 **9** 即"校验器丢了"（= 17 − 8 条官校）。
+- **对照基准**：非 GPU 组 **22** 条（本仓注册 **18** 条 = 单元 6 + external 12 + 总集独有的 4 条文档/审计）；出现 **10** 即"校验器丢了"（= 22 − 12 条官校）。
 - ⚠️ **改门禁数必须同步**总集的 `docs/verification/README.md` §6（那里是"谁在什么环境跑"的对外口径）。
 - GPU 组**不上托管 CI**（无 GPU）⇒ **CI 绿 ≠ 渲染没坏**，渲染回归只能本机跑。
 
