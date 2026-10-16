@@ -14,6 +14,21 @@
 
 ---
 
+## [v6 C93] `V6.16` 配置机制**首个真消费者**：`TrackballSettings` + Trackball 配置入口（`C3` 前一半）
+
+**日期**：2026-10-15 ｜ **性质**：**代码**（`config` 名字表 +1 段；`app` 域新增块与两个配置入口；门禁数**不变** = 108，新用例归入既有 `asg_app` 组）。依据 = `decisions.md` **D106** 口径 ⑤。
+
+1. **`app/trackball_settings.h` = 首个真实"消费者偏好"配置块**（段名 **`"trackball"` = 对外契约**）：纯值类型 struct（**无基类**）+ 5 项手感常量（`rotate`/`pan`/`zoom_button_mask` + `zoom_scale` + `supports_throw`）。⚠️ 其默认值**必须与 `Trackball` 的成员默认值逐项一致** —— 否则 `apply_options` 会在"链上没有该段"时改变既有行为。
+2. **`Trackball::apply_options(const Settings&)` / `capture_options(Settings&)`**：`apply` 取链上块（**逐键合并**）写入对象，**链上没有该段 ⇒ 原样不动**；`capture` 把当前值写进目标层（机制的**输出端**）。`trackball.h` 只**前向声明** `Settings`（不拉入 `config` / `io` 头；完整类型在 .cpp 里引入）。
+3. **两条实现口径（新增，供后续所有块遵守）**：① 块的 `read`/`write` 是"类内声明 + 自己 `.cpp` 定义"的 **out-of-line 符号** ⇒ 块**必须带 `ASG_API`**，否则使用方（示例 / 测试）**链接不到**（本轮实测 `LNK2019`）；② 块头若经 `ui/pointer_event.h` 间接拉进 `ui/window_event.h` 的 `observer_ptr<Window> window_`，其 **`.cpp` 须显式 include `app/window.h`**（同 `src/ui/keyboard.cpp:13` 的既有处理）。
+4. **验收**：`tests/app/trackball_settings_test.cpp` —— 块往返（`ButtonMask` 数值通道 / `bool` 走 `int8` 通道）+ **must-differ** + `apply` 在"链上没有"时**不动** + `capture` 回读一致 + **判据 2 在消费者侧**（CLI 层只给一个键 ⇒ 该键生效、其余保持默认）；非 GPU 组 **22/22 全绿**。
+
+⚠️ **`C3` 尚余**：`WindowTraits::render_settings` 改持 `ref_ptr<Settings>`（含 `Viewer` / `Window` / `RenderEngine::initialize*` 链路与示例改造）+ **示例主循环样板**（三份 `parse_backend` 收成一份）。⚠️ 另记：`Trackball` 的 **12 个键位**（`KeySymbol`）待**枚举字符串化**后并入本块（设计页 §5 的"17 项" ⇒ 本轮落地 **5 项**）。
+
+**详见**：`planning/config_options.md` §3.3 / §5 / §8；`decisions.md` **D106**。
+
+---
+
 ## [v6 C92] `V6.16` 配置 / `Settings` 机制：**JSON 后端 + 类型化接口 + 三层组链**（`C2` 落地）
 
 **日期**：2026-10-15 ｜ **性质**：**代码**（io 域 +2 头 +2 源；`config` 域接上类型化接口；门禁数**不变** = 108，用例归入既有 `asg_io` 组）。依据 = `decisions.md` **D106** 的 `B3` 裁定（JSON 版 `Input`/`Output`）。

@@ -60,6 +60,10 @@
 namespace asg
 {
 
+// 配置上下文（`config` 域）。只用于 `apply_options` / `capture_options` 的引用参数，
+// 故**前向声明**即可 —— 本头不拉入 `config` / `io` 的头（完整类型在 .cpp 里引入）。
+class Settings;
+
 class ASG_API Trackball : public Inherit<Visitor, Trackball>
 {
 public:
@@ -142,6 +146,17 @@ public:
     KeySymbol move_right_key = KEY_Right;
     KeySymbol move_up_key = KEY_Up;
     KeySymbol move_down_key = KEY_Down;
+
+    // ------------------------------------------------------------------
+    // 配置（`V6.16` 机制；块 = `TrackballSettings`，见 `app/trackball_settings.h`）
+    // ------------------------------------------------------------------
+
+    // 取配置链上的 `TrackballSettings`（**逐键合并**）并写入本对象。
+    // ⚠️ 链上**没有**该段 ⇒ 原样不动（保持成员默认值 ⇒ 零扰动，构造性）。
+    void apply_options(const Settings& settings);
+
+    // 把当前值写进 `settings` 的**当前层**（回读生效值 = 机制的输出端）。
+    void capture_options(Settings& settings) const;
 
 protected:
     ~Trackball() override;

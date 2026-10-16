@@ -12,6 +12,8 @@
 
 #include <asg/app/trackball.h>
 
+#include <asg/app/trackball_settings.h>
+#include <asg/config/settings.h>
 #include <asg/maths/common.h>
 #include <asg/maths/transform.h>
 
@@ -523,6 +525,35 @@ void Trackball::apply(FrameEvent& event)
     }
 
     previous_time_ = event.time_;
+}
+
+void Trackball::apply_options(const Settings& settings)
+{
+    // 逐键合并由 `Settings::find` 负责；链上没有该段 ⇒ 空 ⇒ **原样不动**（零扰动）。
+    const auto block = settings.find<TrackballSettings>();
+    if (!block)
+    {
+        return;
+    }
+
+    rotate_button_mask = block->rotate_button_mask;
+    pan_button_mask = block->pan_button_mask;
+    zoom_button_mask = block->zoom_button_mask;
+    zoom_scale = block->zoom_scale;
+    supports_throw = block->supports_throw;
+}
+
+void Trackball::capture_options(Settings& settings) const
+{
+    TrackballSettings block;
+    block.rotate_button_mask = rotate_button_mask;
+    block.pan_button_mask = pan_button_mask;
+    block.zoom_button_mask = zoom_button_mask;
+    block.zoom_scale = zoom_scale;
+    block.supports_throw = supports_throw;
+
+    // 写进 `settings` 的**当前层**（回读生效值 = 机制的输出端）。
+    settings.set(block);
 }
 
 } // namespace asg

@@ -80,6 +80,7 @@ add_library(asg SHARED
     io/gltf_reader_writer.cpp
     config/settings.cpp
     config/configuration.cpp
+    app/trackball_settings.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp
