@@ -4,10 +4,10 @@
 #include <memory>
 #include <string>
 
+#include <asg/config/settings.h>
 #include <asg/export.h>
 #include <asg/nodes/node.h>
 #include <asg/state/image.h>
-#include <asg/state/render_settings.h>
 
 namespace asg
 {
@@ -64,19 +64,25 @@ public:
     // vsync 控制 Present 的 SyncInterval（true = 等垂直同步锁帧，false = 立即呈现）。
     // num_worker_threads > 0 时创建对应数量的 deferred context（E.1b，供并行录制；
     // OpenGL 后端不支持 deferred context，内部忽略该值）。
-    // settings（v6 V6.4）：引擎级渲染设置（当前只有 MSAA 采样数）。
+    // settings（v6 V6.16 `X6`）：引擎级渲染设置的**配置链**（`Settings` 的 `"render"` 段 =
+    // `state::RenderSettings`；段名登记于 `config/block_names.h`）。
+    // ⚠️ 链在**构造期读一次**（口径 = 构造快照，`decisions.md` `D106` 的 `A2`）：改配置 =
+    // 重建引擎；显式再调一次 apply 的入口等出现消费者再加（设计页 §5「明确不做」清单）。
+    // 链为空 / 链上没有 `"render"` 段 ⇒ 用 `RenderSettings` 的**成员默认值**（1× / 自动 worker /
+    // 不限额度）⇒ **零扰动是构造性的**：既有调用方一行不改也是原行为。
     // 窗口路径的 MSAA 走"自建多采样靶 + 帧内 resolve 回后备缓冲"（DG 交换链无采样字段）；
     // 落不到的档位由能力协商回落并 `warn`，实际值可经 `sample_count()` 读回。
     bool initialize(void* native_window_handle, int width, int height, bool vsync = true,
-                    uint32_t num_worker_threads = 0, const RenderSettings& settings = {});
+                    uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {});
 
     // F.1 离屏渲染模式：不创建（也不使用）窗口交换链，渲染到内部离屏目标，读回见
     // render_to_image。用于自动对拍基建（tools/scene_diff）。
     // GL 后端受 DG 限制（OpenGL 无「无窗口创建设备/上下文」API，见 EngineFactoryOpenGL.h
     // 的 CreateDeviceAndSwapChainGL），必须传原生窗口句柄以取得 GL context；其余后端忽略
     // 该参数（可传 nullptr）。
+    // settings 语义同 `initialize`（配置链的 `"render"` 段；空链 = 块内默认值）。
     bool initialize_offscreen(int width, int height, void* native_window_handle_for_gl = nullptr,
-                              uint32_t num_worker_threads = 0, const RenderSettings& settings = {});
+                              uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {});
 
     // 离屏渲染一帧并读回像素：返回 RGBA8（sRGB 编码字节）的 asg::Image，不 Present。
     // 非离屏模式 / 渲染失败 / 读回失败返回空 ref_ptr。

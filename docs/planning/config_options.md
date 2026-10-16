@@ -11,10 +11,12 @@
 > ✅ **`C2` 已全部落地（同日 = `CHANGELOG` `C92`）** —— io 域新写 **JSON 版 `Input`/`Output`**
 > （PIMPL ⇒ **不扩 `rapidjson` 敞口**；键序**字典序**）+ **`set<T>` / `find<T>`**（`find` = **逐键合并**，§4.3）
 > + **`config::Configuration`**（env / 文件 / CLI 三层收集 → `build()` 组链；输入语法见 **§3.7**）。
-> 🟡 **`C3` 落一半（同日 = `CHANGELOG` `C93`）** —— **首个真消费者 = Trackball**：
+> ✅ **`C3` 已全部落地（`C93` + `C94`，2026-10-15/16）** —— **首个真消费者 = Trackball**：
 > `TrackballSettings` 块（段名 `"trackball"`）+ `apply_options` / `capture_options`（**判据 2 在消费者侧已钉住**）；
-> ⬜ `WindowTraits::render_settings` 改持 `ref_ptr<Settings>` + 示例主循环样板**待续**。
-> 仅剩 **C 档（细则）** 落地时定。
+> **`C94` = `X6` 落地**：`WindowTraits::render_settings` 改持 **`ref_ptr<Settings>`**（默认空 ⇒ 链上没有
+> `"render"` 段 ⇒ 引擎回块内默认值 ⇒ **零扰动仍是构造性**）；`RenderSettings` 补 `read`/`write` + `ASG_API`
+> 成为**真配置块**；`RenderEngine::initialize*` 收链并**构造期读一次**（`A2`）；示例与两个验证工具改道。
+> ⬜ **仅余**：示例主循环样板（三份 `parse_backend` 收成一份；落点待定）+ `C4` / `C5` / `C6`。
 >
 > **审查与订正记录**：两轮「攻击者→（辩护者）→裁决者」独立子代理审查。
 > 第 1 轮（对象 = 本页）HIGH×1 / MEDIUM×1 / LOW×4 / rejected×8；**第 2 轮（对象 = 决策轨迹）**HIGH×1 / MEDIUM×3 / LOW×6 / rejected×4。
@@ -96,7 +98,7 @@
 | **`X3`** | 块 = **纯值类型 struct**（无基类）+ 稳定名 + **成员 `read`/`write`**；**容器只存"每段的 JSON 文本"** | **零类型擦除、零 RTTI、块保值类型**；⚠️ **接口不变 ⇒ 仍可后切**（§9.3-B1） |
 | **`X4`** | **复用 io 域既有通道**（`rapidjson` 的公共头可见面**不扩**） | 用户指示「**AGENTS.md 要跟随实际情况来**」。⚠️ `extras.h` **不是**通用 JSON 桥（§3.4）；⚠️ **"落点决定敞口"的原设定已被 `P1` 推翻**（§9.3-B2） |
 | **`X5`** | **Trackball + `V6.15`（4 个孤儿字段）+ `V6.12` ③（缩放下限）同批** | `roadmap_v6.md:63` 明写「`V6.15` 与 `V6.16` 是**同一处机制** ⇒ 二者同期做」 |
-| **`X6`** | **同批改**：`WindowTraits::render_settings`（内嵌副本）→ 改持 **`ref_ptr<Settings>`**；「代码提供的默认值」由**链的默认层**承担 = **默认块**语义 | `backlog:1053`；理由 = **「第二处真源」随 `apply_options` 出现**，与存储形态无关 |
+| **`X6`** | ✅ **已落地（`C94`）** —— **同批改**：`WindowTraits::render_settings`（内嵌副本）→ 改持 **`ref_ptr<Settings>`**；「代码提供的默认值」由**链的默认层**承担 = **默认块**语义 | `backlog:1053`；理由 = **「第二处真源」随 `apply_options` 出现**，与存储形态无关 |
 | **`A2`** | **「链在何时被读」= 构造快照**；**改配置 = 重建对象，或显式再调一次 `apply_options`** | 与现状同向：`RenderEngine::Impl::sample_count_` = 构造期定的单一真源；`ASG_BENCH` 也是构造期 `getenv` 一次并缓存（`modern_path.cpp:53`） |
 | **值约定** | 见 **§4** | 基本映射**沿用 D94**（`extras.h:17-23`），另补 5 条 |
 | **`B2`/`B3`** | 见 **§9.3-B**（`C0`/`P1` 后裁定） | 容器落 **新 `config` 域**；块序列化 = **JSON 版 `Input`/`Output`**（属 io 域） |
@@ -254,6 +256,7 @@ template<typename T> concept SettingBlock = requires {
 | 项 | 内容 | 为什么选它 |
 |---|---|---|
 | **主消费者 = Trackball** | ✅ **已接 5 项（`C93`）**：3 个按钮掩码 + `zoom_scale` + `supports_throw`（`TrackballSettings`，段名 `"trackball"`）；⬜ **12 个键位**（`KeySymbol`）待**枚举字符串化**（需 `to_string(KeySymbol)` 全套 ⇒ 独立小任务，见 §4.2 第 1 条） | 最典型的"消费者偏好" —— `backlog:314` 原话"手感常量**应外露**" |
+| **第二消费者 = `RenderEngine`（`C94`）** | ✅ **已接（`X6`）**：`WindowTraits::render_settings` 持 `ref_ptr<Settings>`，`RenderEngine::initialize*` **构造期**读 `"render"` 段（3 个键）；**空链 ⇒ 块内成员默认值**（1× / 自动 worker / 不限额度）⇒ 零扰动构造性 | `X6` 的落地物 —— 消掉"第二处真源"（"代码提供的默认值"只剩块内那一份）；⚠️ 只做**构造快照**，`apply_options` / `capture_options` 无消费者**暂不做** |
 | **顺带 `V6.12` ③** | 缩放下限（`zoom` 无护栏）—— 加即 **asg 扩展**（VSG 亦无） | 与 Trackball 同批 ⇒ **不额外开工**；④（指针捕获）跨平台未验证，**不并** |
 | **顺带 `V6.15`** | 4 个孤儿字段 —— **要么给消费者、要么删** | 纪律：**字段 = 有消费者才进**；⚠️ 两个坐标字段**成对**（`NoPreference` 语义 = **不施加变换**，非"未知"，`maths/transform.h:245-246`） |
 | **⚙️ `X1` io 改名 `IoOptions`** | 机械改名（§3.1），**可独立推进** | 与机制本体解耦 |
@@ -267,7 +270,7 @@ template<typename T> concept SettingBlock = requires {
 |---|---|---|
 | 1 | **存储形态** | 取候选 a（§3.3）；**接口不变 ⇒ 可后切**，不阻塞 |
 | 2 | ⚠️ **要新写一套 JSON 格式后端** | 属 io 域（§9.3-B3）；`extras.h` **不可直接复用**；实测同量级参照 = `ascii_in/out` **191+147** 行 / `binary_in/out` **103+81** 行 / `extras.cpp` **386** 行。✅ **已落地（`C92`）**：`io/json_output.{h,cpp}` + `io/json_input.{h,cpp}`，与 ascii/binary **并列**；对象图按 `warn + 不支持` 兜住（已知裁剪） |
-| 3 | **`WindowTraits` 内嵌副本 = 第二处真源** | 已拍同批改（§3.6） |
+| 3 | **`WindowTraits` 内嵌副本 = 第二处真源** | ✅ **已消除（`C94` = `X6`）**：改持 `ref_ptr<Settings>`，`RenderSettings` 成为链上的 `"render"` 段 ⇒ "代码提供的默认值"只剩块内那一份 |
 | 4 | **开关语义** | 已拍**构造快照**（§3 `A2`）；**改配置 = 重建或显式 re-apply** |
 | 5 | **零扰动是硬约束** | 不带配置文件 / 不设环境变量 ⇒ **既有 108 条门禁逐位不变**（构造性） |
 | 6 | ⚠️ **真正的不可逆项 = 段名（`X2`）** | 段名 = **对外契约**；`X1` 的改名**不破坏任何已落盘产物**（§3.1）⇒ **谨慎应放在 `X2` 上** |
@@ -299,7 +302,7 @@ template<typename T> concept SettingBlock = requires {
 | **C0** | **探针** ✅ **已完成（2026-10-15）**：`P1`（落域 × 敞口）· `P3`（io 改名影响面）；`P2` **不再需要** | 结论见 §9.3-B / §3.1 | — |
 | **C1** | ✅ **已落地（2026-10-15，`C91`）**：新 `config` 域 + `Settings`（`derive` / 链 / 文本层）+ 名字表 + 编译期把关（§3.2）；✅ `set<T>` / `find<T>` 的**类型化**接口已随 `C92` 落地（见下行） | 判据 3（不污染父层）✅ `asg_config` 组全绿 | 0.5~1 天 |
 | **C2** | ✅ **已落地（2026-10-15，`C92`）**：① **JSON 版 `Input`/`Output`**（`io/json_{input,output}.{h,cpp}`，与 ascii/binary 并列；PIMPL ⇒ **敞口未扩**；键序**字典序**）· ② **`set<T>` / `find<T>`**（`find` = **逐键合并**，§4.3）· ③ **`config::Configuration`**（env / 文件 / CLI 三层收集 → `build()` 组链；**输入语法见 §3.7**）· ④ `io::split_json_sections` 拆段（顶层段名 → 段文本） | 判据 1（含 must-differ）✅ · 判据 2 ✅ · 判据 3 ✅ · 判据 4 ✅（名字表 + `unconsumed_keys`） | **2~2.5 天**（实际 ≈1.5 天） |
-| **C3** | 🟡 **落一半（`C93`）**：✅ `TrackballSettings` 块（段名 `"trackball"`）+ `Trackball::apply_options` / `capture_options`（**判据 2 在消费者侧已钉住**，含两条实现口径 = §3.3）；⬜ `WindowTraits::render_settings` 改持 `ref_ptr<Settings>`（§3.6）+ **示例主循环样板**（三份 `parse_backend` 收成一份） | 判据 2（消费者侧）✅ · 示例行为不变 **待续** | 1~1.5 天（已用 ≈0.5 天） |
+| **C3** | ✅ **已落地（`C93` + `C94`）**：① `TrackballSettings` 块（段名 `"trackball"`）+ `Trackball::apply_options` / `capture_options`（**判据 2 在消费者侧已钉住**，含两条实现口径 = §3.3）；② **`X6`**（`C94`）：`RenderSettings` 补 `read`/`write` + `ASG_API`（**真配置块**）+ `WindowTraits::render_settings` 改持 `ref_ptr<Settings>` + `RenderEngine::initialize*` 收链并**构造期读一次**（空链 ⇒ 块内默认值 ⇒ 零扰动**构造性**）+ `scene_diff` / `upload_stress` / 三个示例改道。⬜ **仅余**：示例主循环样板（三份 `parse_backend` 收成一份；落点待定） | 判据 2（消费者侧）✅ · 非 GPU 22/22 + GPU 子集 20/20 ✅ | 1~1.5 天（已用 ≈1 天） |
 | **C4** | **顺带收口**：`V6.15` 4 个孤儿字段（给消费者 or 删；两个坐标字段**成对**）+ `V6.12` ③ 缩放下限 | 门禁不变 + 一条断言 | 0.5~1 天 |
 | **C5** | **判据固化 + 文档回写** | 整组门禁全绿 + 新单测进非 `gpu` 组 | 0.5 天 |
 | **C6** | **io 改名 `IoOptions`**（§3.1；**可独立推进**，不依赖 `C1`~`C5`） | 全仓改名后四端示例行为不变 + 门禁全绿 | 0.5~1 天 |
@@ -388,6 +391,11 @@ template<typename T> concept SettingBlock = requires {
 §4.3（逐键合并）/ §3.7（输入语法）/ §3.4·§6 风险 2·§9.3-B3（JSON 后端已落地）/ §9.3-C6~C8（结清）·
 `AGENTS.md`（io 域行 + 目录树加 JSON 格式；config 域行加 `Configuration`）· `CHANGELOG` `C92` ·
 `roadmap_v6.md` `V6.16` 行 · `docs/README.md` 状态列。
+
+**`C3`（`C93` + `C94`）追加回写**：`decisions.md` `D106` 落地进展 · 本页 §0 状态块 / §5 第二消费者行 /
+§6 风险 3（顺带修掉悬空的 §3.6 引用）/ §8 `C3` 行 / §10.2 · `CHANGELOG` `C93` · `C94` ·
+`roadmap_v6.md` `V6.16` 行 · `docs/README.md`（决策上界 `D105` → `D106` 订正 + 状态列）·
+`planning/msaa.md`（`M3` 行修订 + §11 入口表）· `verification/msaa.md` §5.2。
 
 **`C3`（`C93`）追加回写**：`decisions.md` `D106` 落地进展 + 余步 · 本页 §0 状态 / **§3.3（块须 `ASG_API` + `Window` 完整类型两条实现口径）** /
 §5（Trackball 已接 5 项、12 键位待接）/ §8 拆步 `C3` · `CHANGELOG` `C93` · `roadmap_v6.md` / `docs/README.md`。

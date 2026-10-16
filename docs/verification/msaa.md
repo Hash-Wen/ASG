@@ -223,7 +223,8 @@ is totally broken"，issue **#124**，见 `planning/msaa.md` §3.5.5 发现 B）
 ## 5.2 窗口路径（生产引擎）实测（2026-10-13，`C75`）
 
 **与 §4.2 的区别**：§4.2 是 **DG 层探针**（`msaa_probe --window`，能读回后备缓冲 ⇒ 有逐像素判据）；本节是
-**生产引擎**的窗口路径（`asg::Viewer` + `WindowTraits::render_settings.sample_count`），**没有读回通道**
+**生产引擎**的窗口路径（`asg::Viewer` + 配置链的 `"render"` 段 `sample_count`；`V6.16` `X6` 起
+`WindowTraits::render_settings` 持 `ref_ptr<Settings>`），**没有读回通道**
 ⇒ 只有"是否真的开了"的启动指纹 + 无错，**没有逐像素判据**（明确接受的边界，见 `planning/msaa.md` §13 `5`）。
 
 | 目标 | 命令 | 四端实测（D3D11 / D3D12 / Vulkan / OpenGL） |

@@ -69,6 +69,7 @@
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/settings.h>
 #include <asg/core/array.h>
 #include <asg/core/array2d.h>
 #include <asg/io/file_system.h>
@@ -88,6 +89,7 @@
 #include <asg/nodes/node.h>
 #include <asg/state/light.h>
 #include <asg/state/material.h>
+#include <asg/state/render_settings.h>
 #include <asg/state/sampler.h>
 
 #include <GLFW/glfw3.h>
@@ -2176,10 +2178,11 @@ int main(int argc, char* argv[])
         // 同时也满足"每个引擎只建一次、渲染完它全部视角"（约束 ①）。
         auto engine_holder = std::make_unique<asg::RenderEngine>(backend);
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
-        asg::RenderSettings settings;
-        settings.sample_count = opts.sample_count;
+        // v6 V6.16（X6）：设置走配置链的 `"render"` 段（`Settings::set` = 整段替换该层）。
+        auto render_settings = asg::Settings::create();
+        render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count});
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
-                                                 static_cast<uint32_t>(opts.worker_threads), settings))
+                                                 static_cast<uint32_t>(opts.worker_threads), render_settings))
         {
             asg::error("[scene_diff] {} initialize_offscreen failed", tag);
             render_failed = true;

@@ -185,3 +185,47 @@ TEST_CASE("config/settings.h 逐键合并：原始输入层只设部分键", "[c
     // TypedBlock 的成员默认值 "default" ⇒ 本断言即该语义细化的牙齿。
     REQUIRE(merged->label == std::string{"from_base"});
 }
+
+TEST_CASE("config/settings.h RenderSettings 块往返（X6）+ 链空 = 块内默认值", "[config][settings][render]")
+{
+    // --- 零扰动哨兵 ---------------------------------------------------------
+    // 链为空 / 链上没有 `"render"` 段 ⇒ 消费者回**块内成员默认值**；这三个值就是
+    // `V6.4`（1×）/ `M3a`（自动 worker）/ `M3b`（不限额度）的"关"档 ⇒ 零扰动是构造性的。
+    const asg::RenderSettings defaults{};
+    REQUIRE(defaults.sample_count == 1);
+    REQUIRE(defaults.prep_workers == 0);
+    REQUIRE(defaults.upload_budget_per_frame == 0);
+
+    auto root = asg::Settings::create();
+    REQUIRE_FALSE(root->find<asg::RenderSettings>().has_value()); // 不静默回落到默认值
+
+    // --- 往返：整段写 → 逐字段读回 ------------------------------------------
+    // `JsonOutput` 用 `std::map` 收集 ⇒ 键序**字典序**（与块的书写顺序无关）⇒ 可做字节级断言。
+    root->set(asg::RenderSettings{.sample_count = 4, .prep_workers = 2, .upload_budget_per_frame = 8});
+    REQUIRE(root->find_block_text("render") ==
+            std::optional<std::string>{R"({"prep_workers":2,"sample_count":4,"upload_budget_per_frame":8})"});
+
+    const auto loaded = root->find<asg::RenderSettings>();
+    REQUIRE(loaded.has_value());
+    REQUIRE(loaded->sample_count == 4);
+    REQUIRE(loaded->prep_workers == 2);
+    REQUIRE(loaded->upload_budget_per_frame == 8);
+
+    SECTION("must-differ：改一个键 ⇒ 文本必须不同（防\"相等\"假通过）")
+    {
+        auto other = asg::Settings::create();
+        other->set(asg::RenderSettings{.sample_count = 2});
+        REQUIRE(other->find_block_text("render") != root->find_block_text("render"));
+    }
+
+    SECTION("逐键合并：上层只给一个键 ⇒ 其余键来自下层（非块内默认值）")
+    {
+        auto cli = root->derive();
+        cli->set_block_text("render", R"({"sample_count":2})");
+        const auto merged = cli->find<asg::RenderSettings>();
+        REQUIRE(merged.has_value());
+        REQUIRE(merged->sample_count == 2);
+        REQUIRE(merged->prep_workers == 2);            // 来自下层（≠ 块内默认 0 ⇒ 有判别力）
+        REQUIRE(merged->upload_budget_per_frame == 8); // 同上
+    }
+}

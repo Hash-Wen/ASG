@@ -125,8 +125,15 @@ int main(int argc, char* argv[])
     // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定（默认 OpenGL）。
     auto viewer = asg::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
-    // v6 V6.4：MSAA 走 `WindowTraits::render_settings`（引擎级渲染设置的载体）。
-    viewer->window_traits().render_settings.sample_count = parse_msaa(argc, argv);
+    // v6 V6.4 / V6.16（X6）：MSAA 走配置链的 `"render"` 段（`WindowTraits::render_settings`
+    // 持 `ref_ptr<Settings>`）。链默认空 ⇒ 引擎回 `RenderSettings` 的成员默认值（1× = 零扰动）
+    // ⇒ 只在显式要更高档位时才建链。
+    if (const uint32_t msaa = parse_msaa(argc, argv); msaa > 1)
+    {
+        auto render_settings = asg::Settings::create();
+        render_settings->set(asg::RenderSettings{.sample_count = msaa});
+        viewer->window_traits().render_settings = render_settings;
+    }
     viewer->set_view(camera, build_scene());
 
     // B3：注册事件处理器——CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。

@@ -66,6 +66,7 @@
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/settings.h>
 #include <asg/core/array2d.h>
 #include <asg/io/file_system.h> // exe 目录兜底：executable_file_path / file_exists（与 model_viewer 同款）
 #include <asg/io/gltf_reader_writer.h> // `--model`：真实底场景走库内原生 glTF 读器
@@ -81,6 +82,7 @@
 #include <asg/nodes/group.h>
 #include <asg/state/image.h>
 #include <asg/state/light.h>
+#include <asg/state/render_settings.h>
 
 #include <GLFW/glfw3.h>
 #if defined(_WIN32)
@@ -793,11 +795,14 @@ int main(int argc, char** argv)
     // ── 引擎：同一时刻只活一个（GL 上多引擎常驻本就不受支持，见
     //    troubleshooting/gl_backend.md §8.14；本工具本就是单引擎）──────────────────
     asg::RenderEngine engine(opts.backend);
-    asg::RenderSettings settings;
-    settings.prep_workers = opts.prep_workers;          // 未传 = 0 = 自动（M3a 的收益默认生效）
-    settings.upload_budget_per_frame = opts.budget;     // 未传 = 0 = 不限（M3b 的零扰动基线）
+    // v6 V6.16（X6）：设置走配置链的 `"render"` 段（`Settings::set` = 整段替换该层）。
+    auto render_settings = asg::Settings::create();
+    render_settings->set(asg::RenderSettings{
+        .prep_workers = static_cast<uint32_t>(opts.prep_workers), // 未传 = 0 = 自动（M3a 的收益默认生效）
+        .upload_budget_per_frame = static_cast<uint32_t>(opts.budget), // 未传 = 0 = 不限（M3b 的零扰动基线）
+    });
     if (!engine.initialize_offscreen(opts.width, opts.height, window_handle_of(gl_window), /*num_worker_threads=*/0,
-                                    settings))
+                                    render_settings))
     {
         asg::error("[upload_stress] {} initialize_offscreen({}x{}) failed", tag, opts.width, opts.height);
         if (gl_window != nullptr)

@@ -93,6 +93,7 @@ add_library(asg SHARED
     state/sampler.cpp
     state/material.cpp
     state/light.cpp
+    state/render_settings.cpp
     ui/keyboard.cpp
     app/camera.cpp
     app/close_handler.cpp

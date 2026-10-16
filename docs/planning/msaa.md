@@ -208,7 +208,7 @@
 | **M0** ✅ | **默认开启吗？** | **默认关闭（`sample_count = 1`）** —— 与 VSG（`WindowTraits::samples` 默认 `VK_SAMPLE_COUNT_1_BIT`）和 three.js（`antialias` 默认 `false`）一致；且"零扰动"是本项目的硬约束。**库默认关 = 把"开"的决定权交给消费方** |
 | **M1** ✅ | 范围：只做**离屏路径**，还是**同时做窗口路径**？ | **两步走** —— **先离屏**（可机器判定、无窗口依赖、直接服务对拍），**窗口路径作为第二步**（省 ≈0.5 天，且避免 D3D typeless 特例一开始就混进来） |
 | **M2** ✅ | 档位：只支持 `1 / 4`，还是任意 `1/2/4/8`？ | **采用 DG 官方口径**（§3.5.2）：颜色 ∩ 深度 `SampleCounts` 交集 + 优先 4 → 再 2 → 否则回落 1 并 `warn`。**只硬编码 `1 / 4` 两档**，能力查询仅用于**校验/回落**（PSO 变体数 **×2** 封顶） |
-| **M3** ✅ | 配置落点（见 §10） | **`RenderSettings{sample_count}` 值类型**，挂 `WindowTraits::render_settings`（窗口入口）+ `initialize_offscreen(..., settings)` 形参（离屏入口）。**不挂 `View`**（MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有；多视图时挂 `View` 会产生"同一靶两个采样数"的歧义） |
+| **M3** ✅ | 配置落点（见 §10） | **`RenderSettings{sample_count}` 值类型**，挂 `WindowTraits::render_settings`（窗口入口）+ `initialize_offscreen(..., settings)` 形参（离屏入口）。（⚠️ **`V6.16` `X6` 修订**：两处都改持 **`ref_ptr<Settings>` 配置链**，`RenderSettings` 成为链上的 `"render"` 段 —— 现行入口表见 §11）**不挂 `View`**（MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有；多视图时挂 `View` 会产生"同一靶两个采样数"的歧义） |
 | **M4** ✅ | `render_to_image` / `render_frame` 是否**始终**走 resolve 分支？ | **否** —— 仅 `sample_count > 1` 进 ⇒ 零扰动是**构造性**的（`P4` 已实测佐证：1× 档逐位不变） |
 | **M5** ✅ | ~~若 `P1` 发现四端 **sRGB resolve 语义不一致**：以某端为准 + 容差，还是统一到线性空间？~~ | ✅ **已随 `P1` 自动关闭**（四端全部线性空间、一致）⇒ **无需处置**，不引入"以某端为准"的容差 |
 
@@ -240,8 +240,8 @@ struct RenderSettings
 
 | 入口 | 形态 |
 |---|---|
-| **窗口路径** | `WindowTraits::render_settings` —— 用户端 `viewer.window_traits().render_settings.sample_count = 4;`（对齐既有 `window_traits()` 风格，一行） |
-| **离屏路径** | `initialize_offscreen(width, height, hwnd_for_gl, threads, const RenderSettings& settings = {})` —— **离屏不走 `WindowTraits`**（`scene_diff` 直连 `RenderEngine`），故必须独立入口 |
+| **窗口路径** | `WindowTraits::render_settings` —— ⚠️ **`V6.16` `X6` 起它持 `ref_ptr<Settings>`（配置链）**：用户端 `auto s = asg::Settings::create(); s->set(asg::RenderSettings{.sample_count = 4}); viewer->window_traits().render_settings = s;`（链空 = 块内默认值 = 1× ⇒ 零扰动构造性） |
+| **离屏路径** | `initialize_offscreen(width, height, hwnd_for_gl, threads, ref_ptr<const Settings> settings = {})` —— **离屏不走 `WindowTraits`**（`scene_diff` 直连 `RenderEngine`），故必须独立入口；`X6` 后同样收配置链 |
 | **工具** | `scene_diff --msaa 4` / `viewer --msaa 4` |
 
 ⚠️ **不挂 `View`**：MSAA 是**渲染靶**属性，靶由 `RenderEngine` 拥有（窗口交换链 or 离屏靶）；挂 `View` 会在多视图时产生"同一个靶、两个采样数"的歧义。

@@ -1,10 +1,5 @@
 #pragma once
 
-#include <cstdint>
-
-namespace asg
-{
-
 // ---------------------------------------------------------------------------
 // RenderSettings
 //
@@ -13,15 +8,35 @@ namespace asg
 // 膨胀时的收纳位（对齐 vsg::WindowTraits 的承载方式）。
 //
 // 为什么在 state 域而非 app 域：
-//   - 该类型的**消费方是 backend 域**（`RenderEngine::initialize*` 的形参、PSO 的
+//   - 该类型的**消费方是 backend 域**（`RenderEngine::initialize*` 的构造期快照、PSO 的
 //     SmplDesc 来源），而 app 域**依赖** backend 域（`window_traits.h` include
 //     `render_engine.h`）⇒ 放进 app 会造成方向倒置（backend → app）。
 //   - 它本身是零依赖纯数据（同 vsg/state 下的 MultisampleState），backend / app 都可就近取用。
 //
-// 单一真源：本结构只做**携带**（`WindowTraits::render_settings` / `initialize_offscreen`
-// 形参）；实际生效值（能力协商后的结果）存放在 `RenderEngine::Impl` 内，见 V6.4 的 `M3`。
+// `V6.16`（`X6`）起它同时是**配置块**（`decisions.md` `D106` 口径 ③）：纯值类型 struct +
+// 短名 `k_options_name` + 成员 `read`/`write` ⇒ 由 `Settings` 链承载
+// （`WindowTraits::render_settings` 与 `RenderEngine::initialize*` 都改持
+// `ref_ptr<const Settings>`）。
+//
+// 单一真源：块内**成员默认值**就是"代码提供的默认值" —— 链的默认层留空、`find<T>()` 返
+// `nullopt` ⇒ 消费者回块内默认值（`V6.16` 的 `C8` 口径）⇒ 不产生"第二处真源"。实际生效值
+// （能力协商后的采样数）仍存放在 `RenderEngine::Impl` 内，见 V6.4 的 `M3`。
 // ---------------------------------------------------------------------------
-struct RenderSettings
+
+#include <asg/export.h>
+
+#include <cstdint>
+
+namespace asg
+{
+
+class Input;
+class Output;
+
+// ⚠️ `ASG_API` 是必需的：块的 `read`/`write` 是"类内声明 + 自己 `.cpp` 定义"的 out-of-line
+//    符号（同 `app/trackball_settings.h`，实测漏导出会 `LNK2019`）。它**不改变**"纯值类型
+//    struct、无基类、可聚合初始化"这一形态（导出宏只管 DLL 符号）。
+struct ASG_API RenderSettings
 {
     // 配置块稳定短名（`decisions.md` **D106** 口径 ②；**同时是 JSON 段名 = 对外契约**）。
     // 已登记于 `config/block_names.h` 的集中名字表 ⇒ `SettingBlock<RenderSettings>` 成立。
@@ -52,6 +67,12 @@ struct RenderSettings
     //   - **GL 路径不生效**：它的贴图走整张 `Texture2DArray` 重建、且创建与搬运都在渲染线程
     //     ⇒ 剪细分批只会让重建次数变多（GL 侧剩余成本归 `M5`）；GL 上的额度被显式忽略并记一条日志。
     uint32_t upload_budget_per_frame = 0;
+
+    // 配置块的编解码（`HasReadWrite` 自动分发；定义在 `src/state/render_settings.cpp`）。
+    // ⚠️ 键缺失 = 保持成员现值（`Input::read` 先 match 再读，值约定 §4.2 第 3 条）⇒ 直接以
+    //    成员作入参即天然实现"缺失 = 保持块内默认值"。
+    void read(Input& input);
+    void write(Output& output) const;
 };
 
 } // namespace asg

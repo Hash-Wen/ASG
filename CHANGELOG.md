@@ -14,6 +14,22 @@
 
 ---
 
+## [v6 C94] `V6.16` `C3` 后半（`X6`）：`WindowTraits::render_settings` 改持配置链 + `RenderSettings` 成为真配置块
+
+**日期**：2026-10-16 ｜ **性质**：**代码**（`state` 域 +1 源；`app` / `backend` 公共签名换类型；三个示例 + 两个验证工具改道）。门禁数**不变** = 108（新用例归入既有 `asg_config` 组）。依据 = `decisions.md` **D106** 口径 ⑥（`X6`）。
+
+1. **`RenderSettings` 补 `read`/`write` + `ASG_API`**（新 `src/state/render_settings.cpp`）：此前它只有 `k_options_name` —— `SettingBlock` concept 成立但**进不了链**（`set<T>` / `find<T>` 要调 `write` / `read`）⇒ 现在是**真配置块**（3 个键；键序字典序）。
+2. **`WindowTraits::render_settings`：内嵌 `RenderSettings` 副本 → `ref_ptr<Settings>`**（`X6`）：**默认空** ⇒ 链上没有 `"render"` 段 ⇒ 引擎回块内**成员默认值**（1× / 自动 worker / 不限额度）⇒ **零扰动仍是构造性的**（与"恒定 `1`"同一种论证，不靠测）。⇒ 消掉"第二处真源"（"代码提供的默认值"只有块内那一份）。
+3. **`RenderEngine::initialize*` 最后一个形参 → `ref_ptr<const Settings>`**：链在**构造期读一次**（`A2` 构造快照），解析出 `settings_block` 后按原路径使用（`prep_pool.set_workers` / `upload_budget_per_frame_` / `negotiate_sample_count`）—— **既有调用方一行不改也是原行为**（空链）。**不加** `apply_options` / `capture_options`：无消费者不补（设计页 §5「明确不做」），回来条件 = 出现运行期改配置或回读需求。
+4. **改道的调用方**：`viewer` / `model_viewer`（两处）/ `scene_diff` / `upload_stress` —— 一律"建 `Settings` 链 → `set(RenderSettings{...})` → 交给引擎"；示例只在显式要 >1× 时才建链（零配置路径保持**空链**）。
+5. **验收**：全量构建通过；非 GPU 组 **22/22**（含新增 `RenderSettings` 块往返 + 零扰动哨兵 + must-differ + 逐键合并）；GPU 子集 `gpu_rg_*` + `gpu_msaa_*`（含 `*_window`）**20/20**（79.5 s）。
+
+⚠️ **`C3` 尚余**：示例主循环样板（三份 `parse_backend` 收成一份；落点待定）—— 之后是 `C4`（`V6.15` 孤儿字段 + `V6.12` ③ 缩放下限）/ `C5`（判据固化 + 文档回写）/ `C6`（io 改名 `IoOptions`）。
+
+**详见**：`planning/config_options.md` §3 / §5 / §8；`decisions.md` **D106**。
+
+---
+
 ## [v6 C93] `V6.16` 配置机制**首个真消费者**：`TrackballSettings` + Trackball 配置入口（`C3` 前一半）
 
 **日期**：2026-10-15 ｜ **性质**：**代码**（`config` 名字表 +1 段；`app` 域新增块与两个配置入口；门禁数**不变** = 108，新用例归入既有 `asg_app` 组）。依据 = `decisions.md` **D106** 口径 ⑤。

@@ -6,10 +6,12 @@
 
 #include <asg/backend/record_traversal.h>
 #include <asg/app/view.h>
+#include <asg/config/settings.h>
 #include <asg/core/array2d.h>
 #include <asg/io/logger.h>
 #include <asg/maths/vec4.h>
 #include <asg/state/image.h>
+#include <asg/state/render_settings.h>
 
 #include "dg_context.h"
 #include "draw_item.h"
@@ -674,7 +676,7 @@ RenderEngine::RenderEngine(Backend backend) : impl_(std::make_unique<Impl>(backe
 RenderEngine::~RenderEngine() = default;
 
 bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync,
-                              uint32_t num_worker_threads, const RenderSettings& settings)
+                              uint32_t num_worker_threads, ref_ptr<const Settings> settings)
 {
     if (impl_->initialized)
     {
@@ -684,6 +686,12 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // DG 引擎创建/枚举期会输出大量 info（如 Vulkan layers/extensions 清单）；在首个
     // 引擎创建前接管其日志回调，按 severity 映射进 asg Logger（info 默认隐藏）。
     install_dg_log_redirect();
+
+    // v6 V6.16（`X6`）：配置链在**构造期读一次**（口径 = 构造快照，`decisions.md` `D106` 的 `A2`）。
+    //   链为空 / 链上没有 `"render"` 段 ⇒ `find` 返 `nullopt` ⇒ 用 `RenderSettings` 的**成员
+    //   默认值**（1× / 自动 worker / 不限额度）⇒ 零扰动是**构造性**的（不靠测）。
+    const RenderSettings settings_block =
+        settings ? settings->find<RenderSettings>().value_or(RenderSettings{}) : RenderSettings{};
 
     // v6 V6.4（MSAA）：请求档位在此**只记录**，能力协商必须等设备就绪（见下方 negotiate）。
 
@@ -704,11 +712,11 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
 
     // v6 V6.3 M3a：CPU 准备并行度（`0` = 自动 / `1` = 串行 / `N` = N）。四端**都**适用 ——
     // 准备阶段是纯数据（不碰设备），GL 的"worker 不能建资源"约束不影响它（§9 ① vs ②）。
-    impl_->prep_pool.set_workers(settings.prep_workers);
+    impl_->prep_pool.set_workers(settings_block.prep_workers);
 
     // v6 V6.3 M3b：分帧额度（`0` = 不限 = 默认 = 现状）。**必须在下方 create_* 之前**（
     // `create_traversal` 装配 DgContext 时读它，路径构造期抄走）。
-    impl_->upload_budget_per_frame_ = settings.upload_budget_per_frame;
+    impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
 
     bool ok = false;
     switch (impl_->backend)
@@ -748,7 +756,7 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
 
     // v6 V6.4（MSAA）：设备已就绪 ⇒ 能力协商（颜色 ∩ 深度 SampleCounts，优先 4 → 再 2 →
     // 否则 1 并告警）。窗口路径同样走这条口径（`M2`），协商结果与 PSO 采样数**同源**。
-    impl_->sample_count_ = impl_->negotiate_sample_count(settings.sample_count);
+    impl_->sample_count_ = impl_->negotiate_sample_count(settings_block.sample_count);
     target_desc.sample_count = impl_->sample_count_;
 
     // 窗口路径开 MSAA 的**唯一**手段：自建多采样靶（交换链图像是单采样）⇒ 帧内 resolve 回
@@ -790,7 +798,7 @@ UserShaderState RenderEngine::user_shader_state(const std::string& shader_file) 
 }
 
 bool RenderEngine::initialize_offscreen(int width, int height, void* native_window_handle_for_gl,
-                                        uint32_t num_worker_threads, const RenderSettings& settings)
+                                        uint32_t num_worker_threads, ref_ptr<const Settings> settings)
 {
     if (impl_->initialized)
     {
@@ -798,6 +806,10 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     }
 
     install_dg_log_redirect();
+
+    // v6 V6.16（`X6`）：配置链在**构造期读一次**（同窗口路径；口径 = 构造快照，`decisions.md` `D106` 的 `A2`）。
+    const RenderSettings settings_block =
+        settings ? settings->find<RenderSettings>().value_or(RenderSettings{}) : RenderSettings{};
 
     // E.1b/c：OpenGL 无 deferred context，忽略 threads；其余后端在引擎创建时预分配。
     impl_->requested_worker_threads = 0;
@@ -815,9 +827,9 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     }
 
     // v6 V6.3 M3a：CPU 准备并行度（同窗口路径；离屏工具 `A` 靠它做串行/并行 A/B）。
-    impl_->prep_pool.set_workers(settings.prep_workers);
+    impl_->prep_pool.set_workers(settings_block.prep_workers);
     // v6 V6.3 M3b：分帧额度（同窗口路径；`0` = 不限 = 默认）。早于下方 create_*（同窗口路径）。
-    impl_->upload_budget_per_frame_ = settings.upload_budget_per_frame;
+    impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
 
     bool ok = false;
     switch (impl_->backend)
@@ -845,7 +857,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
 
     // v6 V6.4（MSAA）：设备已就绪 ⇒ 一次性完成能力协商（颜色 ∩ 深度 SampleCounts，优先 4 →
     // 再 2 → 否则 1 并告警），结果写入 sample_count_（**单一真源**）——离屏靶与 PSO 都读它。
-    impl_->sample_count_ = impl_->negotiate_sample_count(settings.sample_count);
+    impl_->sample_count_ = impl_->negotiate_sample_count(settings_block.sample_count);
 
     impl_->sync_interval = 1; // 离屏不 Present，SyncInterval 无实际作用
     impl_->offscreen = true;

@@ -312,7 +312,13 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
         traits.backend = slots[i].backend;
         traits.title = base_title;
         traits.num_worker_threads = worker_threads; // E.1b：OpenGL 后端内部忽略
-        traits.render_settings.sample_count = msaa; // v6 V6.4：四端同值（各自协商回落）
+        // v6 V6.4 / V6.16（X6）：MSAA 走配置链的 `"render"` 段（链空 = 块内默认值 = 1× ⇒ 零扰动）。
+        if (msaa > 1)
+        {
+            auto render_settings = asg::Settings::create();
+            render_settings->set(asg::RenderSettings{.sample_count = msaa});
+            traits.render_settings = render_settings;
+        }
 
         auto win = asg::Window::create(traits);
         if (!win || !win->valid())
@@ -519,7 +525,13 @@ int main(int argc, char* argv[])
     auto viewer = asg::Viewer::create();
     viewer->window_traits().backend = parse_backend(argc, argv);
     viewer->window_traits().num_worker_threads = worker_threads;
-    viewer->window_traits().render_settings.sample_count = msaa; // v6 V6.4（`--msaa N`）
+    // v6 V6.4 / V6.16（X6）：`--msaa N` 走配置链的 `"render"` 段（链空 = 块内默认值 = 1×）。
+    if (msaa > 1)
+    {
+        auto render_settings = asg::Settings::create();
+        render_settings->set(asg::RenderSettings{.sample_count = msaa});
+        viewer->window_traits().render_settings = render_settings;
+    }
     auto view = asg::View::create(camera, scene);
     // v5 G3：`--env` / `--env-intensity` 在此生效（四端同一条 IBL 路径）。
     attach_default_lights(*view, environment, env_intensity);
