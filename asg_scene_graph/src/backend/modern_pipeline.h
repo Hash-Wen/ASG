@@ -84,6 +84,15 @@ public:
     {
         return pso_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
     }
+
+    // 实例化版内置 PSO（v6 `V6.5` 步 2，路线 A）：输入布局多三个**逐实例率**元素（槽 1，stride 40）
+    // ⇒ 必须与顶点布局分开建档（输入布局是 PSO 维度），但**单列一张表**而**不**进 `pso_` 的
+    // [双面][透明] 矩阵做乘性膨胀（键仍只有这两维，见 `planning/instancing.md` §5 待核项的定论）。
+    // 只有内置 VS（`record_instanced.hlsl`）配得上它 —— 逐实例属性只喂内置 VS（`I3`）。
+    Diligent::IPipelineState* pso_instanced(bool double_sided, bool transparent = false) const noexcept
+    {
+        return pso_instanced_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
+    }
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
     // 多光源数组缓冲（v5 G2 收尾；布局见 backend/light_array.h）。
@@ -188,9 +197,10 @@ public:
 private:
     // 创建 PSO（显式指定 VS 与 PS 与**剔除模式**）：内置 PSO 传内置两者；T2a 传内置 VS + 用户 PS；
     // T2b 传用户 VS + 用户 PS。`double_sided` 决定 CullMode（见 material_util.h）。失败返回空。
+    // `instanced`：输入布局额外带三个逐实例率元素（槽 1）⇒ 只给内置实例化 PSO 用。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> create_pso(Diligent::IShader* vs, Diligent::IShader* ps,
                                                                  bool double_sided, bool transparent,
-                                                                 const char* name);
+                                                                 const char* name, bool instanced = false);
 
     // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
     // 见本文件顶部三条约束）。失败返回空。
@@ -203,8 +213,12 @@ private:
 
     // 内置 PSO：[是否双面][是否透明]（透明档 = BLEND，见 pso() 注释）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][2];
+    // 内置**实例化** PSO：同两维键，但输入布局多三个逐实例率元素（见 pso_instanced() 注释）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_instanced_[2][2];
     // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
+    // 内置**实例化** VS（`record_instanced.hlsl` 的 VS 区；PS 与普通档共用同一编译产物）。
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced_shader_;
     // 用户着色程序 PSO 缓存：key = (**shader 文件名**, 是否双面, 是否透明)——两者都是 PSO 状态，
     // 同一 shader 的各组合各需一份 PSO。
     std::map<std::tuple<std::string, bool, bool>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>> user_psos_;

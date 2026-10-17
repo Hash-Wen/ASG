@@ -26,6 +26,7 @@
 | `ddx_convention.md` | `ddx / ddy` 四端**导数约定**实测：GL 的 `ddy` 整体取反（D3D/VK 为 y 向下）+ MSAA 4× 一致性 + 对步 2 TBN 的处置与复核触发条件 |
 | `msaa.md` | **MSAA 语义（四端实测）**：`P1` sRGB 靶 resolve 空间（四端线性）/ `P2` 多采样深度靶 / `P3` **窗口路径**（默认 FBO）+ 两条实现硬约束 / `P4` 读回口径（非边缘逐位相同）/ **`P4-window` 窗口路径读回口径**（§4.2）+ 生产路径 §5.1 |
 | `upload_probe.md` | **资源上行线程安全 / 成本（四端实测，v6 `V6.3` 的 `P0` 硬前置）**：`CreateBuffer`/`CreateTexture` **并发创建**可行性（D3D11/D3D12/VK 可行 + 真读回内容校验；**GL 结构性不可行** ⇒ 只走路线 A）+ 路线 A/B 加速比 + deferred context 搬运可行性 + 探针两个踩坑 |
+| `instancing.md` | **实例化（`EXT_mesh_gpu_instancing`）四端能力面（v6 `V6.5` 的 `I0` 硬前置）**：⭐ **同 PSO 连续两次实例化 draw、各换实例缓冲在四端都按 draw 生效 —— 含 GL**（⇒ `gl_backend.md` §8.3 的"不重放"限制**不含顶点缓冲** ⇒ GL 旁路粒度不必退化为"每 draw 一 PSO"）+ 逐实例元素像素级正确（**两个**逐实例槽）+ 带逐实例元素的 PSO 可用于非实例化 draw + 逐实例元素属 **PSO 维度**（非乘性膨胀）+ 归一化整型实例属性可用 + 规范原文（合成次序 `NodeWorld × Instance`、`extensionsRequired` 的 should 条款）与三方实现对照 |
 
 ---
 
@@ -103,19 +104,36 @@
 
 | 门禁组 | 内容 | 运行环境 | 谁跑 | 一条命令 |
 |---|---|---|---|---|
-| 单元 **6** 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / **`asg_app`** / **`asg_config`**） | Catch2 单测（`asg_app` = camera 缩放重算 + **Trackball 三键语义 / 视点 / Keyboard**，C32 / C37；`asg_config` = 配置链 / 派生不污染父层 + 块名编译期把关，**C91**） | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
-| external **12 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
+| 单元 **6** 条（`asg_all` / `asg_core` / `asg_io` / `asg_nodes` / **`asg_app`** / **`asg_config`**） | Catch2 单测（`asg_app` = camera 缩放重算 + **Trackball 三键语义 / 视点 / Keyboard**，C32 / C37；`asg_config` = 配置链 / 派生不污染父层 + 块名编译期把关，**C91**；+ **判据固化套件**（`block_judgement_test.cpp`：判据 1/4/5 按块跑 + 判据清单与名字表锁死，**`C98`**）） | **任意机器**（无 GPU） | 托管 CI（落地后）；现阶段 = 本机 | `ctest -R asg_` |
+| external **13 条**（`gltf_external_validate*`） | 官方 Khronos 校验器（对 `{Compat,*}` 档） | 任意机器 | 同上 | `ctest -R gltf_external` |
 | doc 2 条（`doc_changelog_length` / `doc_links`） | 文档篇幅上限 / 链接零悬空 | 任意机器 | 托管 CI | `ctest -R doc_` |
 | audit **2 条**（`repo_coupling_audit` / `asset_tracking_audit`） | 跨仓耦合（棘轮式豁免清单，**现 0 命中**）+ **资产入库**（构建要读的源码树文件必须在 git 里，现核对 126 个引用） | 任意机器（`asset_tracking_audit` 需 `.git`，否则明确跳过） | 托管 CI | `ctest -R "repo_coupling\|asset_tracking"` |
-| **gpu 86 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（**62 条 276.9 s**（2026-10-13）+ **`gpu_upload_stress_*` 5 条 ≈5.0 s** + **`gpu_upload_stress_release_*` 5 条 ≈2 s**（2026-10-14）+ **`gpu_upload_stress_prep_*` 4 条 ≈63 s**（2026-10-14；其中 **GL 那条判 `peak` ⇒ 3 轮 × 2 档 = 六次**完整运行（`C87` 判据加固，改前 21 s），其余 3 条各**两次**）+ **`gpu_upload_stress_budget_*` 5 条 + `..._bench_*` 3 条 ≈33 s**（2026-10-14；其中 4 条各跑**两次**完整运行）⇒ **84 条实测 358.5 s**（2026-10-14，`C86` 收口整组 84/84 全绿）；`C87` 后 `upload_stress` 22 条 93.9 s（改前 ≈46 s）；`C88` 后新增 `gpu_backface_*` 2 条 ≈23 s ⇒ **86 条实测 448.9 s**（2026-10-14，整组 **86/86** 全绿）；⚠️ 同日本机负载偏高时整跑 341.7 / 366.6 / 595.9 s（后者其中 `gpu_t2b` 整组连跑偶发红、单独重跑通过） |
+| **gpu 93 条（`-L gpu`）** | 四端对拍 / 探针 / 基准 | **仅本机 / 自托管**（**需 GPU**；托管 runner 无 GPU） | **用户本机手工** | `ctest -L gpu`（**62 条 276.9 s**（2026-10-13）+ **`gpu_upload_stress_*` 5 条 ≈5.0 s** + **`gpu_upload_stress_release_*` 5 条 ≈2 s**（2026-10-14）+ **`gpu_upload_stress_prep_*` 4 条 ≈63 s**（2026-10-14；其中 **GL 那条判 `peak` ⇒ 3 轮 × 2 档 = 六次**完整运行（`C87` 判据加固，改前 21 s），其余 3 条各**两次**）+ **`gpu_upload_stress_budget_*` 5 条 + `..._bench_*` 3 条 ≈33 s**（2026-10-14；其中 4 条各跑**两次**完整运行）⇒ **84 条实测 358.5 s**（2026-10-14，`C86` 收口整组 84/84 全绿）；`C87` 后 `upload_stress` 22 条 93.9 s（改前 ≈46 s）；`C88` 后新增 `gpu_backface_*` 2 条 ≈23 s ⇒ **86 条实测 448.9 s**（2026-10-14，整组 **86/86** 全绿）；⚠️ 同日本机负载偏高时整跑 341.7 / 366.6 / 595.9 s（后者其中 `gpu_t2b` 整组连跑偶发红、单独重跑通过） |
 | 演示出窗（四例，**非门禁**） | 画面正确性 = **人眼抽验** | 本机（需 GPU） | 用户 | `asg_examples` 四 exe（V5.3.3） |
+
+**条数更新（v6 `V6.5` `I0` 前置探针，2026-10-16）**：新增 `gpu_instancing_{d3d11,d3d12,gl,vk}` **4 条**
+（`instancing_probe`，四端**全绿**，实测 ≈**2.1 s**）⇒ **gpu 90 条 / 全量 112 条**。事实与判读见
+`verification/instancing.md`。
+
+**条数更新（v6 `V6.5` 步 1 = 实例化数据侧，2026-10-16，`C104`）**：新增 `external` 用例
+`gltf_external_validate_instancing` **1 条**（`numErrors = 0`，实测 ≈**0.5 s**）⇒
+**非 GPU 23 条 / 全量 113 条**（`gpu` **90** 不变；`C104` 整组复跑 `gpu` **90/90**（**408.3 s**）+ 非 GPU **23/23**）。
+判据见 `planning/instancing.md` §7-④。
+
+**条数更新（v6 `V6.5` 步 2 = 实例化绘制（现代三端），2026-10-16，`C106`）**：新增 **3 条** ——
+`gpu_instancing_diff`（现代三端 `--expect-draws 1`，判据 §7-①②）、`gpu_instancing_diff_meta`
+（`WILL_FAIL`，判据 §7-③ 元断言）、`gpu_instancing_diff_gl`（GL 展开档 vs VK 实例化档）⇒
+**`gpu` 93 条 / 非 GPU 23 条 / 全量 116 条**。实测：实例化档**提交 1 次**、展开档 **8 次**；
+同端 replica **`max = 0`（逐位相同）**；回归 `gpu_rg_{grid,materials}_t{0,4}` +
+`gpu_upload_stress_budget_meta` + `gpu_t1_params_identity` 全绿。判据与口径见
+`planning/instancing.md` §7「判据落地」+ §10.2。
 
 **两条硬约束**（均为实测教训）：
 
 1. **`gpu` 组不上托管 CI**（MD3）⇒ **CI 绿 ≠ 渲染没坏**；渲染回归**只能**由本机跑（四端对拍、探针、基准都在此）。
 2. **external 组需要 `gltf_validator.exe`**，且**缺失时不注册、不报警**（`CHANGELOG.md` **C26/C27/C28**）⇒
    关键环境用 `-DASG_GLTF_VALIDATOR=<绝对路径>` + `-DASG_REQUIRE_GLTF_VALIDATOR=ON`；
-   **对照基准：非 GPU 组 = 22 条**，出现 **10** 即"工具丢了"（= 22 − 12 条 `external` 官校用例**全不注册**）。
+   **对照基准：非 GPU 组 = 23 条**，出现 **10** 即"工具丢了"（= 23 − 13 条 `external` 官校用例**全不注册**）。
 
 **当前状态（2026-10-09）**：**托管 CI ⏸ 暂缓**（`decisions.md` **D99**，触发 = **Diligent 进入 vcpkg**）⇒
 表中"托管 CI"是**目标口径**，现阶段**全部在本机跑**。远端仓**已建**（**GitHub 私库 `Hash-Wen/ASG`**，`main` 已推；

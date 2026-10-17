@@ -14,6 +14,295 @@
 
 ---
 
+## [v6 C107] `V6.5` 步 3（路线 A）**GL 端**：不折入世界矩阵的实例化旁路（`V6.5` 实例化**四端齐**）
+
+**日期**：2026-10-17 ｜ **性质**：**功能（步 3 收口）+ 排障**（门禁条数不变：**116** = `gpu` **93** + 非 GPU **23**）。
+
+- **实例化版 GL VS**（`record_vs_gl_instanced.hlsl`，新）：顶点属性**局部**（不折入 world，N 个实例才能
+  共享同一份缓冲）+ 3 个**逐实例率** `float4`（槽 1，stride 48，`ATTRIB13/14/15`）承载 `W_i = parent·T·R·S`
+  的 4×3 部分（CPU 预乘）。GL 没 per-draw uniform 通道（不重放）⇒ 父级 `world` 无处可传、属性又只剩 3
+  余量（现 13 / 上限 16）⇒ **只能**整槽传矩阵。布局顶格 16 = `verification/instancing.md` P7 实测依据。
+- **实例矩阵缓冲**（`geometry_cache.h/.cpp`）：`ensure_instance_matrices` 逐实例打 `W_i` 4×3 行主序
+  （48 B/实例）；键含**父级 world 位模式**（与顶点缓冲的区别：合成结果含父级 ⇒ 父级变了要重打）；
+  脏检查 = 三 `ModifiedCount` + 实例数。
+- **绘制接线**（`scene_pipeline.cpp` / `gl_compat_path.cpp`）：惰性实例化 PSO 变体（多三个逐实例元素 +
+  另一支 VS）+ 槽 1 绑定 + `DrawIndexed(NumInstances = N)`；fail-closed（带自定义 shader 的几何 / 实例
+  缓冲未建 / PSO 建失败 ⇒ 跳过该 draw）。`GlCompatPath::supports_instancing()` ⇒ **`true`**。
+- **⚠️ 根因排障（本步最大坑）**：DG GL 后端的 HLSL→GLSL 转译（`HLSL2GLSLConverterImpl`）**不重写矩阵
+  构造器** ⇒ HLSL `float3x3(v0,v1,v2)` 按行填 vs GLSL `mat3x3` 按列填 ⇒ 转译后矩阵被**转置**、
+  `mul(a,p)` 算成 `aᵀ·p`（实例化档位置/法线全错、DG 零报错）。修复 = 该 VS 彻底去掉矩阵：world 逐分量
+  点积、法线走伴随矩阵点积。见 `troubleshooting/gl_backend.md` §8.18。
+- **验收**：`scene_diff --scene instanced --backends vk,d3d12,d3d11,gl` ⇒ 四端 `[replica] expanded vs
+  instanced` **`max=0` 逐像素相同**（强于 §7-② 预留的 ≤1 档）、`[cross-impl] vk vs gl max=1` ⇒ **PASSED**；
+  `ctest -R gpu_instancing` **7/7**（`gpu_instancing_diff` 现含 GL、`--expect-draws 1`；`gpu_instancing_diff_gl`
+  从"GL 展开档"升级为"GL 实例化档"）。回归：非实例化几何不碰新 VS ⇒ 既有 GL 画面零扰动。
+
+**回写**：`verification/instancing.md`（补 P6 规模档 / P7 矩阵整槽实测）· `troubleshooting/gl_backend.md`
+（§8.18 转置根因）· `planning/instancing.md`（§10 步 3 收口）· `planning/roadmap_v6.md`（`V6.5` 行）。
+
+**下一步**：`V6.5` 实例化四端齐 —— 余项按 `roadmap_v6.md` §C 批次 4 顺序（`V6.6` → `V6.7`）。
+
+---
+
+## [v6 C106] `V6.5` 步 2（路线 A）**阶段 C/D**：现代三端实例化接线落地（`V6.5` 步 2 完成）
+
+**日期**：2026-10-16 ｜ **性质**：**功能（步 2 收口）+ 门禁**（条数：**116** = `gpu` **93** + 非 GPU **23**）。
+
+- **实例缓冲**（`geometry_cache_modern.h/.cpp`）：逐实例 `T/R/S` 由 CPU 打包成**交错 40 B**（偏移 0/12/28）⇒
+  `USAGE_IMMUTABLE` 顶点缓冲，纳入几何缓存既有三件套（键 = 三数组数据指针 / 脏检查 = 三 `ModifiedCount`
+  + 实例数 / 保活 = 条目持数组）。与顶点缓冲的**关键差异**：逐实例数据是**可动数据** ⇒ 变了就重建，
+  **故意不进**分帧额度。新增 `find_instances`（**只查不建**）+ `InstanceProbe` 共用查询件（建/查同源算术）。
+- **绘制接线**（`modern_path.cpp`）：阶段 1d 预热实例缓冲（主线程唯一创建点）+ 阶段 1b 额外预热实例化
+  PSO 的 per-material SRB；`draw_item` 走实例化档时绑**槽 1**、用 `pso_instanced`、`NumInstances = N`；
+  **fail-closed**：带自定义 shader 的几何 / 实例缓冲未预热 / 实例化 PSO 建失败 ⇒ 跳过该 draw（**不**退回
+  普通档 —— 槽 1 无人读时重复画 N 遍）。`ModernPath::supports_instancing()` ⇒ **`true`**（GL 仍 `false`）。
+- **透明排序键**（`scene_collect.h::sort_origin`）：实例化项用逐实例平移的**聚合 AABB 中心**（一个 draw
+  覆盖 N 个位置 ⇒ 给它一个原点）；非实例化项**逐位不变**。非 VSG 的"包围球"（那需要应用提供 bound）。
+- **判据 ① 的载体**：`RenderEngine::last_draw_calls()`（本帧**提交**的 `Draw`/`DrawIndexed` 次数；
+  并行按 worker 分槽汇总）+ `scene_diff --expect-draws N`；无顶点几何改计入 `skipped_draws` 以保住
+  "返回值 true ⇔ 恰好一次提交"的口径。
+- **验收**：全量构建 0 error；**新增 3 条门禁** —— `gpu_instancing_diff`（现代三端，`--expect-draws 1`
+  = 判据 ①；同端 replica = 判据 ②）、`gpu_instancing_diff_meta`（`WILL_FAIL` = 判据 ③ 元断言）、
+  `gpu_instancing_diff_gl`（GL 展开档 vs VK 实例化档）。实测：**同端 `max = 0` 逐位相同**（强于
+  §7-② 预留的 ≤1 档）；实例化档提交 **1** 次 vs 展开档 **8** 次（反例 `--expect-draws 8` 必判失败）。
+  回归：`gpu_rg_{grid,materials}_t{0,4}`、`gpu_upload_stress_budget_meta`、`gpu_t1_params_identity` 全绿。
+
+**回写**：`planning/instancing.md`（§7 判据落地 + §10 步 2 收口 + 新增 §10.2 落地口径真源）
+· `planning/roadmap_v6.md`（`V6.5` 行）· `AGENTS.md` / `verification/README.md`（门禁条数 90→93 / 113→116）。
+
+**下一步（步 3）**：GL 端不折入世界矩阵的实例化路径 + 实例化版 GL VS ⇒ 四端齐。
+
+---
+
+## [v6 C105] `V6.5` 步 2（路线 A）**阶段 A/B**：`asg::InstancingNode` + 收集层两种落法（绘制接线待续）
+
+**日期**：2026-10-16 ｜ **性质**：**功能（半程）+ 单测**（门禁条数不变：**113** = `gpu` **90** + 非 GPU **23**）。
+
+- **新节点类型**（`include/asg/nodes/instancing_node.h` + `src/nodes/instancing_node.cpp`）：
+  `InstancingNode : Inherit<Group, InstancingNode>`，持逐实例 `translations`(Vec3Array) /
+  `rotations`(Vec4Array) / `scales`(Vec3Array)（**均可空** = 该分量取单位值），
+  `instance_count()` = 非空者取**最小**（≠0 才画）；含 `read/write/compare/clone/class_name`。
+  不引入新 Visitor 重载（`Group` 派生 ⇒ 自动 `apply(Group&)` 降级派发）。
+- **收集层**（`src/backend/scene_collect.h`）：`DrawGeometry` 增 `const InstancingNode* instancing`
+  （非空 ⇒ 该项一次提交画 N 实例，`world` = 该实例组**父级**世界矩阵）；新增
+  `collect_instancing` + `instance_matrix(i)`（`T·R·S`，**与读侧 `read_instance_matrices` 同口径**）。
+  两种落法由**路径能力**决定：支持 ⇒ 收**一个**项带逐实例数据；不支持 ⇒ **展开**成 N 项
+  （`world *= M_i`，GL 过渡桥，步 3 删）。
+- **路径能力开关**（`render_path.h` / `record_traversal.cpp`）：`RenderPath::supports_instancing()`
+  **默认 `false`（fail-closed）** —— ⚠️ **现代三端的槽位/PSO/VS 尚未接线（阶段 C/D），故四端当前
+  一律走"展开"档：画面正确、零回归，但**没有**一次提交收益**。接线完成后再把 `ModernPath` 打开。
+- **io 注册**：`ObjectFactory` 补 `Vec4Array`（`ROTATION` 的落点）+ **`MatrixTransform` / `InstancingNode`**
+  （公共节点类型按类名重建 —— 前者一直是洞：写出含变换的场景后读不回来）。
+- **判据**：新增 `[nodes][instancing]` 两用例（`tests/nodes/instancing_node_test.cpp`）——
+  ① 实例数口径（三数组取最小 / 单数组 / **全空 = 0**）；② ascii round-trip（三数组逐元素 + 子节点
+  完整恢复 + 双向 `compare == 0`）+ clone 两档（默认**浅拷贝**共享子对象；`Duplicate` 预登记后深拷贝）。
+- **验收**：全量构建 0 error；单测 **153 用例 / 2675 断言**（+2 用例）；非 GPU **23/23**。
+  `gpu` 组**未跑**（本阶段不动渲染路径 —— 见上条 `supports_instancing()` 默认 false）。
+
+**回写**：`planning/instancing.md`（§10 步 2 标注进行中 + §14 命名条落地）· `planning/roadmap_v6.md`（`V6.5` 行）
+· `reference/gltf_support.md`（实例化行）。
+
+**下一步（步 2 剩余）**：`ModernPath` 实例率槽（`PER_INSTANCE` 顶点缓冲 + `NumInstances=N` + 单列实例化
+PSO + `record_instanced.hlsl` 的内置 VS 合成）⇒ 再翻 `supports_instancing()`；随后步 3 = GL 旁路。
+
+---
+
+## [v6 C104] `V6.5` 步 1（路线 C）：实例化**数据侧**落地（读展开 / 写折叠 + 官校门禁）
+
+**日期**：2026-10-16 ｜ **性质**：**功能 + 门禁**（新增 1 条 `external` 官校用例 ⇒ 全量 112 → **113**；`gpu` **90** 不变）。
+
+- **读侧**（`src/io/gltf_read.cpp`）：`EXT_mesh_gpu_instancing` 进 `kSupportedExtensions` ⇒ **消掉"硬拒"**
+  （此前真实资产 `DamagedHelmetGpuInstancing.gltf` 因把它写进 `extensionsRequired` 而**整份读不进来**）；
+  逐实例 `TRANSLATION` / `ROTATION` / `SCALE`（含量化反量化、缺省 = 单位变换、`ROTATION` 为 `VEC4`）
+  ⇒ **展开**成 N 个 `MatrixTransform`（各挂**同一份** mesh）—— **零渲染改动，今天就画得对**。
+- **写侧**（`src/io/gltf.cpp`）：**反向折叠**（`fold_instancing`）—— 子节点是「**≥ 2 个** `MatrixTransform`、
+  各自**恰好 1 个**子节点、且都指向**同一份** `Geometry` 对象」⇒ 折回扩展（该 node 写 `mesh` +
+  `extensions.…attributes` 三个 accessor）+ 根级 `extensionsUsed`（字母序首项）。判据刻意收窄：
+  出现**第二种几何** / 只有**一个**子节点 / 矩阵**镜像或退化**（行列式 ≤ 0、`decompose` 失败）**一律不折**。
+  连带 `build_accessor` 补 `VEC4`（`ROTATION` 是四元数，四分量全要）。
+- **判据**：① 官方校验器新用例 **`gltf_external_validate_instancing`**（`numErrors = 0`）；② **往返** +
+  **折叠稳定**（读回 3 实例、逐实例矩阵一致（容差）；对**读回的树**再写一次仍是**一个** node 且逐字节确定）；
+  ③ `extensionsRequired` 形态（真实资产写法）**不再拒读**；④ **零扰动**（不同几何 / 单子节点都不得误折）。
+- **验收**：**全量构建 0 error**（库 + 测试 + 示例 + 验证工具）；单测 **151 用例 / 2646 断言**（+1 用例 / +61 断言）；
+  **非 GPU 23/23**（`external` 13 条含新用例）；**`gpu` 90/90**（整组 **408.3 s**，2026-10-16，**全量重链接后**复跑）。
+  门禁规模 **113** = `gpu` **90** + 非 GPU **23**。
+
+**回写**：`planning/instancing.md`（§0 / §10 步 1 打 ✅）· `planning/roadmap_v6.md`（`V6.5` 行 + §E）·
+`reference/gltf_support.md`（支持清单 **11 → 12** 个扩展）· `docs/verification/README.md` §6 ·
+`AGENTS.md`（门禁数）· `asg_scene_graph/tests/README.md`。
+
+**未做**：步 2 / 步 3（路线 A：新节点类型 `asg::InstancingNode` + 逐实例槽 + 实例化 GL VS）——
+绘制收益（N 实例**一次提交**）；`I4` 仍待重拍（规范 `should` 要求写 `extensionsRequired`）。
+
+**详见**：`docs/planning/instancing.md` §10。
+
+---
+
+## [v6 C103] `V6.5` 的 `I0` 探针跑通：实例化四端全绿（含 **GL 顶点缓冲按 draw 重放**）
+
+**日期**：2026-10-16 ｜ **性质**：**探针 + 门禁**（新增 `instancing_probe`；+4 条 `gpu_instancing_*` ⇒ `gpu` 86 → **90**，全量 108 → **112**）。
+
+- **新增** `asg_verification/instancing_probe/main.cpp`（**不经 asg 封装、直链 DG 四后端**，与 ddx / msaa /
+  upload 探针同分类），5 条判据：`P1-instance-attrs`（**两个** `PER_INSTANCE` 槽 + `DrawIndexed(NumInstances=3)`，
+  **像素级**校验）/ `P2-instance-rebind`（**同 PSO 连换实例缓冲**）/ `P3-instanced-pso-noninstanced` /
+  `P4-dual-layout-pso` / `P5-normalized-instance-attr`。
+- 注册门禁 `gpu_instancing_{d3d11,d3d12,gl,vk}` **4 条**（实测 ≈2.1 s，**四端全绿**）；事实表
+  `docs/verification/instancing.md`（方法 / 数据 / 边界 / 复核触发条件）。
+
+- ⭐ **同 PSO 连续两次实例化 draw、各自换实例缓冲 —— 四端都按 draw 生效（含 GL）** ⇒
+  `troubleshooting/gl_backend.md` §8.3 的"不重放"限制**不含顶点缓冲** ⇒ **GL 旁路粒度不必退化为
+  "每 draw 一 PSO"**（`I0`-② 的答案，直接决定 GL 侧实现形态）。
+- 逐实例元素**属 PSO 维度**（换布局只多一份，**非**乘性膨胀）；带逐实例元素的 PSO 也能跑 `NumInstances=1`。
+- 归一化整型（`VT_UINT8` + `IsNormalized`）逐实例属性四端传值正确（对应规范允许的 BYTE/SHORT normalized
+  `ROTATION`）。
+- **规范原文已核**（`extensions/2.0/Vendor/EXT_mesh_gpu_instancing/README.md`）：`WorldPosition =
+  NodeWorldXform * InstanceXform * VertexPosition`；状态 = **Complete, Ratified**（虽在 `Vendor/` 目录）；
+  `count` **必须**一致；⚠️ **规范用 should 要求把该扩展写进 `extensionsRequired`**（该扩展**无非实例化
+  回退机制**）⇒ **`I4` 待重拍**。三方实现（three.js / Babylon）与原文一致。
+
+**回写**：`planning/instancing.md`（§10 前置 / §11 逐条结果 / §14.2 原文已核 / §14.3 中 ⑥ 仍未做 /
+§14.4 的 `I4` 待重拍 + `d` 已定）· `planning/roadmap_v6.md`（`V6.5` 行 + §E 交接）·
+`docs/verification/README.md`（探针登记 + 条数）· `AGENTS.md`（门禁 90 / 112）。
+
+**未做**：⑥ 官方校验器对实例化的校验强度（需一份带该扩展的资产；等写侧或手工造）。
+
+**详见**：`docs/verification/instancing.md`。
+
+---
+
+## [v6 C102] `reference/gltf_support.md`：**glTF 支持清单**（核心 + 扩展 / 暂不支持 / 桥能补什么）
+
+**日期**：2026-10-16 ｜ **性质**：**纯文档**（事实登记；**零代码改动、门禁数不变 = 108**）。
+
+**变更**：
+
+- **新建** `docs/reference/gltf_support.md`（事实速查）：① 核心规范逐项（容器 / buffer / accessor·几何 /
+  图片·采样器·纹理 / 材质 / 场景图·相机）**分列读 vs 写**；② 扩展总表 —— **已支持 11 个**
+  （`KHR_lights_punctual` · `KHR_materials_emissive_strength` · `KHR_node_visibility` · `EXT_texture_webp` ·
+  `KHR_texture_basisu` · `KHR_draco_mesh_compression` · `EXT_meshopt_compression` · `KHR_mesh_quantization` ·
+  `KHR_texture_transform` · `KHR_materials_unlit` · `KHR_materials_sheen`），并标注其中哪些**已入库但着色层
+  未消费**；③ 官方 **Ratified 里未支持**的 15 项 + Multi-Vendor / In-progress / Vendor 节 + 未注册的
+  `EXT_texture_avif`；④ **「桥能补什么」= 只有非 glTF 格式**（`D102` 2026-10-16 修订后**扩展不归桥**；桥当前
+  已摘除 ⇒ 现今为**空集**）；⑤ 依赖矩阵 + 门禁指针。
+- **登记**：`docs/README.md`（§2 目录结构 + §3 文档清单）· `AGENTS.md` §3（`reference/` 行）。
+- **口径**：本页**不承载细节**，逐项论证一律指针到 `planning/target_format_mapping.md` 与各评估页；快照日期
+  2026-10-16（源码 `HEAD` + Khronos 注册表同日联网核）。
+
+**判据**：读侧 11 个扩展 / 写侧 5 个扩展与 `src/io/gltf_read.cpp:138-148` 与 `src/io/gltf.cpp` 常量区一致
+（页内逐条带 `文件:行` 证据）；「不读动画 / 蒙皮 / morph / `TANGENT`」与 `include/asg/io/gltf.h:222` 一致。
+
+**详见**：`docs/reference/gltf_support.md`。
+
+---
+
+## [v6 C101] glTF 扩展**归属判据修订**：默认归**库本体**（`D102` 重定 / `V6.5` `I5` 收口）
+
+**日期**：2026-10-16 ｜ **性质**：**决策 + 口径回写**（**零代码改动、零依赖变更、门禁数不变 = 108**）。
+
+**变更**：
+
+- **判据**（`decisions.md` **`D102`** 原地修订）：原「**是否 Khronos 注册（Ratified）的 glTF 扩展**」**作废**；
+  现行 = 「**本体的 `nodes` / 贴图 / 几何等数据结构与渲染机制能否承载该扩展**」—— **能承载 ⇒ 库本体**
+  （**默认值**，因目标是**全面支持 glTF**）；**实在承载不了**（需引入本体没有的领域概念 / 运行时求值·交互 /
+  解析**非 glTF** 格式）⇒ 才考虑**桥 / assimp / 三方扩展**。「是否注册（Ratified）」「传递依赖脏」
+  **降级为优先级 / 排期依据**。
+- **归属随之更新**：① `EXT_mesh_gpu_instancing`（`Vendor/`）⇒ **库本体** = `V6.5` 的 `I5` **收口**（消解
+  `C100` 点名的口径冲突）；② `EXT_texture_avif` 由**桥**改判**库本体**（**只改归属、不改排期** —— 仍按
+  「无消费者不补」不做）；③ **非 glTF** 格式（obj / fbx / dae / 3ds / ply / stl）**进不了库** —— 多格式解析
+  才是"本体承载不了"的一类 ⇒ 属 assimp / 桥的地盘（桥重启条件不变）。
+- **用户原话**：「**GLTF扩展归属主体在 asg 中, 因为要全面支持 GLTF; 碰到实在无法用 asg 本体的 node/贴图等
+  支持的技术, 才考虑用桥/assimp/三方扩展来处理**」。
+
+**回写**：`decisions.md` `D102` · `backlog.md`（新条「2026-10-16：glTF 扩展归属判据修订」+ 旧条
+「2026-10-13 图片容器类扩展的归属」就地标注作废）· `AGENTS.md` §4 判据句 · `planning/instancing.md`
+（`I5` 收口）· `planning/roadmap_v6.md`（`V6.5` 行 + §E 交接）· `planning/texture_webp.md` ·
+`texture_basisu.md` · `target_format_mapping.md` · 源码 / 测试注释（`src/io/geometry_codec.h`、
+`src/io/gltf.cpp`、`src/io/gltf_read.cpp`、`include/asg/io/gltf.h`、`include/asg/io/io_options.h`、
+`src/CMakeLists.txt`、`tests/io/gltf_test.cpp`）。
+
+**判据**：`decisions.md` `D102` 与 `AGENTS.md` §4 表述一致；仓内「Ratified ⇒ 归库 / 未注册 ⇒ 归桥」的**旧
+口径零残留**（`backlog.md` 历史条与 `texture_*.md` 的注册表 / 校验器核实证据按"历史证据"保留，已就地标注）。
+
+**详见**：`docs/decisions/backlog.md`「2026-10-16：glTF 扩展归属判据修订」。
+
+---
+
+## [v6 C100] `V6.5` 评估页：实例化（`EXT_mesh_gpu_instancing`）—— 待拍板 `I1`~`I5`
+
+**日期**：2026-10-16 ｜ **性质**：**纯文档**（评估页，**零代码改动** —— 依据 `roadmap_v6.md` §C.3 评估门槛：本条会改 PSO / 绘制维度）。新增 `planning/instancing.md`；门禁数**不变** = 108。
+
+1. **两条决定性问题已定论（均带源码证据）**：① **四端 `InstanceDataStepRate` 全 ENABLED**（D3D11/D3D12 `EngineFactoryD3DBase.hpp:239`、GL `RenderDeviceGLImpl.cpp:823` + 真 `glVertexAttribDivisor` `VAOCache.cpp:327`、VK `EngineFactoryVk.cpp:1150`；仅 WebGPU 禁用）⇒ **没有"GL 结构性不可行"这一刀**（与 `V6.3` 相反）；② ⚠️ **GL"世界矩阵折入顶点"与实例化正面冲突** —— 顶点缓冲键**含世界矩阵的位模式**（`geometry_cache.h:62-73`）⇒ 今天"同几何挂不同 `MatrixTransform`"**已经各存一份完整顶点缓冲**（GL 是收益最大、改造也最大的一端）。
+2. **现状是"硬拒"而非"跳过"**：真实资产 `DamagedHelmetGpuInstancing.gltf` 同时进 `extensionsUsed` + `extensionsRequired`，而本仓对 `extensionsRequired` 里的未支持扩展 `return nullptr`（`gltf_read.cpp:2585-2591`）⇒ **该资产今天整份读不进来**。写侧机制齐备（**节点级 `extensions` 合并 helper 已有** = `gltf.cpp:370-378`，先例 = `KHR_node_visibility` / `KHR_lights_punctual`），`extensionsRequired` 不写。
+3. **参照实现**：**VSG 1.1.16 走的是"两个新节点类型 + 一条独立通道"**（`vsg::InstanceNode`：4 个逐实例 `BufferInfo` + 单 child、**自身不进矩阵栈**；配 `vsg::InstanceDraw` / `InstanceDrawIndexed`），其自述的**四条子树约束**（不得含 Transform / Culling / 嵌套实例节点 / 普通几何叶子）值得照抄。
+4. **三条路线**：**A** 逐实例属性（四端可行，VSG 同款）/ **B** `SV_InstanceID` + GPU 缓冲（撞 `gl_backend.md` §8.3 的 per-draw 不重放 + 碰契约 ⇒ **建议不采用**）/ **C** 只做数据侧（读**展开**成 N 个 `MatrixTransform` / 写**反向折叠**，**零渲染改动**）⇒ 评估页**建议 `C` → `A` 分期**；契约面按 `V6.2` 同款降险（**只喂内置 VS ⇒ 不碰 T1**）。
+5. **判据 5 条**（提交次数对照 / 与"展开场景"等价性 `max=0` / `WILL_FAIL` 元断言 / 校验器+往返 / 零扰动）+ **§11 探针 `I0` 5 项（未做）**。
+6. **⚠️ 另点名一处口径冲突**（本页不擅改决策账本）：`EXT_mesh_gpu_instancing` 在 Khronos 仓的 **`Vendor/`** 目录，而 `D102` 的归属判据按字面是"**Ratified**"⇒ 会被判到**桥**，但**桥已摘除**（`C64`）⇒ 无处落 ⇒ 建议在 `D102` 上补注（= 拍板点 `I5`）。
+7. **规范来源诚实标注**：本次**未联网核 Khronos 原文**（访问超时）⇒ 形态以 **Cesium Native schema + three.js 读写两侧 + 两份真实资产 + VSG** 四份本地参照交叉为准；**唯一未拿到原文依据的一条**（逐实例 TRS 与节点自身 TRS 的**合成次序**）已单列为探针 `I0`-④，未当已核结论。
+
+8. **同日补档（用户口径「参考着来」+「整体看 DG 和 VSG，非必要不讨论」）**：`planning/instancing.md` **§3 补成 VSG 完整竖切档案**（接线点 8 处 / 三步机制 / **未完成痕迹 5 条** / "抄什么·不抄什么" —— ⚠️ VSG 的**"专用叶子命令"不抄**，asg 是数据式收集）；新增 **§14「仍不确定的清单」**；并修正一处口径 —— GL **属性预算**：不压缩的 `T/R/S` 三属性 = **13+3 = 16 顶格、零余量**（压成 `float4×2` ⇒ 15）。
+9. **口径一次性落定（照 DG / VSG，不再逐条问）**：`I1` 路线 = **A**；`I2` 落点 = **新节点类型**；`I3` 契约面 = **只喂内置 VS**（VSG 把逐实例数组绑固定槽 6..9 + 需专用 ShaderSet ⇒ 实例化本就是专用管线）；`I4` 写侧 = **默认只进 `extensionsUsed`**（读侧必须认 `required` 写法）；命名 = **`include/asg/nodes/instancing_node.h` + `asg::InstancingNode`**（合 `C6` 的"文件随主类型名"）；**透明队列排序键 ⇒ 新增 §4.1 定论** —— ⚠️ **DG 根本不做深度排序**（`GLTF_PBR_Renderer.cpp:567-572` 只按 `OPAQUE→MASK→BLEND` 分组，留 `TODO: depth sorting`）、**VSG 用包围球中心**（`DepthSorted.h:21-35`，bound 由使用方提供）⇒ **非实例化 draw 键的取法不动**（保住 `V6.1` 逐位判据）、**实例化 draw 用"实例组聚合包围球中心"**、**不拆实例**；`DrawItemData.world` **语义不变**（= 实例组的父级世界矩阵，240 B 载荷零改动）；GL 粒度**默认只让实例化几何走旁路**（以 `I0`-② 探针为准）；逐实例包围体/剔除 **明确不做**。**唯一仍待用户一句话 = `I5`（`D102` 归属口径）**。
+
+**详见**：`planning/instancing.md`；`planning/target_format_mapping.md` §2.6 / §5.2。
+
+---
+
+## [v6 C99] `V6.16` `C6` 落地：io 改名 `IoOptions`（类 + 文件 + 自由函数）
+
+**日期**：2026-10-16 ｜ **性质**：**代码 + 文档**（纯机械改名，**零行为变化**）。门禁数**不变** = 108。依据 = `decisions.md` **`D106`** ① + 设计页 §8 `C6` / §9.3-C5（**边界①②已拍**）；承接 `C97` / `C98` ⇒ **`V6.16` 的 `C0`~`C6` 到此全部落地**。
+
+1. **改名三件（用户拍板 = 边界①②）**：① 类型 `asg::Options` → **`asg::IoOptions`**；② **文件名一并改**（"文件随主类型名"合仓惯例，同 `gltf_reader_writer.h` / `render_settings.h`）—— `include/asg/io/options.h` → `io_options.h`、`src/io/options.cpp` → `io_options.cpp`、`tests/io/options_test.cpp` → `io_options_test.cpp`（测试 tag 第 2 层 = 文件面，随之改 `[io_options]`）；③ 自由函数 `prepend_path_to_options_if_required` → **`prepend_path_to_io_options_if_required`**。
+2. **`class_name()` / ObjectFactory**：返回 **`"asg::IoOptions"`**（`io_options.cpp:41`）⇒ 剥前缀兜底 key 随之 = `"IoOptions"`；**无需改注册代码** —— key 由 `type_name<T>()` 生成、随类名自动跟随，且 `IoOptions` 本就**不由库默认注册**（消费方按需 `add<T>()`）。
+3. **规模（实测）**：代码 **43 个文件**（库 39 + 示例 1 + 验证工具 2 + `src/CMakeLists.txt`）、文档 **12 个**。⚠️ 三处**有意不动**：验证工具 `scene_diff` / `upload_probe` / `upload_stress` 各自**本地的 `struct Options`**（工具 CLI 选项，与 io 无关，只改其中的 `asg::Options`）；`planning/archive/**` 与 `audit/**`（历史快照与审计工作区）；文档里的「**`Options` 机制**」草稿名与用户原话。
+4. **VSG 对照口径**：与 VSG 的**逐字名对照至此断开**（VSG = `vsg::Options` / `prependPathToOptionsIfRequired`）—— 已在 `reference/vsg_migration/08_io_mapping.md`「Options → `IoOptions`（阶段 5）」**补一条「asg 改名」**（理由 / 代价 / 破坏面实测都记在那里）。
+5. **破坏面 = 0（兑现 `P3`）**：类名只出现在代码与文档里，仓内**零**含该类名的已落盘序列化资产 ⇒ 不破坏任何产物。
+6. **验收**：全量构建 **0 error**；单测 **150 用例 / 2585 断言**（与 `C98` 逐位相同 —— 只改名、未增删用例）；非 GPU **22/22**；**GPU 86/86**（368.7 s）。
+
+**详见**：`planning/config_options.md` §3.1 / §8 `C6` 行 / §9.3-C5；`reference/vsg_migration/08_io_mapping.md`。
+
+---
+
+## [v6 C98] `V6.16` `C5` 落地：判据固化（对每个已登记块自动跑）+ 判据 4 第三支收口
+
+**日期**：2026-10-16 ｜ **性质**：**代码 + 测试 + 文档**（`config` 域 `find<T>` 补一支 / `JsonInput` 修一处误报 / 新增判据固化套件）。门禁数**不变** = 108（新用例落在既有 `asg_config` 组内）。依据 = `decisions.md` **`D106`** + 设计页 §7 五条判据；承接 `C91`~`C97`。
+
+1. **判据 4 第三支（段内键未知）收口**（设计页 §9.3-C7 的"尚未自动 warn"）：`Settings::find<T>` 读完块后遍历 `JsonInput::unconsumed_keys()` ⇒ `warn("段 [x] 里的键 [y] 未被块识别 ⇒ 忽略")`。**牙齿**：值约定是"键缺失 = 保持块内默认值"⇒ `{"sampl_count":4}` 这种**拼错**与"根本没写这个键"在运行时**长得一模一样**（都得到默认值），而"零扰动"又让一切看起来正常 ⇒ 没有这条告警，拼错的键会**静默**失效。
+2. **顺带修一处真误报**：`JsonInput::match_property_name` 的 `null` 分支原先**不记已认领** ⇒ 显式 `null` 的**已知**键会落进 `unconsumed_keys()` ⇒ 同一个键报两遍，且第二遍说的是"未识别的键"（把"写了 null"与"拼错键名"混为一谈 —— 告警最容易被忽略的失效方式）。
+3. **判据固化（`tests/config/block_judgement_test.cpp`）**：判据 1 / 4 / 5 从"每个块各写一遍断言"改为**按块跑的模板套件**（块只提供样本：非默认组 / 只改**一个**键的另一组 / 两类坏输入 / 段名错拼），并把**判据清单与 `k_block_names` 用 `static_assert` 锁死** ⇒ 新增配置块必须同时进两份清单，否则**编译失败**（固化要的不是"多一条断言"，是"**不许漏**"）。另补 4d：**已知键 + `null`** ⇒ 视为缺失且**不得**被误报成未知键。
+4. **反证（判据自身的牙齿，本轮实测）**：① 注掉 `find<T>` 的告警 ⇒ 4b 红（两个块各 1 条断言）；② 注掉 `null` 的已认领记账 ⇒ 4d 红（同上）；两处还原后复绿。
+5. **验收**：全量构建 **0 error**；单测 **150 用例 / 2585 断言**（+1 用例 / +46 断言）；非 GPU **22/22**；**GPU 86/86**（342.9 s）= 判据 5「零扰动（构造性）」的现场证据。
+
+**详见**：`planning/config_options.md` §7 / §8 `C5` 行 / §9.3-C7；`asg/config/settings.h`（`find<T>` 的判据 4 注释）。
+
+---
+
+## [v6 C97] `V6.16` `C4` 落地：`io::Options` 砍 4 个孤儿字段 + Trackball 缩放下限护栏
+
+**日期**：2026-10-16 ｜ **性质**：**代码**（`io` 域删字段 / `app` 域加护栏与配置键 / 清单回写）。门禁数**不变** = 108。依据 = `decisions.md` **`D106`** + `config_options.md` §12 两项**拍板**；承接 `C93` / `C94` / `C96`。
+
+1. **`io::Options` 砍 4 个零消费者字段**（`V6.15`）：`file_cache` / `map_rgb_to_rgba_hint` / `scene_coordinate_convention` / `format_coordinate_conventions`（**两个坐标字段成对删**）—— 全仓只在构造 / 拷贝构造 / `compare` 里自引用；宿主是**多格式数据桥**（`C64` 已整体摘除）或从未落地。构造函数里的"各格式坐标系约定默认表"一并删除（`.obj`/`.dae`/`.stl` 这些键在本库已不可能出现）；顺手去掉 `options.h` 对 `<map>` 与 `maths/transform.h` 的依赖（头自足）。
+2. **Trackball 缩放下限护栏**（`V6.12` ③）：VSG 原版 `zoom` **无下限** ⇒ 连续拉近让 eye **穿过** center（`center-eye` 反向 ⇒ look_at 退化；实测在 `model_viewer` 上拖几格就"画面翻过来/被近平面剖开"）。护栏 = 把**新距离**钳在**参考距离**的 `zoom_min_distance_ratio` 倍（默认 **1%**，`0` = 关 = 严格 VSG 行为）；`ratio > 1`（一步冲过 center）也一并钳住 —— 钳"距离"而非钳"ratio"，否则逐帧拉近的拖拽/惯性路径会随帧长漂。**参考距离**在每次"重新摆位"时刷新：构造 / `set_camera` / `set_viewpoint`（⇒ 换模型、切近景视点后下限跟着走）。
+3. **配置通道**：`TrackballSettings` 补第 6 键 `zoom_min_distance_ratio`（默认 `0.01`，与 `Trackball` 成员默认值逐项一致 = 零扰动前提）+ `read`/`write` + `Trackball::{apply,capture}_options` 收放。
+4. **验收**：全量构建通过；单测 **149 用例 / 2539 断言**（新增 `[zoom]` 4 段 —— 钳住 / 方向不翻 / 设 `0` 即关 / 参考距离随 `set_viewpoint` 刷新）；非 GPU **22/22**；**GPU 86/86**（347.8 s）。
+
+**详见**：`planning/config_options.md` §8 `C4` 行 / §12；`asg/app/trackball.h` 差异表（+1 条）与 `trackball_settings.h`。
+
+---
+
+## [v6 C96] `V6.16` `C3` 余项收口：命令行样板收成一份（`config::CommandLine` + `asg::backend_from_name`）
+
+**日期**：2026-10-16 ｜ **性质**：**代码**（`config` 域 +1 头 +1 源 +1 测试 TU；`backend` 域 +1 函数；三示例 + 四验证工具改道）。门禁数**不变** = 108（新用例归入既有 `asg_config` 组）。依据 = `decisions.md` **D106**；承接 `C93` / `C94`。
+
+1. **`config::CommandLine`（新，消费式）**：`value()` / `has()` 命中即把该 token（及其值）**从 `argv` 就地移除** ⇒ `positionals()` = 读完全部选项后**剩下**的 token（= 位置参数，**同时是"没认出来的参数"**，旧 `find_option` 无从知道漏了什么）。落点 = `config` 域（纯 argv 解析，不认识任何业务字段）。
+2. **`asg::backend_from_name`（新，`backend` 域）**：`-m d3d11|d3d12|gl|opengl|vk|vulkan` → 枚举的**唯一真源**，两个入口 —— 返 `std::optional` 的（认不出 ⇒ `nullopt`，供"硬参数"自己报错）与带 `fallback` 的（认不出 ⇒ `warn` + 回落）。⚠️ 旧实现把未知 token **静默**当某后端 ⇒ `-m vk2` 永远查不出来。
+3. **改道（**6 份 `parse_backend` + 3 份 `find_option`** 一次清掉）**：示例 `viewer` / `checker_texture` / `model_viewer` + 工具 `scene_diff` / `upload_stress` / `mt_stress` / `material_diff` —— 删掉各自的 `parse_backend` / `find_option` / `parse_model` / `parse_threads` / `parse_msaa` / `parse_quad` / `k_value_options` 表（`scene_diff` 的 `parse_backend_name` 保留为**两行委托**）；`main` 开头**一次读完**所有选项。**默认后端、默认值、错误口径逐项不变**（示例宽容回落；`scene_diff` / `upload_stress` 的 `-m` 仍 fail-closed）。
+4. ⚠️ **有意不迁**：`gl_minimal` 与 `*_probe`（**DG 直链的对照实现** —— 只链 glfw + DG，`Backend` 就是 DG 的枚举）⇒ 引 `CommandLine` 会破坏这条独立性；例外理由写在 `asg/config/command_line.h` 文件头与 `gl_minimal` 的 `parse_backend` 旁。
+5. **两处实测抓到的坑**：① **flag 不能吃下一个 token**（`-q model.gltf` 会把模型路径吞掉 ⇒ `has()` / `value()` 分成两条消费宽度）；② **消费式 ⇒ 转发前必须快照**（`upload_stress --prep-bench` 要把 `argv` 原样转给子进程，消费后转发 = 什么都不转发 ⇒ 子进程缺 `-m` 直接打用法）。
+6. **验收**：全量构建通过；非 GPU 组 **22/22**；**GPU 组 86/86** 全绿（分段实跑 36 + 22 + 28，合计 364.6 s）。`asset_tracking_audit` 本轮**首跑即报警**（三个新文件未入库）⇒ `git add` 后复绿 —— 判据如设计般有牙齿。
+
+**详见**：`planning/config_options.md` §8 `C3` 行 / §12；`asg/config/command_line.h`（文件头 = 口径与踩坑）。
+
+---
+
 ## [v6 C95] `V6.16` 补记：`WindowTraits` 其余字段**不入链**的判据与回来条件（不动代码）
 
 **日期**：2026-10-16 ｜ **性质**：**文档**（`X6` 的边界留档）。依据 = `decisions.md` **D106**；承接 `C94`。
@@ -560,7 +849,7 @@ sRGB 靶 → 读回（= 今天的 `render_to_image`）；② 4× 渲到多采样
 
 - **有损 WebP 不做**（首期）：有损会让 `write→read` 回来的像素变化 ⇒ 判据只能退化成 PSNR / 容差。
 - **`KHR_texture_basisu`（`ktx`）未做**：按 `D102` 同样**归库**，但仍是独立一项（`ktx.lib` 已含 Basis / UASTC 转码 ⇒ **不需要** `basisu` 端口）。
-- **`EXT_texture_avif` 不做**：**未注册**扩展 ⇒ 归桥（`D102`；重启条件见 `decisions/backlog.md`）。
+- **`EXT_texture_avif` 不做**：⚠️ 归属已于 2026-10-16 由 `C101` 改判**库本体**（本节原记"未注册 ⇒ 归桥"作废）；**"不做"的结论不变** —— 仍按「无消费者不补」等触发（`decisions/backlog.md`）。
 
 ---
 
@@ -582,6 +871,8 @@ sRGB 靶 → 读回（= 今天的 `render_to_image`）；② 4× 渲到多采样
 - **依赖离线性**：`libavif` / `aom` / `dav1d` / `libyuv` 源码包**已落 `.vcpkg/downloads`**，无代理重跑 **5/5 `Using cached`**（AVIF 侧随时可开工）。
 
 ✅ **已补记（2026-10-13 批次收口）= `C64b`**：几何压缩扩展（`draco` + `meshoptimizer`）的**代码落地**（`src/io/geometry_codec.*`、`src/CMakeLists.txt`）原缺 CHANGELOG 节，现已单列。
+
+> ⚠️ **2026-10-16 修订**：本节的**判据已被取代**（`CHANGELOG` **`C101`** / `decisions.md` `D102`）—— 现行判据 = 「**本体能否承载**」，`EXT_texture_avif` 也随之改判**库本体**（**归属变、排期不变**）。本节其余内容（注册表核实 / 校验器探针 / 依赖离线性）**仍然有效**，作历史证据保留。
 
 ---
 

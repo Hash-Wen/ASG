@@ -16,6 +16,7 @@
 #include <asg/app/view.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
@@ -33,24 +34,8 @@
 namespace
 {
 
-// 解析命令行后端参数（-m d3d11/d3d12/gl/vk），默认 Vulkan（与 model_viewer 一致）。
-asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
-        {
-            const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0) return asg::RenderEngine::Backend::D3D11;
-            if (std::strcmp(mode, "d3d12") == 0) return asg::RenderEngine::Backend::D3D12;
-            if (std::strcmp(mode, "gl") == 0 || std::strcmp(mode, "opengl") == 0)
-                return asg::RenderEngine::Backend::OpenGL;
-            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-                return asg::RenderEngine::Backend::Vulkan;
-        }
-    }
-    return asg::RenderEngine::Backend::Vulkan;
-}
+// 命令行解析（`-m`）已收口到库内 `config::CommandLine` + `asg::backend_from_name`
+// （v6 `V6.16` `C3` 余项）：本工具不再自带 `parse_backend`，读法见 `main` 开头。
 
 // 构造一个带指定主色系数、无贴图的纯色单位立方体（留在原点，摆位交给 MatrixTransform）。
 asg::ref_ptr<asg::Geometry> make_colored_box(asg::vec4 factor)
@@ -106,6 +91,12 @@ asg::ref_ptr<asg::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：本工具只用 `-m`（**先读完选项**再做事）。
+    asg::CommandLine command_line(&argc, argv);
+    // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本工具既有口径，与 model_viewer 一致）。
+    const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
+                                                asg::RenderEngine::Backend::Vulkan);
+
     // 相机：俯视略斜——同时看到顶/前/左/右四个面，便于观察逐面法线带来的明暗差。
     auto camera = asg::Camera::create();
     // aspect 只是**初始值**：窗口缩放后由 `Window` 自动跟随重算（2026-10-08，见 camera.h）。
@@ -125,8 +116,7 @@ int main(int argc, char* argv[])
     view->add_light(sun);
 
     auto viewer = asg::Viewer::create();
-    viewer->window_traits().backend = parse_backend(argc, argv);
-    viewer->window_traits().vsync = true;
+    viewer->window_traits().backend = backend; // vsync 保持默认 true，不显式写
     viewer->set_view(view);
 
     viewer->add_event_handler(asg::CloseHandler::create());

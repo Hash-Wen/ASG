@@ -12,6 +12,7 @@
 #include <asg/app/trackball.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/core/array2d.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/geometry_builder.h>
@@ -19,7 +20,6 @@
 #include <asg/state/sampler.h>
 
 #include <cstdint>
-#include <cstring>
 
 namespace
 {
@@ -76,37 +76,19 @@ asg::ref_ptr<asg::Node> build_scene()
     return root;
 }
 
-// 解析命令行后端参数（对齐官方 -m d3d11/d3d12/gl/vk）。默认 OpenGL。
-asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
-        {
-            const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0)
-            {
-                return asg::RenderEngine::Backend::D3D11;
-            }
-            if (std::strcmp(mode, "d3d12") == 0)
-            {
-                return asg::RenderEngine::Backend::D3D12;
-            }
-            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-            {
-                return asg::RenderEngine::Backend::Vulkan;
-            }
-            // "gl" 及其他一律回退 OpenGL
-            return asg::RenderEngine::Backend::OpenGL;
-        }
-    }
-    return asg::RenderEngine::Backend::OpenGL;
-}
+// 命令行解析（`-m`）已收口到库内 `config::CommandLine`（v6 `V6.16` `C3` 余项）：
+// 本示例不再自带 `parse_backend`，读法见 `main` 开头。
 
 } // namespace
 
 int main(int argc, char* argv[])
 {
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：本示例只用 `-m`，读法见 `asg/config/command_line.h`。
+    asg::CommandLine command_line(&argc, argv);
+    // `-m d3d11|d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
+    const auto backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
+                                                asg::RenderEngine::Backend::OpenGL);
+
     // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
     // 立方体单位尺寸 [-0.5, 0.5]^3，相机 z=2.5 观察，略侧视以同时看到两个面。
     auto camera = asg::Camera::create();
@@ -116,8 +98,7 @@ int main(int argc, char* argv[])
 
     // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定。
     auto viewer = asg::Viewer::create();
-    viewer->window_traits().backend = parse_backend(argc, argv);
-    viewer->window_traits().vsync = true;
+    viewer->window_traits().backend = backend;
     viewer->set_view(camera, build_scene());
 
     // 事件处理器：CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。

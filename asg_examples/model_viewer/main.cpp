@@ -30,10 +30,11 @@
 #include <asg/app/viewer.h>
 #include <asg/app/window.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/ui/frame_event.h>
 #include <asg/io/file_system.h> // exe 目录兜底：executable_file_path / file_exists
 #include <asg/io/logger.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>               // exe 目录兜底：Path / file_path
 #include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
 #include <asg/io/image_file.h>         // 桥出局：--env 的 HDR 读入改走库内公共 API
@@ -54,7 +55,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <format>
 #include <string>
 #include <utility>
@@ -144,116 +144,14 @@ bool collect_bounds(const asg::Node& node, asg::vec3& mn, asg::vec3& mx)
 namespace
 {
 
-// 解析命令行后端参数（-m d3d11/d3d12/gl/vk）。默认 D3D12。
-asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
-        {
-            const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0) return asg::RenderEngine::Backend::D3D11;
-            if (std::strcmp(mode, "d3d12") == 0) return asg::RenderEngine::Backend::D3D12;
-            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-                return asg::RenderEngine::Backend::Vulkan;
-            if (std::strcmp(mode, "gl") == 0) return asg::RenderEngine::Backend::OpenGL;
-        }
-    }
-    return asg::RenderEngine::Backend::Vulkan;
-}
+// 命令行解析（`-m` / `--threads` / `--msaa` / `--env` / `-q` / 模型路径）已收口到库内
+// `config::CommandLine`（v6 `V6.16` `C3` 余项）：本示例不再自带 `parse_backend` / `parse_model` /
+// `k_value_options` 表 / `parse_quad` / `parse_threads` / `parse_msaa` / `find_option`，读法见 `main` 开头。
+// ⚠️ 那份 `k_value_options` 表当年是为"跳过带值选项以便找模型路径"而生（注释记着"漏登记 ⇒ 选项静默
+// 失效"的两次踩坑）—— 消费式解析从根上消除了这类表：**读过的参数直接从 argv 里消失**。
 
-// ⚠️ **带值选项一律登记在此** —— 漏登记 ⇒ 它的**值**会被当成"最后一个非选项参数" = 模型路径
-//（症状：选项**静默失效**，然后报一个莫名其妙的 `failed to load '<值>'`）。这个坑已踩过两次
-//（v5 G3 的 `--env`、v6 `V6.4` 的 `--msaa`；`V6.3` `M1` 的 `--stream` 也踩了，该选项已废弃）
-// ⇒ 改成查表，新增带值选项**只改这一处**。`-q` / `--quad` 无值，不在此列。
-constexpr const char* k_value_options[] = {
-    "-m", "--mode", "--threads", "--msaa", "--env", "--env-intensity",
-};
-
-// 取命令行最后一个非选项参数作为模型路径（跳过各选项及其值）。
-const char* parse_model(int argc, char* argv[])
-{
-    const char* result = nullptr;
-    for (int i = 1; i < argc; ++i)
-    {
-        bool takes_value = false;
-        for (const char* name : k_value_options)
-        {
-            if (std::strcmp(argv[i], name) == 0)
-            {
-                takes_value = true;
-                break;
-            }
-        }
-        if (takes_value)
-        {
-            ++i; // 连它的值一起跳过（如 `-m d3d12` / `--env sky.hdr` / `--msaa 4`）
-            continue;
-        }
-        if (std::strcmp(argv[i], "-q") == 0 || std::strcmp(argv[i], "--quad") == 0)
-        {
-            continue; // --quad 无参数
-        }
-        result = argv[i]; // 非选项参数视为模型路径（取最后一个）
-    }
-    return result;
-}
-
-// 是否请求四后端对比模式（--quad / -q）。
-bool parse_quad(int argc, char* argv[])
-{
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--quad") == 0 || std::strcmp(argv[i], "-q") == 0)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-// --threads N：worker 线程数（默认 0 = 单线程现状）。
-int parse_threads(int argc, char* argv[])
-{
-    int result = 0;
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--threads") == 0)
-        {
-            result = std::atoi(argv[i + 1]);
-        }
-    }
-    return std::max(result, 0);
-}
-
-// --msaa N：采样数（v6 V6.4；默认 1 = 关闭）。只支持 1 / 4（对齐 `viewer` / `scene_diff`）：
-// 其余值按 1 处理 —— 真正的"后端支不支持"由引擎的能力协商决定（不支持则回落并告警，
-// 生效值打印在启动日志里）。
-uint32_t parse_msaa(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--msaa") == 0)
-        {
-            const int value = std::atoi(argv[i + 1]);
-            return (value == 4) ? 4u : 1u;
-        }
-    }
-    return 1u;
-}
-
-// 取 `--name value` 形式的选项值（无则 nullptr）。与 tools/scene_diff 的 find_option 同语义。
-const char* find_option(int argc, char* argv[], const char* name)
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], name) == 0)
-        {
-            return argv[i + 1];
-        }
-    }
-    return nullptr;
-}
+// 以下样板已全部删除（`k_value_options` 表 / `parse_model` / `parse_quad` / `parse_threads` /
+// `parse_msaa` / `find_option`）：统一改由 `config::CommandLine` 在 `main` 开头一次读完。
 
 // --quad：单进程开 4 个后端窗口（D3D11/D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
 // 场景与相机——任选一个窗口用轨道球/键盘操作 → 四个后端视角同步联动，逐帧对比
@@ -410,7 +308,27 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
 
 int main(int argc, char* argv[])
 {
-    const char* model_path = parse_model(argc, argv);
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**，最后才取位置参数
+    // （`positionals()` 的语义，见 `asg/config/command_line.h` 文件头）。
+    asg::CommandLine command_line(&argc, argv);
+    // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本示例的既有口径）。
+    const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
+                                                asg::RenderEngine::Backend::Vulkan);
+    // `--threads N`：worker 线程数（E.1b；默认 0 = 单线程现状，负值按 0）。
+    const std::int64_t threads_value = command_line.value(0, {"--threads"});
+    const int worker_threads = static_cast<int>(threads_value > 0 ? threads_value : 0);
+    // `--msaa N`：采样数（v6 V6.4；默认 1 = 关闭）。只支持 1 / 4（对齐 `viewer` / `scene_diff`）：
+    // 其余值按 1 处理 —— 真正的"后端支不支持"由引擎的能力协商决定（不支持则回落并告警，
+    // 生效值打印在启动日志里）。
+    const uint32_t msaa = (command_line.value(1, {"--msaa"}) == 4) ? 4u : 1u;
+    // `--env PATH`（HDR 环境图，等距柱状 2:1）+ `--env-intensity N`（v5 G3）。
+    const auto env_path = command_line.value({"--env"});
+    const auto env_intensity_text = command_line.value({"--env-intensity"});
+    // `-q` / `--quad`：四后端 2×2 对比模式（flag，无值）。
+    const bool quad = command_line.has({"-q", "--quad"});
+    // 模型路径 = **最后一个位置参数**（与旧 `parse_model` 的"取最后一个非选项参数"同口径）。
+    const auto positionals = command_line.positionals();
+    const char* model_path = positionals.empty() ? nullptr : positionals.back();
     if (!model_path)
     {
         model_path = "model_viewer_demo/box.gltf"; // 默认模型（CMake 拷到运行目录子目录）
@@ -429,7 +347,7 @@ int main(int argc, char* argv[])
 
     // 加载模型：只挂库内原生 **glTF** 读器（`GltfReaderWriter`）⇒ viewer 与库内测试**同一条读路径**。
     // 桥出局（2026-10-12）：数据桥（assimp，obj/fbx 等非 glTF 格式）已整体摘除。
-    auto options = asg::Options::create(asg::GltfReaderWriter::create());
+    auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
     auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
@@ -487,43 +405,38 @@ int main(int argc, char* argv[])
     camera->set_perspective(k_fov_y, k_aspect, z_near, z_far);
     camera->set_look_at(eye, center, asg::vec3{0.0f, 1.0f, 0.0f});
 
-    // E.1b：worker 线程数（--threads N，默认 0 = 单线程现状）。
-    const int worker_threads = parse_threads(argc, argv);
-    // v6 V6.4：MSAA 采样数（--msaa N，默认 1 = 关闭）。
-    const uint32_t msaa = parse_msaa(argc, argv);
-
-    // v5 G3：`--env PATH`（HDR 环境图，**等距柱状 2:1**）+ `--env-intensity N`。
+    // v5 G3：`--env PATH`（HDR 环境图，**等距柱状 2:1**）+ `--env-intensity N`（解析见 `main` 开头）。
     // 环境图挂在环境光上，由 backend 首帧烘焙成 IBL 三张图（换图自动重烘）。加载失败不判失败：
     // 退化为程序生成的渐变天空（画面仍可用）。
     asg::ref_ptr<asg::Image> environment;
     float env_intensity = 0.1f; // 与 attach_default_lights 的既定默认一致（不带 --env 时画面不变）
-    if (const char* value = find_option(argc, argv, "--env"))
+    if (env_path)
     {
-        environment = asg::read_hdr(asg::Path{value});
+        environment = asg::read_hdr(asg::Path{*env_path});
         if (environment)
         {
-            asg::info("[model_viewer] environment '{}' loaded ({}x{})", value, environment->width(),
+            asg::info("[model_viewer] environment '{}' loaded ({}x{})", *env_path, environment->width(),
                       environment->height());
         }
         else
         {
-            asg::warn("[model_viewer] --env '{}' could not be loaded; using procedural sky", value);
+            asg::warn("[model_viewer] --env '{}' could not be loaded; using procedural sky", *env_path);
         }
     }
-    if (const char* value = find_option(argc, argv, "--env-intensity"))
+    if (env_intensity_text)
     {
-        env_intensity = static_cast<float>(std::strtod(value, nullptr));
+        env_intensity = static_cast<float>(std::strtod(env_intensity_text->c_str(), nullptr));
     }
 
     // --quad：四后端 2×2 对比模式（不建 Viewer，直接多窗口共享场景/相机循环）。
-    if (parse_quad(argc, argv))
+    if (quad)
     {
         return run_quad(camera, scene, worker_threads, msaa, environment, env_intensity);
     }
 
-    // Viewer：渲染后端由 -m 指定（默认 D3D12）。View 显式创建以挂 E.4 默认灯。
+    // Viewer：渲染后端由 -m 指定（默认 Vulkan = 本示例既有口径）。View 显式创建以挂 E.4 默认灯。
     auto viewer = asg::Viewer::create();
-    viewer->window_traits().backend = parse_backend(argc, argv);
+    viewer->window_traits().backend = backend;
     viewer->window_traits().num_worker_threads = worker_threads;
     // v6 V6.4 / V6.16（X6）：`--msaa N` 走配置链的 `"render"` 段（链空 = 块内默认值 = 1×）。
     if (msaa > 1)

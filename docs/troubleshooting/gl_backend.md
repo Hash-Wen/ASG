@@ -757,3 +757,58 @@ ERROR: [dg] No resource is bound to variable 'g_normal_tex' in shader 'record_ps
 2. **"数值逐位相同"是强判据**：它把"看起来能解释"的假设一刀切掉，省掉一整轮试错。
 3. **折入路线的代价要成对记录**：材质级状态塞进 PSO ⇒ 每加一维就是 ×N 份 PSO **与 SRB**，且 DG 的
    签名/断言会把"漏配"变成**崩溃**而非静默（这次是好事）。
+
+### 8.18 HLSL→GLSL 转译**不重写矩阵构造器** ⇒ 向量构造的矩阵在 GL 端被转置（2026-10-17，v6 `V6.5` 步 3 实测）
+
+**现象**：GL 实例化档（`record_vs_gl_instanced.hlsl`，逐实例矩阵整槽）与展开档（N 个 `MatrixTransform`）
+画面不一致 —— 8 个立方体的**位置与法线**都不对，而 DG **一条错误都不报**。
+
+**探针指纹（值钱的是这条）**：在实例化 VS 里同时算两种读法并输出 `abs(world_pos - alt_pos) * 64`：
+`world_pos = mul(a, p) + t`（`a = float3x3(inst_m0.xyz, inst_m1.xyz, inst_m2.xyz)`），
+`alt_pos = float3(dot(r0,p), dot(r1,p), dot(r2,p)) + t`（逐分量）。
+读数 = **实例 0 全黑、其余洋红，且 G 分量恒为 0**。
+判读：逐实例旋转只绕 Y 轴，`A` 的 y 行恒为 `(0,1,0)` ⇒ **只有 x/z 两分量会受"转置"影响**，G 恒 0
+正是"`mul(a,p)` 实际在算 `aᵀ·p`"的指纹；实例 0 的 `A` 是对角（非均匀缩放）⇒ 对角阵转置无差 ⇒ 黑。
+
+**根因（DG 源码，逐行可查）**：GL 后端的 HLSL 路径 = `ShaderGLImpl.cpp:229-238`
+`BuildGLSLSourceString(...)` → `ShaderTools/src/GLSLUtils.cpp:362-397` 把它交给 `HLSL2GLSLConverterImpl`。
+该转换器的 GLSL 方言（`HLSL2GLSLConverterLib/include/GLSLDefinitions.h`）**只做类型名替换**：
+
+```cpp
+#define float3x3 mat3x3                    // :65
+#define mul(a, b) ((a)*(b))                // :99
+```
+
+**没有任何"为矩阵构造器插 `transpose`"的处理** ⇒ HLSL `float3x3(r0, r1, r2)` 按**行**填、GLSL
+`mat3x3(r0, r1, r2)` 按**列**填 ⇒ 转译后矩阵是原矩阵的**转置**，`mul(a, p)` 于是等于 `aᵀ·p`。
+
+⇒ DG 官方给的手法是**在 shader 源码里显式写** `MatrixFromRows(row0, …)`
+（GLSL 侧 `GLSLDefinitions.h:1161-1174` = `transpose(mat4x4(...))`；HLSL 侧 `ShaderTools/include/HLSLDefinitions.fxh:66-79`
+= 恒等 ⇒ 同一份源码两边语义一致）。**转换器不会自动套用它** —— DiligentFX 是手写调用的。
+
+**同一页顺带钉死"不受影响的面"**（避免过度修正，把 cbuffer 矩阵也一起改坏）：
+
+| 面 | 是否受转置影响 | 依据 |
+|---|---|---|
+| cbuffer 矩阵（`g_mvp` / `g_world` / `g_normal`） | **不受影响** | HLSL cbuffer 缺省 `column_major`、GLSL std140 `mat4` 也是列主序 ⇒ 同一份字节 = 同一个数学矩阵，`mul(M, v) → M*v` 语义一致（四端既有画面即为证） |
+| `(float3x3)g_normal`（4×4 → 3×3 **截断**） | **不受影响** | GLSL `mat3x3(mat4x4)` 取左上 3×3，与 HLSL 同义 |
+| **向量参数构造** `float3x3(v0,v1,v2)` / `float4x4(r0..r3)` | **受影响（转置）** | 见上 |
+| `m[i]` 单下标（HLSL 取**行** / GLSL 取**列**） | **受影响**（本仓未依赖） | DG 只给 `MATRIX_ELEMENT(mat, row, col)` 宏让**作者**自己写对（`GLSLDefinitions.h:1159`） |
+
+**修复**：`record_vs_gl_instanced.hlsl` 里**彻底去掉矩阵**（`g_mvp` 这个 cbuffer 矩阵除外）——
+world 坐标改**逐分量点积** `(dot(r0,p), dot(r1,p), dot(r2,p)) + t`；法线改**伴随矩阵的点积**：
+`c0 = cross(r1,r2)` / `c1 = cross(r2,r0)` / `c2 = cross(r0,r1)`、`det = dot(r0,c0)`，
+`float3(dot(c0,n), dot(c1,n), dot(c2,n)) / det`（== `A⁻ᵀ·n`，`det` 自带符号 ⇒ 镜像缩放方向也对）。
+原 `asg_inverse3()`（构造 `float3x3(...)` 再 `mul(n, A⁻¹)`）一并删除 —— 它在 GL 端同样被转置两次而不自洽。
+
+**验证（2026-10-17）**：
+- `scene_diff --scene instanced --backends vk,d3d12,d3d11,gl` ⇒ 四端 `[replica] expanded vs instanced`
+  **`max=0`（逐像素完全相同）**、`[cross-impl] vk vs gl max=1` ⇒ **PASSED**；
+- `ctest -R gpu_instancing` ⇒ **7/7 Passed**（`gpu_instancing_diff` / `_meta` / `_gl` + 4 条 DG 探针）。
+
+**硬约束（写入 `record_vs_gl_instanced.hlsl` 头部）**：**GL 端 shader 不得用向量参数构造矩阵**。
+需要"行矩阵"语义时二选一：① 逐分量点积 / 叉积（本仓默认，零矩阵参与）；② 显式
+`transpose(mat3x3(r0, r1, r2))`（= HLSL 的 `MatrixFromRows`）。`inverse()` 同理不走（本仓用伴随矩阵展开）。
+
+**复核触发条件**：DG 升级后重跑 `gpu_instancing_diff_gl`；若某天 `GLSLDefinitions.h` 里出现构造器
+重写（或 `float3x3` 不再是裸 `#define`），本页结论作废。

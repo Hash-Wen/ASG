@@ -156,6 +156,16 @@ if(BUILD_TESTING)
                          -DASSET=asg_gltf_normal.gltf
                          -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-normal
                          -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
+        # 正例 ⑩实例化（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1；归属见 D102 修订后的判据）：
+        # **节点级**扩展的第二个样本（此前只有可见性）+ 覆盖本步唯一"自己判不了"的点 ——
+        # 逐实例属性写成 `accessor.bufferView` 里的 `VEC3` / `VEC4` 数据：校验器会校
+        # 「`attributes` 的属性名 / 类型与 accessor 匹配」「该扩展进 `extensionsUsed`」这两条。
+        # ⚠️ 该扩展**不在** `extensionsRequired`（口径待重拍，见 planning/instancing.md §14.4）。
+        add_test(NAME gltf_external_validate_instancing
+                 COMMAND ${CMAKE_COMMAND} ${_gltf_ext_common}
+                         -DASSET=asg_gltf_instancing.gltf
+                         -DWORK_DIR=${CMAKE_BINARY_DIR}/.ai_scratch/ctest/gltf-external-instancing
+                         -P ${PROJECT_SOURCE_DIR}/cmake/validate_gltf.cmake)
         set_tests_properties(gltf_external_validate gltf_external_validate_glb
                              gltf_external_validate_lights
                              gltf_external_validate_textures
@@ -166,6 +176,7 @@ if(BUILD_TESTING)
                              gltf_external_validate_emissive
                              gltf_external_validate_occlusion
                              gltf_external_validate_normal
+                             gltf_external_validate_instancing
                              gltf_external_validate_negative
                              PROPERTIES LABELS external TIMEOUT 120)
     endif()

@@ -10,7 +10,7 @@
 // ⚠️ **本块的默认值必须与 `Trackball` 的成员默认值逐项一致** —— 否则
 // `apply_options` 会在"链上没有该段"时**改变既有行为**（零扰动的构造性前提）。
 //
-// ⚠️ **本轮只覆盖"手感常量"5 项**（3 个按钮掩码 + 缩放速率 + 惯性开关）；
+// ⚠️ **本轮覆盖"手感常量"6 项**（3 个按钮掩码 + 缩放速率 + 惯性开关 + **缩放下限比例**；
 //    `Trackball` 另有 **12 个键位**（`KeySymbol`）待**枚举字符串化**后并入
 //    （值约定 §4.2 第 1 条：枚举一律字符串 ⇒ 需要 `to_string(KeySymbol)` 全套，
 //    属独立小任务）。⇒ 设计页 §5 的"17 项"本轮落地为 **5 项 + 12 项待接**。
@@ -49,6 +49,9 @@ struct ASG_API TrackballSettings
     ButtonMask zoom_button_mask = BUTTON_MASK_3;   // 右键拖拽：缩放
     float zoom_scale = 1.0f;                       // 右键缩放速率
     bool supports_throw = true;                    // 松手后按当前速率继续（惯性）
+    // 缩放下限：拉近后 eye-center 距离不低于 `zoom_min_distance_ratio × 参考距离`（`0` = 关，
+    // 退回严格 VSG 行为）。语义见 `app/trackball.h` 的差异表（`V6.12` ③）。
+    float zoom_min_distance_ratio = 0.01f;
 
     void read(Input& input);
     void write(Output& output) const;

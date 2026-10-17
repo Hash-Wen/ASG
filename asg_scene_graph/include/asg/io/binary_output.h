@@ -24,7 +24,7 @@ namespace asg
 class ASG_API BinaryOutput : public Output
 {
 public:
-    explicit BinaryOutput(std::ostream& output, ref_ptr<const Options> options = {});
+    explicit BinaryOutput(std::ostream& output, ref_ptr<const IoOptions> options = {});
     BinaryOutput(const BinaryOutput&) = delete;
     BinaryOutput& operator=(const BinaryOutput&) = delete;
 

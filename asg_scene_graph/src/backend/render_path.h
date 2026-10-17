@@ -77,6 +77,12 @@ public:
     // [bench] 周期/退出前上报（默认无操作；各路径按需实现）。
     virtual void report_bench() {}
 
+    // 本路径**能否一次提交画 N 个实例**（`InstancingNode`，v6 `V6.5` 步 2/3）。
+    // 意义在**收集期**：不支持 ⇒ 收集层把 `InstancingNode` **展开**成 N 个绘制项（画面正确、
+    // 走既有通道，见 `scene_collect.h::collect_instancing`）；支持 ⇒ 收**一个**绘制项带逐实例数据。
+    // ⚠️ 默认 `false`（fail-closed）：新路径不表态就退回"展开"，绝不会静默画错。
+    [[nodiscard]] virtual bool supports_instancing() const noexcept { return false; }
+
     // 指定用户 shader（文件名，相对 shaders/）在本路径上的落地状态（v4 F.4 收尾）。
     // 用途：区分「用户 shader 真生效」与「被拒/未加载后回退内置」——两者画面都可能"正常"、
     // 退出码都是成功；不把这件事变成可判定，F.4b 的自动化验收就只能是"永远绿的空测试"。

@@ -358,8 +358,25 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             // v6 批次 1 步骤 2：BLEND ⇒ transparent PSO 变体（透明项已由排序排到末尾）。
             const bool transparent =
                 draw_item.geometry ? uses_alpha_blend(*draw_item.geometry) : false;
+            // 实例化档（v6 `V6.5` 步 3）：走**实例化 PSO 变体**（多三个逐实例元素 + 另一支 VS）。
+            const bool instanced = draw_item.instancing != nullptr;
             Diligent::IPipelineState* want = t1_pso_of(draw_item);
-            if (want == nullptr)
+            if (instanced)
+            {
+                // ⚠️ fail-closed（`I3`：逐实例属性**只喂内置 VS**）：带自定义 shader 的几何即使挂了
+                // `InstancingNode` 也**不**走实例化 —— 它的 VS 没有逐实例输入，画出来必错 ⇒ 跳过该
+                // draw（与 `ModernPath::draw_item` 同口径）。
+                if (want != nullptr)
+                {
+                    continue;
+                }
+                want = pipeline_->pso_instanced(two_sided, address, transparent);
+                if (want == nullptr)
+                {
+                    continue; // 惰性创建失败（已报错）⇒ 跳过该 draw（fail-closed）
+                }
+            }
+            else if (want == nullptr)
             {
                 // 内置材质（或无 T1）：按**剔除模式 × 阵列寻址模式 × 透明档**取内置 PSO 变体。
                 want = pipeline_->pso(two_sided, address, transparent);
@@ -371,7 +388,13 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             }
             // SRB 必须与 PSO **同寻址变体**：immutable sampler 参与 DG 资源签名，跨变体用会断言。
             // 并须与 PSO **同签名**：`want` 可能是 T1 的 PSO ⇒ 取它自己的 SRB（见 `srb()` 说明）。
-            draw_geometry(input.context, pipeline_->srb(0, address, want), draw_item);
+            // v6 `V6.5` 步 3（§7-1）：成功提交才计数 —— 实例化档**一次提交**画 N 个实例（步 3 起 GL
+            // 也走实例化旁路，见 `RenderPath::supports_instancing`）；该数字与展开档的 N 次对照即
+            // "实例化的收益真的拿到了"的直接证据（`gpu_instancing_diff --expect-draws 1`）。
+            if (draw_geometry(input.context, pipeline_->srb(0, address, want), draw_item))
+            {
+                ++submitted_draws;
+            }
         }
     }
 
@@ -414,23 +437,58 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
     const float occlusion_slice = texture_bank_->resolve_occlusion_slice(geometry);
     const float normal_slice = texture_bank_->resolve_normal_slice(geometry);
 
+    // 实例化档判定（v6 `V6.5` 步 3）
+    const asg::InstancingNode* instancing = draw_item.instancing;
     // interleaved 顶点缓冲（pos+uv+color+normal+五个 slice+emissive+params+pbr+alpha+遮蔽+法线 单
     // buffer）：世界矩阵（MatrixTransform 累乘）在打包阶段烘焙进位置/法线（attribute 路线）。
+    // ⚠️ **实例化档不折入任何世界矩阵**：顶点必须与实例无关，N 个实例才能共享**同一份**缓冲。
+    //    传单位矩阵 ⇒ 打包退化为恒等（= 同一份打包代码的退化输入，不是另一条并行路径）；
+    //    逐实例变换改走**槽 1 的矩阵整槽**（见 `record_vs_gl_instanced.hlsl` 与
+    //    `GeometryCache::ensure_instance_matrices`）。
+    const asg::mat4 vertex_world = instancing != nullptr ? asg::mat4{} : draw_item.world;
     IBuffer* vertex_buffer = geometry_cache_->ensure_interleaved(
-        geometry, base_slice, emissive_slice, mr_slice, occlusion_slice, normal_slice, draw_item.world);
+        geometry, base_slice, emissive_slice, mr_slice, occlusion_slice, normal_slice, vertex_world);
     if (vertex_buffer == nullptr)
     {
         return false;
     }
 
-    // 本录制路径的 SRB（ScenePipeline：array SRV + MVP）。
+    // 实例化档：逐实例 `W_i = parent · T_i · R_i · S_i` 的 4×3 整槽（48 B/实例）。
+    // 实例数为 0 / 建失败 ⇒ 跳过该 draw（fail-closed：宁可少画，不画错）。
+    IBuffer* instance_buffer = nullptr;
+    Uint32 num_instances = 1;
+    if (instancing != nullptr)
+    {
+        instance_buffer = geometry_cache_->ensure_instance_matrices(*instancing, draw_item.world);
+        if (instance_buffer == nullptr)
+        {
+            return false;
+        }
+        num_instances = instancing->instance_count();
+    }
+
+    // 本录制路径的 SRB（ScenePipeline：array SRV + MVP）。实例化 PSO 的**资源签名与主 PSO 相同**
+    //（顶点属性不进 SRB 签名）⇒ 同一套 `srbs_` 直接用，无需另建。
     ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
-    // 提交后再绑定单一 interleaved 顶点缓冲（对齐 DG 官方 Tutorial03 单缓冲写法）。
-    IBuffer* vb = vertex_buffer;
-    const Uint64 vb_offset = 0;
-    ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                          SET_VERTEX_BUFFERS_FLAG_NONE);
+    // 提交后绑定顶点缓冲：非实例化 = 槽 0 一份（**与既有路径逐字节一致**）；
+    // 实例化 = 槽 0（逐顶点）+ 槽 1（逐实例率）。都用 `FLAG_NONE`（不清其余槽）：既有行为不动，
+    // 而"实例化 → 非实例化"切换时槽 1 的旧绑定无害（非实例化 VS 不声明槽 1 的任何属性）。
+    if (instancing != nullptr)
+    {
+        IBuffer* vbs[2] = {vertex_buffer, instance_buffer};
+        const Uint64 offsets[2] = {0, 0};
+        ctx->SetVertexBuffers(0, 2, vbs, offsets, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                              SET_VERTEX_BUFFERS_FLAG_NONE);
+    }
+    else
+    {
+        // 对齐 DG 官方 Tutorial03 单缓冲写法。
+        IBuffer* vb = vertex_buffer;
+        const Uint64 vb_offset = 0;
+        ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                              SET_VERTEX_BUFFERS_FLAG_NONE);
+    }
 
     // 索引缓冲：有索引走 DrawIndexed，否则 Draw。
     if (geometry.indices && geometry.indices->data_available())
@@ -446,12 +504,14 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
         // UIntArray（uint32）→ VT_UINT32（assimp 加载的索引是 uint32）。
         attribs.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
         attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
+        attribs.NumInstances = num_instances; // 实例化档 > 1 ⇒ **一次提交**画 N 个
         ctx->DrawIndexed(attribs);
     }
     else
     {
         DrawAttribs attribs;
         attribs.NumVertices = static_cast<Uint32>(vertex_count);
+        attribs.NumInstances = num_instances;
         ctx->Draw(attribs);
     }
     return true;
@@ -606,6 +666,10 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             }
             // SRB 与 PSO **同寻址变体**（immutable sampler 参与 DG 资源签名）+ **同签名**
             //（`want` 可能是 T1 的 PSO ⇒ 取它自己的 SRB）。
+            // ⚠️ v6 `V6.5` 步 2：本分支在 GL 端**不可达**（DG 的 OpenGL 后端无 deferred context ⇒
+            // `num_deferred_contexts` 恒 0 ⇒ `worker_contexts_` 为空）。若将来可达，提交计数
+            //（`submitted_draws`）必须照 `ModernPath::record_parallel` 的做法**按 worker 汇总**
+            // 后再并入进程级全局（非原子全局，worker 直写即数据竞争）。
             draw_geometry(worker_ctx, pipeline_->srb(w, address, want), draw_items[i]);
         }
         worker_ctx->FinishCommandList(&lists[w]);

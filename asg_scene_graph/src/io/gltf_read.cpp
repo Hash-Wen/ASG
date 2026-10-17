@@ -115,14 +115,15 @@ constexpr const char* kUnlitExtension = "KHR_materials_unlit";
 constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
 constexpr const char* kSheenExtension = "KHR_materials_sheen";
 
-// 图片容器扩展（`EXT_texture_webp`；归属见 `decisions.md` **D102**：官方注册表 Ratified 节 ⇒ 归库本体）：
+// 图片容器扩展（`EXT_texture_webp`；归属见 `decisions.md` **D102** —— 判据 = **本体能否承载**，
+// 2026-10-16 修订 ⇒ 归库本体）：
 // **读侧无条件支持**。形态 = `texture.extensions.EXT_texture_webp.source` 的**第二源**，核心
 // `texture.source`（PNG / JPEG）作**回退** —— 注册表明写该扩展"should not be present in
 // `extensionsRequired`"，正因为它被设计成"带回退的第二源"。故解码失败**必须**退回核心源，
 // 不能因为"要支持"就反而丢贴图（`image_at` 返回 nullptr 即触发回退，见 `build_material`）。
 constexpr const char* kTextureWebpExtension = "EXT_texture_webp";
 
-// 同款第二源容器扩展（`KHR_texture_basisu`，归属同 `D102`：官方注册表 Ratified 节 ⇒ 归库本体）。
+// 同款第二源容器扩展（`KHR_texture_basisu`，归属同 `D102`：贴图容器 ⇒ 归库本体）。
 // ⚠️ 与 WebP 有一处**规范差异**：本扩展**允许"无回退"**——此时核心 `texture.source` 被省略、
 // 扩展名进 `extensionsRequired`（"支持它"= 必须拒绝不认识的文件）。故"无条件支持"在它这里
 // 意味着**必须认没有核心 `source` 的形态**，否则那类文件会被本侧整个拒读。
@@ -131,6 +132,19 @@ constexpr const char* kTextureBasisuExtension = "KHR_texture_basisu";
 // 第二源的**解析顺序**（两者形态同构 ⇒ 共用一套逻辑）。`KHR_texture_basisu` 排在前：它是唯一
 // 可能"独占来源"的那个（无回退形态），排前面才不会在"只有它一条源"时被绕过。
 constexpr const char* kSecondSourceExtensions[] = {kTextureBasisuExtension, kTextureWebpExtension};
+
+// 实例化扩展（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1；归属见 `decisions.md` **D102** —— 判据
+// 已修订为「**本体能否承载**」⇒ 归库本体）：
+//   形态 = **节点级** `node.extensions.EXT_mesh_gpu_instancing.attributes` = 「属性名 → accessor 索引」，
+//          只认 `TRANSLATION` / `ROTATION` / `SCALE`（**缺省 = 单位变换**：t=(0,0,0)、q=(0,0,0,1)、s=(1,1,1)）；
+//   语义 = `WorldPosition = NodeWorldXform * InstanceXform * VertexPosition`（规范「Transformation Order」，
+//          2026-10-16 取到原文）⇒ 节点自身 TRS 在**外层**、逐实例 TRS 在**内层**；
+//   读侧口径（步 1 = 路线 C，**零渲染改动**）= **展开**成 N 个 `MatrixTransform` 子节点（共享同一份
+//          mesh）⇒ 今天就画得对；写出器再把它**反向折叠**回本扩展（见 `io/gltf.cpp::fold_instancing`）。
+// ⚠️ 该扩展在 Khronos 仓的 **`Vendor/`** 目录，且真实资产（three.js `DamagedHelmetGpuInstancing.gltf`）
+//    把它同时写进 `extensionsUsed` **与 `extensionsRequired`** ⇒ 不登记在允许列表里就会**整份文件被拒读**
+//    （不是"warn + 跳过"）—— 这正是本条要消掉的那个硬拒。
+constexpr const char* kInstancingExtension = "EXT_mesh_gpu_instancing";
 
 // 本仓**已支持**（语义读得回来）的扩展名 —— `extensionsRequired` / `extensionsUsed` 的判定
 // 与提示都以此为准：required 含不支持的 ⇒ 拒绝读取；used 里不支持的 ⇒ 提示一次（几何仍照读）。
@@ -144,7 +158,8 @@ constexpr const char* kSupportedExtensions[] = {kLightsExtension,
                                                 kTextureTransformExtension,
                                                 kSheenExtension,
                                                 kTextureWebpExtension,
-                                                kTextureBasisuExtension};
+                                                kTextureBasisuExtension,
+                                                kInstancingExtension};
 
 bool is_supported_extension(const char* name)
 {
@@ -405,6 +420,7 @@ enum class AccessorTarget
 {
     Vec2,   // `TEXCOORD_*` ⇒ `Vec2Array`
     Vec3,   // `POSITION` / `NORMAL` / `COLOR_*` ⇒ `Vec3Array`（`VEC4` 取前三分量）
+    Vec4,   // 逐实例 `ROTATION` ⇒ `Vec4Array`（**唯一**保留第 4 分量的通道，见 `keep_vec4`）
     UInt16, // 索引（`UNSIGNED_BYTE` / `UNSIGNED_SHORT` ⇒ 拓宽到 `uint16`）
     UInt32  // 索引（`UNSIGNED_INT`）
 };
@@ -424,7 +440,9 @@ public:
     ref_ptr<Object> build();
 
 private:
-    ref_ptr<Data> build_accessor(rapidjson::SizeType index);
+    // `keep_vec4`：逐实例 `ROTATION`（`EXT_mesh_gpu_instancing`）是 `VEC4` 且**四个分量全都要**
+    // ⇒ 该通道显式放行（顶点色"只取前三分量"的口径不适用它）；默认 `false` ⇒ 既有行为逐位不变。
+    ref_ptr<Data> build_accessor(rapidjson::SizeType index, bool keep_vec4 = false);
     // `bufferViews[i]` ⇒ "可读字节区间"（指针 + 长度）。`EXT_meshopt_compression` 在此**透明解压**
     //（压缩视图的解压产物缓存在 `meshopt_views_`，指针指向缓存，生命周期与 Reader 一致）。
     // `context` 只用于日志定位（调用点各不相同：accessor / Draco primitive）。
@@ -472,6 +490,11 @@ private:
     // 写出器只出 `matrix`（自身往返恒等），但外来资产普遍用 TRS（ToyCar 全 TRS）⇒ 读侧按规范
     // 合成 M = T · R · S（列主序）。字段非法 ⇒ 该分量按默认值 + warn，不中断整棵树。
     void local_matrix(const rapidjson::Value& value, rapidjson::SizeType index, mat4& out);
+    // 逐实例 TRS（`EXT_mesh_gpu_instancing.attributes`）⇒ 逐实例矩阵 `M_i = T_i · R_i · S_i`。
+    // 属性缺省 ⇒ 该分量取单位值（规范语义）；结构非法 / accessor 读不出来 ⇒ false（已 warn），
+    // 调用方按"**该扩展无效**"处理（退回单个实例，不中断整棵树）。
+    bool read_instance_matrices(const rapidjson::Value& extension, rapidjson::SizeType index,
+                               std::vector<mat4>& out);
     // 根级 `extensions.KHR_lights_punctual.lights[]` ⇒ 灯**模板**。
     // 灯资源是**共享**的（多个节点可引用同一盏）⇒ 每个引用节点各 clone 一份：
     // 本引擎的 `Light` 是场景图**节点**（单父），不可能一处挂两处。
@@ -557,6 +580,170 @@ void Reader::local_matrix(const rapidjson::Value& value, rapidjson::SizeType ind
         rotation = quat(r[0] / norm, r[1] / norm, r[2] / norm, r[3] / norm);
     }
     out = translate(vec3(t[0], t[1], t[2])) * rotate(rotation) * scale(vec3(s[0], s[1], s[2]));
+}
+
+// 挂几何：**有**逐实例矩阵 ⇒ N 个 `MatrixTransform`（各挂**同一份** mesh —— 读侧展开的全部实现，
+// 零渲染改动）；**无** ⇒ 直接挂（= 未使用该扩展时的现状，逐位不变）。
+void add_mesh_or_instances(Group& parent, ref_ptr<Node> mesh, const std::vector<mat4>& matrices)
+{
+    if (matrices.empty())
+    {
+        parent.add_child(mesh);
+        return;
+    }
+    for (const mat4& matrix : matrices)
+    {
+        auto instance = MatrixTransform::create();
+        instance->matrix = matrix;
+        instance->add_child(mesh);
+        parent.add_child(instance);
+    }
+}
+
+bool Reader::read_instance_matrices(const rapidjson::Value& extension, rapidjson::SizeType index,
+                                    std::vector<mat4>& out)
+{
+    out.clear();
+    if (!extension.IsObject() || !extension.HasMember("attributes") || !extension["attributes"].IsObject()
+        || extension["attributes"].MemberCount() == 0u)
+    {
+        warn("read_gltf: 节点 {} 的 `{}` 缺 `attributes`（或为空对象）⇒ 该扩展无效，按单个实例处理",
+             index,
+             kInstancingExtension);
+        return false;
+    }
+
+    const rapidjson::Value& attributes = extension["attributes"];
+    // ⚠️ 变量名不能叫 `translate` / `rotate` / `scale`：maths 域有三个同名**自由函数**，
+    //    局部变量会把它们遮蔽掉（合成矩阵时编译不过）。
+    ref_ptr<Vec3Array> translations;
+    ref_ptr<Vec4Array> rotations; // 唯一保留第 4 分量的通道（`keep_vec4`）
+    ref_ptr<Vec3Array> scales;
+    for (const auto& attribute : attributes.GetObject())
+    {
+        const std::string name = attribute.name.GetString();
+        if (name != "TRANSLATION" && name != "ROTATION" && name != "SCALE")
+        {
+            // 规范只定义这三个；three.js 另有 `_COLOR_0` 这类**私货用法** ⇒ 忽略（不猜语义）
+            warn("read_gltf: 节点 {} 的 `{}` 含未支持的逐实例属性 '{}' ⇒ 已忽略"
+                 "（规范只定义 TRANSLATION / ROTATION / SCALE）",
+                 index,
+                 kInstancingExtension,
+                 name);
+            continue;
+        }
+        if (!attribute.value.IsUint())
+        {
+            warn("read_gltf: 节点 {} 的 `{}.attributes.{}` 不是 accessor 索引 ⇒ 该扩展无效",
+                 index,
+                 kInstancingExtension,
+                 name);
+            return false;
+        }
+        const bool is_rotation = name == "ROTATION";
+        auto data = build_accessor(attribute.value.GetUint(), is_rotation);
+        if (data == nullptr)
+        {
+            warn("read_gltf: 节点 {} 的 `{}.{}` 读不出来 ⇒ 该扩展无效", index, kInstancingExtension, name);
+            return false;
+        }
+        if (is_rotation)
+        {
+            rotations = data.cast<Vec4Array>();
+            if (rotations == nullptr)
+            {
+                warn("read_gltf: 节点 {} 的 `{}.ROTATION` 不是 VEC4 ⇒ 该扩展无效",
+                     index,
+                     kInstancingExtension);
+                return false;
+            }
+        }
+        else if (auto array = data.cast<Vec3Array>(); array != nullptr)
+        {
+            if (name == "TRANSLATION")
+            {
+                translations = array;
+            }
+            else
+            {
+                scales = array;
+            }
+        }
+        else
+        {
+            warn("read_gltf: 节点 {} 的 `{}.{}` 不是 VEC3 ⇒ 该扩展无效", index, kInstancingExtension, name);
+            return false;
+        }
+    }
+
+    // 实例数 = 逐实例属性的 `count`（规范要求三者一致）⇒ 不一致则 warn 一次并取**最小值**
+    //（安全口径：绝不越界；规范既已要求相等，这是"能读就尽量读"的兜底，不是默许非法数据）。
+    std::size_t count = 0u;
+    bool first = true;
+    bool mismatch = false;
+    const auto fold_count = [&](const ref_ptr<Data>& array) {
+        if (array == nullptr)
+        {
+            return;
+        }
+        if (first)
+        {
+            count = array->value_count();
+            first = false;
+            return;
+        }
+        mismatch = mismatch || array->value_count() != count;
+        count = std::min(count, array->value_count());
+    };
+    fold_count(translations);
+    fold_count(rotations);
+    fold_count(scales);
+    if (mismatch)
+    {
+        warn("read_gltf: 节点 {} 的 `{}` 各逐实例属性 `count` 不一致（规范要求相等）⇒ 取最小值 {}",
+             index,
+             kInstancingExtension,
+             count);
+    }
+    if (count == 0u)
+    {
+        warn("read_gltf: 节点 {} 的 `{}` 实例数为 0 ⇒ 该扩展无效，按单个实例处理", index, kInstancingExtension);
+        return false;
+    }
+
+    out.reserve(count);
+    bool warned_zero_rotation = false;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        // 缺省的属性 = **单位变换**（规范语义）：t=(0,0,0) / q=(0,0,0,1) / s=(1,1,1)
+        const vec3 t = translations != nullptr ? (*translations)[i] : vec3(0.0f, 0.0f, 0.0f);
+        const vec3 s = scales != nullptr ? (*scales)[i] : vec3(1.0f, 1.0f, 1.0f);
+        quat r(0.0f, 0.0f, 0.0f, 1.0f);
+        if (rotations != nullptr)
+        {
+            const vec4 q = (*rotations)[i];
+            const quat raw(q.x, q.y, q.z, q.w);
+            const float norm = length(raw);
+            if (norm == 0.0f)
+            {
+                if (!warned_zero_rotation)
+                {
+                    warn("read_gltf: 节点 {} 的 `{}.ROTATION` 含零四元数 ⇒ 该实例按无旋转处理"
+                         "（本提示只出现一次）",
+                         index,
+                         kInstancingExtension);
+                    warned_zero_rotation = true;
+                }
+            }
+            else
+            {
+                // 规范要求单位四元数；非单位先归一，否则 `rotate()` 会带进缩放（同 `local_matrix`）
+                r = norm == 1.0f ? raw : quat(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+            }
+        }
+        out.push_back(translate(t) * rotate(r) * scale(s));
+    }
+    return true;
 }
 
 bool Reader::view_payload(rapidjson::SizeType view_index, const std::string& context, const std::uint8_t*& out,
@@ -842,6 +1029,11 @@ bool Reader::apply_sparse(const rapidjson::Value& accessor, rapidjson::SizeType 
             {
                 (*static_cast<Vec2Array*>(&target))[element] = vec2(patch_values[0], patch_values[1]);
             }
+            else if (target_kind == AccessorTarget::Vec4)
+            {
+                (*static_cast<Vec4Array*>(&target))[element] =
+                    vec4(patch_values[0], patch_values[1], patch_values[2], patch_values[3]);
+            }
             else
             {
                 (*static_cast<Vec3Array*>(&target))[element] =
@@ -852,7 +1044,7 @@ bool Reader::apply_sparse(const rapidjson::Value& accessor, rapidjson::SizeType 
     return true;
 }
 
-ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
+ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index, bool keep_vec4)
 {
     if (!doc_.HasMember("accessors") || index >= doc_["accessors"].Size())
     {
@@ -891,9 +1083,10 @@ ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
         warn("read_gltf: accessor {} 是 FLOAT / 归一化 SCALAR（本引擎只用 SCALAR 表索引）⇒ 拒绝", index);
         return nullptr;
     }
-    if (layout.component_count == 4u && warned_vec4_attribute_ == false)
+    if (layout.component_count == 4u && !keep_vec4 && warned_vec4_attribute_ == false)
     {
         // `VEC4` 只可能来自 `COLOR_0`（`TANGENT` 未落字段）⇒ 落点是 `Vec3Array`，alpha 无处存放
+        //（唯一的例外 = 逐实例 `ROTATION`：它四个分量全都要 ⇒ 走 `keep_vec4`，见上）
         warn("read_gltf: accessor {} 是 VEC4 ⇒ 只取前三分量（顶点色 alpha 本引擎无处存放；"
              "本提示只出现一次）",
              index);
@@ -901,10 +1094,11 @@ ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
     }
 
     const std::size_t element = layout.component_count * layout.component_size;
-    const AccessorTarget target = type == "VEC2"                ? AccessorTarget::Vec2
-                                  : type != "SCALAR"            ? AccessorTarget::Vec3
-                                  : component == kComponentUnsignedInt ? AccessorTarget::UInt32
-                                                                       : AccessorTarget::UInt16;
+    const AccessorTarget target = type == "VEC2"                                      ? AccessorTarget::Vec2
+                                  : (type == "VEC4" && keep_vec4)                     ? AccessorTarget::Vec4
+                                  : type != "SCALAR"                                  ? AccessorTarget::Vec3
+                                  : component == kComponentUnsignedInt                ? AccessorTarget::UInt32
+                                                                                      : AccessorTarget::UInt16;
 
     // 基底：`bufferView` **可缺省**（G9 的 `sparse` 合法形态 ⇒ 全零基底，再由补丁覆盖）
     const std::uint8_t* base = nullptr;
@@ -975,6 +1169,24 @@ ref_ptr<Data> Reader::build_accessor(rapidjson::SizeType index)
                 float values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
                 read_element_float(base + i * stride, layout, component, values);
                 (*array)[i] = vec3(values[0], values[1], values[2]);
+            }
+        }
+        if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
+        {
+            return nullptr;
+        }
+        return array;
+    }
+    if (target == AccessorTarget::Vec4)
+    {
+        auto array = Vec4Array::create(container, vec4(0.0f, 0.0f, 0.0f, 0.0f));
+        if (base != nullptr)
+        {
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                float values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                read_element_float(base + i * stride, layout, component, values);
+                (*array)[i] = vec4(values[0], values[1], values[2], values[3]);
             }
         }
         if (accessor.HasMember("sparse") && !apply_sparse(accessor, index, layout, component, *array, target, count))
@@ -2283,6 +2495,25 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     ref_ptr<Node> node;
     ref_ptr<Group> group; // 能挂 children 的容器
 
+    // 实例化（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1）：逐实例 TRS 在**内层**、节点自身 TRS 在
+    // **外层**（规范 Transformation Order）⇒ 读侧**展开**成 N 个 `MatrixTransform` 子节点，各挂
+    // **同一份** mesh（路线 C：零渲染改动，今天就画得对；写出器再反向折叠，见 `io/gltf.cpp`）。
+    // ⚠️ 该扩展挂在**有 `mesh` 的**节点上才有意义 ⇒ `mesh` 缺失时只提示、不展开。
+    // 读不出来（结构非法 / accessor 越界）⇒ `instance_matrices` 为空 ⇒ 按**单个实例**处理（已 warn）。
+    std::vector<mat4> instance_matrices;
+    if (value.HasMember("extensions") && value["extensions"].IsObject()
+        && value["extensions"].HasMember(kInstancingExtension))
+    {
+        if (!value.HasMember("mesh"))
+        {
+            warn("read_gltf: 节点 {} 带 `{}` 却没有 `mesh` ⇒ 该扩展无意义，已忽略", index, kInstancingExtension);
+        }
+        else
+        {
+            read_instance_matrices(value["extensions"][kInstancingExtension], index, instance_matrices);
+        }
+    }
+
     // 灯：节点级 `extensions.KHR_lights_punctual.light` ⇒ 建**灯节点**：灯资源是共享的
     //（根级 `lights[]`）⇒ 每个引用节点 clone 一份；位置 / 朝向由**该节点**的 `translation` /
     // `rotation` 反解（规范：灯位置 = 节点原点、灯方向 = 节点本地 −Z）。
@@ -2404,13 +2635,25 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
             // 规范允许 node 同时有变换与 mesh（写出器自己不出这种形态）⇒ 几何挂到该变换之下
             if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr)
             {
-                transform->add_child(geometry);
+                add_mesh_or_instances(*transform, geometry, instance_matrices);
             }
         }
     }
     else if (value.HasMember("mesh"))
     {
-        node = build_mesh(value["mesh"].GetUint());
+        if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr && !instance_matrices.empty())
+        {
+            // 纯几何叶子 + 实例化：原形态是 `Geometry` 叶子**本身**（挂不了兄弟）⇒ 包一层 `Group`
+            // 承载 N 个实例（节点自身无 TRS ⇒ 无需额外变换层；该节点的 `children` 也挂在这一层下）。
+            auto plain = Group::create();
+            add_mesh_or_instances(*plain, geometry, instance_matrices);
+            node = plain;
+            group = plain;
+        }
+        else
+        {
+            node = geometry;
+        }
     }
     else
     {

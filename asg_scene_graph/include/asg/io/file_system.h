@@ -10,9 +10,9 @@
 namespace asg
 {
 
-// Options 定义在 io 阶段 5（options.h）。此处仅需指针参数，故前向声明即可，
-// 避免 file_system.h 反向依赖 options.h（后者依赖 file_system.h，会形成循环）。
-class Options;
+// IoOptions 定义在 io 阶段 5（io_options.h）。此处仅需指针参数，故前向声明即可，
+// 避免 file_system.h 反向依赖 io_options.h（后者依赖 file_system.h，会形成循环）。
+class IoOptions;
 
 // ---------------------------------------------------------------------------
 // 文件系统工具（参考 vsg/io/FileSystem.h）
@@ -54,7 +54,7 @@ template<typename... Args>
 
 // 在 options 携带的搜索路径中查找 filename。
 // options 为空时退化为「filename 本身是否存在」。
-extern ASG_API Path find_file(const Path& filename, const Options* options);
+extern ASG_API Path find_file(const Path& filename, const IoOptions* options);
 
 // 创建目录（含多级父目录）。已存在或创建成功返回 true，失败返回 false。
 extern ASG_API bool make_directory(const Path& path);

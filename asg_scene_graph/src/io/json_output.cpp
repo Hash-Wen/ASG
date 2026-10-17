@@ -103,7 +103,7 @@ JsonOutput::JsonOutput() : Output(), impl_(std::make_unique<Impl>())
 {
 }
 
-JsonOutput::JsonOutput(ref_ptr<const Options> options) : Output(std::move(options)), impl_(std::make_unique<Impl>())
+JsonOutput::JsonOutput(ref_ptr<const IoOptions> options) : Output(std::move(options)), impl_(std::make_unique<Impl>())
 {
 }
 

@@ -24,6 +24,7 @@ TEST_CASE("app/trackball_settings.h 块往返（ButtonMask 数值通道 + bool i
     source.rotate_button_mask = asg::BUTTON_MASK_2;
     source.zoom_scale = 2.5f;
     source.supports_throw = false;
+    source.zoom_min_distance_ratio = 0.25f; // 缩放下限（V6.12 ③）也走同一往返
 
     auto settings = asg::Settings::create();
     settings->set(source);
@@ -35,6 +36,7 @@ TEST_CASE("app/trackball_settings.h 块往返（ButtonMask 数值通道 + bool i
     REQUIRE(loaded->zoom_button_mask == asg::BUTTON_MASK_3);
     REQUIRE(loaded->zoom_scale == 2.5f);
     REQUIRE_FALSE(loaded->supports_throw);
+    REQUIRE(loaded->zoom_min_distance_ratio == 0.25f);
 }
 
 TEST_CASE("app/trackball_settings.h must-differ：改任一成员 ⇒ JSON 文本必须不同",
@@ -68,6 +70,12 @@ TEST_CASE("app/trackball_settings.h must-differ：改任一成员 ⇒ JSON 文�
         other.supports_throw = false;
         REQUIRE(text_of(other) != base_text);
     }
+    SECTION("缩放下限变化")
+    {
+        asg::TrackballSettings other;
+        other.zoom_min_distance_ratio = 0.0f;
+        REQUIRE(text_of(other) != base_text);
+    }
 }
 
 TEST_CASE("app/trackball.h apply_options / capture_options（判据 2 在消费者侧）",
@@ -83,6 +91,7 @@ TEST_CASE("app/trackball.h apply_options / capture_options（判据 2 在消费�
 
         REQUIRE(trackball->zoom_scale == 1.0f);
         REQUIRE(trackball->supports_throw);
+        REQUIRE(trackball->zoom_min_distance_ratio == 0.01f); // 护栏默认值也**不被改动**
         REQUIRE(trackball->rotate_button_mask == asg::BUTTON_MASK_1);
     }
 
@@ -103,6 +112,7 @@ TEST_CASE("app/trackball.h apply_options / capture_options（判据 2 在消费�
     {
         trackball->zoom_scale = 0.25f;
         trackball->supports_throw = false;
+        trackball->zoom_min_distance_ratio = 0.0f;
         trackball->pan_button_mask = asg::BUTTON_MASK_3;
 
         auto target = asg::Settings::create();
@@ -112,6 +122,7 @@ TEST_CASE("app/trackball.h apply_options / capture_options（判据 2 在消费�
         REQUIRE(captured.has_value());
         REQUIRE(captured->zoom_scale == 0.25f);
         REQUIRE_FALSE(captured->supports_throw);
+        REQUIRE(captured->zoom_min_distance_ratio == 0.0f);
         REQUIRE(captured->pan_button_mask == asg::BUTTON_MASK_3);
         REQUIRE(captured->rotate_button_mask == asg::BUTTON_MASK_1); // 未改 ⇒ 保持默认
     }

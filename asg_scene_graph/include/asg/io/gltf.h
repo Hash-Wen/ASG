@@ -151,8 +151,8 @@ struct GltfReadOptions
     GltfNormalSource missing_normal = GltfNormalSource::None;
 };
 
-// 贴图编码（`GltfWriteOptions::image_codec`）。归属依据见 `decisions.md` **D102**：
-// `EXT_texture_webp` / `KHR_texture_basisu` 均在官方注册表 **Ratified 节** ⇒ 属库本体能力
+// 贴图编码（`GltfWriteOptions::image_codec`）。归属依据见 `decisions.md` **D102**（判据 = **本体能否承载**，
+// 2026-10-16 修订）：`EXT_texture_webp` / `KHR_texture_basisu` 都只是"贴图容器" ⇒ 属库本体能力
 //（读侧无条件支持，写侧显式开启）。
 enum class GltfImageCodec
 {
@@ -223,7 +223,7 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
 //    `extensionsRequired` 含**不支持**的扩展 ⇒ **拒绝读取**（规范语义）。
 // 返回根节点；失败（文件/JSON/容器/版本不符）返回 nullptr + warn。
 // `options` 见 `GltfReadOptions`（默认 = 不补任何数据）。
-// ⚠️ 插件通道（`asg::read` ⇒ `GltfReaderWriter`）：`ReaderWriter::read` 只带 `asg::Options`
+// ⚠️ 插件通道（`asg::read` ⇒ `GltfReaderWriter`）：`ReaderWriter::read` 只带 `asg::IoOptions`
 //    （io 运行配置），故读侧配置由**插件成员**携带（`GltfReaderWriter::set_read_options`）——
 //    与写侧的 `set_write_options` 同一口径（对抗审查 HIGH-002 的闭合方案）。
 ASG_API ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options = {});

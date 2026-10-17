@@ -152,6 +152,9 @@ bool ScenePipeline::create()
     }
     mvp_buffer_.Release();
     srbs_.clear();
+    // 实例化档（v6 V6.5 步 3）的资源：与上面同款"中途失败必须全释放重试"的理由
+    //（惰性创建的 PSO 依赖本函数装配的模板 ⇒ 模板重建时旧 PSO 必须丢）。
+    instanced_psos_.clear();
 
     // GL 兼容变体：从 shaders/record_vs_gl.hlsl 读入（与现代变体分文件——现代端为
     // record.hlsl **单文件双入口**；DG 的 HLSL→GLSL 转换对条件编译的双 main 源不稳定，
@@ -210,6 +213,32 @@ bool ScenePipeline::create()
         }
         return true;
     };
+    // 实例化变体 VS（v6 `V6.5` 步 3）：同一加载路径与契约档（GL VS 只要求 `SceneAttribs`、
+    // 禁 `DrawItem` —— 本文件同样满足）。顶点为**局部**坐标 + 三个逐实例率矩阵槽，为什么
+    // 只能走"整槽矩阵"见该文件头注释。
+    const ShaderLoadResult vs_instanced_loaded = load_shader(asg::Path("record_vs_gl_instanced.hlsl"),
+                                                             shader_contract::Platform::gl,
+                                                             shader_contract::Stage::vertex);
+    if (!vs_instanced_loaded.ok)
+    {
+        asg::error("[record] load record_vs_gl_instanced.hlsl failed: {}", vs_instanced_loaded.error);
+        return false;
+    }
+    Diligent::ShaderCreateInfo vs_instanced_ci;
+    vs_instanced_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
+    vs_instanced_ci.Desc.Name = "RecordTraversal VS (instanced)";
+    vs_instanced_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
+    vs_instanced_ci.Desc.UseCombinedTextureSamplers = Diligent::True; // GL 后端要求（同上）
+    vs_instanced_ci.Source = vs_instanced_loaded.source.c_str();
+    vs_instanced_ci.EntryPoint = "main";
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced;
+    device_->CreateShader(vs_instanced_ci, &vs_instanced);
+    if (!vs_instanced)
+    {
+        asg::error("[record] CreateShader(VS instanced) failed");
+        return false;
+    }
+
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
     Diligent::RefCntAutoPtr<Diligent::IShader> ps_cull;
     if (!create_ps("record_ps_gl.hlsl", ps) || !create_ps("record_ps_gl_cull.hlsl", ps_cull))
@@ -249,6 +278,32 @@ bool ScenePipeline::create()
         // v6 批次 3 步 2：法线（slice + 有效强度合并为 float2，stride 112 → 120）。
         Diligent::LayoutElement{12, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
     };
+
+    // 实例化档输入布局（v6 `V6.5` 步 3）：在上述 13 个**逐顶点**元素之上追加 3 个**逐实例率**
+    // 元素（槽 1，stride 48 = 3 × float4 = `W_i = parent · T · R · S` 的 4×3 整槽）⇒ 共 **16** 个
+    // 元素，**正好等于** `GL_MAX_VERTEX_ATTRIBS` 的下限。实测依据 = `verification/instancing.md`
+    // **P7**（16 元素顶格 + 矩阵整槽，四端 ok）。⚠️ 正因顶格：将来任何新顶点通道都必须先解决这里
+    // 的预算（或给出比"整槽矩阵"更省的逐实例形态）。
+    // ⚠️ 用**拼装**而非手抄 13 项：手抄就多一份会与 `layout_elements` 漂移的副本，而这种漂移
+    //    不报错、只画错。**static**：PSO 模板持有指向它的指针（同 `layout_elements`）。
+    static const std::vector<Diligent::LayoutElement> layout_elements_instanced = [] {
+        std::vector<Diligent::LayoutElement> elements;
+        elements.reserve(16);
+        for (const Diligent::LayoutElement& element : layout_elements)
+        {
+            elements.push_back(element);
+        }
+        elements.push_back(Diligent::LayoutElement{13, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
+                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
+                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
+        elements.push_back(Diligent::LayoutElement{14, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
+                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
+                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
+        elements.push_back(Diligent::LayoutElement{15, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
+                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
+                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
+        return elements;
+    }();
 
     // 资源变量：
     //   - SceneAttribs（MVP，DYNAMIC）：每帧 Map DISCARD 更新 buffer 内容后即可，指针
@@ -388,6 +443,20 @@ bool ScenePipeline::create()
                 }
                 pso_[i][m][t] = std::move(new_pso);
             }
+            // 实例化档模板（v6 `V6.5` 步 3）：拷上面这一份 desc（**透明维度已按本 t 设好**），只换
+            // **InputLayout**（+3 个逐实例元素）与 **VS**（局部坐标 + 矩阵整槽）⇒ 存成模板，等真正
+            // 用到时再惰性创建 PSO（见 `pso_instanced`：GL 端一份 PSO = 一个 GLSL program + VAO，
+            // 12 份变体不该全压到首帧）。此处 `pPS` / `CullMode` 是 i 循环末次的双面值，
+            // 惰性创建时按剔除维度覆盖 —— 两个维度都在下面 `pso_instanced()` 里设。
+            {
+                Diligent::GraphicsPipelineStateCreateInfo instanced_ci = pso_ci;
+                instanced_ci.PSODesc.Name = "RecordTraversal PSO (instanced)";
+                instanced_ci.GraphicsPipeline.InputLayout =
+                    Diligent::InputLayoutDesc{layout_elements_instanced.data(),
+                                              static_cast<Diligent::Uint32>(layout_elements_instanced.size())};
+                instanced_ci.pVS = vs_instanced;
+                pso_template_instanced_[m][t] = instanced_ci;
+            }
         }
         // PSO 模板（每寻址模式一份）：T1 材质复用同一套布局/资源变量/immutable sampler，
         // **只替换 PS 与剔除模式**（见 t1_pso_for）。模板内的指针均指向本函数内的 static 数组
@@ -396,6 +465,11 @@ bool ScenePipeline::create()
         pso_template_[m] = pso_ci;
     }
     vs_shader_ = vs;
+    // 实例化档（v6 V6.5 步 3）：另一支 VS + 两份 PS（剔除维度靠换 PS，GL 无 PSO 级剔除）；
+    // 它的 PSO 模板已在上面的循环里按 [寻址][透明] 装配好，等首次用到时惰性创建。
+    vs_instanced_shader_ = vs_instanced;
+    ps_shader_ = ps;
+    ps_cull_shader_ = ps_cull;
     has_pso_template_ = true;
 
     // MVP uniform 缓冲（16 个 float = 64 字节，每帧 Map DISCARD 更新）。
@@ -439,6 +513,61 @@ bool ScenePipeline::create()
         return false;
     }
     return true;
+}
+
+Diligent::IPipelineState* ScenePipeline::pso_instanced(bool double_sided, asg::AddressMode address,
+                                                       bool transparent)
+{
+    const unsigned i = double_sided ? 1u : 0u;
+    const unsigned m = pso_address_variant(address);
+    const unsigned t = transparent ? 1u : 0u;
+    const auto key = std::make_tuple(i, m, t);
+    if (const auto it = instanced_psos_.find(key); it != instanced_psos_.end())
+    {
+        return it->second.RawPtr();
+    }
+    if (!has_pso_template_)
+    {
+        return nullptr; // create() 还没跑（调用方会跳过该 draw；不该发生）
+    }
+
+    // 惰性创建（首次用到该变体）。模板已含：实例化 InputLayout / 实例化 VS / 资源变量 /
+    // 该寻址模式的 immutable sampler（按 m）/ 透明档的 Blend 与深度写（按 t）。
+    // 这里只按**剔除**维度补两项 —— CullMode 与 PS 变体（GL 后端**不应用** `CullMode`，
+    // 剔除实际由 cull 版 PS 的 `discard` 承担，见 `record_ps_gl_cull.hlsl` 与 `pso()` 的说明）。
+    // 名字按变体区分：多份 PSO 同名会让 DG 的签名/兼容性断言无法定位是哪一份。**static**：
+    // PSO 描述会引用该字符串，须长期有效。
+    static const char* const k_names[k_pso_address_variants][2][2] = {
+        {{"RecordTraversal PSO [inst, addr=clamp]",
+          "RecordTraversal PSO [inst, addr=clamp, two-sided]"},
+         {"RecordTraversal PSO [inst, addr=clamp, blend]",
+          "RecordTraversal PSO [inst, addr=clamp, blend, two-sided]"}},
+        {{"RecordTraversal PSO [inst, addr=repeat]",
+          "RecordTraversal PSO [inst, addr=repeat, two-sided]"},
+         {"RecordTraversal PSO [inst, addr=repeat, blend]",
+          "RecordTraversal PSO [inst, addr=repeat, blend, two-sided]"}},
+        {{"RecordTraversal PSO [inst, addr=mirror]",
+          "RecordTraversal PSO [inst, addr=mirror, two-sided]"},
+         {"RecordTraversal PSO [inst, addr=mirror, blend]",
+          "RecordTraversal PSO [inst, addr=mirror, blend, two-sided]"}}};
+
+    Diligent::GraphicsPipelineStateCreateInfo ci = pso_template_instanced_[m][t];
+    ci.PSODesc.Name = k_names[m][t][i];
+    ci.GraphicsPipeline.RasterizerDesc.CullMode =
+        double_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
+    ci.pPS = double_sided ? ps_shader_.RawPtr() : ps_cull_shader_.RawPtr();
+
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
+    device_->CreateGraphicsPipelineState(ci, &new_pso);
+    if (!new_pso)
+    {
+        asg::error("[record] CreateGraphicsPipelineState (instanced) failed (address variant {}, blend {}, "
+                   "two-sided {})",
+                   m, t, double_sided ? 1 : 0);
+        return nullptr;
+    }
+    const auto inserted = instanced_psos_.emplace(key, std::move(new_pso));
+    return inserted.first->second.RawPtr();
 }
 
 Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_file, bool double_sided,

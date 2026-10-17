@@ -139,7 +139,7 @@ public:
 
     // --- 序列化（io 阶段 6 回补）--------------------------------------------
     // 对象自述读写：Input/Output 创建/写出对象后回调此虚函数填充/提取内容。
-    // 默认空实现（Object 自身无序列化状态）；Data/Options 等在各自 cpp 覆写
+    // 默认空实现（Object 自身无序列化状态）；Data/IoOptions 等在各自 cpp 覆写
     // （头文件仅前向声明 io 类型，core 公共头保持零依赖）。
     virtual void read(Input& input) { (void)input; }
     virtual void write(Output& output) const { (void)output; }

@@ -58,7 +58,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -66,12 +65,13 @@
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/config/settings.h>
 #include <asg/core/array2d.h>
 #include <asg/io/file_system.h> // exe 目录兜底：executable_file_path / file_exists（与 model_viewer 同款）
 #include <asg/io/gltf_reader_writer.h> // `--model`：真实底场景走库内原生 glTF 读器
 #include <asg/io/logger.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 #include <asg/io/read.h>
 #include <asg/maths/box.h>
@@ -155,41 +155,11 @@ const char* backend_tag(asg::RenderEngine::Backend backend)
     return "?";
 }
 
-bool parse_backend(const char* value, asg::RenderEngine::Backend& out)
-{
-    using Backend = asg::RenderEngine::Backend;
-    if (std::strcmp(value, "d3d11") == 0) { out = Backend::D3D11; return true; }
-    if (std::strcmp(value, "d3d12") == 0) { out = Backend::D3D12; return true; }
-    if (std::strcmp(value, "gl") == 0) { out = Backend::OpenGL; return true; }
-    if (std::strcmp(value, "vk") == 0) { out = Backend::Vulkan; return true; }
-    return false;
-}
-
-// 取"选项 + 紧跟的值"。**不能用来判"开关型选项"** —— 末位开关会取不到（见 has_flag）。
-const char* find_option(int argc, char** argv, const char* name)
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], name) == 0)
-        {
-            return argv[i + 1];
-        }
-    }
-    return nullptr;
-}
-
-// 开关型选项的存在性判断（扫描全部 argv）。
-bool has_flag(int argc, char** argv, const char* name)
-{
-    for (int i = 1; i < argc; ++i)
-    {
-        if (std::strcmp(argv[i], name) == 0)
-        {
-            return true;
-        }
-    }
-    return false;
-}
+// 选项解析（`-m` / `--stream` / `--frames` / `--warmup` / `--size` / `--asset-tex` / `--prep-workers` /
+// `--budget` / `--model` / `--expect` + 四个开关）已收口到库内 `config::CommandLine`
+// （v6 `V6.16` `C3` 余项）：本工具不再自带 `parse_backend` / `find_option` / `has_flag`，读法见 `main`。
+// ⚠️ 旧实现里 `find_option` 只认"选项 + 紧跟的值"、开关另写 `has_flag` 扫全表 —— 全套症状的源头就是
+// "没有消费式解析"（见 `asg/config/command_line.h` 文件头）；`CommandLine` 的 `has()` 天然只管自己。
 
 void print_usage()
 {
@@ -351,24 +321,28 @@ struct PrepBenchSample
 // 每条都是一次**干净**的设备 + 空缓存运行（不继承上一档的几何/贴图/SRB 缓存 —— 那会让第二档
 // 的数字失去可比性），代价只是几十毫秒的进程启动。两次相邻执行 ⇒ 环境噪声基本共模。
 //
-// 命令行组装：原样转发 argv，但**剔除**
+// 命令行组装：原样转发**本进程收到的参数**，但**剔除**
 //   - `--prep-bench` / `--budget-bench`（防递归）、
 //   - `--expect`（判据由父进程做；且子进程不认 `prep-speedup` / `budget-peak-speedup` 键）、
 //   - `--prep-workers` / `--budget`（档位由本函数经 `override_args` 指定）。
 // 子进程固定带 `--expect clean=ok`：渲染失败必须在子进程里就红，否则 p50 会来自残缺样本。
+//
+// ⚠️ **转发的是 `main` 开头的快照**（`forwarded_args`），**不是** `argv`：`config::CommandLine`
+// 是**消费式**的（命中的选项已被移出 `argv`）⇒ 拿消费后的 `argv` 转发等于"什么都不转发"，
+// 子进程报告缺 `-m`、直接 `print_usage` 退出（`C3` 收口时实测踩到，见 `gpu_upload_stress_prep_*`）。
 //
 // 返回 = 该档的 p50 / peak（ms）；子进程失败 / 采不到样本 ⇒ 负值（调用方判红）。
 // ⚠️ 本函数被**两个**判据共用（`M3a` 的 `--prep-bench` 与 `M3b` 的 `--budget-bench`）——
 // 差异只在"由谁指定档位"：前者换 `--prep-workers`，后者换 `--budget`。故档位以 `override_args`
 // 传入、并把两族选项都从命令行里剔除（否则父进程的 `--budget` 会被带进 `--prep-bench` 的子进程，
 // 反之亦然 —— 两个判据的口径会互相污染）。
-PrepBenchSample run_bench_child(int argc, char** argv, const char* tag, const char* label,
-                                const std::string& override_args)
+PrepBenchSample run_bench_child(const std::vector<std::string>& forwarded_args, const char* tag,
+                                const char* label, const std::string& override_args)
 {
     std::string cmd = "\"" + asg::executable_file_path().string() + "\"";
-    for (int i = 1; i < argc; ++i)
+    for (size_t i = 0; i < forwarded_args.size(); ++i)
     {
-        const std::string arg = argv[i];
+        const std::string arg = forwarded_args[i];
         if (arg == "--prep-bench" || arg == "--budget-bench")
         {
             continue;
@@ -440,8 +414,8 @@ double median_of(std::vector<double>& values)
 // `planning/mt_upload.md` §16.5）。为什么**交错**（A,B,A,B,A,B）而不只是"各跑 N 轮再比"：
 // 两档是**先后**测的，机器状态若在测量窗口之间漂移（热降频 / 他进程），比值就被直接污染 ——
 // 交错让漂移摊到两档上、再被中位吃掉。⚠️ **不是**下调阈值：下调只会把判据变成摆设（同 p99 的教训）。
-std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(int argc, char** argv, const char* tag,
-                                                                 const char* label,
+std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(const std::vector<std::string>& forwarded_args,
+                                                                 const char* tag, const char* label,
                                                                  const std::string& args_a,
                                                                  const std::string& args_b, int rounds)
 {
@@ -451,12 +425,12 @@ std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(int argc, char*
     std::vector<double> b_peaks;
     for (int i = 0; i < rounds; ++i)
     {
-        const PrepBenchSample a = run_bench_child(argc, argv, tag, label, args_a);
+        const PrepBenchSample a = run_bench_child(forwarded_args, tag, label, args_a);
         if (a.p50 <= 0.0)
         {
             return {PrepBenchSample{}, PrepBenchSample{}}; // 任一轮失败 ⇒ 整体判红
         }
-        const PrepBenchSample b = run_bench_child(argc, argv, tag, label, args_b);
+        const PrepBenchSample b = run_bench_child(forwarded_args, tag, label, args_b);
         if (b.p50 <= 0.0)
         {
             return {PrepBenchSample{}, PrepBenchSample{}};
@@ -476,81 +450,92 @@ std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(int argc, char*
 
 int main(int argc, char** argv)
 {
-    Options opts;
-    const char* backend_value = find_option(argc, argv, "-m");
-    if (backend_value == nullptr)
-    {
-        backend_value = find_option(argc, argv, "--mode");
-    }
-    if (backend_value == nullptr)
+    // ⚠️ **必须在建 `CommandLine` 之前快照原始参数**：`--prep-bench` / `--budget-bench` 要**原样
+    // 转发**本进程的命令行给子进程，而 `CommandLine` 是消费式（读过的选项已从 `argv` 移除）⇒
+    // 消费后转发等于什么都不转发，子进程会因缺 `-m` 直接打用法退出。
+    const std::vector<std::string> forwarded_args(argv + 1, argv + argc);
+
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**（本工具无位置参数）。
+    // 逐项 fallback 一律取 `Options` 的**成员现值** ⇒ "没给这项" = "保持默认"，与旧 `find_option`
+    // 的"命中才覆盖"同口径；差异只在**给了但非法**时：旧 `atoi` 静默给 0，现在 `warn` + 保持现值。
+    asg::CommandLine command_line(&argc, argv);
+
+    // `-m` 是**必填**（旧实现缺了就打用法），且 token 认不出**必须报错退出** —— 这里不用
+    // "默认后端"兜：静默回落会让"跑错后端"看起来像"跑通了"。
+    const auto backend_value = command_line.value({"-m", "--mode"});
+    if (!backend_value)
     {
         print_usage();
         return 1;
     }
-    if (!parse_backend(backend_value, opts.backend))
+    const auto backend = asg::backend_from_name(*backend_value);
+    if (!backend)
     {
-        asg::error("[upload_stress] unknown backend '{}' (d3d11/d3d12/gl/vk)", backend_value);
+        asg::error("[upload_stress] unknown backend '{}' (d3d11/d3d12/gl/vk)", *backend_value);
         return 1;
     }
-    if (const char* value = find_option(argc, argv, "--stream")) { opts.stream = std::max(0, std::atoi(value)); }
-    if (const char* value = find_option(argc, argv, "--frames")) { opts.frames = std::max(2, std::atoi(value)); }
-    if (const char* value = find_option(argc, argv, "--warmup")) { opts.warmup = std::max(0, std::atoi(value)); }
-    if (const char* value = find_option(argc, argv, "--size"))
+
+    Options opts;
+    opts.backend = *backend;
+    opts.stream = static_cast<int>(std::max(command_line.value(opts.stream, {"--stream"}), std::int64_t{0}));
+    opts.frames = static_cast<int>(std::max(command_line.value(opts.frames, {"--frames"}), std::int64_t{2}));
+    opts.warmup = static_cast<int>(std::max(command_line.value(opts.warmup, {"--warmup"}), std::int64_t{0}));
+    if (const auto value = command_line.value({"--size"}))
     {
         int w = 0;
         int h = 0;
-        if (std::sscanf(value, "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
+        if (std::sscanf(value->c_str(), "%dx%d", &w, &h) == 2 && w > 0 && h > 0)
         {
             opts.width = w;
             opts.height = h;
         }
         else
         {
-            asg::error("[upload_stress] --size expects WxH (got '{}')", value);
+            asg::error("[upload_stress] --size expects WxH (got '{}')", *value);
             return 1;
         }
     }
-    if (const char* value = find_option(argc, argv, "--asset-tex"))
+    if (const auto value = command_line.value({"--asset-tex"}))
     {
-        const int tex = std::atoi(value);
+        const int tex = std::atoi(value->c_str());
         if (tex < 8 || tex > 2048)
         {
-            asg::error("[upload_stress] --asset-tex expects 8..2048 (got '{}')", value);
+            asg::error("[upload_stress] --asset-tex expects 8..2048 (got '{}')", *value);
             return 1;
         }
         opts.asset_tex = static_cast<uint32_t>(tex);
     }
-    if (const char* value = find_option(argc, argv, "--prep-workers"))
+    if (const auto value = command_line.value({"--prep-workers"}))
     {
-        const int workers = std::atoi(value);
+        const int workers = std::atoi(value->c_str());
         if (workers < 0 || workers > 64)
         {
-            asg::error("[upload_stress] --prep-workers expects 0..64 (got '{}')", value);
+            asg::error("[upload_stress] --prep-workers expects 0..64 (got '{}')", *value);
             return 1;
         }
         opts.prep_workers = static_cast<uint32_t>(workers);
     }
-    if (const char* value = find_option(argc, argv, "--budget"))
+    if (const auto value = command_line.value({"--budget"}))
     {
-        const int budget = std::atoi(value);
+        const int budget = std::atoi(value->c_str());
         if (budget < 0 || budget > 4096)
         {
-            asg::error("[upload_stress] --budget expects 0..4096 (got '{}')", value);
+            asg::error("[upload_stress] --budget expects 0..4096 (got '{}')", *value);
             return 1;
         }
         opts.budget = static_cast<uint32_t>(budget);
     }
-    if (const char* value = find_option(argc, argv, "--model"))
+    if (const auto value = command_line.value({"--model"}))
     {
-        opts.model = value;
+        opts.model = *value;
     }
-    opts.release = has_flag(argc, argv, "--release");
-    opts.frame_timeline = has_flag(argc, argv, "--frame-timeline");
-    opts.prep_bench = has_flag(argc, argv, "--prep-bench");
-    opts.budget_bench = has_flag(argc, argv, "--budget-bench");
-    if (const char* value = find_option(argc, argv, "--expect"))
+    opts.release = command_line.has({"--release"});
+    opts.frame_timeline = command_line.has({"--frame-timeline"});
+    opts.prep_bench = command_line.has({"--prep-bench"});
+    opts.budget_bench = command_line.has({"--budget-bench"});
+    if (const auto value = command_line.value({"--expect"}))
     {
-        const std::string all(value);
+        const std::string all(*value);
         size_t begin = 0;
         for (;;)
         {
@@ -608,7 +593,7 @@ int main(int argc, char** argv)
                             return one.first == "prep-speedup-peak";
                         });
         const int k_prep_bench_rounds = judges_peak ? 3 : 1;
-        const auto [serial, parallel] = run_bench_child_pair(argc, argv, tag, "prep-bench", "--prep-workers 1",
+        const auto [serial, parallel] = run_bench_child_pair(forwarded_args, tag, "prep-bench", "--prep-workers 1",
                                                              "--prep-workers 0", k_prep_bench_rounds);
         if (serial.p50 <= 0.0 || parallel.p50 <= 0.0)
         {
@@ -682,13 +667,13 @@ int main(int argc, char** argv)
             asg::error("[upload_stress] --budget-bench 与 --release 互斥（后者每帧换场景，统计口径不同）");
             return 1;
         }
-        const PrepBenchSample unlimited = run_bench_child(argc, argv, tag, "budget-bench", "--budget 0");
+        const PrepBenchSample unlimited = run_bench_child(forwarded_args, tag, "budget-bench", "--budget 0");
         if (unlimited.peak <= 0.0)
         {
             return 1;
         }
         const PrepBenchSample limited =
-            run_bench_child(argc, argv, tag, "budget-bench", "--budget " + std::to_string(opts.budget));
+            run_bench_child(forwarded_args, tag, "budget-bench", "--budget " + std::to_string(opts.budget));
         if (limited.peak <= 0.0)
         {
             return 1;
@@ -734,7 +719,7 @@ int main(int argc, char** argv)
         {
             model_file = exe_candidate; // 相对路径先按 exe 目录解析（与 model_viewer 同款）
         }
-        auto read_options = asg::Options::create(asg::GltfReaderWriter::create());
+        auto read_options = asg::IoOptions::create(asg::GltfReaderWriter::create());
         auto result = asg::read(model_file, read_options);
         if (!result.is_ok())
         {

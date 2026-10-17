@@ -15,7 +15,7 @@ namespace asg
 //
 // 该概念不挂在类/成员声明上（requires-clause 会在「转换/候选探测」阶段对
 // 不完整 T 求值而失败，破坏 ref_ptr<IncompleteT> 成员声明模式，如
-// external.h 的 ref_ptr<Options> / options.h 的 ref_ptr<ReaderWriter>）；
+// external.h 的 ref_ptr<IoOptions> / io_options.h 的 ref_ptr<ReaderWriter>）；
 // 改为在需要 T 完整的操作（构造/赋值/析构/reset 的函数体）static_assert，
 // 于实例化处（T 已完整）给出清晰诊断。
 template<typename T>

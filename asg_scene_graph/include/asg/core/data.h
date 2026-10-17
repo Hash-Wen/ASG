@@ -13,7 +13,7 @@
 //   - 不迁移 operator new/delete：asg Object 无自定义 operator new，保持一致。
 //   - _copy 不复制元数据（`Metadata`，D92/M2）：容器侧现已提供整表接口
 //     （`snapshot`/`assign`），故此处是**语义选择而非接口限制**（见 data.cpp）。
-//   - read()/write() 推迟到 io 阶段 6（Input/Output 落地后回补，同 Options 先例）。
+//   - read()/write() 推迟到 io 阶段 6（Input/Output 落地后回补，同 IoOptions 先例）。
 // ---------------------------------------------------------------------------
 
 #include <asg/core/allocator.h>

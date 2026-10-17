@@ -15,7 +15,7 @@
 //     阶段 6 已裁该模板，08_io_mapping.md；属性名 child_count/child 与
 //     Group::read/write 一致）。
 //   - addChild 改 snake_case add_child；class_name() 返回完整名 "asg::Objects"
-//     （同 Group/Options）。
+//     （同 Group/IoOptions）。
 // ---------------------------------------------------------------------------
 
 #include <asg/core/inherit.h>
@@ -47,7 +47,7 @@ public:
     void read(Input& input) override;
     void write(Output& output) const override;
 
-    // 类名（对齐 Group/Options 完整名）。
+    // 类名（对齐 Group/IoOptions 完整名）。
     const char* class_name() const noexcept override;
 
 protected:

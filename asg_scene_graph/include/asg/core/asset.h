@@ -7,7 +7,7 @@
 //   需要：`Node` 系（Group/Geometry/MatrixTransform/Camera/**Light 及 4 派生**）
 //         + `Material` / `Image` / `Sampler`；
 //   不需要：`Value<T>`（它是 extras 的**内容**）· `Array*`（顶点数据载体）· `Objects` /
-//           `External`（容器与机制）· `Options` / `Window` / `Viewer` / `View` / ui 事件
+//           `External`（容器与机制）· `IoOptions` / `Window` / `Viewer` / `View` / ui 事件
 //           （**运行时与宿主语义，明文"不进 glTF"**，见 `target_format_mapping.md` §16.2）。
 //
 // 为什么不挂在 `Object` 上（推翻"VSG 那样挂根上"的做法）：

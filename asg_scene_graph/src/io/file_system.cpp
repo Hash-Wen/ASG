@@ -1,6 +1,6 @@
 #include <asg/io/file_system.h>
 #include <asg/io/logger.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 
 #include <cassert>
 #include <cerrno>
@@ -147,7 +147,7 @@ Path find_file(const Path& filename, const Paths& paths)
     return {};
 }
 
-Path find_file(const Path& filename, const Options* options)
+Path find_file(const Path& filename, const IoOptions* options)
 {
     if (options)
     {
@@ -163,7 +163,7 @@ Path find_file(const Path& filename, const Options* options)
             //   - First：先直查原文件名，未命中再搜 paths；
             //   - Last：先搜 paths，未命中再直查原文件名；
             //   - OnlyCheckPaths：只搜 paths，不直查。
-            if (options->check_filename_hint == Options::FindFileHint::CheckOriginalFilenameExistsFirst && file_exists(filename))
+            if (options->check_filename_hint == IoOptions::FindFileHint::CheckOriginalFilenameExistsFirst && file_exists(filename))
             {
                 return filename;
             }
@@ -173,7 +173,7 @@ Path find_file(const Path& filename, const Options* options)
                 return path;
             }
 
-            if (options->check_filename_hint == Options::FindFileHint::CheckOriginalFilenameExistsLast && file_exists(filename))
+            if (options->check_filename_hint == IoOptions::FindFileHint::CheckOriginalFilenameExistsLast && file_exists(filename))
             {
                 return filename;
             }

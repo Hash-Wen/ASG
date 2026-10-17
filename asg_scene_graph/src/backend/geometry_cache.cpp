@@ -10,8 +10,10 @@
 #include <asg/core/data.h>
 #include <asg/maths/transform.h>
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/instancing_node.h>
 
 #include "material_util.h"
+#include "scene_collect.h" // `instance_matrix`（逐实例局部变换的**唯一**算式：展开档 / 实例化档 / 着色器同源）
 #include "upload_stats.h"
 #include "vertex_layout.h"
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
@@ -460,6 +462,110 @@ Diligent::IBuffer* GeometryCache::ensure_index(const Data* indices)
         return nullptr;
     }
     return idx_cache.buffer.RawPtr();
+}
+
+Diligent::IBuffer* GeometryCache::ensure_instance_matrices(const asg::InstancingNode& node,
+                                                           const asg::mat4& parent_world)
+{
+    const std::uint32_t count = node.instance_count();
+    if (count == 0u)
+    {
+        return nullptr; // 无逐实例数据 ⇒ 不知道画几份 ⇒ 调用方不画（口径同 `InstancingNode`）
+    }
+
+    // 折入值以**位模式**入键（理由同 `VertexBufferKey`：NaN 下 `float` 的 `<` 非严格弱序）。
+    auto bits_of = [](float value) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &value, sizeof(bits));
+        return bits;
+    };
+    std::array<std::uint32_t, 16> world_key{};
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            world_key[static_cast<std::size_t>(c) * 4 + static_cast<std::size_t>(r)] =
+                bits_of(parent_world.value[c][r]);
+        }
+    }
+
+    // ⚠️ 键用**数组对象**指针（不是 `data_pointer()`）：缺省属性的空数组会让数据指针都是 nullptr
+    // ⇒ 两个"只带平移"与"只带缩放"的节点会撞键（内容其实不同）。
+    const asg::Data* arrays[3] = {node.translations.get(), node.rotations.get(), node.scales.get()};
+    std::uint32_t modified[3] = {0u, 0u, 0u};
+    for (std::size_t i = 0; i < 3u; ++i)
+    {
+        if (arrays[i] != nullptr)
+        {
+            asg::ModifiedCount mc_state;
+            arrays[i]->get_modified_count(mc_state);
+            modified[i] = mc_state.count;
+        }
+    }
+
+    const InstanceMatrixKey key{node.translations.get(), node.rotations.get(), node.scales.get(), count, world_key};
+    auto& cached = instance_matrix_buffers_[key];
+    // 逐实例数据是**可动数据**（逐帧改 `T/R/S` 就是动画）⇒ 三个修改计数任一变化都要重打。
+    const bool fresh = cached.buffer != nullptr && cached.count == count && cached.modified[0] == modified[0] &&
+                       cached.modified[1] == modified[1] && cached.modified[2] == modified[2];
+    if (fresh)
+    {
+        return cached.buffer.RawPtr();
+    }
+
+    // 打包：`W_i = parent · (T_i · R_i · S_i)` 的 **4×3**（行主序 12 floats）。⚠️ 与"展开档"
+    //（`scene_collect.h` 的 `item.world * local`）以及着色器（`mul(a, p) + t`）**三者同源** ——
+    // 差任何一处，实例化档与展开档的对拍都不会通过。
+    constexpr std::size_t k_floats_per_instance = asg::k_instance_matrix_stride / sizeof(float);
+    std::vector<float> packed(static_cast<std::size_t>(count) * k_floats_per_instance);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const asg::mat4 world = parent_world * backend::instance_matrix(node, i);
+        float* dst = packed.data() + static_cast<std::size_t>(i) * k_floats_per_instance;
+        for (int r = 0; r < 3; ++r)
+        {
+            // `mat4` 为列主序存储（`value[col][row]`）⇒ 行 r = (M(r,0), M(r,1), M(r,2), t_r)
+            const auto row = static_cast<std::size_t>(r);
+            dst[row * 4 + 0] = world.value[0][row];
+            dst[row * 4 + 1] = world.value[1][row];
+            dst[row * 4 + 2] = world.value[2][row];
+            dst[row * 4 + 3] = world.value[3][row];
+        }
+    }
+
+    // v6 V6.3 M1：本段 = 实例矩阵缓冲的 GPU 创建（上行耗时口径之一，同顶点/索引缓冲）。
+    // ⚠️ **只允许渲染线程**（GL 的 `CreateBuffer` 需要 current context）——GL 录制路径本为单线程。
+    const UploadScope upload_scope;
+    Diligent::BufferDesc bd;
+    bd.Name = "GlInstanceMatrixBuffer";
+    bd.Size = static_cast<Diligent::Uint64>(packed.size() * sizeof(float));
+    bd.Usage = Diligent::USAGE_IMMUTABLE;
+    bd.BindFlags = Diligent::BIND_VERTEX_BUFFER;
+    Diligent::BufferData init_data;
+    init_data.pData = packed.data();
+    init_data.DataSize = bd.Size;
+
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> new_buffer;
+    device_->CreateBuffer(bd, &init_data, &new_buffer);
+    if (!new_buffer)
+    {
+        return nullptr;
+    }
+    cached.buffer = std::move(new_buffer);
+    cached.modified[0] = modified[0];
+    cached.modified[1] = modified[1];
+    cached.modified[2] = modified[2];
+    cached.count = count;
+    // 保活（M2 口径）：键就是这三个数组对象 ⇒ 条目持它们（换数组 ⇒ 换键 ⇒ 新条目）。
+    cached.keep_alive.clear();
+    for (const asg::Data* array : arrays)
+    {
+        if (array != nullptr)
+        {
+            cached.keep_alive.emplace_back(array);
+        }
+    }
+    return cached.buffer.RawPtr();
 }
 
 void GeometryCache::invalidate_vertex_buffers()

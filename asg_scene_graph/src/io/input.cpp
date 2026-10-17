@@ -3,7 +3,7 @@
 namespace asg
 {
 
-Input::Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const Options> in_options) :
+Input::Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const IoOptions> in_options) :
     object_factory(in_object_factory), options(in_options)
 {
     object_id_map[0] = nullptr; // 0 号 ID 保留给空对象（nullptr 引用）

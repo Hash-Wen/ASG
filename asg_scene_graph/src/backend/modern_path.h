@@ -50,6 +50,12 @@ public:
     bool render_frame(View& view, const FrameInput& input) override;
     void report_bench() override;
 
+    // 一次提交画 N 个实例（v6 `V6.5` 步 2，路线 A）：本路径有实例率顶点槽（槽 1）+ 单列实例化 PSO
+    // （`record_instanced.hlsl` 的内置 VS 合成 `T·R·S`）⇒ 收集层对 `InstancingNode` 收**一个**
+    // 绘制项带逐实例数据（而非展开成 N 项）。`GlCompatPath` 步 3 起**同样返回 `true`**（形态不同：
+    // CPU 预乘矩阵整槽，见 `record_vs_gl_instanced.hlsl`；`planning/instancing.md` §14.4 `d`）。
+    [[nodiscard]] bool supports_instancing() const noexcept override { return true; }
+
     // 转发到本路径的管线（ModernPipeline 持 user_psos_ / rejected_shaders_）。
     [[nodiscard]] UserShaderState user_shader_state(const std::string& shader_file) const override
     {

@@ -15,7 +15,7 @@
 
 #include <asg/core/object.h>
 #include <asg/io/input.h> // HasReadWrite trait 与 Input 前向声明（input.h 唯一定义）
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 #include <asg/maths/vec3.h>
 
@@ -36,7 +36,7 @@ public:
     using ObjectIDMap = std::unordered_map<const Object*, ObjectID>;
 
     Output();
-    Output(ref_ptr<const Options> in_options);
+    Output(ref_ptr<const IoOptions> in_options);
     Output(const Output&) = delete;
     Output& operator=(const Output&) = delete;
 
@@ -113,7 +113,7 @@ public:
     // --- 公共数据成员（VSG 生态风格，直接读写） ------------------------------
     ObjectID object_id = 1;       // 自增对象 ID（0 号保留给 nullptr）
     ObjectIDMap object_id_map;    // 已写对象按指针映射 ID，去重写盘
-    ref_ptr<const Options> options;
+    ref_ptr<const IoOptions> options;
 
 protected:
     virtual ~Output();

@@ -93,7 +93,7 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
   options)`（`io/write.h`，迁移自 VSG）是**插件派发**入口 —— glTF 写出器将来应作为 `ReaderWriter` 插件
   注册（`options->reader_writers`，阶段 7 落地，见 `08_io_mapping.md`）。
 - ⚠️ **插件化后的模式传参待定**：**不能**再靠 `options->set_object("gltf_mode", …)` —— **D93 已把元数据面
-  从 `Options` 撤出**（`Options` 现在没有 `metadata()`）⇒ 届时需定"具名选项对象"或 `Options` 子类。
+  从 `IoOptions` 撤出**（`IoOptions` 现在没有 `metadata()`）⇒ 届时需定"具名选项对象"或 `IoOptions` 子类。
 
 ## 6. 明确排除
 

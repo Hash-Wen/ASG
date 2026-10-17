@@ -111,6 +111,19 @@ public:
         return pso_[double_sided ? 1u : 0u][pso_address_variant(address)][transparent ? 1u : 0u];
     }
 
+    // ===== 实例化 PSO（v6 `V6.5` 步 3，GL 端）=====
+    // 与 `pso()` 同一套变体维度（剔除 × 阵列寻址 × 透明 = 12），但**独立一支**：多三个**逐实例率**
+    // 输入元素（槽 1，stride 48）与一个**不同的 VS**（`record_vs_gl_instanced.hlsl`：局部坐标 +
+    // 矩阵整槽）⇒ 是另一个 PSO（实测：逐实例元素属 PSO 维度，`verification/instancing.md` P4）。
+    //
+    // ⚠️ **惰性创建**（首次用到才建）：GL 端一份 PSO 就是一个 GLSL program + VAO，12 份实例化变体若在
+    // `create()` 里一次建齐，会让**每个**场景的首帧成本与驻留翻倍 —— 而多数场景没有实例化几何。
+    // 这正是"旁路面越小越好"（`planning/instancing.md` §14.4 `d`）的落地形态。
+    // ⚠️ 必须**渲染线程**调用（创建 GPU 资源）。
+    // 资源签名与主 PSO **相同**（顶点属性不进 SRB 签名，VS 的 cbuffer 同为 `SceneAttribs`）⇒ 直接
+    // 复用主 `srbs_`（同寻址变体）—— 因此本档**不**建独立的 SRB 集合（与 T1 的情形不同）。
+    Diligent::IPipelineState* pso_instanced(bool double_sided, asg::AddressMode address, bool transparent);
+
     // T1 契约轨（`asg_*()` ABI，docs/planning/t1_contract_abi.md）：按 shader 文件名为材质取独立 PSO
     // ——**VS 复用内置 GL VS**（record_vs_gl.hlsl），PS 为 asg 的 T1 包装入口（同上拼装）。
     // 非 T1 文件（T2 a/b）返回 nullptr（GL 不支持，调用方告警并回退内置）。
@@ -165,6 +178,16 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][k_pso_address_variants][2];
     // 内置 VS：T1 材质的 PSO 复用它（VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
+    // 实例化档（v6 `V6.5` 步 3）：另一支 VS + 惰性 PSO 表 + 它的装配模板 + 两份 PS
+    //（GL 无 PSO 级剔除 ⇒ 剔除维度靠换 PS；见 `pso()` 的同款说明）。
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced_shader_;
+    Diligent::RefCntAutoPtr<Diligent::IShader> ps_shader_;
+    Diligent::RefCntAutoPtr<Diligent::IShader> ps_cull_shader_;
+    std::map<std::tuple<unsigned, unsigned, unsigned>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
+        instanced_psos_;
+    // **按 [寻址变体][透明] 各一份**：immutable sampler 与透明档的 Blend/深度写都在 desc 里
+    //（与 `pso_template_` 不同，后者只按寻址分，因为它只为 T1 复用、透明维度由 T1 自己设）。
+    Diligent::GraphicsPipelineStateCreateInfo pso_template_instanced_[k_pso_address_variants][2]{};
     // PSO 创建模板：create() 装配一次（布局/资源变量/immutable sampler 都是契约常量，
     // 指向 create() 内的 **static** 数组 → 生命周期安全），T1 只替换 pPS。
     // **按寻址模式各一份**：immutable sampler 表随寻址模式变（其余字段相同）。

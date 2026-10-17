@@ -39,6 +39,7 @@
 #include <asg/core/ref_ptr.h>
 #include <asg/io/json_input.h>
 #include <asg/io/json_output.h>
+#include <asg/io/logger.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -117,7 +118,8 @@ public:
 
     // 读取：**逐键合并**整条链（根 → 本层，近层覆盖远层的同名键）后反序列化。
     //   - 整条链都没有该段 ⇒ `std::nullopt`（**不静默回落到默认值** —— 判据 3 的元断言）；
-    //   - 某键在任何层都没出现 ⇒ 保持 `T` 的成员默认值（值约定 §4.2 第 3 条）。
+    //   - 某键在任何层都没出现 ⇒ 保持 `T` 的成员默认值（值约定 §4.2 第 3 条）；
+    //   - 段里出现**块不认识的键** ⇒ `warn`（判据 4 第三支，见下方注释）。
     template<SettingBlock T>
     [[nodiscard]] std::optional<T> find() const
     {
@@ -139,6 +141,17 @@ public:
         T block{};
         JsonInput input{std::move(texts)};
         block.read(input);
+
+        // 判据 4（fail-closed）第三支：**段内键未知** ⇒ `warn`（该键不生效）。细则 §9.3-C7 的
+        // "尚未自动 warn" 在此收口 —— 本行也是 `JsonInput::unconsumed_keys()` 的**唯一消费者**。
+        // ⚠️ 牙齿在这里：值约定是"键缺失 = 保持块内默认值"⇒ `{"sampl_count":4}` 这种**拼错**
+        //    与"根本没写这个键"在运行时**长得一模一样**（都是默认值）；而"零扰动"又让一切都
+        //    看起来正常 ⇒ 没有这条告警，拼错的键会**静默**失效（正是"不静默"要防的那件事）。
+        // ⚠️ 显式 `null` 不算未知键（`JsonInput` 已把它记入已认领集合并单独 warn，见那边注释）。
+        for (const std::string& key : input.unconsumed_keys())
+        {
+            warn("[config] 段 [{}] 里的键 [{}] 未被块识别 ⇒ 忽略（该键不生效）", T::k_options_name, key);
+        }
         return block;
     }
 

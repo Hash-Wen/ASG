@@ -73,7 +73,7 @@ asg_tests --list-tags                 # 列出全部 tag
 |---|---|---|
 | 改一处后的日常验证 | 直接调工具：`scene_diff --scene <s> --views 1`（定向复查加 `--view-list i`） | 秒级 |
 | 提交前 | `ctest --preset default -LE gpu`（单测+文档）+ `ctest --preset default -j 4 -R gpu_<受影响>` | 毫秒 + ~30 s |
-| 全量（含严格）串行 | `ctest --preset default` | **≈8 min**（**108 条** = 非 GPU **22** + gpu **86**；gpu 组 **86 条 448.9 s**（2026-10-14，含 `gpu_backface_*` 2 条）） |
+| 全量（含严格）串行 | `ctest --preset default` | **≈7 min**（**113 条** = 非 GPU **23** + gpu **90**；gpu 组 **90 条 408.3 s**（2026-10-16，`C104`，含 `gpu_instancing_*` 4 条）；上一口径 = 86 条 448.9 s（2026-10-14）） |
 | 全量（含严格）并行 | `ctest --preset default -j 4` | **93.8 s**（48 条时代的实测值，未随条数更新；**有假红风险**，见下） |
 | 手工严格（不进 CTest） | `scene_diff --views 6 [--view-list 1,3]` | 定向 = 1/3 成本 |
 

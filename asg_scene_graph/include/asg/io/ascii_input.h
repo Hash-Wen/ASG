@@ -24,7 +24,7 @@ namespace asg
 class ASG_API AsciiInput : public Input
 {
 public:
-    AsciiInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const Options> options = {});
+    AsciiInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const IoOptions> options = {});
     AsciiInput(const AsciiInput&) = delete;
     AsciiInput& operator=(const AsciiInput&) = delete;
 

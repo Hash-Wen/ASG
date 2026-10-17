@@ -66,6 +66,12 @@ Trackball::Trackball(ref_ptr<Camera> camera) noexcept :
         look_at_ = camera_->view_matrix().cast<LookAt>();
     }
 
+    // 缩放下限的**参考距离**（`V6.12` ③）：构造时的启动视角就是基准（换模型 / 切视点会刷新）。
+    if (look_at_)
+    {
+        reference_distance_ = length(look_at_->center - look_at_->eye);
+    }
+
     // 对齐 VSG 构造：把**当前**视角注册为空格键视点（1 秒缓动）。
     // 这一条直接修掉旧版缺陷 —— 旧版 home 默认 eye=原点、示例又从不注册 ⇒
     // 按空格相机瞬移到原点，钻进了居中放置的模型内部。
@@ -91,6 +97,9 @@ void Trackball::set_camera(ref_ptr<Camera> camera) noexcept
 {
     camera_ = std::move(camera);
     look_at_ = camera_ ? camera_->view_matrix().cast<LookAt>() : ref_ptr<LookAt>();
+
+    // 换相机 = 重新摆位 ⇒ 参考距离跟着重取（否则缩放下限残留旧相机的尺度）。
+    reference_distance_ = look_at_ ? length(look_at_->center - look_at_->eye) : 0.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -194,9 +203,30 @@ void Trackball::zoom(double ratio)
 {
     if (!look_at_) return;
 
-    // ratio > 0：eye 向 center 靠拢（拉近）。无下限保护，与 VSG 一致。
+    // ratio > 0：eye 向 center 靠拢（拉近），距离缩为 1-ratio 倍（与 VSG 同式）。
     const vec3 look_vector = look_at_->center - look_at_->eye;
-    look_at_->eye = look_at_->eye + look_vector * static_cast<float>(ratio);
+    const float distance = length(look_vector);
+    if (distance <= 0.0f)
+    {
+        // eye 与 center 已重合：此时任何方向都无意义（旧实现会写回一个退化的 look_at）。
+        return;
+    }
+
+    // 缩放下限护栏（`V6.12` ③）：钳住**新距离**而不是钳 ratio —— 后者在"每一帧都拉近一点"的
+    // 拖拽/惯性路径上会随帧长漂（`zoom` 由 MoveEvent 与 FrameEvent 两处调用）。
+    float new_distance = distance * (1.0f - static_cast<float>(ratio));
+    if (zoom_min_distance_ratio > 0.0f && reference_distance_ > 0.0f)
+    {
+        const float floor_distance = reference_distance_ * zoom_min_distance_ratio;
+        if (new_distance < floor_distance)
+        {
+            new_distance = floor_distance;
+        }
+    }
+
+    // 按**方向**重建 eye（与原式的 `eye + look_vector * ratio` 比例等价）：`ratio > 1` 时原式会让
+    // eye 越过 center（画面翻转），这里交给护栏去钳。
+    look_at_->eye = look_at_->center - normalize(look_vector) * new_distance;
 }
 
 void Trackball::pan(const vec2& delta)
@@ -231,6 +261,9 @@ void Trackball::set_viewpoint(ref_ptr<LookAt> look_at, double duration)
     if (!look_at || !look_at_) return;
 
     thrown_ = false;
+
+    // 切视点 = 重新摆位 ⇒ 参考距离取**目标**视点的距离（否则"近景视点"会被旧下限挡住拉不过去）。
+    reference_distance_ = length(look_at->center - look_at->eye);
 
     if (duration == 0.0)
     {
@@ -541,6 +574,7 @@ void Trackball::apply_options(const Settings& settings)
     zoom_button_mask = block->zoom_button_mask;
     zoom_scale = block->zoom_scale;
     supports_throw = block->supports_throw;
+    zoom_min_distance_ratio = block->zoom_min_distance_ratio;
 }
 
 void Trackball::capture_options(Settings& settings) const
@@ -551,6 +585,7 @@ void Trackball::capture_options(Settings& settings) const
     block.zoom_button_mask = zoom_button_mask;
     block.zoom_scale = zoom_scale;
     block.supports_throw = supports_throw;
+    block.zoom_min_distance_ratio = zoom_min_distance_ratio;
 
     // 写进 `settings` 的**当前层**（回读生效值 = 机制的输出端）。
     settings.set(block);

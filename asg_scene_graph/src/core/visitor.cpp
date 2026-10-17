@@ -15,9 +15,9 @@
 #include <asg/core/data.h>
 #include <asg/core/objects.h>
 
-// external.h 的 options 成员为 ref_ptr<Options>（前向声明），实例化需完整类型，
-// 故先引入 io/options.h（external.cpp 同款处理）。
-#include <asg/io/options.h>
+// external.h 的 options 成员为 ref_ptr<IoOptions>（前向声明），实例化需完整类型，
+// 故先引入 io/io_options.h（external.cpp 同款处理）。
+#include <asg/io/io_options.h>
 #include <asg/core/external.h>
 
 #include <asg/nodes/geometry.h>

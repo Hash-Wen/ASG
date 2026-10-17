@@ -5,7 +5,7 @@
 namespace asg
 {
 
-bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const Options> options)
+bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const IoOptions> options)
 {
     // options 为空：无插件可分派，直接失败。
     if (!options) return false;

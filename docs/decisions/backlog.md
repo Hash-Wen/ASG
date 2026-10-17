@@ -7,6 +7,125 @@
 
 ---
 
+## 2026-10-17：GPU 剔除与 **compute shader 能力**（可实现项 —— 库本体 vs 消费方）
+
+**缘起**：实例化示例（`asg_examples/instancing`）实测 10M 实例 ≈10 fps、帧率与视角无关（无剔除）。已落
+**CPU 分块剔除**（示例内 tile + `Node::mask`）拿到大头。GPU 剔除（compute cull + indirect draw）评估后
+判为「**库本体不做、消费方可做**」，但**compute shader 支持**是比 GPU 剔除更基础、更通用的能力缺口。
+
+### A. 消费方 GPU 剔除 demo（DG 直链，现代三端；库本体不做）
+
+- **形态**：仿 `instancing_probe`，不经 asg 封装、直链 DG —— compute cull pass（视锥 + 原子计数/前缀和）
+  + `DrawIndexedIndirect`（`pCounterBuffer` 计数缓冲）+ VS 二次间接（`SV_InstanceID → 可见实例列表 → SSBO`）。
+- **前置（DG 已核实，非阻塞）**：compute（`Dispatch`）+ indirect（`DrawIndexedIndirect` / `DrawCount` /
+  `DrawArgsStride` / `pCounterBuffer`）现代三端原生；⚠️ GL 的计数缓冲变体要 **GL 4.6**
+  （`DeviceContextGLImpl.cpp:1286` `#if GL_VERSION_4_6`），否则降级 ⇒ demo 只承诺现代三端。
+- **为什么库本体不做**：属「策略」且绑定的 bindless 前置已判**四端不成立**（`D82`）；`roadmap_v6.md`
+  明确视锥剔除 = 消费方策略。
+- **状态**：⬜ 可实现项（未排期）。**触发条件** = 需要展示 GPU-driven 能力 / 做千万级性能前沿验证。
+
+### B. 库本体 compute shader 支持（更基础、更通用，建议**优先于** GPU 剔除）
+
+- **现状（缺）**：`backend` 域**零 compute** —— 无 compute PSO、无 `Dispatch`、无 UAV/SSBO、无 compute 契约
+  （`src/backend` 全仓 0 命中 `SHADER_TYPE_COMPUTE` / `Dispatch` / `BIND_UNORDERED_ACCESS`）；唯一"compute 味道"
+  的 IBL 烘焙是 **PS 逐面渲染**（`ibl_cache.cpp` 注释明言"无 compute"），不算。
+- **要做（最小可用）**：compute PSO + SRB（uniform + UAV/SRV）+ `Dispatch` + UAV/SSBO 缓冲 + compute shader
+  契约（仿 `shader_contract.h` 的 graphics 契约，单 `.hlsl` 入口 + 资源声明）+ 帧内插 compute pass 的遍历点。
+- **为什么值得（四端统一、不依赖 bindless）**：DG compute **四端原生**（GL 4.3+ / D3D11 CS5.0 / D3D12 / VK），
+  基础 compute **不需要** bindless ⇒ 是比 GPU 剔除**干净得多**的能力层，且是它的前置；同时解锁粒子 / 物理 /
+  程序化生成 / 后处理等一类需求。
+- **状态**：⬜ 可实现项 —— **目标 = `V7`（下一里程碑，2026-10-17 用户拍板）**；若做，建议**先做 B 再做 A**
+  （B 是 A 的前置能力层）。**触发条件** = `v6` 收官进入 `V7`。
+
+**关联**：`roadmap_v6.md` §明确不做②（视锥剔除=消费方）· `decisions.md` `D82`（bindless 四端不成立）·
+`capability_plan.md`（视锥剔除不做）· `asg_examples/instancing`（CPU 分块剔除范例）。
+
+---
+
+## 2026-10-17：DG GL per-draw 缓存失效 bug —— **暂不处理**（触发条件 = DG 新 release 后复测）
+
+**事实（已定位到源码级）**：DG GL 后端「同一 PSO 连续 draw 之间任何变化都不重放」（`gl_backend.md`
+§8.3 / §8.5）—— per-draw 换纹理 / `SetBufferOffset` / `SetBufferRange` / inline constants 全部失效，
+VK/D3D 正常。根因倾向 = **缓存失效**：`ShaderResourceCacheGL::BindDynamicBuffers` 本有正确重绑逻辑
+（`ShaderResourceCacheGL.cpp:344`），但 `DeviceContextGLImpl.cpp:740-743` 只在 `!DynamicBuffersIntact` 时才
+调它 ⇒ 疑 `SetBufferOffset` 未置脏该标志（inline constants / 纹理切换同属一类失效）。官方把 GL 定位
+legacy 模拟后端、无修复预期。
+
+**影响**：asg 被迫走 **attribute 折入**（world 矩阵 + 逐几何常量折进顶点属性）⇒ 烧掉 GL 的 16 属性预算
+（逐实例颜色/材质在 GL 放不下）+ GL 用户拿不到 per-draw UBO（`DrawItem` 槽）。**现代三端完全不受影响**。
+
+**决策（2026-10-17 用户拍板）**：**暂不处理**（继续 attribute 折入）。
+**若 DG 后续 release 仍未修 → 走「路线 A = patch 本地 DG GL」**（修缓存失效，根治 per-draw UBO，
+进而解放 GL 属性预算 + 用户 UBO 灵活性）。**触发条件** = **DG 发布新 release 版本后**，复测最小复现
+（`test_2quad`-类：同 PSO 两 draw 换纹理/换 UBO offset）；仍复现 ⇒ 启动路线 A。
+
+**关联**：`gl_backend.md` §8.3 / §8.5 · 本文件「GPU 剔除与 compute」（B = compute → V7；与路线 A 同属
+「GL 解放 UBO / 走向 GPU-driven」的一组前置）。
+
+---
+
+## 2026-10-17：glTF 读侧产出 `InstancingNode`（含自定义 shader 回退策略）
+
+**缘起**：`V6.5` 步 1（`C104`，路线 C）读侧把 `EXT_mesh_gpu_instancing` **展开**成 N 个 `MatrixTransform`
+（数据无损、画面正确、能往返）；步 2/3（`C105`~`C107`，路线 A）落地了 `InstancingNode` 节点 + 收集层 +
+四端 GPU 实例化渲染。但**读器没有接 `InstancingNode` 产出** —— 目前 `InstancingNode` 只能由应用代码手工
+构造（如 `scene_diff::build_instanced`），真资产读进来仍走展开 ⇒ **拿不到"一次提交画 N 实例"的绘制收益**。
+
+**为什么不是"一律产 `InstancingNode`"**：`InstancingNode` 是**专用管线**（`I3`：只喂内置 VS）——带 T1
+自定义 shader 的几何若被产成它，绘制期会 **fail-closed 跳过该 draw**（`C106`/`C107` 的 fail-closed 逻辑）；
+且规范限制"同批次不能给不同实例不同材质"。展开形态对任何材质 / shader 都**无条件正确**。⇒ 正确形态是
+**双轨**：
+
+- 几何无自定义 shader 且满足 `I3` 约束 ⇒ 产 `InstancingNode`（拿一次提交收益）；
+- 否则 ⇒ 展开成 `MatrixTransform`（保底正确）。
+
+**状态**：⬜ 未排期（2026-10-17 登记）。**触发条件** = 有真实消费者（带实例化的 glTF 资产要进主渲染路径
+拿绘制收益），或 `asg_examples` 出实例化示例后想补"资产入口 → GPU 实例化"的整链演示。
+
+**关联**：`planning/instancing.md` §10（步 1 展开 / 步 2·3 渲染）· `gltf_support.md` §2 / §3.1（读侧展开口径）·
+`gltf_read.cpp::read_instance_matrices → add_mesh_or_instances`。
+
+---
+
+## 2026-10-16：glTF 扩展**归属判据修订** —— 默认归**库本体**（`V6.5` `I5` 收口）
+
+**缘起**：`planning/instancing.md`（`C100`）点名一处口径冲突 —— `EXT_mesh_gpu_instancing` 的规范文档在
+`extensions/2.0/**Vendor/**`，而 `D102`（2026-10-13）的字面判据是"**是否 Khronos 注册（Ratified）**"⇒ 该扩展
+会被判到**桥**，但**桥已整体摘除**（`C64`，只剩占位仓）⇒ 无处落（= 待拍板项 `I5`）。用户就此重定判据。
+
+**用户原话**：
+
+> 「GLTF扩展归属主体在 asg 中, 因为要全面支持 GLTF；碰到实在无法用 asg 本体的 node/贴图等支持的技术,
+> 才考虑用桥/assimp/三方扩展来处理」
+
+**新判据（取代 `D102` 原判据）**：
+
+> **本体的 `nodes` / 贴图 / 几何等数据结构与渲染机制能否承载该扩展** —— 能承载 ⇒ **库本体**（**默认值**，
+> 因为目标是**全面支持 glTF**）；**实在承载不了**（需引入本体没有的领域概念 / 运行时求值·交互 / 解析
+> **非 glTF** 格式）⇒ 才考虑**桥 / assimp / 三方扩展**。
+
+「是否注册（Ratified）」与「传递依赖脏 / 失败可降级」**全部降级为优先级 / 排期依据**（不再担任归属依据）。
+
+**三处后果**：
+
+| 扩展 / 格式 | 旧归属（`D102`，2026-10-13） | 新归属 | 说明 |
+|---|---|---|---|
+| `EXT_mesh_gpu_instancing`（`Vendor/`） | 字面判据 ⇒ 桥（桥不存在 ⇒ 无处落） | **库本体** | = `V6.5` 的 `I5` **就此收口**；该条立项本来就是库本体项 |
+| `EXT_texture_avif`（`libavif` + `aom`/`dav1d`/`libyuv`） | 桥 | **库本体** | **改判的是归属，不是排期** —— 仍按「无消费者不补」不做，触发条件见本文「2026-10-13：图片容器类扩展的归属」§D |
+| **非 glTF** 格式（obj / fbx / dae / 3ds / ply / stl） | 桥（assimp） | **进不了库** | 本体只认 glTF（`D90`）⇒ 多格式解析**正是**"本体承载不了"的一类 ⇒ 属 assimp / 桥的地盘，桥重启条件不变 |
+
+**与本文件「2026-10-13：图片容器类扩展的归属（库 vs 桥）」的关系**：那条的 §A 判据与 §B 表中
+`EXT_texture_avif ⇒ 桥` 的结论**已作废**；但 §B 的**核实证据**（官方注册表 Ratified 名单、官方校验器探针、
+依赖离线可装）与 §C 的**代价数据**、§D 的**触发条件**仍然有效，可继续引用（改的是归属，不是排期）。
+
+**回写**：`decisions.md` `D102`（原格内标注修订）；`AGENTS.md` §4（桥的边界判据）；`planning/instancing.md`
+（`I5` 收口）；`planning/texture_webp.md` / `texture_basisu.md`；`src/io/geometry_codec.h`、`src/CMakeLists.txt`
+（注释口径）；`CHANGELOG` **`C101`**。
+
+**状态**：判据已生效（2026-10-16）；**零代码改动**（本条只改口径）。
+
+---
+
 ## 2026-10-16：`WindowTraits` 其余字段是否并入配置链（判据 + 回来条件）
 
 **背景**：`V6.16` `X6`（`CHANGELOG` **`C94`**）把 `WindowTraits::render_settings` 从"内嵌 `RenderSettings`
@@ -57,7 +176,7 @@ CI 固定 `record_workers = 1` 做 A/B 对照）；② 需要"配置文件决定
 
 ### B. 配置化：Options/设置统一 JSON 化 + asg::Application 收口
 - 目标形态：
-  - 所有"带 option/设置"的东西（io::Options、渲染/日志/资源运行开关、WindowTraits 字段）
+  - 所有"带 option/设置"的东西（io::IoOptions、渲染/日志/资源运行开关、WindowTraits 字段）
     收敛为纯数据 Configuration，支持 JSON 互转；
   - 读取优先级：本地配置文件 > 环境变量 > 默认值；
   - 抽象 asg::Application，收口配置来源/合成/注入与各 example 主循环样板。
@@ -917,8 +1036,8 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 > 「我想要的是一套 **Options 机制**：各功能需要配置的，就**声明自己的配置**；如果存在**继承关系**，
 > 就**继续继承之前的配置**。」
 
-**现状（2026-10-08 实测）**：无应用级配置体系，现有三套都不是它 —— `io::Options`（**IO 上下文**，
-且 **4 个**字段空转（2026-10-15 `C90` 核查修正）：`file_cache` / `map_rgb_to_rgba_hint` / 两个坐标系字段）、环境变量（功能性开关 `ASG_BENCH` / `ASG_DG_INFO`
+**现状（2026-10-08 实测）**：无应用级配置体系，现有三套都不是它 —— `io::IoOptions`（**IO 上下文**，
+且当时有 **4 个**字段空转（2026-10-15 `C90` 核查修正）：`file_cache` / `map_rgb_to_rgba_hint` / 两个坐标系字段 —— ✅ **该 4 个已于 `C97` 全删**，`io::IoOptions` 现无空转字段）、环境变量（功能性开关 `ASG_BENCH` / `ASG_DG_INFO`
 + 测试期若干）、示例各自手写 CLI（`-m` / `--quad` / `--threads` / `--env`）。
 
 **已确认的机制形态（草稿，待 v6 拍板）**：
@@ -933,16 +1052,16 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 - **顺带收益**：`prepend_path_to_options_if_required`（现**零调用**）的语义即 `derive_with(...)` ⇒ 正好承载
   glTF 多文件 / 嵌套引用 / `Packaged` 的 `files` 虚拟文件系统的**路径派生**（与 OSG/VSG 同源机制）。
 
-**三个待拍板点（v6 开工时定）** —— ⚠️ **已于 2026-10-15 全部拍定（= `decisions.md` `D106`）**：① **机制名** —— `asg::Options` 已被 io 占用（把 io 那块改名 `IoOptions`，
+**三个待拍板点（v6 开工时定）** —— ⚠️ **已于 2026-10-15 全部拍定（= `decisions.md` `D106`）**：① **机制名** —— io 那块（原 `asg::Options`）已被占用（`C99` 已改名 `IoOptions` ✅，
 或机制改叫 `Settings`）；② **键方案** —— **字符串 + 块自带 `k_options_name`**（推荐：跨 DLL 稳定、
 与 `ObjectFactory` 的 `type_name` 同款；`std::type_index` 项目已明确规避跨 DSO 使用）；③ **存储** ——
 先用 `std::any` 并把「跨 DLL 一致性」列为**待实测**，如有问题换自研槽（`void*` + 拷贝/析构函数指针）。
 
-**纪律（v6 开工前提）**：**字段 = 有消费者才进**；预留字段必须**显式标注**。理由即 `io::Options` 的教训 ——
+**纪律（v6 开工前提）**：**字段 = 有消费者才进**；预留字段必须**显式标注**。理由即 `io::IoOptions` 的教训 ——
 照 VSG 抄了字段清单，机制只做了 1/3，留下 **4 个**无人消费的字段（2026-10-15 `C90` 核查修正，见上）＝ **假承诺**（比没有更糟）。
 
 > **2026-10-13 增补**：`V6.4`（MSAA）落地时新增的 `RenderSettings` 正是本机制的第一个真实配置块
-> ⇒ 其**命名 / 域归属 / 是否继承 `io::Options`** 已单列一条（见文末「2026-10-13：`RenderSettings`
+> ⇒ 其**命名 / 域归属 / 是否继承 `io::IoOptions`** 已单列一条（见文末「2026-10-13：`RenderSettings`
 > 的命名与归属」），并给 ①「机制名」补了一个实测输入。
 
 ---
@@ -1012,7 +1131,13 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 
 ---
 
-## 2026-10-13：图片容器类扩展的归属（库 vs 桥）—— **AVIF 家族归桥**
+## 2026-10-13：图片容器类扩展的归属（库 vs 桥）—— **AVIF 家族归桥**（⚠️ 判据与 AVIF 结论已于 2026-10-16 修订）
+
+> ⚠️ **2026-10-16 修订**：本条 §A 的判据（「是否 Khronos 注册（Ratified）」）**已作废**；现行判据见
+> `decisions.md` **`D102`** 与本文顶部「**2026-10-16：glTF 扩展归属判据修订**」条 —— 现行 = 「**本体能否承载**」，
+> 且 `EXT_texture_avif` 已由**桥**改判为**库本体**。下表（§B）的归属列按此口径读；§B 的**核实证据**（注册表
+> 名单 / 校验器探针 / 依赖离线性）、§C 的**代价数据**、§D 的**触发条件**仍然有效（本次改的是**归属**，
+> 不是**排期**）。
 
 **缘起**：素材库兼容性审计定下"**几何压缩**扩展（`KHR_draco_mesh_compression` / `EXT_meshopt_compression`）
 进库本体"后，用户追问「**图片容器**类扩展（webp / avif / basisu）该归库还是归桥」。当时源码头注释把它们
@@ -1067,9 +1192,22 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
   ⇒ 届时**离线可装**（2026-10-13 实测：无代理重跑 **5/5 `Using cached`**）。
 - **纪律**：即使做也**不进** `external` 门禁（未注册扩展没有可校验的规范形态），只留自断言读入用例。
 
+**⚠️ 2026-10-16 复核（联网重新核实，订正两处）**：
+
+- **注册状态 = 比原记更弱**：`extensions/README.md` 五节**仍零命中**（原记确认）；此外
+  `extensions/2.0/Vendor/`（GitHub Contents API，33 项逐个核）里**也没有** `EXT_texture_avif` ⇒ 它在
+  Khronos 仓**连 Vendor 草案目录都不存在**。three.js 源码注释指向的
+  `extensions/2.0/Vendor/EXT_texture_avif` 现已 **404**。
+- **生态采用 = 比原记更广**（原记"生态侧唯一痕迹 = `glTF-Transform`"作废）：除 `glTF-Transform`
+  （`EXTTextureAVIF`）外，**three.js r185**（`examples/jsm/loaders/GLTFLoader.js` 的
+  `GLTFTextureAVIFExtension`，r185 约 `:1549`）与 **Babylon.js**（glTF loader 的 `EXT_texture_avif`
+  开关）**都已实现** ⇒ 它是**事实通用名**（生态自发约定），但**无规范文本 = 无互操作性保证**
+  （文件只能靠 `image.mimeType: image/avif` 承载，而核心 glTF 只允许 jpeg / png）。
+- **结论不变**：归属 = **库本体**（2026-10-16 判据修订，见本文顶部条）；**排期不变**（无消费者不做）。
+
 ---
 
-## 2026-10-13：`RenderSettings` 的命名与归属 —— **暂不改名、不继承 `io::Options`**（待配置机制）
+## 2026-10-13：`RenderSettings` 的命名与归属 —— **暂不改名、不继承 `io::IoOptions`**（待配置机制）
 
 **缘起**：`V6.4`（MSAA）落地新增 `RenderSettings{sample_count}` 值类型（落 `state` 域；载体
 `WindowTraits::render_settings`；真源 `RenderEngine::Impl::sample_count_`）。用户提出方向：
@@ -1093,10 +1231,10 @@ box.obj 恰在其中（核对数仅 5）⇒ 已修（核对数 5 → **126**）�
 
 ### B. 本次为什么不改名、不继承
 
-1. **`io::Options` 语义不同，且已有既成口径**：它是 io 域的 `Inherit<Object, Options>`，成员全是
+1. **`io::IoOptions` 语义不同，且已有既成口径**：它是 io 域的 `Inherit<Object, IoOptions>`，成员全是
    `read/write` 分派相关（`paths` / `reader_writers` / `extension_hint` / 坐标系约定），且 **`D93`** 已钉死
-   "`Options` 是**运行时 IO 配置**、不进 glTF"。渲染设置继承它 ⇒ "IO 插件列表"与"渲染靶属性"共用基类。
-2. **一继承就进 Object/ref_ptr 体系，而当前载体是值类型**：`Options` 有 `clone/compare/read/write` 四个虚函数
+   "`IoOptions` 是**运行时 IO 配置**、不进 glTF"。渲染设置继承它 ⇒ "IO 插件列表"与"渲染靶属性"共用基类。
+2. **一继承就进 Object/ref_ptr 体系，而当前载体是值类型**：`IoOptions` 有 `clone/compare/read/write` 四个虚函数
    要实现，而 `WindowTraits` 是**按值拷贝的纯 struct**（`Viewer` 内嵌 `traits_`）⇒ 立刻要改成
    `ref_ptr<RenderOption>` 或借用指针 = **现在付成本、将来才受益**。
 3. **VSG 原版就是两条线**：`vsg::WindowTraits : public Inherit<Object, WindowTraits>` 直接带

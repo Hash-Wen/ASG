@@ -36,6 +36,7 @@ namespace asg
 
 class Data;
 class Geometry;
+class InstancingNode;
 
 namespace backend
 {
@@ -152,6 +153,21 @@ public:
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);
 
+    // ===== 实例矩阵缓冲（v6 `V6.5` 步 3，GL 端专用）=====
+    // 逐实例 `W_i = parent_world · (T_i · R_i · S_i)` 的 **4×3**（`k_instance_matrix_stride` = 48 B，
+    // 行主序：行 r = `{ M(r,0), M(r,1), M(r,2), t_r }`），绑**槽 1**、步进 1（布局见
+    // `scene_pipeline.cpp` 的实例化元素；着色器见 `resources/shaders/record_vs_gl_instanced.hlsl`）。
+    //
+    // 为什么 GL 端传"合成后的矩阵"而现代端传 T/R/S（40 B）：GL 端**没有** per-draw uniform 通道
+    //（DG GL 不按 draw 重放状态），父级 `world` 无处可传；而 GL 的属性只剩 3 个余量（现 13 /
+    // 上限 16）⇒ 只能在 CPU 侧预乘、整槽传下来。实测依据 = `docs/verification/instancing.md` **P7**。
+    //
+    // ⚠️ 与顶点缓冲的**关键差异**：本缓冲含**父级 world**（合成结果），故键里必须带它的位模式
+    // —— 同一个 `InstancingNode` 挂在不同父级变换下（例如父节点在动画）必须各自重打。
+    //（现代端的 T/R/S 缓冲不含父级 ⇒ 不需要这一维。）
+    // 实例数为 0 ⇒ 返回 nullptr（调用方不画；口径同 `InstancingNode`）。
+    Diligent::IBuffer* ensure_instance_matrices(const asg::InstancingNode& node, const asg::mat4& parent_world);
+
     // 纹理 array 重建后 slice 层序变化，顶点缓冲须全部重打。
     void invalidate_vertex_buffers();
 
@@ -179,6 +195,25 @@ private:
     Diligent::IRenderDevice* device_ = nullptr;
 
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
+
+    // 实例矩阵缓冲键 = (三个逐实例数组的**对象**指针, 实例数, **父级 world 位模式**)。
+    // 用对象指针而非 `data_pointer()`：缺省属性的空数组会让后者都是 nullptr ⇒ 撞键。
+    //
+    // ⚠️ 用位模式而非 `float`：NaN 下 `float` 的 `<` 非严格弱序（同 `VertexBufferKey` 的理由）。
+    // 位模式（而非 `float`）入键的理由同 `VertexBufferKey`：NaN 下 `float` 的 `<` 非严格弱序。
+    using InstanceMatrixKey = std::tuple<const void*, const void*, const void*, std::uint32_t,
+                                         std::array<std::uint32_t, 16>>;
+    struct InstanceMatrixEntry
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+        // 逐实例数组是**可动数据**：就地改内容时键（指针）不变 ⇒ 必须靠三个 `get_modified_count`
+        // 发现陈旧（口径同现代端 `GeometryCacheModern::query_instances`）。
+        std::uint32_t modified[3] = {~0u, ~0u, ~0u};
+        std::uint32_t count = 0;
+        // M2 保活：键就是那三个数组 ⇒ 条目持它们（节点本身不进键，不必持）。
+        std::vector<asg::ref_ptr<const asg::Object>> keep_alive;
+    };
+    std::map<InstanceMatrixKey, InstanceMatrixEntry> instance_matrix_buffers_;
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers_;

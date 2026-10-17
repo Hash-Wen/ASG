@@ -625,6 +625,199 @@ TEST_CASE("io/gltf.h 自身往返：结构与元数据一致 + 同路径重写�
     cleanup(bin_path);
 }
 
+namespace
+{
+
+// 逐元素比较（容差）：`decompose` → 重组必然带 ~1e-7 的浮点往返误差，不能逐位比
+bool matrices_close(const asg::mat4& lhs, const asg::mat4& rhs, float epsilon = 1.0e-5f)
+{
+    const auto* a = reinterpret_cast<const float*>(&lhs);
+    const auto* b = reinterpret_cast<const float*>(&rhs);
+    for (int i = 0; i < 16; ++i)
+    {
+        if (std::abs(a[i] - b[i]) > epsilon)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// 「实例组」：N 个 `MatrixTransform`（各带自己的 TRS）**共享同一份** `mesh`
+asg::ref_ptr<asg::Group> make_instance_group(const asg::ref_ptr<asg::Geometry>& mesh)
+{
+    auto group = asg::Group::create();
+    const asg::vec3 offsets[3] = {asg::vec3(0.0f, 0.0f, 0.0f),
+                                  asg::vec3(1.0f, 0.0f, 0.0f),
+                                  asg::vec3(0.0f, 2.0f, 0.0f)};
+    const asg::vec3 scales[3] = {
+        asg::vec3(1.0f, 1.0f, 1.0f), asg::vec3(2.0f, 1.0f, 1.0f), asg::vec3(1.0f, 1.0f, 0.5f)};
+    const asg::quat rotations[3] = {asg::quat(0.0f, asg::vec3(0.0f, 0.0f, 1.0f)),      // 单位（angle = 0）
+                                    asg::quat(1.5707964f, asg::vec3(0.0f, 0.0f, 1.0f)), // 绕 Z 90°
+                                    asg::quat(0.0f, asg::vec3(1.0f, 0.0f, 0.0f))};
+    for (std::size_t i = 0; i < 3u; ++i)
+    {
+        auto instance = asg::MatrixTransform::create();
+        instance->matrix = asg::translate(offsets[i]) * asg::rotate(rotations[i]) * asg::scale(scales[i]);
+        instance->add_child(mesh);
+        group->add_child(instance);
+    }
+    return group;
+}
+
+bool declares_extension(const rapidjson::Document& doc, const char* name)
+{
+    if (!doc.HasMember("extensionsUsed") || !doc["extensionsUsed"].IsArray())
+    {
+        return false;
+    }
+    for (const auto& entry : doc["extensionsUsed"].GetArray())
+    {
+        if (entry.IsString() && std::string(entry.GetString()) == name)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// 实例化（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1 = 路线 C）：
+//   读侧 = 把逐实例 TRS **展开**成 N 个 `MatrixTransform`（共享同一份 mesh，零渲染改动）；
+//   写侧 = **反向折叠**回扩展（+ 根级 `extensionsUsed` 声明）。
+// 判据（`planning/instancing.md` §7-④ / §7-5）：
+//   ① 产物结构（单节点 + `mesh` + `attributes` 三件套 + `extensionsUsed`，**不进** `extensionsRequired`）；
+//   ② 往返（读回实例数与逐实例矩阵一致）+ 折叠对"读回的树"同样成立（稳定）；
+//   ③ 真实资产的写法（`extensionsRequired` 含该扩展 = DamagedHelmetGpuInstancing.gltf 的形态）
+//      **不再整份拒读**；④ 零扰动（不同几何 / 单子节点都**不得**被误折）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf.h 实例化（EXT_mesh_gpu_instancing）：读展开 / 写折叠 / 往返", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_instancing.gltf");
+    const auto bin_path = temp_path("asg_gltf_instancing.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(bin_path);
+
+    const auto group = make_instance_group(asg::create_box());
+
+    asg::GltfWriteOptions options; // 默认 `{Compat, External}`
+    REQUIRE(asg::write_gltf(group, path.string(), options));
+    const rapidjson::Document doc = parse_file(path);
+
+    // --- ① 结构：N 个实例 = **一个** node（没有被展开成 N 个）-------------------
+    REQUIRE(declares_extension(doc, "EXT_mesh_gpu_instancing"));
+    REQUIRE_FALSE(doc.HasMember("extensionsRequired")); // 降级友好（口径待重拍，见 planning/instancing.md §14.4）
+    REQUIRE(doc["nodes"].Size() == 1u);
+    REQUIRE(doc["meshes"].Size() == 1u);
+    const rapidjson::Value& node = doc["nodes"][0];
+    REQUIRE(node.HasMember("mesh"));
+    REQUIRE(node.HasMember("extensions"));
+    const rapidjson::Value& attributes = node["extensions"]["EXT_mesh_gpu_instancing"]["attributes"];
+    REQUIRE(attributes.HasMember("TRANSLATION"));
+    REQUIRE(attributes.HasMember("ROTATION"));
+    REQUIRE(attributes.HasMember("SCALE"));
+    REQUIRE(std::string(doc["accessors"][attributes["TRANSLATION"].GetUint()]["type"].GetString()) == "VEC3");
+    REQUIRE(std::string(doc["accessors"][attributes["ROTATION"].GetUint()]["type"].GetString()) == "VEC4");
+    REQUIRE(std::string(doc["accessors"][attributes["SCALE"].GetUint()]["type"].GetString()) == "VEC3");
+    REQUIRE(doc["accessors"][attributes["TRANSLATION"].GetUint()]["count"].GetUint() == 3u);
+    REQUIRE(doc["accessors"][attributes["ROTATION"].GetUint()]["count"].GetUint() == 3u);
+
+    // --- ② 读回：展开成 N 个 `MatrixTransform`（**共享**同一份几何）+ 逐实例矩阵一致 ---
+    const auto reread = asg::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const auto read_group = reread.cast<asg::Group>();
+    REQUIRE(read_group != nullptr);
+    REQUIRE(read_group->children().size() == 3u);
+    const asg::Node* shared = nullptr;
+    for (std::size_t i = 0; i < 3u; ++i)
+    {
+        const auto instance = read_group->children()[i].cast<asg::MatrixTransform>();
+        REQUIRE(instance != nullptr);
+        const auto source = group->children()[i].cast<asg::MatrixTransform>();
+        REQUIRE(source != nullptr);
+        REQUIRE(matrices_close(instance->matrix, source->matrix));
+        REQUIRE(instance->children().size() == 1u);
+        const auto read_geometry = instance->children()[0].cast<asg::Geometry>();
+        REQUIRE(read_geometry != nullptr);
+        if (shared == nullptr)
+        {
+            shared = read_geometry.get(); // 所有实例共享**同一对象**（读侧只 `build_mesh` 一次）
+        }
+        else
+        {
+            REQUIRE(shared == read_geometry.get());
+        }
+    }
+
+    // --- ③ 折叠稳定 + 确定性：对**读回的树**再写一次 ⇒ 仍是一个节点，且逐字节可重复 ------
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
+    const rapidjson::Document rewritten = parse_file(path);
+    REQUIRE(declares_extension(rewritten, "EXT_mesh_gpu_instancing"));
+    REQUIRE(rewritten["nodes"].Size() == 1u);
+    const std::vector<std::uint8_t> second = read_bytes(path);
+    REQUIRE(asg::write_gltf(reread, path.string(), options));
+    REQUIRE(read_bytes(path) == second);
+
+    // --- ④ `extensionsRequired` 形态（真实资产的写法）**不再拒读** ------------------
+    // 修复前：`EXT_mesh_gpu_instancing` 不在允许列表 ⇒ 此文件被 `return nullptr` **整份拒掉**。
+    std::string text = read_text(path);
+    const std::string key = "\"extensionsUsed\"";
+    const std::size_t pos = text.find(key);
+    REQUIRE(pos != std::string::npos);
+    text.insert(pos, "\"extensionsRequired\":[\"EXT_mesh_gpu_instancing\"],");
+    const auto required_path = temp_path("asg_gltf_instancing_required.gltf");
+    std::filesystem::remove(required_path);
+    {
+        // 同目录另存 ⇒ `buffers[0].uri`（相对名）仍指向同一份 `.bin`
+        std::ofstream out(required_path, std::ios::binary);
+        REQUIRE(out.good());
+        out << text;
+    }
+    const auto required_read = asg::read_gltf(required_path.string());
+    REQUIRE(required_read != nullptr);
+    const auto required_group = required_read.cast<asg::Group>();
+    REQUIRE(required_group != nullptr);
+    REQUIRE(required_group->children().size() == 3u);
+    cleanup(required_path);
+
+    // --- ⑤ 零扰动：**不得**把普通节点误折成实例化 ------------------------------------
+    const auto guard_path = temp_path("asg_gltf_instancing_guard.gltf");
+    std::filesystem::remove(guard_path);
+    auto plain = asg::Group::create();
+    auto first = asg::MatrixTransform::create();
+    first->add_child(asg::create_box());
+    auto second_transform = asg::MatrixTransform::create();
+    second_transform->add_child(asg::create_box()); // 另一份几何：内容相同但**对象不同** ⇒ 不折
+    plain->add_child(first);
+    plain->add_child(second_transform);
+    REQUIRE(asg::write_gltf(plain, guard_path.string(), options));
+    const rapidjson::Document guard = parse_file(guard_path);
+    REQUIRE_FALSE(guard.HasMember("extensionsUsed")); // 未折叠 ⇒ 不声明该扩展
+    // 未折叠 ⇒ 每个 asg 节点各出一个 glTF node（父 + 2 变换 + 2 几何叶子 = 5）；
+    // 对照折叠档（同一个场景只需 **1** 个 node + `mesh` 引用）
+    REQUIRE(guard["nodes"].Size() == 5u);
+    cleanup(guard_path);
+    cleanup(temp_path("asg_gltf_instancing_guard.bin"));
+
+    // 单子节点（即便共享几何）同样不折 —— 概率性判据：「一个实例」不是实例化
+    const auto single_path = temp_path("asg_gltf_instancing_single.gltf");
+    std::filesystem::remove(single_path);
+    auto single = asg::Group::create();
+    auto only = asg::MatrixTransform::create();
+    auto shared_mesh = asg::create_box();
+    only->add_child(shared_mesh);
+    single->add_child(only);
+    REQUIRE(asg::write_gltf(single, single_path.string(), options));
+    REQUIRE_FALSE(parse_file(single_path).HasMember("extensionsUsed"));
+    cleanup(single_path);
+    cleanup(temp_path("asg_gltf_instancing_single.bin"));
+
+    cleanup(path);
+    cleanup(bin_path);
+}
+
 TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 外部校验判据", "[io][gltf]")
 {
     // 带贴图样本：写 `{Compat, External}` ⇒ `.gltf` + `.bin` + `<name>_tex0.png` 三件同目录落盘。
@@ -770,7 +963,7 @@ TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 
 
 TEST_CASE("io/gltf.h 贴图编码：EXT_texture_webp（同图双出 + 只进 extensionsUsed + 往返）", "[io][gltf]")
 {
-    // 归属依据 = `decisions.md` **D102**（`EXT_texture_webp` 在官方注册表 Ratified 节 ⇒ 归库本体）。
+    // 归属依据 = `decisions.md` **D102**（判据 = 本体能否承载，2026-10-16 修订；该扩展归库本体）。
     // 外部判据 = `tests/CMakeLists.txt` 的 `gltf_external_validate_texture_webp`：官方校验器**真解码**
     // 图片字节 ⇒ 本用例是"我们写出的 WebP 是合法图片"的常驻证据（半截字节必然报错）。
     // ⚠️ 本用例只写**一个**档（WebP 档）—— 不依赖 SECTION 的声明序，产物稳定供外部门禁消费。
@@ -975,7 +1168,7 @@ TEST_CASE("io/gltf.h 贴图编码：EXT_texture_webp 读侧优先 / 坏字节回
 
 TEST_CASE("io/gltf.h 贴图编码：KHR_texture_basisu（同图双出 + 只进 extensionsUsed + 往返容差）", "[io][gltf]")
 {
-    // 归属依据 = `decisions.md` **D102**（`KHR_texture_basisu` 在官方注册表 Ratified 节 ⇒ 归库本体）。
+    // 归属依据 = `decisions.md` **D102**（判据 = 本体能否承载，2026-10-16 修订；该扩展归库本体）。
     // ⚠️ 本档**不进** `external` 门禁：官方校验器对该扩展只报 1 条 Info（"not supported by the
     // validator"）、Errors 保持 0 ⇒ 它**不真解码** KTX2 载荷，拿不到"载荷合法"的外部证据。
     // 自断言的合规代理 = **本仓读侧的 `decode_ktx2`**：它用 libktx 的

@@ -5,7 +5,7 @@
 namespace asg
 {
 
-Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options)
+Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const IoOptions> options)
 {
     // options 为空：无插件可分派，直接返回 NotSupported。
     if (!options) return StatusCode::NotSupported;

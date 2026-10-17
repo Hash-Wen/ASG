@@ -227,6 +227,8 @@ struct RenderEngine::Impl
     // v6 V6.3 M3b：分帧额度的两个本帧读数（同 `last_upload_ms_` 的口径：帧边界取走累加器）。
     std::uint64_t last_deferred_uploads_ = 0;
     std::uint64_t last_skipped_draws_ = 0;
+    // v6 V6.5 步 2：本帧**提交**的 draw 调用数（同口径：帧边界取走累加器）。
+    std::uint64_t last_draw_calls_ = 0;
 
     // v6 V6.3 M3b：**生效**的分帧额度（`RenderSettings::upload_budget_per_frame`；`0` = 不限）。
     // 单独立一份的理由与 `sample_count_` 相同：它是"请求 → 生效"链路上的一环，诊断时要有处可查，
@@ -675,6 +677,42 @@ RenderEngine::RenderEngine(Backend backend) : impl_(std::make_unique<Impl>(backe
 
 RenderEngine::~RenderEngine() = default;
 
+std::optional<RenderEngine::Backend> backend_from_name(std::string_view name)
+{
+    if (name == "d3d11")
+    {
+        return RenderEngine::Backend::D3D11;
+    }
+    if (name == "d3d12")
+    {
+        return RenderEngine::Backend::D3D12;
+    }
+    if (name == "gl" || name == "opengl")
+    {
+        return RenderEngine::Backend::OpenGL;
+    }
+    if (name == "vk" || name == "vulkan")
+    {
+        return RenderEngine::Backend::Vulkan;
+    }
+    return std::nullopt;
+}
+
+RenderEngine::Backend backend_from_name(std::string_view name, RenderEngine::Backend fallback)
+{
+    if (const auto parsed = backend_from_name(name))
+    {
+        return *parsed;
+    }
+    if (!name.empty())
+    {
+        // 旧实现（各示例自己那份 `parse_backend`）会**静默**把未知 token 当成某个后端 ⇒ `-m vk2`
+        // 这种拼错永远查不出来。这里改为 fail-loud：告警 + 用调用方给的 fallback。
+        warn("[render_engine] unknown backend token '{}' (expect d3d11 / d3d12 / gl / vk); using fallback", name);
+    }
+    return fallback;
+}
+
 bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync,
                               uint32_t num_worker_threads, ref_ptr<const Settings> settings)
 {
@@ -902,6 +940,7 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     backend::take_upload_ms();
     backend::take_deferred_uploads();
     backend::take_skipped_draws();
+    backend::take_submitted_draws();
     if (!impl_->traversal->record(view))
     {
         asg::error("[render_engine] render_to_image: frame not recorded (empty view / no render target)");
@@ -910,6 +949,7 @@ ref_ptr<Image> RenderEngine::render_to_image(const ref_ptr<View>& view)
     impl_->last_upload_ms_ = backend::take_upload_ms();
     impl_->last_deferred_uploads_ = backend::take_deferred_uploads();
     impl_->last_skipped_draws_ = backend::take_skipped_draws();
+    impl_->last_draw_calls_ = backend::take_submitted_draws();
     if (!impl_->offscreen_color || !impl_->offscreen_staging)
     {
         return {};
@@ -1021,6 +1061,12 @@ uint64_t RenderEngine::last_skipped_draws() const noexcept
     return impl_->last_skipped_draws_;
 }
 
+uint64_t RenderEngine::last_draw_calls() const noexcept
+{
+    // v6 V6.5 步 2：本帧提交的 draw 调用数（口径见头文件；未初始化时恒 0）。
+    return impl_->last_draw_calls_;
+}
+
 bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
@@ -1037,10 +1083,12 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
     backend::take_upload_ms();
     backend::take_deferred_uploads();
     backend::take_skipped_draws();
+    backend::take_submitted_draws();
     const bool recorded = impl_->traversal->record(view);
     impl_->last_upload_ms_ = backend::take_upload_ms();
     impl_->last_deferred_uploads_ = backend::take_deferred_uploads();
     impl_->last_skipped_draws_ = backend::take_skipped_draws();
+    impl_->last_draw_calls_ = backend::take_submitted_draws();
 
     // v6 V6.4（MSAA）窗口路径：本帧画在**自建多采样靶**上 ⇒ Present 前必须先 resolve 到交换链
     // 后备缓冲（否则屏幕上是上一帧/空白）。

@@ -90,7 +90,7 @@ TEST_CASE("core/metadata.h 挂载点清单：只有会被写出到 glTF 的资�
     REQUIRE(asg::Value<int>::create(1)->metadata() == nullptr);
     REQUIRE(asg::Vec3Array::create()->metadata() == nullptr);
     REQUIRE(asg::Objects::create()->metadata() == nullptr);
-    //（`Options` / `Window` / `Viewer` 等运行时宿主同样不携带；`Options` 见 tests/io/options_test.cpp。）
+    //（`IoOptions` / `Window` / `Viewer` 等运行时宿主同样不携带；`IoOptions` 见 tests/io/io_options_test.cpp。）
 }
 
 TEST_CASE("core/metadata.h 显式 API：keys / has_key / add_entry / set_entry / remove / clear",

@@ -14,7 +14,7 @@
 >   是**唯一路径**（不再有"用 `weak_ptr` 取代断链钩子一举消除 A1/A2"这条捷径）。
 > - ✅ **S1 已完成（2026-09-18）**：`MipmapLayout` 全链路已删除（类型 + 序列化 + `ObjectFactory` 注册 + 测试 + `Data`/`Array*` 挂载参数 + 两个消费分支；3 个文件删除、11 处改动），验收 `ctest -LE gpu` **5/5**。
 > - ✅ **M1 已完成（2026-09-18）**：新增 `Metadata` 类型 + `Object::metadata_`（**+8B/对象**）+ `get_or_create_metadata()`（**惰性**）+ **可遍历类型注册**（`apply(Metadata&)` / `apply(const Metadata&)` 双向）；**旧转发不切、仍走 `Auxiliary` ⇒ 零行为变化**。验收 `ctest -LE gpu` **5/5**、`[metadata]` **45 断言 / 6 用例**；新增 `tests/core/metadata_test.cpp`。
-> - ✅ **M2 已完成（2026-09-18）**：**元数据转发全部切到 `Metadata`**（`set_object` / `object` / `ref_object` / `remove_object` / `compare` / 拷贝构造 / 拷贝赋值）；新增 `Metadata::snapshot()` / `assign()`（持锁整表，取代拆分前"绕过锁直读 `user_objects_`"）；`Data::_clear()` **连带**改清 `metadata()`；`Options` 改预建 `Metadata` ⇒ **解耦成立**（`metadata() != nullptr` 且 `auxiliary() == nullptr`）。验收 `ctest -LE gpu` **5/5**、`[metadata]` **77 断言 / 10 用例**；新增 `tests/io/options_test.cpp`。
+> - ✅ **M2 已完成（2026-09-18）**：**元数据转发全部切到 `Metadata`**（`set_object` / `object` / `ref_object` / `remove_object` / `compare` / 拷贝构造 / 拷贝赋值）；新增 `Metadata::snapshot()` / `assign()`（持锁整表，取代拆分前"绕过锁直读 `user_objects_`"）；`Data::_clear()` **连带**改清 `metadata()`；`IoOptions` 改预建 `Metadata` ⇒ **解耦成立**（`metadata() != nullptr` 且 `auxiliary() == nullptr`）。验收 `ctest -LE gpu` **5/5**、`[metadata]` **77 断言 / 10 用例**；新增 `tests/io/io_options_test.cpp`。
 > - ✅ **M3 已完成（2026-09-18）**：`Auxiliary` **删元数据职责**（`user_objects_` + 6 个方法）**并改名 `ObserverHook`**（`core/observer_hook.h`/`.cpp`，旧 `auxiliary.h`/`.cpp` 删除；`Object::observer_hook()` / `get_or_create_observer_hook()` / `set_observer_hook()`、成员 `observer_hook_`）。验收 `ctest -LE gpu` **5/5**、`[observer_ptr],[metadata]` **98 断言 / 12 用例**。⚠️ **验收措辞更正**：本节 §6 原写 M3 "`observer_ptr_test` 绿（含竞态用例）"—— **该竞态用例不存在**（见 §6 M3 行更正）。
 > - ✅ **M3.5 已完成（2026-09-18）**：修 `Metadata` 两处**锁纪律漏洞**（H1 `ref_object` 的 `+1` 移到临界区内 / H2 四条删值路径改"锁内摘旧值 → 出锁再析构"）+ 补 2 个用例（**确定性**的锁内析构回归 + 并发）。验收 `[metadata]` **91 断言 / 12 用例**连跑 5 次稳定。详见 `CHANGELOG.md` M3.5 节。
 > - ✅ **M4 已完成（2026-09-18）**：**值域收窄为只 `Value`**（判据 = `Data` 派生 ∧ `value_kind() != nullptr`；域外拒绝且**不建容器**）+ **`kind` 标签**（`ValueKindTraits` ⇒ `SCALAR/INT32` / `VEC3/FLOAT32`…，**扩展槽** `"JSON"`）+ **内容比较**（修 **TF8**）+ **extras 落盘通道**（`Metadata::read/write`，`kind` 显式写入并读回校验；`ObjectFactory` 默认注册 `Metadata` + 值域全集 19）。验收 `ctest -LE gpu` **5/5**、`[metadata]` **153 断言 / 17 用例**。⚠️ 实测踩到**遮蔽陷阱**（`Metadata` 是 `Object` ⇒ `get_value` 走宿主语义、静默 false）⇒ 已登记头注释 + 用例钉桩，去留归 **M5 / A8**。
@@ -68,7 +68,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 | `Object::operator=` | `object.cpp:80-91` | ① |
 | `Object::compare` | `object.cpp:127-132` | ① |
 | ~~`Data::set/get_mipmap_layout`~~ | ~~`data.cpp:111-122`；被 `array.h` / `array2d.h` / `array3d.h` 调用~~ —— **已随 `MipmapLayout` 删除（S1，2026-09-18）** | ① |
-| `Options` 构造 | `options.cpp:15,42`（**无条件建容器**） | ① |
+| `IoOptions` 构造 | `io_options.cpp:15,42`（**无条件建容器**） | ① |
 | `External` | **asg 侧零调用点**（仅 `external.h:11` 抄来的 VSG 原注释）；VSG 侧属文档化用法 | ① |
 
 ---
@@ -134,9 +134,9 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 **验收断言（分步落位 —— 2026-09-18 开工时校正）**：
 
 1. **M1**：`Object::create()` 后 `metadata() == nullptr` —— **惰性**：不写元数据不分配；
-2. **M2 / M3**（**不是 M1**：M1 期间旧路径不动，`Options` 仍走 `get_or_create_auxiliary()`）：
-   **`Options` 这类"只有元数据"的对象：`metadata() != nullptr` 且 `observer_hook() == nullptr`**
-   —— 职责**不再互相绑定**（现状下 `Options` 必然同时持有一个含 `mutex_` 与空 `map` 的 `Auxiliary`）：
+2. **M2 / M3**（**不是 M1**：M1 期间旧路径不动，`IoOptions` 仍走 `get_or_create_auxiliary()`）：
+   **`IoOptions` 这类"只有元数据"的对象：`metadata() != nullptr` 且 `observer_hook() == nullptr`**
+   —— 职责**不再互相绑定**（现状下 `IoOptions` 必然同时持有一个含 `mutex_` 与空 `map` 的 `Auxiliary`）：
    这是形态 B 的**核心价值证明**；
 3. **M1 附带（开工时发现）**：`Metadata` 是**新增可遍历类型** ⇒ 必须同步注册
    `visitor.h` / `const_visitor.h` 的 `apply(Metadata&)` / `apply(const Metadata&)`，并在 `visitor.cpp`
@@ -155,7 +155,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 
 **前置动作（2026-09-17，两次更正后的结论）**：全仓 `set_object(` 调用点已穷举 —— **唯一真实消费者是
 `Data::set_mipmap_layout`（`data.cpp:114`，挂 `MipmapLayout`）**；`External` 在 asg 侧**零调用点**
-（`external.h:11` 是抄自 VSG 的注释），`Options` 只 `get_or_create_auxiliary()`、不存任何东西。
+（`external.h:11` 是抄自 VSG 的注释），`IoOptions` 只 `get_or_create_auxiliary()`、不存任何东西。
 
 ⇒ 收窄的**真前置 = 删除 `MipmapLayout` 全链路**（**A4' 定档版**，见 **§4.3**），而**不是**
 "给 `MipmapLayout` 升为 `Data` 成员"（那会把 VSG 故意避开的 **+8B × 每个 `Data`** 拿回来）。
@@ -247,7 +247,7 @@ asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 | 步 | 内容 | 验收 |
 |---|---|---|
 | ✅ **M1** | 新增 `Metadata` 类型 + `Object::metadata_` 成员 + **可遍历类型注册**（转发**不切**）；**旧 `Auxiliary` 两职责不动** | ✅ **已完成（2026-09-18）**：`ctest -LE gpu` **5/5** + `[metadata]` 45 断言 / 6 用例 |
-| ✅ **M2** | 元数据 API 转发切到 `Metadata`；`Options` 改预建 Metadata | ✅ **已完成（2026-09-18）**：`ctest -LE gpu` **5/5**（含 `value_test` / `copy_op_test` / `data_test` / `objects_*` / `observer_ptr_test`）+ `[metadata]` 77 断言 / 10 用例；「`Options` 解耦断言」已落地（`tests/io/options_test.cpp`） |
+| ✅ **M2** | 元数据 API 转发切到 `Metadata`；`IoOptions` 改预建 Metadata | ✅ **已完成（2026-09-18）**：`ctest -LE gpu` **5/5**（含 `value_test` / `copy_op_test` / `data_test` / `objects_*` / `observer_ptr_test`）+ `[metadata]` 77 断言 / 10 用例；「`IoOptions` 解耦断言」已落地（`tests/io/io_options_test.cpp`） |
 | ✅ **M3** | `Auxiliary` **移除**元数据职责（`user_objects_` 移出）**并改名 `ObserverHook`** | ✅ **已完成（2026-09-18）**：`ctest -LE gpu` **5/5** + `[observer_ptr],[metadata]` 98 断言 / 12 用例。⚠️ **验收措辞更正**：原写"`observer_ptr_test` 绿（**含竞态用例**）"—— **该竞态用例并不存在**：全仓测试 `thread\|竞态\|race\|atomic` **零命中**，该文件只有 2 个**顺序**用例（`core_test.md` 亦自记"锁并发竞态 ⬜ 待多线程环境"）⇒ **删除协商的竞态分支（`signal_...` 返回 false 那条）至今无测试守**，改由"**逐行不动**"这条纪律保证。连带：`decisions.md` **D91** 论据 ③ 对此的引用已追加更正 |
 | ✅ **M4** | 值域收窄（禁 Object 值）+ `kind` 标签 + ~~`External` 正式字段~~（**A4 改推迟**） | ✅ **已完成（2026-09-18）**：`ctest -LE gpu` **5/5** + `[metadata]` **153 断言 / 17 用例**；extras round-trip 用例已落（ascii 往返 + kind 校验 + 类型化读回 + 整表 `compare()==0`）。⚠️ 实测发现**遮蔽陷阱**（`Metadata` 是 `Object` ⇒ `get_value` 走宿主语义）⇒ 登记 + 钉桩，归 **M5** |
 | ✅ **M5** | 公开面收口（A8）+ 文档回写 | ✅ **已完成（2026-09-18）**：删 `Object::object<T>` / `ref_object<T>`；**D93 落地** —— ① `Metadata` 不再是 `Object`（宿主 `unique_ptr` 独占 ⇒ 遮蔽陷阱与 A8 三选项一并消失）② 新增 **`Asset`** 基类（判据 = 会不会作为 glTF 实体被写出）③ `Object` 只留虚只读 `metadata()`、`Asset` 持容器 + 非虚写路径 ④ 撤销 `Object` 上全部元数据转发，落用户清单 API（`keys`/`has_key`/`add_entry` 仅新增/`set_entry` upsert/`remove(key|keys)`/`ref_entry`…）。验收 `ctest -LE gpu` **5/5** + `[metadata]` 180 断言 / 12 用例 + `[footprint]` 台账 |

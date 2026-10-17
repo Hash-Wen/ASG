@@ -12,13 +12,13 @@
 // ---------------------------------------------------------------------------
 
 #include <asg/core/object.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 
 namespace asg
 {
 
 // 按扩展名遍历已注册 ReaderWriter 插件写出对象（见文件头注释）。
-extern ASG_API bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const Options> options = {});
+extern ASG_API bool write(ref_ptr<Object> object, const Path& filename, ref_ptr<const IoOptions> options = {});
 
 } // namespace asg

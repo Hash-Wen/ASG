@@ -12,7 +12,7 @@ namespace asg
 
 GltfReaderWriter::~GltfReaderWriter() = default;
 
-Result<ref_ptr<Object>> GltfReaderWriter::read(const Path& filename, ref_ptr<const Options> options) const
+Result<ref_ptr<Object>> GltfReaderWriter::read(const Path& filename, ref_ptr<const IoOptions> options) const
 {
     // ① 扩展名判定：不认 ⇒ NotSupported（分发层继续尝试下一个插件）。
     if (!compatible_extension(filename, options.get(), ".gltf", ".glb"))
@@ -31,7 +31,7 @@ Result<ref_ptr<Object>> GltfReaderWriter::read(const Path& filename, ref_ptr<con
 }
 
 bool GltfReaderWriter::write(const Object* object, const Path& filename,
-                             ref_ptr<const Options> options) const
+                             ref_ptr<const IoOptions> options) const
 {
     (void)options; // 写侧配置由本类成员携带（见头文件"写侧参数通道"注释）
     if (object == nullptr)

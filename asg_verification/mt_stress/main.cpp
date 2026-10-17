@@ -19,6 +19,7 @@
 #include <asg/app/view.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
@@ -26,61 +27,18 @@
 #include <asg/nodes/group.h>
 #include <asg/nodes/node.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <string>
 
 namespace
 {
 
-// 解析命令行后端参数（-m d3d11/d3d12/gl/vk），默认 Vulkan（与 model_viewer 一致）。
-asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
-        {
-            const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0) return asg::RenderEngine::Backend::D3D11;
-            if (std::strcmp(mode, "d3d12") == 0) return asg::RenderEngine::Backend::D3D12;
-            if (std::strcmp(mode, "gl") == 0 || std::strcmp(mode, "opengl") == 0)
-                return asg::RenderEngine::Backend::OpenGL;
-            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-                return asg::RenderEngine::Backend::Vulkan;
-        }
-    }
-    return asg::RenderEngine::Backend::Vulkan;
-}
-
-// --count N：几何数量（每几何一个 draw call），默认 1000。
-int parse_count(int argc, char* argv[])
-{
-    int result = 1000;
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--count") == 0)
-        {
-            result = std::atoi(argv[i + 1]);
-        }
-    }
-    return std::max(result, 1);
-}
-
-// --threads N：worker 线程数（deferred 并行录制），默认 0（单线程现状）。
-int parse_threads(int argc, char* argv[])
-{
-    int result = 0;
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--threads") == 0)
-        {
-            result = std::atoi(argv[i + 1]);
-        }
-    }
-    return std::max(result, 0);
-}
+// 命令行解析（`-m` / `--count` / `--threads`）已收口到库内 `config::CommandLine`
+// （v6 `V6.16` `C3` 余项）：本工具不再自带 `parse_backend` / `parse_count` / `parse_threads`，
+// 读法见 `main` 开头。
 
 // 构建立方体集群场景：count 个独立立方体铺在 XZ 平面网格。每个立方体顶点各自
 // 平移（独立顶点缓冲 → 独立 draw），索引/UV 为各几何独立副本（record 按几何处理）。
@@ -118,9 +76,16 @@ asg::ref_ptr<asg::Group> build_scene(int count)
 
 int main(int argc, char* argv[])
 {
-    const int count = parse_count(argc, argv);
-    const int worker_threads = parse_threads(argc, argv);
-    const auto backend = parse_backend(argc, argv);
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**（本工具无位置参数）。
+    asg::CommandLine command_line(&argc, argv);
+    // `--count N`：几何数量（每几何一个 draw call），默认 1000；`--threads N`：worker 线程数，
+    // 默认 0（单线程现状）。两者的下限钳制是**本工具的策略**（旧 `parse_count` / `parse_threads`
+    // 的 `max(..., 1/0)` 同理）。
+    const int count = static_cast<int>(std::max(command_line.value(1000, {"--count"}), std::int64_t{1}));
+    const int worker_threads = static_cast<int>(std::max(command_line.value(0, {"--threads"}), std::int64_t{0}));
+    // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本工具既有口径）。
+    const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
+                                                asg::RenderEngine::Backend::Vulkan);
 
     const char* backend_tag = "?";
     switch (backend)

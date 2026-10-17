@@ -9,7 +9,9 @@
 //   4. **空格视点 = 构造时的启动视角 + smoothstep 缓动收敛** —— 旧版 home 默认原点、
 //      示例从不注册 ⇒ 按空格相机瞬移到原点（钻进居中模型）；
 //   5. **Keyboard 状态语义 + 按住键经 FrameEvent 前移**（旧债②：不再依赖 GLFW
-//      auto-repeat 的 ~500ms 起手延迟）。
+//      auto-repeat 的 ~500ms 起手延迟）；
+//   6. **缩放下限护栏**（`V6.12` ③ / `C97`）：默认钳在参考距离的 1%（eye 不穿过 center、
+//      方向不翻），设 `0` = 严格 VSG 行为；参考距离随 `set_viewpoint` 刷新。
 //
 // 纯 CPU 用例：渲染区来源用**相机 viewport**（width/height > 0 优先）⇒ 不建窗口、
 // 不需 GPU，进非 GPU 门禁（`asg_app` 组）。
@@ -252,6 +254,58 @@ TEST_CASE("app/trackball.h 空格视点 = 启动视角，且按 smoothstep 缓�
     CHECK(rig.look_at->eye.x == Catch::Approx(home_eye.x).epsilon(1e-4f));
     CHECK(rig.look_at->eye.y == Catch::Approx(home_eye.y).epsilon(1e-4f));
     CHECK(rig.look_at->eye.z == Catch::Approx(home_eye.z).epsilon(1e-4f));
+}
+
+TEST_CASE("app/trackball.h 缩放下限护栏（V6.12 ③：默认 1% 参考距离，设 0 = 关）", "[app][trackball][zoom]")
+{
+    SECTION("连续拉近 ⇒ 停在参考距离的 1%，eye 不穿过 center")
+    {
+        Rig rig; // 启动距离 10 ⇒ 护栏 = 0.1
+        for (int i = 0; i < 200; ++i)
+        {
+            rig.trackball->zoom(0.5); // 每步折半（模拟拖拽 + 惯性反复拉近）
+        }
+
+        CHECK(rig.distance() == Catch::Approx(0.1f).epsilon(0.01f));
+        // 方向未翻：eye 仍在 center 的 +Z 一侧（无护栏时它会越过 center 到另一侧，画面翻转）。
+        CHECK(rig.look_at->eye.z > rig.look_at->center.z);
+    }
+
+    SECTION("ratio > 1（一步冲过 center）也被钳住 ⇒ 距离仍为正、方向不翻")
+    {
+        Rig rig;
+        rig.trackball->zoom(3.0); // 原式：新距离 = 10 × (1-3) = -20（反向 20）⇒ 瞬间翻转
+
+        CHECK(rig.distance() == Catch::Approx(0.1f).epsilon(0.01f));
+        CHECK(rig.look_at->eye.z > rig.look_at->center.z);
+    }
+
+    SECTION("设 0 = 严格 VSG 行为（可关）：照旧塌到 center")
+    {
+        Rig rig;
+        rig.trackball->zoom_min_distance_ratio = 0.0f;
+        for (int i = 0; i < 200; ++i)
+        {
+            rig.trackball->zoom(0.5);
+        }
+
+        CHECK(rig.distance() < 1e-6f); // 远低于护栏值 ⇒ 证明**没有**钳制
+    }
+
+    SECTION("参考距离随 set_viewpoint 刷新（换近景视点后下限跟着走，不残留旧尺度）")
+    {
+        Rig rig;
+        rig.trackball->set_viewpoint(
+            asg::LookAt::create(asg::vec3{0.0f, 0.0f, 1.0f}, asg::vec3{0.0f, 0.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f}),
+            0.0); // 瞬时切换 ⇒ 参考距离 = 1
+
+        for (int i = 0; i < 200; ++i)
+        {
+            rig.trackball->zoom(0.5);
+        }
+
+        CHECK(rig.distance() == Catch::Approx(0.01f).epsilon(0.02f)); // 1 × 1%
+    }
 }
 
 TEST_CASE("app/trackball.h Keyboard 状态语义与按住键漫游", "[app][trackball][keyboard]")

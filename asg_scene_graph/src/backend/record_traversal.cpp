@@ -69,7 +69,9 @@ void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometr
     for (std::size_t i = 0; i < count; ++i)
     {
         const backend::DrawGeometry& item = *(first_transparent + static_cast<std::ptrdiff_t>(i));
-        const vec3 world_origin = item.world * vec3{0.0f, 0.0f, 0.0f};
+        // 原点取法见 `scene_collect.h::sort_origin`：非实例化 = 世界矩阵平移分量（现状，逐位不变）；
+        // 实例化 = 逐实例平移的聚合中心（一个 draw 覆盖 N 个位置 ⇒ 给它一个原点）。
+        const vec3 world_origin = backend::sort_origin(item);
         const vec3 view_pos = view_matrix * world_origin;
         keys.emplace_back(std::sqrt(view_pos.x * view_pos.x + view_pos.y * view_pos.y +
                                     view_pos.z * view_pos.z),
@@ -211,8 +213,10 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
 
     // Scene Transform（ST1）：主线程收集「几何 + 世界矩阵」绘制项，一次遍历决定全帧 draw 序
     //（单线程与并行共用同一列表；MatrixTransform 局部矩阵在收集期累乘成世界矩阵）。
+    // 实例化（v6 `V6.5` 步 2/3）：`InstancingNode` 的落法由**路径能力**决定 —— 不支持一次提交画
+    // N 实例的路径在这里就**展开**成 N 个绘制项（步 3 起四端均支持 ⇒ 展开档只留给对拍基线）。
     std::vector<backend::DrawGeometry> draw_items;
-    backend::collect_draw_items(*view, draw_items);
+    backend::collect_draw_items(*view, draw_items, mask_all, !impl_->path->supports_instancing());
     // v6 批次 1 步骤 2：透明项排到末尾并按远→近排序（不透明项保持原序 ⇒ 既有场景逐位不变）。
     sort_transparent_to_back(*view, draw_items);
     input.draw_items = &draw_items;

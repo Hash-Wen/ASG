@@ -36,7 +36,13 @@
 //     事件的 `window_` 已能定位来源）、`double` 精度（全库 float）、`FrameStamp`
 //     （改用 FrameEvent 自带的时间戳 + 帧序号）；
 //   - 增加：失焦时一并清 `has_pointer_focus_`（防 Alt-Tab 换窗松手后"拖拽卡住"）；
-//   - 增加：FrameEvent 里对 dt 取上限（防调试暂停/拖动窗口后一帧冲出去）。
+//   - 增加：FrameEvent 里对 dt 取上限（防调试暂停/拖动窗口后一帧冲出去）；
+//   - 增加：**缩放下限护栏**（`zoom_min_distance_ratio`，v6 `V6.12` ③ / `CHANGELOG` **`C97`**）
+//     —— VSG 原版 `rotate()/pan()/zoom()` 三件套里 `zoom` **无下限**：连续拉近会让 eye **穿过**
+//     center（`center-eye` 反向 ⇒ look_at 退化，画面翻转 / 被近平面剖开，实测在 `model_viewer`
+//     上拖几格即出现）。护栏把它钳在**参考距离**的 `zoom_min_distance_ratio` 倍（默认 1%）；
+//     设 `0` = 严格 VSG 行为（可关）。**参考距离**在每次"重新摆位"时刷新：构造、`set_camera`、
+//     `set_viewpoint`（见 `reference_distance_`）—— 换模型 / 切视点后下限跟着走，不残留旧尺度。
 // ---------------------------------------------------------------------------
 
 #include <asg/app/camera.h>
@@ -132,6 +138,10 @@ public:
     float zoom_scale = 1.0f;    // 右键缩放速率
     bool supports_throw = true; // 松手后按当前速率继续（惯性）
 
+    // 缩放下限：拉近后 eye-center 距离不低于 `zoom_min_distance_ratio × 参考距离`。
+    // `0` = 关闭（严格 VSG 行为：允许穿过 center）。参考距离见 `reference_distance_`。
+    float zoom_min_distance_ratio = 0.01f;
+
     // 键盘漫游键位（默认对齐 VSG：ad 左右转 / ws 俯仰 / qe 滚转 / oi 前后 /
     // ←→↑↓ 平移）。注意：**这与旧实现完全不同**（旧版 WASD 是平移、JKILUO 是旋转）。
     KeySymbol turn_left_key = KEY_a;
@@ -183,6 +193,10 @@ private:
     bool has_keyboard_focus_ = false;
     bool has_pointer_focus_ = false;
     bool last_pointer_within_render_area_ = false;
+
+    // 缩放下限的**参考距离** = 最近一次"重新摆位"时的 eye-center 距离（构造 / set_camera /
+    // set_viewpoint 刷新）。0 ⇒ 尚未取到参考 ⇒ 护栏不生效（不猜一个没依据的尺度）。
+    float reference_distance_ = 0.0f;
 
     UpdateMode update_mode_ = INACTIVE;
     float zoom_previous_ratio_ = 0.0f;

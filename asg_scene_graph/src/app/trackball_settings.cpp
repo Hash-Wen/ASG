@@ -38,6 +38,10 @@ void TrackballSettings::read(Input& input)
     int8_t throw_flag = supports_throw ? int8_t{1} : int8_t{0};
     input.read("supports_throw", throw_flag);
     supports_throw = throw_flag != 0;
+
+    float zoom_floor = zoom_min_distance_ratio;
+    input.read("zoom_min_distance_ratio", zoom_floor);
+    zoom_min_distance_ratio = zoom_floor;
 }
 
 void TrackballSettings::write(Output& output) const
@@ -49,6 +53,7 @@ void TrackballSettings::write(Output& output) const
     output.write_value<uint16_t>("zoom_button_mask", static_cast<uint16_t>(zoom_button_mask));
     output.write_value<float>("zoom_scale", zoom_scale);
     output.write_value<int8_t>("supports_throw", supports_throw ? int8_t{1} : int8_t{0});
+    output.write_value<float>("zoom_min_distance_ratio", zoom_min_distance_ratio);
 }
 
 } // namespace asg

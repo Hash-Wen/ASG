@@ -5,7 +5,7 @@
 namespace asg
 {
 
-BinaryInput::BinaryInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const Options> options) :
+BinaryInput::BinaryInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const IoOptions> options) :
     Input(object_factory, options),
     input_(input)
 {

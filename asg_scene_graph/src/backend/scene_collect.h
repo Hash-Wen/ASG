@@ -26,8 +26,10 @@
 #include <asg/core/mask.h>
 #include <asg/core/visitor.h>
 #include <asg/maths/mat4.h>
+#include <asg/maths/transform.h> // 实例矩阵合成（translate/rotate/scale + length(quat)）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/instancing_node.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h>
 
@@ -77,13 +79,122 @@ struct DrawGeometry
 {
     Geometry* geometry = nullptr;
     asg::mat4 world{};
+
+    // 实例化（v6 `V6.5` 步 2，路线 A）：非空 ⇒ 本项要**一次提交**画 N 个实例（逐实例 TRS 走
+    // 实例率顶点槽，见 `nodes/instancing_node.h`）。此时 `world` 的语义 = 该实例组的**父级**
+    // 世界矩阵（着色器里再乘逐实例 `T·R·S` ⇒ 与"展开成 N 个节点"逐位同源）。
+    // 由"展开档"（`expand_instancing = true`，GL 过渡桥）产出的项此字段恒为空。
+    const asg::InstancingNode* instancing = nullptr;
 };
+
+// 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省属性 = 单位变换；`ROTATION` 非单位先归一、
+// 零四元数按无旋转）—— 与读侧 `gltf_read.cpp:read_instance_matrices` **同一口径**，
+// 也是"展开档"与"着色器合成"必须逐位一致的那个算式。
+inline asg::mat4 instance_matrix(const InstancingNode& node, std::uint32_t index)
+{
+    const asg::vec3 translation = node.translations != nullptr ? (*node.translations)[index] : asg::vec3(0.0f, 0.0f, 0.0f);
+    const asg::vec3 scaling = node.scales != nullptr ? (*node.scales)[index] : asg::vec3(1.0f, 1.0f, 1.0f);
+    asg::quat rotation(0.0f, 0.0f, 0.0f, 1.0f);
+    if (node.rotations != nullptr)
+    {
+        const asg::vec4 q = (*node.rotations)[index];
+        const asg::quat raw(q.x, q.y, q.z, q.w);
+        const float norm = length(raw);
+        if (norm == 1.0f)
+        {
+            rotation = raw;
+        }
+        else if (norm != 0.0f)
+        {
+            rotation = asg::quat(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+        }
+    }
+    return translate(translation) * rotate(rotation) * scale(scaling);
+}
+
+// 透明队列的**排序原点**（v6 `V6.5` 步 2；口径 = `planning/instancing.md` §4.1）：
+//   · 非实例化 ⇒ `world` 的平移分量（**与改动前逐位相同** —— `V6.1` 的"非透明项逐位不变"、
+//     以及透明段的排序结果都不受本步影响）；
+//   · 实例化 ⇒ 逐实例平移 `T_i` 的 **AABB 中心**经 `world` 变换（一个 draw 覆盖 N 个位置 ⇒ 给它
+//     **一个**原点；粒度与"平移分量"一致 —— 不含旋转/缩放撑出的实际范围）。
+// ⚠️ 为什么不是 VSG 那种"包围球"：VSG 的前提是**使用方显式提供 `dsphere` bound**，asg 没有这套
+//    机制（`§8-7` 已明确"不做逐实例包围体展开"）⇒ 退化为"逐实例位置的聚合中心"。退化情形
+//    （`translations` 为空 = 全单位平移 / 实例数为 0）取 `world` 的原点 ⇒ 与现状同值。
+inline asg::vec3 sort_origin(const DrawGeometry& item)
+{
+    if (item.instancing == nullptr || item.instancing->translations == nullptr)
+    {
+        return item.world * asg::vec3{0.0f, 0.0f, 0.0f};
+    }
+    const InstancingNode& node = *item.instancing;
+    const std::uint32_t count = node.instance_count();
+    if (count == 0u)
+    {
+        return item.world * asg::vec3{0.0f, 0.0f, 0.0f};
+    }
+    asg::vec3 mn = (*node.translations)[0];
+    asg::vec3 mx = mn;
+    for (std::uint32_t i = 1u; i < count; ++i)
+    {
+        const asg::vec3 t = (*node.translations)[i];
+        mn = asg::vec3{std::min(mn.x, t.x), std::min(mn.y, t.y), std::min(mn.z, t.z)};
+        mx = asg::vec3{std::max(mx.x, t.x), std::max(mx.y, t.y), std::max(mx.z, t.z)};
+    }
+    return item.world * ((mn + mx) * 0.5f);
+}
 
 // 递归访问子树的内部实现（矩阵栈：进入 MT 左乘其局部矩阵，Group 透传）。
 // `traversal_mask` = **已收窄**的可见性掩码（沿途累乘 `& child->mask()`，语义与
 // `core/inherit.h` 的掩码门同式）。手工递归未经 accept ⇒ 掩码门在此自行施加。
+// `expand_instancing`：实例节点的落法（见 `collect_instancing`）。
 inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
-                                  std::vector<DrawGeometry>& out)
+                                  std::vector<DrawGeometry>& out, bool expand_instancing);
+
+// 实例节点（`InstancingNode`）的两种落法 —— 由**消费者能力**决定，收集层不改语义：
+//   · `expand_instancing = false`（现代三端，步 2）：该子树的每个几何收成**一个**绘制项并带上
+//     逐实例数据 ⇒ `DrawIndexed(..., NumInstances = N)` **一次提交**；
+//   · `expand_instancing = true`（GL，步 3 之前）：**展开**成 N 个绘制项（世界矩阵里折进逐实例
+//     `T·R·S`）⇒ 画面正确、GL 侧**零改动**，但没有绘制收益。⚠️ 这是**过渡桥**：步 3 给 GL 补上
+//     实例化旁路后，本档随之删除（`planning/instancing.md` §14.4 `d`）。
+// 子树的语义 = "这棵子树里**每个**几何都画 N 遍"（与 glTF "一个 mesh 多 primitive 全享同一份
+// 逐实例数据"一致）；嵌套 `InstancingNode` **不组合**（内层覆盖外层，同 VSG 的禁嵌套）。
+inline void collect_instancing(const InstancingNode& node, const asg::mat4& parent_world, Mask traversal_mask,
+                               std::vector<DrawGeometry>& out, bool expand_instancing)
+{
+    const std::uint32_t count = node.instance_count();
+    if (count == 0u)
+    {
+        return; // 无逐实例数据 ⇒ 不知道画几份 ⇒ 不画（口径见 `instancing_node.h` 头注释）
+    }
+
+    if (!expand_instancing)
+    {
+        const std::size_t begin = out.size();
+        collect_draw_children(node, parent_world, traversal_mask, out, false);
+        for (std::size_t i = begin; i < out.size(); ++i)
+        {
+            out[i].instancing = &node;
+        }
+        return;
+    }
+
+    // 展开档：先按"父级世界矩阵"收一份，再按逐实例 TRS 复制 N 份（实例在**内层** ⇒ 右乘）。
+    std::vector<DrawGeometry> inner;
+    collect_draw_children(node, parent_world, traversal_mask, inner, true);
+    for (std::uint32_t instance = 0; instance < count; ++instance)
+    {
+        const asg::mat4 local = instance_matrix(node, instance);
+        for (const DrawGeometry& item : inner)
+        {
+            DrawGeometry expanded = item;
+            expanded.world = item.world * local;
+            out.push_back(expanded);
+        }
+    }
+}
+
+inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
+                                  std::vector<DrawGeometry>& out, bool expand_instancing)
 {
     for (const auto& child : group.children())
     {
@@ -99,17 +210,23 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         if (const auto* mt = child->cast<const MatrixTransform>())
         {
             const asg::mat4 child_world = parent_world * mt->matrix;
-            collect_draw_children(*mt, child_world, child_mask, out);
+            collect_draw_children(*mt, child_world, child_mask, out, expand_instancing);
+        }
+        else if (const auto* instancing = child->cast<const InstancingNode>())
+        {
+            // ⚠️ 顺序在 `Group` **之前**：`InstancingNode` 也是 `Group` 派生
+            //（与 `MatrixTransform` 同为"先具体、后基类"的判定次序）。
+            collect_instancing(*instancing, parent_world, child_mask, out, expand_instancing);
         }
         else if (const auto* inner_group = child->cast<const Group>())
         {
-            collect_draw_children(*inner_group, parent_world, child_mask, out);
+            collect_draw_children(*inner_group, parent_world, child_mask, out, expand_instancing);
         }
         else if (const auto* geometry = child->cast<const Geometry>())
         {
             if (geometry->vertex_array && geometry->vertex_array->data_available())
             {
-                out.push_back({const_cast<Geometry*>(geometry), parent_world});
+                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr});
             }
         }
         // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。
@@ -120,10 +237,14 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
 // `traversal_mask` 默认全 1（既有调用方行为不变）；多视图/多趟（主视图 / 阴影视图 /
 // 拾取视图各一位）由调用方给不同位。View 自身掩码参与判定（等价于 VSG 中
 // `View::accept` 的那一次判定）。
-inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out, Mask traversal_mask = mask_all)
+// `expand_instancing`：**消费者能力**（不支持实例化的路径 ⇒ 由调用方按
+// `RenderPath::supports_instancing()` 传；步 3 起四端均支持 ⇒ 展开档只剩"对拍基线"用途）；
+// 默认 `false` = 支持实例化（不收窄既有调用方语义）。
+inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out, Mask traversal_mask = mask_all,
+                               bool expand_instancing = false)
 {
     out.clear();
-    collect_draw_children(view, asg::mat4{}, traversal_mask & view.mask(), out);
+    collect_draw_children(view, asg::mat4{}, traversal_mask & view.mask(), out, expand_instancing);
 }
 
 // ---------------------------------------------------------------------------

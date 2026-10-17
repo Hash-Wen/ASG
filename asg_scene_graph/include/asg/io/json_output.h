@@ -43,7 +43,7 @@ class ASG_API JsonOutput : public Output
 {
 public:
     JsonOutput();
-    explicit JsonOutput(ref_ptr<const Options> options);
+    explicit JsonOutput(ref_ptr<const IoOptions> options);
     JsonOutput(const JsonOutput&) = delete;
     JsonOutput& operator=(const JsonOutput&) = delete;
     // 公共析构：与 AsciiOutput 同（格式类非 ref_ptr 侵入式管理对象，允许栈上使用）。

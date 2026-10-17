@@ -8,6 +8,7 @@
 
 #include <asg/core/data.h>
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/instancing_node.h>
 
 #include "upload_stats.h"
 #include "vertex_layout.h"
@@ -116,6 +117,44 @@ std::vector<std::uint8_t> pack_vertices(const GeometryCacheModern::VertexPrepInp
             out_normal[1] = 1.0f;
             out_normal[2] = 0.0f;
         }
+    }
+    return packed;
+}
+} // namespace
+
+namespace
+{
+// 逐实例交错打包：T(3f) + R(4f) + S(3f) + 颜色(3f) = 52 B（元素偏移 0 / 12 / 28 / 40 + stride 52，
+// 与 `modern_pipeline.cpp` 的 `instance_elements` **一一对应**）。
+// 缺省的逐实例分量写**单位值**（t=(0,0,0) / q=(0,0,0,1) / s=(1,1,1) / c=(1,1,1)）：着色器据此直接
+// 合成，不需要任何分支 —— 口径同 `scene_collect.h::instance_matrix` 与 `gltf_read.cpp::read_instance_matrices`。
+// ⚠️ 颜色乘 1 = 逐位不变（`x * 1.0f == x` 在 [0,1] 正常浮点上恒等）⇒ `colors` 空时对拍回归不破。
+std::vector<std::uint8_t> pack_instances(const asg::InstancingNode& node)
+{
+    const std::uint32_t count = node.instance_count();
+    std::vector<std::uint8_t> packed(static_cast<std::size_t>(count) * asg::k_instance_stride);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        auto* dst = reinterpret_cast<float*>(packed.data() + static_cast<std::size_t>(i) * asg::k_instance_stride);
+        const asg::vec3 translation =
+            node.translations != nullptr ? (*node.translations)[i] : asg::vec3(0.0f, 0.0f, 0.0f);
+        const asg::vec4 rotation =
+            node.rotations != nullptr ? (*node.rotations)[i] : asg::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+        const asg::vec3 scaling = node.scales != nullptr ? (*node.scales)[i] : asg::vec3(1.0f, 1.0f, 1.0f);
+        const asg::vec3 color = node.colors != nullptr ? (*node.colors)[i] : asg::vec3(1.0f, 1.0f, 1.0f);
+        dst[0] = translation.x;
+        dst[1] = translation.y;
+        dst[2] = translation.z;
+        dst[3] = rotation.x;
+        dst[4] = rotation.y;
+        dst[5] = rotation.z;
+        dst[6] = rotation.w;
+        dst[7] = scaling.x;
+        dst[8] = scaling.y;
+        dst[9] = scaling.z;
+        dst[10] = color.x;
+        dst[11] = color.y;
+        dst[12] = color.z;
     }
     return packed;
 }
@@ -241,6 +280,127 @@ Diligent::IBuffer* GeometryCacheModern::find_interleaved(Geometry& geometry)
     VertexJob probe;
     const VertexStage stage = begin_interleaved(geometry, probe);
     return stage == VertexStage::Ready ? probe.hit_buffer : nullptr;
+}
+
+bool GeometryCacheModern::build_instance_probe(const asg::InstancingNode& node, InstanceProbe& out) const
+{
+    out = InstanceProbe{};
+    const std::uint32_t count = node.instance_count();
+    if (count == 0u)
+    {
+        return false; // 无逐实例数据 ⇒ 不知道画几份 ⇒ 不画（口径同 `InstancingNode`）
+    }
+    out.count = count;
+    out.arrays[0] = node.translations.get();
+    out.arrays[1] = node.rotations.get();
+    out.arrays[2] = node.scales.get();
+    for (const asg::Data* array : out.arrays)
+    {
+        // 非空数组必须**取得到数据**：否则打包会读到空指针（几何侧由 `data_available()` 守同一关）。
+        if (array != nullptr && !array->data_available())
+        {
+            return false;
+        }
+    }
+    out.key = InstanceBufferKey{out.arrays[0] != nullptr ? out.arrays[0]->data_pointer() : nullptr,
+                                out.arrays[1] != nullptr ? out.arrays[1]->data_pointer() : nullptr,
+                                out.arrays[2] != nullptr ? out.arrays[2]->data_pointer() : nullptr};
+    for (std::size_t i = 0; i < 3u; ++i)
+    {
+        // `get_modified_count(mc)` 把 mc 同步为**当前**计数（初值 0 与"从未 dirty"同值 ⇒ 取值正确）。
+        asg::ModifiedCount mc_state;
+        if (out.arrays[i] != nullptr)
+        {
+            out.arrays[i]->get_modified_count(mc_state);
+        }
+        out.modified[i] = mc_state.count;
+    }
+    return true;
+}
+
+Diligent::IBuffer* GeometryCacheModern::query_instances(const InstanceProbe& probe) const
+{
+    // ⚠️ 一律走 `find` 而**不**用 `operator[]`：本函数是"只查"语义，且录制期可能被多 worker 并发进入
+    //（`operator[]` 会插条目 = 并发写 `std::map`）。
+    const auto it = instance_buffers_.find(probe.key);
+    if (it == instance_buffers_.end())
+    {
+        return nullptr;
+    }
+    const CachedInstances& cached = it->second;
+    // 逐实例数据是**可动数据**：三个数组的修改计数任一变化（或实例数变化）⇒ 视为未命中。
+    if (!cached.buffer || cached.count != probe.count)
+    {
+        return nullptr;
+    }
+    for (std::size_t i = 0; i < 3u; ++i)
+    {
+        if (cached.modified[i] != probe.modified[i])
+        {
+            return nullptr;
+        }
+    }
+    return cached.buffer.RawPtr();
+}
+
+Diligent::IBuffer* GeometryCacheModern::find_instances(const asg::InstancingNode& node)
+{
+    InstanceProbe probe;
+    if (!build_instance_probe(node, probe))
+    {
+        return nullptr;
+    }
+    return query_instances(probe);
+}
+
+Diligent::IBuffer* GeometryCacheModern::ensure_instances(const asg::InstancingNode& node)
+{
+    InstanceProbe probe;
+    if (!build_instance_probe(node, probe))
+    {
+        return nullptr;
+    }
+    if (Diligent::IBuffer* hit = query_instances(probe))
+    {
+        return hit;
+    }
+
+    const std::vector<std::uint8_t> packed = pack_instances(node);
+
+    // v6 V6.3 M1：本段 = 实例缓冲的 GPU 创建（上行耗时口径之一，同顶点/索引缓冲）。
+    const UploadScope upload_scope;
+    Diligent::BufferDesc bd;
+    bd.Name = "ModernInstanceBuffer";
+    bd.Size = static_cast<Diligent::Uint64>(packed.size());
+    bd.Usage = Diligent::USAGE_IMMUTABLE;
+    bd.BindFlags = Diligent::BIND_VERTEX_BUFFER;
+    Diligent::BufferData init_data;
+    init_data.pData = packed.data();
+    init_data.DataSize = bd.Size;
+
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> new_buffer;
+    device_->CreateBuffer(bd, &init_data, &new_buffer);
+    if (!new_buffer)
+    {
+        return nullptr;
+    }
+    // 只有本函数插表（**渲染线程**专有：worker 走 `find_instances`）。
+    CachedInstances& cached = instance_buffers_[probe.key];
+    cached.buffer = std::move(new_buffer);
+    cached.modified[0] = probe.modified[0];
+    cached.modified[1] = probe.modified[1];
+    cached.modified[2] = probe.modified[2];
+    cached.count = probe.count;
+    // 保活（M2 口径）：键就是这三个数组 ⇒ 条目持它们，避免键指向已释放内存。
+    cached.keep_alive.clear();
+    for (const asg::Data* array : probe.arrays)
+    {
+        if (array != nullptr)
+        {
+            cached.keep_alive.emplace_back(array);
+        }
+    }
+    return cached.buffer.RawPtr();
 }
 
 Diligent::IBuffer* GeometryCacheModern::ensure_index(const Data* indices)

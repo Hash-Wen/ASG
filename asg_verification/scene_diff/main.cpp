@@ -5,10 +5,13 @@
 //              |alphamask|alphamask0|alphaopaque]   ← v6 批次 1 半透明 MASK 三联对照
 //              |alphablend|alphablend1|alphablendbase] ← 步骤 2 BLEND（混合 + 透明队列）
 //              |backface|backfacebase] ← v6 V6.6 剔除判别（开放面片 A/B，配 --expect-replica differ）
+//              |instanced|instancedbase] ← v6 V6.5 步 2 实例化（实例化档 vs 展开档，逐位对拍）
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,d3d11,gl] [--threads N] [--msaa N] [--require-cross-over PCT]
 //              [--modern-tol N] [--gl-tol N]
 //              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
+//              [--expect-draws N] ← §7-1 结构判据：主视图**本帧提交的 draw 调用数**必须 = N
+//                                   （实例化档 = 1、展开档 = N；默认 0 = 不检查）
 //              [--views N] [--view-list i,j] [--inject-blob BACKEND:WxH]
 //              [--params r,g,b,a] [--shader FILE]
 //              [--expect active|rejected] [--expect-replica match|differ]
@@ -69,6 +72,7 @@
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/config/settings.h>
 #include <asg/core/array.h>
 #include <asg/core/array2d.h>
@@ -76,7 +80,7 @@
 #include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
 #include <asg/io/image_file.h>         // 桥出局：HDR 读入 / PNG 落盘改用**库内**公共 API
 #include <asg/io/logger.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 #include <asg/io/read.h>
 #include <asg/maths/transform.h>
@@ -85,6 +89,7 @@
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/geometry_builder.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/instancing_node.h> // v6 V6.5 步 2：--scene instanced 的实例化档
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
 #include <asg/state/light.h>
@@ -104,7 +109,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -148,6 +152,12 @@ struct Options
     // `k_big_amplitude` 上方注释；校准数据见 `docs/verification/backends_diff.md`。
     double blob_ratio_limit = 0.001;
     double min_content = 0.005;  // 每端画面最低内容占比（默认 0.5%）——低于此值判「空画面」失败
+    // 主视图本帧**提交的 draw 调用数**期望值（`0` = 不检查；v6 `V6.5` 步 2 的 `§7-1` 结构判据）。
+    // 实例化档（一个 `InstancingNode` 画 N 个实例）必须 = **1**；展开档 = **N**。
+    // 为什么必须有这条：实例化的收益是**结构性**的 —— 画面正确性判据（对拍）证明不了"几次提交"
+    //（折进顶点再提交 N 次，画面同样正确）⇒ 只有这个数字能判定 `§7-1`。读数来自
+    // `RenderEngine::last_draw_calls()`（每个录制路径的每个绘制项一次 `Draw`/`DrawIndexed`）。
+    std::uint64_t expect_draw_calls = 0;
     // 「已知答案注入」（**成片度判据的正例**，2026-09-15）：把**指定后端**的读回图**中央**一块 WxH
     // 像素整体 +128（模 256）后再进对拍 —— 用来证明**成片度判据（max_blob）真的会判 FAIL**，
     // 而不是"看着像还在工作"。尺寸取得让 `over(8)` 占比**低于**占比门限（跨实现档 2%）、而
@@ -200,17 +210,8 @@ struct Options
     float env_intensity = 0.2f;
 };
 
-const char* find_option(int argc, char* argv[], const char* name)
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], name) == 0)
-        {
-            return argv[i + 1];
-        }
-    }
-    return nullptr;
-}
+// 选项读取已收口到库内 `config::CommandLine`（v6 `V6.16` `C3` 余项）：本文件不再自带
+// `find_option`（扫全表、不消费），读法见 `parse_options`。
 
 const char* backend_tag(Backend backend)
 {
@@ -235,13 +236,17 @@ const char* shader_state_name(asg::UserShaderState state)
     return "?";
 }
 
+// 单个后端 token → 枚举：交库内 `asg::backend_from_name`（**唯一真源**，v6 `V6.16` `C3` 余项）判。
+// 认不出 ⇒ 本工具自己出错误消息并判失败（`scene_diff` 的 `-m/--backends` 是硬参数，不做"回落"）。
 bool parse_backend_name(const std::string& name, Backend& out)
 {
-    if (name == "d3d11") { out = Backend::D3D11; return true; }
-    if (name == "d3d12") { out = Backend::D3D12; return true; }
-    if (name == "gl" || name == "opengl") { out = Backend::OpenGL; return true; }
-    if (name == "vk" || name == "vulkan") { out = Backend::Vulkan; return true; }
-    return false;
+    const auto parsed = asg::backend_from_name(name);
+    if (!parsed)
+    {
+        return false;
+    }
+    out = *parsed;
+    return true;
 }
 
 // 解析 `--backends vk,d3d12,d3d11,gl`（逗号分隔）。
@@ -273,58 +278,55 @@ bool parse_backends(const char* value, std::vector<Backend>& out)
     return !out.empty();
 }
 
-bool parse_options(int argc, char* argv[], Options& opts)
+bool parse_options(asg::CommandLine& command_line, Options& opts)
 {
-    if (const char* value = find_option(argc, argv, "--scene"))
+    // v6 `V6.16` `C3` 余项：本函数原用自带的 `find_option(argc, argv, "--x")`（扫全表、不消费），
+    // 现改走消费式 `config::CommandLine`（**同一份扫描逻辑**，见 `asg/config/command_line.h`）。
+    // 语义对齐点（有意保持不变）：
+    //   · 逐项 fallback = **成员现值** ⇒ "没给这项" = "保持默认"（旧 `find_option` 的"命中才覆盖"）；
+    //   · 数值一律沿用原来的 `atoi` / `atof` / `sscanf` ⇒ **判据口径一字不动**（非法值仍按原样钳制
+    //     或报错，不改成"warn + 回落"，那会动既有验收的输入容忍度）。
+    if (const auto value = command_line.value({"--scene"}))
     {
-        opts.scene = value;
+        opts.scene = *value;
     }
-    if (const char* value = find_option(argc, argv, "--out"))
+    if (const auto value = command_line.value({"--out"}))
     {
-        opts.out_dir = value;
+        opts.out_dir = *value;
     }
-    if (const char* value = find_option(argc, argv, "--size"))
+    if (const auto value = command_line.value({"--size"}))
     {
         int w = 0;
         int h = 0;
-        if (std::sscanf(value, "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0)
+        if (std::sscanf(value->c_str(), "%dx%d", &w, &h) != 2 || w <= 0 || h <= 0)
         {
-            asg::error("[scene_diff] invalid --size '{}' (expect WxH, e.g. 1280x720)", value);
+            asg::error("[scene_diff] invalid --size '{}' (expect WxH, e.g. 1280x720)", *value);
             return false;
         }
         opts.width = w;
         opts.height = h;
     }
-    if (const char* value = find_option(argc, argv, "--backends"))
+    if (const auto value = command_line.value({"--backends"}))
     {
-        if (!parse_backends(value, opts.backends))
+        if (!parse_backends(value->c_str(), opts.backends))
         {
             return false;
         }
     }
-    if (const char* value = find_option(argc, argv, "--threads"))
+    opts.worker_threads = static_cast<int>(
+        std::max(command_line.value(opts.worker_threads, {"--threads"}), std::int64_t{0}));
+    opts.sample_count = static_cast<uint32_t>(
+        std::max(command_line.value(static_cast<std::int64_t>(opts.sample_count), {"--msaa"}), std::int64_t{1}));
+    opts.modern_tol = static_cast<int>(
+        std::max(command_line.value(opts.modern_tol, {"--modern-tol"}), std::int64_t{0}));
+    opts.gl_tol = static_cast<int>(std::max(command_line.value(opts.gl_tol, {"--gl-tol"}), std::int64_t{0}));
+    if (const auto value = command_line.value({"--gl-over"}))
     {
-        opts.worker_threads = std::max(std::atoi(value), 0);
+        opts.gl_over_ratio = std::max(std::atof(value->c_str()), 0.0) / 100.0; // 入参为百分比
     }
-    if (const char* value = find_option(argc, argv, "--msaa"))
+    if (const auto value = command_line.value({"--require-cross-over"}))
     {
-        opts.sample_count = static_cast<uint32_t>(std::max(std::atoi(value), 1));
-    }
-    if (const char* value = find_option(argc, argv, "--modern-tol"))
-    {
-        opts.modern_tol = std::max(std::atoi(value), 0);
-    }
-    if (const char* value = find_option(argc, argv, "--gl-tol"))
-    {
-        opts.gl_tol = std::max(std::atoi(value), 0);
-    }
-    if (const char* value = find_option(argc, argv, "--gl-over"))
-    {
-        opts.gl_over_ratio = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
-    }
-    if (const char* value = find_option(argc, argv, "--require-cross-over"))
-    {
-        opts.required_cross_over = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+        opts.required_cross_over = std::max(std::atof(value->c_str()), 0.0) / 100.0; // 入参为百分比
     }
     // 快速失败而非静默忽略：1× 档四端本就逐位一致（`gpu_rg_*` 已证）⇒ 下限判据必然失败，
     // 那是"用错参数"，不该让人先跑 90 秒再看到一条费解的红。
@@ -334,30 +336,33 @@ bool parse_options(int argc, char* argv[], Options& opts)
                    "1× 档无 MSAA 采样点布局差异可指纹");
         return false;
     }
-    if (const char* value = find_option(argc, argv, "--max-blob"))
+    if (const auto value = command_line.value({"--max-blob"}))
     {
-        opts.blob_ratio_limit = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+        opts.blob_ratio_limit = std::max(std::atof(value->c_str()), 0.0) / 100.0; // 入参为百分比
     }
-    if (const char* value = find_option(argc, argv, "--min-content"))
+    if (const auto value = command_line.value({"--min-content"}))
     {
-        opts.min_content = std::max(std::atof(value), 0.0) / 100.0; // 入参为百分比
+        opts.min_content = std::max(std::atof(value->c_str()), 0.0) / 100.0; // 入参为百分比
     }
-    if (const char* value = find_option(argc, argv, "--grid"))
+    if (const auto value = command_line.value({"--expect-draws"}))
     {
-        opts.grid_side = std::max(std::atoi(value), 1);
+        // §7-1（v6 V6.5 步 2）：主视图本帧提交的 draw 调用数必须**恰好**等于该值。
+        // `0` 不作合法入参（= "不检查" 的哨兵）⇒ 显式拒绝，避免"传 0 以为在断言"。
+        const std::string text{*value};
+        opts.expect_draw_calls = std::strtoull(text.c_str(), nullptr, 10);
+        if (opts.expect_draw_calls == 0)
+        {
+            asg::error("[scene_diff] --expect-draws must be > 0 (got '{}')", text);
+            return false;
+        }
     }
-    if (const char* value = find_option(argc, argv, "--repeat"))
-    {
-        opts.repeat = std::max(std::atoi(value), 1);
-    }
-    if (const char* value = find_option(argc, argv, "--views"))
-    {
-        opts.views = std::max(std::atoi(value), 1);
-    }
-    if (const char* value = find_option(argc, argv, "--inject-blob"))
+    opts.grid_side = static_cast<int>(std::max(command_line.value(opts.grid_side, {"--grid"}), std::int64_t{1}));
+    opts.repeat = static_cast<int>(std::max(command_line.value(opts.repeat, {"--repeat"}), std::int64_t{1}));
+    opts.views = static_cast<int>(std::max(command_line.value(opts.views, {"--views"}), std::int64_t{1}));
+    if (const auto value = command_line.value({"--inject-blob"}))
     {
         // 语法 `BACKEND:WxH`。非法**必须报错退出**：静默忽略会让"正例"退化成恒真的摆设。
-        const std::string text{value};
+        const std::string text{*value};
         const size_t colon = text.find(':');
         const size_t x_pos = text.find('x', colon == std::string::npos ? 0 : colon + 1);
         if (colon == std::string::npos || x_pos == std::string::npos ||
@@ -374,11 +379,11 @@ bool parse_options(int argc, char* argv[], Options& opts)
             return false;
         }
     }
-    if (const char* value = find_option(argc, argv, "--view-list"))
+    if (const auto value = command_line.value({"--view-list"}))
     {
         // 逗号分隔的**环内方位编号**（语义见 Options::view_list 注释）。
         opts.view_list.clear();
-        const std::string text{value};
+        const std::string text{*value};
         size_t start = 0;
         while (start <= text.size())
         {
@@ -396,13 +401,13 @@ bool parse_options(int argc, char* argv[], Options& opts)
             start = comma + 1;
         }
     }
-    if (const char* value = find_option(argc, argv, "--shader"))
+    if (const auto value = command_line.value({"--shader"}))
     {
-        opts.shader_override = value;
+        opts.shader_override = *value;
     }
-    if (const char* value = find_option(argc, argv, "--expect"))
+    if (const auto value = command_line.value({"--expect"}))
     {
-        const std::string text{value};
+        const std::string text{*value};
         if (text == "active")
         {
             opts.expect_shader_rejected = false;
@@ -423,15 +428,15 @@ bool parse_options(int argc, char* argv[], Options& opts)
             return false;
         }
     }
-    if (const char* value = find_option(argc, argv, "--params"))
+    if (const auto value = command_line.value({"--params"}))
     {
         float r = 0.0f;
         float g = 0.0f;
         float b = 0.0f;
         float a = 0.0f;
-        if (std::sscanf(value, "%f,%f,%f,%f", &r, &g, &b, &a) != 4)
+        if (std::sscanf(value->c_str(), "%f,%f,%f,%f", &r, &g, &b, &a) != 4)
         {
-            asg::error("[scene_diff] invalid --params '{}' (expect r,g,b,a)", value);
+            asg::error("[scene_diff] invalid --params '{}' (expect r,g,b,a)", *value);
             return false;
         }
         opts.shader_params = asg::vec4{r, g, b, a};
@@ -444,27 +449,27 @@ bool parse_options(int argc, char* argv[], Options& opts)
             return false;
         }
     }
-    if (const char* value = find_option(argc, argv, "--model"))
+    if (const auto value = command_line.value({"--model"}))
     {
-        opts.model_path = value;
+        opts.model_path = *value;
     }
-    if (const char* value = find_option(argc, argv, "--env"))
+    if (const auto value = command_line.value({"--env"}))
     {
         // HDR 环境图（等距柱状，`.hdr`）。解码在**库内**（`asg::read_hdr`，见 io/image_file.h）。
-        opts.env_path = value;
+        opts.env_path = *value;
     }
-    if (const char* value = find_option(argc, argv, "--env-intensity"))
+    if (const auto value = command_line.value({"--env-intensity"}))
     {
-        opts.env_intensity = static_cast<float>(std::strtod(value, nullptr));
+        opts.env_intensity = static_cast<float>(std::strtod(value->c_str(), nullptr));
         if (!(opts.env_intensity >= 0.0f))
         {
-            asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", value);
+            asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", *value);
             return false;
         }
     }
-    if (const char* value = find_option(argc, argv, "--expect-replica"))
+    if (const auto value = command_line.value({"--expect-replica"}))
     {
-        const std::string text{value};
+        const std::string text{*value};
         if (text == "match")
         {
             opts.expect_replica_differ = false;
@@ -481,11 +486,12 @@ bool parse_options(int argc, char* argv[], Options& opts)
         if (opts.scene != "t1" && opts.scene != "t1mr" && opts.scene != "lights" &&
             opts.scene != "alphamask" && opts.scene != "alphamask0" && opts.scene != "alphablend" &&
             opts.scene != "alphablend1" && opts.scene != "ao" && opts.scene != "normal" &&
-            opts.scene != "backface" && opts.scene != "backfacebase")
+            opts.scene != "backface" && opts.scene != "backfacebase" &&
+            opts.scene != "instanced" && opts.scene != "instancedbase")
         {
             asg::error("[scene_diff] --expect-replica only applies to --scene t1 / t1mr / lights / "
                        "alphamask / alphamask0 / alphablend / alphablend1 / ao / normal / backface / "
-                       "backfacebase (replica baseline)");
+                       "backfacebase / instanced / instancedbase (replica baseline)");
             return false;
         }
     }
@@ -1089,7 +1095,7 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 
     // v6「asg × glTF 强绑定」：**glTF 走原生读器**（`GltfReaderWriter`）⇒ 对拍场景与库内测试
     // **同一条读路径**。数据桥（assimp，非 glTF 格式）已整体摘除 ⇒ 本工具只吃 glTF。
-    auto options = asg::Options::create(asg::GltfReaderWriter::create());
+    auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
     auto result = asg::read(model_file, options);
     if (!result.is_ok())
     {
@@ -1293,6 +1299,76 @@ SceneSetup build_grid(int n, float aspect)
     setup.scene = root;
     setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
                                      (static_cast<float>(side) + 1.0f) * k_spacing * 0.5f, aspect,
+                                     &setup);
+    return setup;
+}
+
+// 场景 ⑧（v6 `V6.5` 步 2 验收）：**实例化档 vs 展开档** —— 同一份逐实例 `T`/`R`/`S` 的两种落法。
+//   expanded = false → 主场景 = **实例化档**：一个 `InstancingNode` 持 N 组逐实例数据，其下挂**一份**
+//                      几何 ⇒ 现代三端 `DrawIndexed(NumInstances = N)` **一次提交**画 N 个。
+//                      ⚠️ GL 端 `supports_instancing()` = false ⇒ 收集层当场**展开**成 N 项 ⇒ 画面仍与
+//                      基线一致，但本用例在 GL 侧**无判别力**（步 3 补 GL 旁路后才有）⇒ 门禁只注册现代三端。
+//   expanded = true  → 基线 = **展开档**：同一组 `T`/`R`/`S` 写成 N 个 `MatrixTransform`（各挂一份等价
+//                      几何）⇒ 走既有普通通道（N 次提交）。
+// 判据（`planning/instancing.md` §7-2/§7-3）：同一端内两侧**逐像素 ≤1**（`--expect-replica match` 档）。
+// 逐实例值**刻意逐维不同**（错开平移 + 逐实例旋转 + 非均匀缩放）⇒ 「只画第一个实例 / N 个实例共用同一
+// 矩阵 / 实例缓冲错位 / 某维没送进 shader」都会让画面偏离基线而**立即报警** —— 这正是本用例的牙齿，
+// 也是它**不可**被"四端一致性"替代的理由（共同静默失效时四端会一起错成同一幅画面）。
+// ⚠️ 为什么判据是**容差 ≤1** 而不是逐位：shader 侧用向量式四元数旋转 + 逐实例 `1/s`，CPU 侧展开档用
+//    `translate·rotate·scale` 矩阵式 + 逆转置，**浮点次序不同**（`record_instanced.hlsl` 头注释已注明）。
+SceneSetup build_instanced(float aspect, bool expanded)
+{
+    constexpr std::uint32_t k_count = 8u;
+    constexpr float k_spacing = 1.6f;
+
+    // 逐实例 T/R/S：**三者都逐实例不同**（只差平移、或只差旋转，都会让另外两维的缺失无法判定）。
+    auto translations = asg::Vec3Array::create(k_count);
+    auto rotations = asg::Vec4Array::create(k_count);
+    auto scales = asg::Vec3Array::create(k_count);
+    const float half = (static_cast<float>(k_count) - 1.0f) * 0.5f;
+    for (std::uint32_t i = 0; i < k_count; ++i)
+    {
+        (*translations)[i] = asg::vec3{(static_cast<float>(i) - half) * k_spacing, 0.0f, 0.0f};
+        // 绕 Y 轴逐实例旋转（四元数 = (0, sin(θ/2), 0, cos(θ/2))）。
+        const float angle = 0.45f * static_cast<float>(i);
+        (*rotations)[i] = asg::vec4{0.0f, std::sin(angle * 0.5f), 0.0f, std::cos(angle * 0.5f)};
+        // **非均匀**缩放（交替两档）：顺带覆盖实例化档的"法线逆缩放"（`asg_rotate_by_quat(n / s)`）
+        // —— 均匀缩放时那条路径的错法会被掩盖。
+        (*scales)[i] = (i % 2u == 0u) ? asg::vec3{0.80f, 1.20f, 0.95f} : asg::vec3{1.15f, 0.85f, 1.05f};
+    }
+
+    auto root = asg::Group::create();
+    const asg::vec4 color{0.82f, 0.84f, 0.90f, 1.0f};
+    if (!expanded)
+    {
+        auto node = asg::InstancingNode::create();
+        node->translations = translations;
+        node->rotations = rotations;
+        node->scales = scales;
+        node->add_child(make_colored_box(color));
+        root->add_child(node);
+    }
+    else
+    {
+        for (std::uint32_t i = 0; i < k_count; ++i)
+        {
+            const asg::vec3 t = (*translations)[i];
+            const asg::vec4 q = (*rotations)[i];
+            const asg::vec3 s = (*scales)[i];
+            // **必须与 `scene_collect.h::instance_matrix` 同式**（`T·R·S`，实例在内层）—— 两侧的
+            // 唯一差别就该是"谁来算这个矩阵"（GPU 逐实例属性 / CPU 逐节点），而不是数学本身。
+            const asg::mat4 world =
+                asg::translate(t) * asg::rotate(asg::quat(q.x, q.y, q.z, q.w)) * asg::scale(s);
+            auto mt = asg::MatrixTransform::create(world);
+            mt->add_child(make_colored_box(color));
+            root->add_child(mt);
+        }
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f},
+                                     (static_cast<float>(k_count) + 1.0f) * k_spacing * 0.5f, aspect,
                                      &setup);
     return setup;
 }
@@ -1509,6 +1585,20 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
         out = build_backface(aspect, /*double_sided=*/true);
         return true;
     }
+    if (opts.scene == "instanced")
+    {
+        // v6 `V6.5` 步 2：实例化档（主）× 展开档（基线）—— 判据 = 两侧逐像素 ≤1（§7-2）。
+        out = build_instanced(aspect, /*expanded=*/false);
+        return true;
+    }
+    if (opts.scene == "instancedbase")
+    {
+        // 元断言版：主 / 基线**两侧都是展开档** ⇒ 二者必然逐位相同 ⇒ 配 `--expect-replica differ`
+        // **必须判失败**（手法同 `gpu_t1_params_identity` / `gpu_backface_identity`）—— 它保证
+        // `instanced` 的 match 判据不是空转（判据一旦退化成恒真，本用例会意外通过而报警）。
+        out = build_instanced(aspect, /*expanded=*/true);
+        return true;
+    }
     if (opts.scene == "grid")
     {
         // 材质球矩阵扫描（F.3）：--grid N → N×N 个 draw（默认 40 → 1600，跨 7 个槽位块）。
@@ -1518,7 +1608,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     asg::error("[scene_diff] unknown --scene '{}' (expect "
                "toycar/materials/transform/custom/customvs/t1/t1base/t1mr/lights/grid/"
                "alphamask/alphamask0/alphaopaque/alphablend/alphablend1/alphablendbase/ao/aobase/"
-               "normal/normalbase/backface/backfacebase)",
+               "normal/normalbase/backface/backfacebase/instanced/instancedbase)",
                opts.scene);
     return false;
 }
@@ -1942,10 +2032,26 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
 
 int main(int argc, char* argv[])
 {
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：`parse_options` 把**认识的选项全部消费**掉，
+    // 剩下的就是"没认出来的" —— 消费式的直接收益（旧 `find_option` 只能扫，无从知道漏了什么）。
+    asg::CommandLine command_line(&argc, argv);
     Options opts;
-    if (!parse_options(argc, argv, opts))
+    if (!parse_options(command_line, opts))
     {
         return 1;
+    }
+    // 认不出的参数**只告警不判失败**（旧实现是**静默忽略**）：门禁脚本里把 `--views` 拼成
+    // `--veiws` 时，静默忽略会悄悄把三视角严格档降级成默认单视角、而门禁照绿 —— 这类"判据被
+    // 悄悄削弱"必须留痕。保持不判失败是为了不动既有的"多传参数也能跑"的用法。
+    if (const auto leftover = command_line.positionals(); !leftover.empty())
+    {
+        std::string text;
+        for (const char* token : leftover)
+        {
+            text += text.empty() ? "" : " ";
+            text += token != nullptr ? token : "";
+        }
+        asg::warn("[scene_diff] 未识别的参数（已忽略）: {}", text);
     }
     asg::info("[scene_diff] scene={} size={}x{} backends={} threads={} msaa={} modern_tol={} gl_tol={} "
               "gl_over={}% max_blob={}% cross_over_min={}%",
@@ -2015,7 +2121,11 @@ int main(int argc, char* argv[])
                               // `backfacebase` **恒建**基线（照 `alphamask0` 的范式）：主场景与基线
                               // 都是双面 ⇒ 二者**必然逐位相同** ⇒ 它是 `--expect-replica differ`
                               // 的**元断言**（WILL_FAIL）：一旦 differ 检查退化成恒真，本用例报警。
-                              opts.scene == "backfacebase";
+                              opts.scene == "backfacebase" ||
+                              // 实例化（v6 `V6.5` 步 2）：**恒建**基线 —— `instanced` 的判据就是
+                              // "实例化档与展开档逐位相同"，`instancedbase` 是它的元断言
+                              //（主/基线两侧都展开 ⇒ 必然相同 ⇒ 配 differ 必须判失败）。
+                              opts.scene == "instanced" || opts.scene == "instancedbase";
     asg::ref_ptr<asg::View> replica_base_view;
     // 基线视图的**相机与环绕参数**：多视角扫描必须与主视图同步摆位（见下方视角循环注释）。
     asg::ref_ptr<asg::Camera> replica_base_camera;
@@ -2047,8 +2157,13 @@ int main(int argc, char* argv[])
                                                     ? ((base_setup = build_backface(
                                                             aspect, /*double_sided=*/true)),
                                                        true)
-                                                    : ((base_setup = build_custom("", aspect)),
-                                                       true);
+                                                    : (opts.scene == "instanced" ||
+                                                       opts.scene == "instancedbase")
+                                                          ? ((base_setup = build_instanced(
+                                                                  aspect, /*expanded=*/true)),
+                                                             true)
+                                                          : ((base_setup = build_custom("", aspect)),
+                                                             true);
         if (!base_ok || !base_setup.scene || !base_setup.camera)
         {
             asg::error("[scene_diff] failed to build replica baseline (built-in materials)");
@@ -2266,6 +2381,25 @@ int main(int argc, char* argv[])
         }
         views_data[vi].main.push_back({backend, image});
 
+        // `§7-1`（v6 V6.5 步 2）：**提交次数**结构判据 —— 主视图本帧提交的 draw 调用数。
+        // ⚠️ 时机 = 基线视图渲染**之前**（基线视图会刷新同一个"本帧读数"）。
+        if (opts.expect_draw_calls != 0)
+        {
+            const std::uint64_t draw_calls = engine.last_draw_calls();
+            if (draw_calls == opts.expect_draw_calls)
+            {
+                asg::info("[scene_diff][draws] {} 提交 {} 次 draw（期望 {}）-> OK", tag, draw_calls,
+                          opts.expect_draw_calls);
+            }
+            else
+            {
+                asg::error("[scene_diff][draws] {} 提交 {} 次 draw，期望 {} -> FAIL"
+                           "（实例化档应 = 1、展开档 = N；数值不符即说明「一次提交」没拿到）",
+                           tag, draw_calls, opts.expect_draw_calls);
+                render_failed = true;
+            }
+        }
+
         // 用户 shader 落地断言（v4 F.4 收尾）：把「真生效」与「被拒/未加载后回退内置」变成可判定。
         // 缺这一步时，用户 shader 被静默拒绝会走"回退内置 → 画面照旧正常 → exit 0"，任何图像对拍
         // 都不再有意义（T1 场景下 `[replica] builtin vs t1: max=0` 会平凡成立 = 典型假绿）。
@@ -2420,6 +2554,11 @@ int main(int argc, char* argv[])
             const bool lights_ab = (opts.scene == "lights");
             const bool occlusion_ab = (opts.scene == "ao");
             const bool normal_ab = (opts.scene == "normal");
+            // 实例化（v6 `V6.5` 步 2）：比"展开档（基线）vs 实例化档（主）" —— 两侧**数学等价但
+            // 计算路径不同**（CPU 矩阵式 vs GPU 向量式）⇒ 走 ≤1 容差档（见 `build_instanced` 注释）。
+            // `instancedbase` 的主档**也是展开档** ⇒ 标签如实写成同一档（否则看图会误以为落法不同）。
+            const bool instanced_ab = (opts.scene == "instanced" || opts.scene == "instancedbase");
+            const bool instanced_meta = (opts.scene == "instancedbase");
             const bool matched =
                 lights_ab
                     ? report_pair("replica", "flatlights", "riglights", stats, 1, 0.0,
@@ -2430,8 +2569,12 @@ int main(int argc, char* argv[])
                           : normal_ab
                                 ? report_pair("replica", "normalmap-off", "normalmap-on", stats, 1, 0.0,
                                               opts.blob_ratio_limit)
-                                : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
-                                              opts.blob_ratio_limit);
+                                : instanced_ab
+                                      ? report_pair("replica", "expanded",
+                                                    instanced_meta ? "expanded-meta" : "instanced", stats,
+                                                    1, 0.0, opts.blob_ratio_limit)
+                                      : report_pair("replica", "builtin", "t1", stats, 1, 0.0,
+                                                    opts.blob_ratio_limit);
             if (opts.expect_replica_differ)
             {
                 // `--expect-replica differ`：断言该自由度**确实改变了画面**（T1 参数送达 / 半透明

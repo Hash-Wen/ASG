@@ -20,58 +20,20 @@
 #include <asg/app/trackball.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/command_line.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
 #include <asg/state/render_settings.h>
 
-#include <cstdlib>
-#include <cstring>
+#include <cstdint>
 
 namespace
 {
 
-// 解析命令行后端参数（对齐官方 -m d3d11/d3d12/gl/vk）。默认 OpenGL。
-asg::RenderEngine::Backend parse_backend(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "-m") == 0 || std::strcmp(argv[i], "--mode") == 0)
-        {
-            const char* mode = argv[i + 1];
-            if (std::strcmp(mode, "d3d11") == 0)
-            {
-                return asg::RenderEngine::Backend::D3D11;
-            }
-            if (std::strcmp(mode, "d3d12") == 0)
-            {
-                return asg::RenderEngine::Backend::D3D12;
-            }
-            if (std::strcmp(mode, "vk") == 0 || std::strcmp(mode, "vulkan") == 0)
-            {
-                return asg::RenderEngine::Backend::Vulkan;
-            }
-            // "gl" 及其他一律回退 OpenGL
-            return asg::RenderEngine::Backend::OpenGL;
-        }
-    }
-    return asg::RenderEngine::Backend::OpenGL;
-}
-
-// 解析 `--msaa N`（对齐 `scene_diff --msaa`；默认 1 = 关闭）。非数字/缺值按默认处理。
-uint32_t parse_msaa(int argc, char* argv[])
-{
-    for (int i = 1; i + 1 < argc; ++i)
-    {
-        if (std::strcmp(argv[i], "--msaa") == 0)
-        {
-            const int value = std::atoi(argv[i + 1]);
-            return value > 1 ? static_cast<uint32_t>(value) : 1u;
-        }
-    }
-    return 1u;
-}
+// 命令行解析（`-m` / `--msaa`）已收口到库内 `config::CommandLine`（v6 `V6.16` `C3` 余项）：
+// 本示例不再自带 `parse_backend` / `parse_msaa`，读法见 `main` 开头。
 
 // 构建场景：两个彩色三角形（C1 分离数组：位置/颜色各一个 vec3 数组），位置与
 // 颜色各不相同，验证「多 Geometry 各归其位」。
@@ -116,6 +78,15 @@ asg::ref_ptr<asg::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
+    // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**，最后才取位置参数
+    // （`positionals()` 的语义，见 `asg/config/command_line.h` 文件头）。
+    asg::CommandLine command_line(&argc, argv);
+    // `-m d3d11|d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
+    const auto backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
+                                                asg::RenderEngine::Backend::OpenGL);
+    const std::int64_t msaa_value = command_line.value(1, {"--msaa"});
+    const uint32_t msaa = msaa_value > 1 ? static_cast<uint32_t>(msaa_value) : 1u;
+
     // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
     // ⚠️ 这里的 aspect 只是**初始值**：窗口缩放后由 `Window` 调 `Camera::set_aspect_ratio` 自动跟随（2026-10-08）。
     auto camera = asg::Camera::create();
@@ -124,11 +95,11 @@ int main(int argc, char* argv[])
 
     // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定（默认 OpenGL）。
     auto viewer = asg::Viewer::create();
-    viewer->window_traits().backend = parse_backend(argc, argv);
+    viewer->window_traits().backend = backend;
     // v6 V6.4 / V6.16（X6）：MSAA 走配置链的 `"render"` 段（`WindowTraits::render_settings`
     // 持 `ref_ptr<Settings>`）。链默认空 ⇒ 引擎回 `RenderSettings` 的成员默认值（1× = 零扰动）
     // ⇒ 只在显式要更高档位时才建链。
-    if (const uint32_t msaa = parse_msaa(argc, argv); msaa > 1)
+    if (msaa > 1)
     {
         auto render_settings = asg::Settings::create();
         render_settings->set(asg::RenderSettings{.sample_count = msaa});

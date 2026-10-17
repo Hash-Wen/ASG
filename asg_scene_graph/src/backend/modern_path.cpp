@@ -315,6 +315,21 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     // `0 = 不限`（默认）时 1a' 已建齐 ⇒ 这里必命中 ⇒ 与改动前逐位相同。
     {
         const size_t path_count = worker_contexts_.empty() ? 1 : worker_contexts_.size();
+        // per-material SRB 预热的**单点实现**：普通档与实例化档只有 PSO 一项不同（SRB 缓存键含 PSO）。
+        const auto prewarm_material_srb = [this](size_t path, Diligent::IPipelineState* pso,
+                                                 const Geometry& geometry)
+        {
+            const asg::Sampler* sampler_desc =
+                geometry.material ? geometry.material->sampler.get() : nullptr;
+            pipeline_->material_srb(path, pso, texture_cache_->find_srv(base_color_image(geometry)),
+                                    texture_cache_->find_srv(emissive_image(geometry)),
+                                    texture_cache_->find_srv_linear(metallic_roughness_image(geometry)),
+                                    texture_cache_->find_srv_linear(occlusion_image(geometry)),
+                                    texture_cache_->find_srv_linear(normal_image(geometry)),
+                                    ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
+                                    ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
+                                    ibl_sampler_, Pass::Prewarm);
+        };
         for (size_t path = 0; path < path_count; ++path)
         {
             for (const auto& item : items)
@@ -335,16 +350,14 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 {
                     pso = pipeline_->pso(two_sided, transparent);
                 }
-                const asg::Sampler* sampler_desc =
-                    geometry.material ? geometry.material->sampler.get() : nullptr;
-                pipeline_->material_srb(path, pso, texture_cache_->find_srv(base_color_image(geometry)),
-                                        texture_cache_->find_srv(emissive_image(geometry)),
-                                        texture_cache_->find_srv_linear(metallic_roughness_image(geometry)),
-                                        texture_cache_->find_srv_linear(occlusion_image(geometry)),
-                                        texture_cache_->find_srv_linear(normal_image(geometry)),
-                                        ibl_cache_->irradiance_srv(), ibl_cache_->prefiltered_srv(),
-                                        ibl_cache_->brdf_lut_srv(), pipeline_->sampler(sampler_desc),
-                                        ibl_sampler_, Pass::Prewarm);
+                prewarm_material_srb(path, pso, geometry);
+                // 实例化项（v6 V6.5 步 2）：实例化 PSO 是**另一份 PSO** ⇒ 它的 SRB 也要单独预热
+                // （否则录制期 `material_srb(Pass::Record)` 未命中即拒绝该 draw）。逐实例属性只喂
+                // 内置 VS（`I3`）⇒ 带自定义 shader 的几何不在此列（`draw_item` 里同样 fail-closed）。
+                if (item.instancing != nullptr && shader_name(geometry).empty())
+                {
+                    prewarm_material_srb(path, pipeline_->pso_instanced(two_sided, transparent), geometry);
+                }
             }
         }
     }
@@ -415,6 +428,20 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         }
     }
 
+    // 阶段 1d（v6 V6.5 步 2）：**实例缓冲预热** —— 同 1c 的纪律：本路径唯一的实例缓冲创建点，
+    // 录制期（含 worker）一律只查（`find_instances`），未命中即跳过该 draw。
+    // ⚠️ 与顶点缓冲的关键差异：逐实例数据是**可动数据**（逐帧改 T/R/S 就是动画）⇒ 数据一变这里
+    // 就重建（本路线画 N 实例一次提交之外的固有成本）。**故意不进分帧额度**（`budget_left`）：
+    // 它每帧都可能重建，纳入额度只会让动画"逐帧长出来"，省不下任何东西。
+    for (size_t i = 0; i < draw_count; ++i)
+    {
+        const DrawGeometry& item = items[i];
+        if (item.instancing != nullptr && item.geometry != nullptr)
+        {
+            geometry_cache_->ensure_instances(*item.instancing);
+        }
+    }
+
     const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
     // 阶段 2：写槽（每路径一次 Map）+ 逐 draw 提交。
@@ -478,7 +505,13 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             {
                 // v6 V6.3 M3b：`false` = 该 draw 被跳过（资源未就绪 / 无顶点数据）—— 单线程路径
                 // 就在渲染线程上，可直接累加进程级计数（并行路径见 record_parallel 的按 worker 汇总）。
-                if (!draw_item(input.context, 0, items[first + k], block, k, current_pso))
+                // v6 V6.5 步 2：`true` = 已提交（一次 `DrawIndexed`/`Draw`；实例化档的 N 个实例算**一次**）
+                // —— §7-1 的"提交次数"结构判据就靠这个数字（对拍证明不了结构）。
+                if (draw_item(input.context, 0, items[first + k], block, k, current_pso))
+                {
+                    ++submitted_draws;
+                }
+                else
                 {
                     ++skipped_draws;
                 }
@@ -515,7 +548,10 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     Geometry& geometry = *item.geometry;
     if (!geometry.vertex_array || !geometry.vertex_array->data_available())
     {
-        return true; // 无顶点则跳过
+        // 无顶点 ⇒ 本项**没有任何提交** ⇒ 返回 false（"本帧没画这一项"）—— 调用方据此累加
+        // `skipped_draws` 而**不**累加 `submitted_draws`（v6 `V6.5` 步 2 的 §7-1 口径要求
+        // "返回值 true ⇔ 恰好一次 `Draw`/`DrawIndexed`"，否则提交次数统计会被无顶点几何虚增）。
+        return false;
     }
     const auto vertex_count = geometry.vertex_array->value_count();
 
@@ -527,11 +563,39 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     const bool two_sided = double_sided(geometry);
     // v6 批次 1 步骤 2：BLEND 档走 transparent PSO 变体（开混合 + 不写深度）。
     const bool transparent = uses_alpha_blend(geometry);
-    Diligent::IPipelineState* pso =
-        pipeline_->pso_for(shader_name(geometry), two_sided, transparent, Pass::Record);
-    if (pso == nullptr)
+    // 实例化档（v6 V6.5 步 2，路线 A）：逐实例属性**只喂内置 VS**（`I3`）⇒ 带自定义 shader 的几何
+    // **fail-closed 跳过**（用户 PS/VS 没有逐实例输入，画出来必错）。实例缓冲由**主线程预热段**
+    // （阶段 1d）建齐，这里只查（worker 不建资源、不写缓存）—— 未命中（未预热到 / 逐实例数据已变）
+    // 即跳过该 draw，与顶点缓冲的 `M3b` 口径一致。
+    const bool instanced = item.instancing != nullptr;
+    Diligent::IBuffer* instance_buffer = nullptr;
+    Diligent::IPipelineState* pso = nullptr;
+    if (instanced)
     {
-        pso = pipeline_->pso(two_sided, transparent);
+        if (!shader_name(geometry).empty())
+        {
+            return false;
+        }
+        instance_buffer = geometry_cache_->find_instances(*item.instancing);
+        if (instance_buffer == nullptr)
+        {
+            return false;
+        }
+        // 实例化 PSO 是**单列**的另一份（输入布局多槽 1 的三个逐实例率元素）。建失败（create 曾失败）
+        // 不能退回普通档 —— 那样槽 1 无人读、`NumInstances > 1` 会把同一顶点位置重复画 N 遍。
+        pso = pipeline_->pso_instanced(two_sided, transparent);
+        if (pso == nullptr)
+        {
+            return false;
+        }
+    }
+    else
+    {
+        pso = pipeline_->pso_for(shader_name(geometry), two_sided, transparent, Pass::Record);
+        if (pso == nullptr)
+        {
+            pso = pipeline_->pso(two_sided, transparent);
+        }
     }
     const asg::Sampler* sampler_desc = geometry.material ? geometry.material->sampler.get() : nullptr;
     Diligent::IShaderResourceBinding* srb =
@@ -574,6 +638,15 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     const Uint64 vb_offset = 0;
     ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                           SET_VERTEX_BUFFERS_FLAG_NONE);
+    if (instanced)
+    {
+        // 槽 1 = 逐实例率缓冲（stride 40；元素偏移 0/12/28 与 `InstanceDataStepRate = 1` 见
+        // `modern_pipeline.cpp` 的 `instance_elements` —— 与 CPU 侧 `pack_instances` 一一对应）。
+        // 只绑槽 1（`NONE` 不清其他槽）：非实例化档不读槽 1，残留绑定无害。
+        const Uint64 instance_offset = 0;
+        ctx->SetVertexBuffers(1, 1, &instance_buffer, &instance_offset,
+                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION, SET_VERTEX_BUFFERS_FLAG_NONE);
+    }
 
     if (geometry.indices && geometry.indices->data_available())
     {
@@ -586,12 +659,20 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         DrawIndexedAttribs attribs;
         attribs.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
         attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());
+        if (instanced)
+        {
+            attribs.NumInstances = item.instancing->instance_count();
+        }
         ctx->DrawIndexed(attribs);
     }
     else
     {
         DrawAttribs attribs;
         attribs.NumVertices = static_cast<Uint32>(vertex_count);
+        if (instanced)
+        {
+            attribs.NumInstances = item.instancing->instance_count();
+        }
         ctx->Draw(attribs);
     }
     return true;
@@ -624,6 +705,9 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
     // v6 V6.3 M3b：被跳过的 draw 数**按 worker 分槽**汇总，join 后由渲染线程一次性并入进程级计数
     //（`skipped_draws` 是非原子全局 ⇒ worker 直接 `+=` 就是数据竞争，同 `upload_ms` 的教训）。
     std::vector<std::size_t> skipped(num_workers, 0);
+    // v6 V6.5 步 2：已**提交**的 draw 数 —— 同"按 worker 分槽"的理由与手法（`submitted_draws`
+    // 同样是进程级非原子全局；§7-1 的"一次提交"判据就靠它）。
+    std::vector<std::size_t> submitted(num_workers, 0);
     std::vector<std::thread> threads;
     threads.reserve(num_workers);
 
@@ -631,10 +715,11 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
     // SetRenderTargets(VERIFY) → 视口/裁剪/PSO → 逐 draw（材质 SRB + SetBufferOffset + Draw）→
     // FinishCommandList。槽号取 worker 区间内相对序号（每路径一块槽缓冲）。
     auto record_chunk = [this, rtv, dsv, &viewport, &scissor, rt_width, rt_height, &draw_items, &slot_data,
-                         &lists, &skipped, &input](IDeviceContext* worker_ctx, size_t w, size_t begin,
-                                                   size_t end) {
+                         &lists, &skipped, &submitted, &input](IDeviceContext* worker_ctx, size_t w,
+                                                               size_t begin, size_t end) {
         ITextureView* rt_view = rtv;
-        std::size_t local_skipped = 0; // 只本线程可写（M3b：见 skipped 的说明）
+        std::size_t local_skipped = 0;   // 只本线程可写（M3b：见 skipped 的说明）
+        std::size_t local_submitted = 0; // 同上（见 submitted 的说明）
         worker_ctx->Begin(0);
         {
             MapHelper<float> mvp(worker_ctx, pipeline_->mvp_buffer(), MAP_WRITE, MAP_FLAG_DISCARD);
@@ -695,7 +780,11 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             const size_t written = pipeline_->write_slot_block(worker_ctx, w, block, block_items);
             for (size_t k = 0; k < written; ++k)
             {
-                if (!draw_item(worker_ctx, w, draw_items[first + k], block, k, current_pso))
+                if (draw_item(worker_ctx, w, draw_items[first + k], block, k, current_pso))
+                {
+                    ++local_submitted; // v6 V6.5 步 2：见 record_parallel 顶部 submitted 的说明
+                }
+                else
                 {
                     ++local_skipped; // v6 V6.3 M3b：见 record_parallel 顶部 skipped 的说明
                 }
@@ -706,6 +795,7 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
             }
         }
         skipped[w] = local_skipped;
+        submitted[w] = local_submitted;
         worker_ctx->FinishCommandList(&lists[w]);
     };
 
@@ -733,6 +823,11 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
     for (std::size_t one : skipped)
     {
         skipped_draws += one;
+    }
+    // v6 V6.5 步 2：已提交数同口径并入（见 submitted 说明）。
+    for (std::size_t one : submitted)
+    {
+        submitted_draws += one;
     }
 
     std::vector<ICommandList*> list_ptrs(num_workers);

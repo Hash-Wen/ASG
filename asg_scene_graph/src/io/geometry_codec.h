@@ -16,9 +16,10 @@
 //
 // 为什么这两个进库本体（2026-10-13 素材库兼容性审计后定）：不实现解码就**整份文件读不出**，
 //   不是"少一张贴图"那种可降级项 ⇒ 属 io 域读 glTF 的必要环节。两者都**无传递依赖**，与 stb
-//   同一处置（PRIVATE、只在 io 域内部）。图片**容器**类扩展的归属按 **D102**（判据 = 是否 Khronos
-//   注册的 Ratified 扩展）：`EXT_texture_webp` / `KHR_texture_basisu` **是 Ratified ⇒ 归 io 域**
-//   （读侧待排期）；`EXT_texture_avif` **未注册 ⇒ 出库（归桥）**。
+//   同一处置（PRIVATE、只在 io 域内部）。图片**容器**类扩展的归属按 **D102**（判据 = **本体能否承载**，
+//   2026-10-16 修订；原「是否 Khronos 注册（Ratified）」降级为排期依据）：`EXT_texture_webp` /
+//   `KHR_texture_basisu`（**均已落地**，`C66` / `C67`）与 `EXT_texture_avif` **皆归 io 域** —— 贴图容器
+//   正是本体 `Image` / 贴图机制承载得下的东西；AVIF 仅**归属**如此，实现仍按「无消费者不补」等触发。
 //
 // 反量化判据（与 three.js `GLTFLoader` 同口径）：Draco 侧给出的是"按 accessor 声明的
 //   `componentType` 存放的原始值"（若编码器用了 Draco 自身的量化变换，解码时已还原成 FLOAT32）

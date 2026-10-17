@@ -1,7 +1,7 @@
 #include <asg/core/external.h>
 
 #include <asg/io/input.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/output.h>
 #include <asg/io/read.h>
 #include <asg/io/write.h>
@@ -111,7 +111,7 @@ void External::read(Input& input)
 
     // 按文件名经 ReaderWriter 插件加载对象（空文件名条目仅占位不加载；
     // 失败条目置空对象，与 VSG read(Paths) 的逐文件空条目语义一致）。
-    ref_ptr<const Options> load_options = options;
+    ref_ptr<const IoOptions> load_options = options;
     if (!load_options) load_options = input.options;
     for (const auto& filename : filenames)
     {

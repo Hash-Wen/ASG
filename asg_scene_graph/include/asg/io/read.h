@@ -18,13 +18,13 @@
 
 #include <asg/core/object.h>
 #include <asg/core/result.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 
 namespace asg
 {
 
 // 按扩展名遍历已注册 ReaderWriter 插件读取文件（见文件头注释）。
-[[nodiscard]] extern ASG_API Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options = {});
+[[nodiscard]] extern ASG_API Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const IoOptions> options = {});
 
 } // namespace asg

@@ -251,7 +251,7 @@ struct JsonInput::Impl
 
 JsonInput::JsonInput(std::string_view json_text,
                      ref_ptr<ObjectFactory> object_factory,
-                     ref_ptr<const Options> options) :
+                     ref_ptr<const IoOptions> options) :
     Input(std::move(object_factory), std::move(options)),
     impl_(std::make_unique<Impl>())
 {
@@ -260,7 +260,7 @@ JsonInput::JsonInput(std::string_view json_text,
 
 JsonInput::JsonInput(std::vector<std::string> json_documents,
                      ref_ptr<ObjectFactory> object_factory,
-                     ref_ptr<const Options> options) :
+                     ref_ptr<const IoOptions> options) :
     Input(std::move(object_factory), std::move(options)),
     impl_(std::make_unique<Impl>())
 {
@@ -292,6 +292,10 @@ bool JsonInput::match_property_name(const char* property_name)
         if (value.IsNull())
         {
             // 值约定 §4.2 第 3 条：显式 null ⇒ warn + 视为缺失（不算错）。
+            // ⚠️ 但**键名确实被认领了** ⇒ 仍记入 `consumed`：否则它会被 `unconsumed_keys()` 报成
+            //    "段内未识别的键"（判据 4 第三支的消费者据此 warn）⇒ 同一个键报两遍，且第二遍是
+            //    **误报**："写了 null"与"拼错了键名"是两回事（后者才是需要人去看的错）。
+            impl_->consumed.insert(property_name);
             warn("JsonInput: 键 [{}] 显式 null ⇒ 视为缺失（保持块内默认值）", property_name);
             return false;
         }

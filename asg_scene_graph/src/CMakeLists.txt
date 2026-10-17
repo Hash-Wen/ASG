@@ -61,7 +61,7 @@ add_library(asg SHARED
     io/stream.cpp
     io/logger.cpp
     io/format.cpp
-    io/options.cpp
+    io/io_options.cpp
     io/object_factory.cpp
     io/input.cpp
     io/output.cpp
@@ -80,12 +80,14 @@ add_library(asg SHARED
     io/gltf_reader_writer.cpp
     config/settings.cpp
     config/configuration.cpp
+    config/command_line.cpp
     app/trackball_settings.cpp
     maths/common.cpp
     maths/transform.cpp
     nodes/node.cpp
     nodes/group.cpp
     nodes/matrix_transform.cpp
+    nodes/instancing_node.cpp
     nodes/geometry.cpp
     nodes/geometry_builder.cpp
     nodes/compute_bounds.cpp
@@ -218,10 +220,11 @@ target_link_libraries(asg PUBLIC rapidjson)
 #
 # ⚠️ 与 v6 `C64`「桥出局」的边界：那次甩掉的是 assimp（多格式解析巨兽 + 一串传递依赖 +
 # 独立 DLL 组）；这里是单编解码器、零传递依赖 ⇒ 不构成方向回退。决策见
-# docs/decisions/decisions.md。图片**容器**类扩展的归属按 **D102**（判据 = 是否 Khronos 注册的
-# Ratified 扩展）：`EXT_texture_webp` / `KHR_texture_basisu` **是 Ratified ⇒ 归库本体**
-# （**✅ 两向均已落地**：webp `C66` / basisu `C67`，2026-10-13 —— 链接见下面 libwebp 与 ktx 两段）；
-# `EXT_texture_avif` **未注册 ⇒ 出库（归桥）**。
+# docs/decisions/decisions.md。图片**容器**类扩展的归属按 **D102**（判据 = **本体能否承载**，
+# 2026-10-16 修订；原「是否 Khronos 注册的 Ratified 扩展」降级为排期依据）：`EXT_texture_webp` /
+# `KHR_texture_basisu`（**✅ 两向均已落地**：webp `C66` / basisu `C67`，2026-10-13 —— 链接见下面
+# libwebp 与 ktx 两段）与 `EXT_texture_avif` **皆归库本体**（AVIF 仅**归属**如此，实现仍按
+# 「无消费者不补」等触发，`backlog.md`）。
 # ---------------------------------------------------------------------------
 find_package(draco CONFIG REQUIRED)
 find_package(meshoptimizer CONFIG REQUIRED)
@@ -230,8 +233,8 @@ target_link_libraries(asg PRIVATE draco::draco meshoptimizer::meshoptimizer)
 # ---------------------------------------------------------------------------
 # libwebp（io 域图片容器扩展 `EXT_texture_webp`，**PRIVATE**）
 #
-# 依据 = `decisions.md` **D102**（归属判据 = 是否 Khronos 注册的 Ratified 扩展）：
-# `EXT_texture_webp` 在官方注册表 **Ratified 节** ⇒ 归 io 域。读侧认 `textures[].extensions`
+# 依据 = `decisions.md` **D102**（归属判据 = **本体能否承载**，2026-10-16 修订）：
+# `EXT_texture_webp` 的载体是本体现成的贴图机制 ⇒ 归 io 域。读侧认 `textures[].extensions`
 # 上的**第二源**（PNG 回退照旧）；写侧由 `GltfWriteOptions::image_codec` 显式开启，**默认仍 PNG**。
 #
 # ⚠️ libwebp **不是 header-only**（与 stb 不同）⇒ 要链接；运行时 DLL 走
@@ -244,7 +247,7 @@ target_link_libraries(asg PRIVATE WebP::webp)
 # ---------------------------------------------------------------------------
 # ktx（io 域图片容器扩展 `KHR_texture_basisu`，**PRIVATE**）
 #
-# 依据 = `D102`（`KHR_texture_basisu` 在官方注册表 **Ratified 节** ⇒ 归 io 域）。**不需要 `basisu`
+# 依据 = `D102`（判据 = **本体能否承载**，2026-10-16 修订；`KHR_texture_basisu` 归 io 域）。**不需要 `basisu`
 # 端口**：实测 `ktx.lib` 已含 Basis Universal（UASTC / ETC1S）的编 + 解码实现。
 # ⚠️ 包名是 **`Ktx`**（大写 K，`KtxConfig.cmake`）、目标是 **`KTX::ktx`** —— 不是 `ktx::ktx`。
 #

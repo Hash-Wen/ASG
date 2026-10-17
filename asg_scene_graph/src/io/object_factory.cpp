@@ -6,6 +6,8 @@
 #include <asg/core/value.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/instancing_node.h>
+#include <asg/nodes/matrix_transform.h>
 
 namespace asg
 {
@@ -21,7 +23,7 @@ ObjectFactory::ObjectFactory()
 {
     // 显式集中注册库内置可序列化类型。阶段 4 先注册 Object 冒烟验证链路，
     // 阶段 9 补公共节点类型（Group/Geometry）与数据数组（Vec3Array，树级
-    // round-trip 的基础）；io 内部类（Options）由消费方按需注册（测试自足
+    // round-trip 的基础）；io 内部类（IoOptions）由消费方按需注册（测试自足
     // 注册，见 test_main.cpp register_io_round_trip_types）。
     // key 统一由 type_name<T>() 生成（如 "Group"），与序列化端写出的类名一致。
     //
@@ -33,6 +35,14 @@ ObjectFactory::ObjectFactory()
     add<External>();
     add<Objects>();
     add<Vec3Array>();
+    // `Vec4Array`（逐实例 `ROTATION`）与 `Vec3Array` 同属"公共数据面"：v6 `V6.5` 步 2 的
+    // `InstancingNode` 要序列化它 ⇒ 默认注册（否则消费方每次都要自己注册）。
+    add<Vec4Array>();
+    // 变换 / 实例化节点（v6 `V6.5` 步 2 补齐）：**公共节点类型**必须能按类名从流里重建，
+    // 否则「写出→读回」在遇到变换/实例节点时直接失败（注释 23 行所称"阶段 9 补公共节点类型"
+    // 只补了 Group/Geometry，`MatrixTransform` 一直是个洞）。
+    add<MatrixTransform>();
+    add<InstancingNode>();
 
     // 元数据值域（D92 / M4）：**值域全集**（`Value` 家族）。与 `Vec3Array` 同理属
     // "公共数据面" ⇒ 默认注册，避免每个消费方各自注册 19 个值类型（那是陷阱不是自由）。
@@ -85,8 +95,8 @@ ref_ptr<Object> ObjectFactory::create(const std::string& class_name)
         return it->second();
     }
 
-    // 序列化写端写出 class_name() 完整名（如 "asg::Options"，见 Object::class_name），
-    // 而注册 key 是 type_name<T>() 去前缀名（"Options"）——未命中时剥离 "asg::" 前缀
+    // 序列化写端写出 class_name() 完整名（如 "asg::IoOptions"，见 Object::class_name），
+    // 而注册 key 是 type_name<T>() 去前缀名（"IoOptions"）——未命中时剥离 "asg::" 前缀
     // 再查一次（阶段 8 格式实现引入的兼容查找，见 08_io_mapping.md）。
     if (class_name.compare(0, 5, "asg::") == 0)
     {

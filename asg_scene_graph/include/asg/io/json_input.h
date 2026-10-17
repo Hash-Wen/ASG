@@ -45,12 +45,12 @@ public:
     // 单文档构造。
     explicit JsonInput(std::string_view json_text,
                        ref_ptr<ObjectFactory> object_factory = {},
-                       ref_ptr<const Options> options = {});
+                       ref_ptr<const IoOptions> options = {});
 
     // **多层叠加**构造：`json_documents` 顺序 = 链的**根 → 本层**（查键时从本层往前）。
     explicit JsonInput(std::vector<std::string> json_documents,
                        ref_ptr<ObjectFactory> object_factory = {},
-                       ref_ptr<const Options> options = {});
+                       ref_ptr<const IoOptions> options = {});
 
     JsonInput(const JsonInput&) = delete;
     JsonInput& operator=(const JsonInput&) = delete;

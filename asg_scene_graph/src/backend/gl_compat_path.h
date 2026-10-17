@@ -62,6 +62,14 @@ public:
         return pipeline_ ? pipeline_->user_shader_state(shader_file) : UserShaderState::NotRequested;
     }
 
+    // v6 `V6.5` **步 3**：GL 端实例化旁路已落地 ⇒ 收集层**不再展开**（`record_traversal.cpp` 按本值
+    // 决定落法）。旁路形态 = 顶点缓冲**不折入任何世界矩阵**（`world = 单位`，与既有路径同一份打包
+    // 代码的退化输入）+ 逐实例 `parent · T · R · S` 走**槽 1 的 4×3 矩阵整槽**（48 B/实例，
+    // 用满 GL 的 3 个属性余量）+ **惰性**实例化 PSO + `DrawIndexed(NumInstances = N)`。
+    // 为什么 GL 只能传"整槽矩阵"而现代端传 T/R/S：GL 没有 per-draw uniform 通道（不重放）⇒
+    // 父级 `world` 无处可传。实测依据 = `verification/instancing.md` P7。
+    [[nodiscard]] bool supports_instancing() const noexcept override { return true; }
+
 private:
     // 单 draw：打包 interleaved 顶点缓冲（含世界矩阵烘焙）+ Commit SRB + DrawIndexed/Draw。
     bool draw_geometry(Diligent::IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,

@@ -23,6 +23,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include <algorithm> // std::find（折叠后的实例子节点不再单独写出）
 #include <array>
 #include <cmath> // std::atan（相机投影反解）
 #include <cstdint>
@@ -82,7 +83,7 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 // 与灯 / 可见性同款：进 `extensionsUsed`、**不进** `extensionsRequired`。
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
 
-// --- `EXT_texture_webp`（图片容器扩展；归属见 `decisions.md` **D102**）--------------------------
+// --- `EXT_texture_webp`（图片容器扩展；归属见 `decisions.md` **D102**，2026-10-16 修订）-----------
 // 形态：`texture.extensions.EXT_texture_webp.source` = **第二源**（`images[]` 索引），核心
 // `texture.source`（PNG / JPEG）作**回退**。注册表明写该扩展"should not be present in
 // `extensionsRequired`" —— 正因为它被设计成"**带回退的**第二源"。
@@ -91,10 +92,23 @@ constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_stren
 // 绝不产生"整文件被拒"那种不可接受的后果）。
 constexpr const char* kTextureWebpExtension = "EXT_texture_webp";
 
-// 同款第二源容器扩展（`KHR_texture_basisu`；归属同 `D102`）。⚠️ 与 WebP 的规范差异：它另有
+// 同款第二源容器扩展（`KHR_texture_basisu`；归属同 `D102`：贴图容器 ⇒ 归库本体）。⚠️ 与 WebP 的规范差异：它另有
 // **无回退**形态（核心 `source` 被省略、扩展进 `extensionsRequired`）—— 那纯属**读**侧关切；
 // 本写出器**只产带回退的形态**（见 `build_texture`）⇒ 两者的写出路径完全同构，只差编码器与名字。
 constexpr const char* kTextureBasisuExtension = "KHR_texture_basisu";
+
+// --- `EXT_mesh_gpu_instancing`（实例化；v6 `V6.5` 步 1；归属见 `decisions.md` **D102** 修订后的
+//     判据「**本体能否承载**」⇒ 归库本体）------------------------------------------------
+// 形态：**节点级** `node.extensions.EXT_mesh_gpu_instancing.attributes` = 「属性名 → accessor 索引」，
+//   只认 `TRANSLATION`(VEC3) / `ROTATION`(VEC4 四元数) / `SCALE`(VEC3)；语义 = 逐实例 TRS **内层**、
+//   节点自身 TRS **外层**（规范 Transformation Order）。
+// 写出侧口径（步 1）：**反向折叠** —— 把「同一几何的 N 个实例」折回本扩展（读侧展开的逆运算，
+//   见 `io/gltf_read.cpp::add_mesh_or_instances`）。判据刻意收窄（见 `fold_instancing` 注释）。
+//   与灯 / 可见性 / 强度同款：进 `extensionsUsed`、**不进** `extensionsRequired`
+//   （不认该扩展的 viewer 仍能读出**一份**几何 —— 降级友好；⚠️ 规范另有反向 `should`：把该扩展
+//     写进 `extensionsRequired`，因它**没有非实例化回退**。该口径待重拍，见 `planning/instancing.md`
+//     §14.4 与 `verification/instancing.md` §5）。
+constexpr const char* kInstancingExtension = "EXT_mesh_gpu_instancing";
 
 // 档位 ⇒ 第二源扩展名（`Png` 档没有第二源；调用点先用 `use_second` / `second_source_used_` 判过）。
 const char* second_source_extension(GltfImageCodec codec)
@@ -416,6 +430,10 @@ private:
     void add_extras(rapidjson::Value& object, const Asset& source);
     // 追加字节（4 字节对齐），返回起始偏移。
     std::size_t append_bytes(const void* data, std::size_t size);
+    // `EXT_mesh_gpu_instancing` 的**反向折叠**（读侧"展开成 N 个 `MatrixTransform`"的逆运算）：
+    // 命中 ⇒ 已在本节点写好 `mesh` + `extensions`，并把被折叠的实例子节点填进 `folded`
+    //（调用方**不得**再单独写出它们）；未命中 / 无法无损表达 ⇒ false（一字节不改，按普通子节点走）。
+    bool fold_instancing(const Group& group, std::size_t index, std::vector<const Node*>& folded);
 
     GltfWriteOptions options_;
     std::string bin_uri_;
@@ -462,6 +480,7 @@ private:
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
     // 有纹理写了第二源（`EXT_texture_webp` / `KHR_texture_basisu`，两者互斥）⇒ 同上（`D102`）
     bool second_source_used_ = false;
+    bool instancing_used_ = false; // 有节点写了 `EXT_mesh_gpu_instancing` ⇒ 根级须声明 extensionsUsed
     bool warned_emissive_strength_ = false; // 强度越界（规范 minimum 0）只提示一次
     bool warned_occlusion_strength_ = false; // v6 批次 3 步 1：遮蔽强度越界（minimum 0）只提示一次
     bool warned_normal_scale_ = false;       // v6 批次 3 步 2：法线强度 NaN（规范无下限）只提示一次
@@ -534,14 +553,18 @@ int Builder::build_accessor(const Data& data, bool indices)
     }
     else
     {
-        // 顶点属性：先期只出 float 的 vec2/vec3（glTF 允许归一化整型，首期不做）。
-        if (element != 8 && element != 12)
+        // 顶点属性：出 float 的 vec2/vec3/vec4（glTF 允许归一化整型，首期不做）。
+        // ⚠️ `VEC4` 只有**逐实例 `ROTATION`**（`EXT_mesh_gpu_instancing`）在用 —— 它是四元数，
+        //    四个分量全都要（与读侧 `keep_vec4` 对称）。
+        if (element != 8 && element != 12 && element != 16)
         {
-            warn("write_gltf: 顶点属性元素宽 {} 字节不受支持（首期只出 float vec2/vec3），已跳过", element);
+            warn("write_gltf: 顶点属性元素宽 {} 字节不受支持（首期只出 float vec2/vec3/vec4），已跳过", element);
             return -1;
         }
         accessor.AddMember("componentType", rapidjson::Value(kComponentFloat), alloc());
-        accessor.AddMember("type", rapidjson::Value(element == 8 ? "VEC2" : "VEC3", alloc()), alloc());
+        accessor.AddMember("type",
+                           rapidjson::Value(element == 8 ? "VEC2" : element == 16 ? "VEC4" : "VEC3", alloc()),
+                           alloc());
     }
     accessor.AddMember("count", rapidjson::Value(static_cast<std::uint64_t>(count)), alloc());
     accessor.AddMember("bufferView",
@@ -1267,6 +1290,95 @@ int Builder::build_camera(const Camera& camera)
     return static_cast<int>(doc_["cameras"].Size()) - 1;
 }
 
+bool Builder::fold_instancing(const Group& group, std::size_t index, std::vector<const Node*>& folded)
+{
+    folded.clear();
+
+    // ① 收集候选：**恰好 1 个子节点**、且该子节点是 `Geometry` 叶子的 `MatrixTransform`。
+    std::vector<const MatrixTransform*> candidates;
+    const Geometry* shared = nullptr;
+    for (const auto& child : group.children())
+    {
+        const auto* transform = child != nullptr ? dynamic_cast<const MatrixTransform*>(child.get()) : nullptr;
+        if (transform == nullptr || transform->children().size() != 1u)
+        {
+            continue;
+        }
+        const auto* geometry = dynamic_cast<const Geometry*>(transform->children()[0].get());
+        if (geometry == nullptr)
+        {
+            continue;
+        }
+        if (shared != nullptr && shared != geometry)
+        {
+            // 一个节点只能带**一个**实例化扩展（`mesh` 索引只有一个）⇒ 出现第二种几何即整体放弃。
+            // 这不是错误：用户手写的"同一组下多个变换"本就该照原样写出（零扰动）。
+            return false;
+        }
+        shared = geometry;
+        candidates.push_back(transform);
+    }
+    if (candidates.size() < 2u || shared == nullptr)
+    {
+        return false;
+    }
+
+    // ② **先纯校验、后落笔**：逐实例矩阵必须能无损表示为 T · R · S（`decompose` 的适用前提），
+    //    且行列式 > 0（逐实例 TRS **表达不了镜像**；退化缩放 = 0 也会让 `decompose` 失败）。
+    const auto count = static_cast<std::uint32_t>(candidates.size());
+    auto translations = Vec3Array::create(count, vec3(0.0f, 0.0f, 0.0f));
+    auto rotations = Vec4Array::create(count, vec4(0.0f, 0.0f, 0.0f, 1.0f));
+    auto scales = Vec3Array::create(count, vec3(1.0f, 1.0f, 1.0f));
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+    {
+        vec3 t;
+        quat r;
+        vec3 s;
+        if (determinant(candidates[i]->matrix) <= 0.0f || !decompose(candidates[i]->matrix, t, r, s))
+        {
+            warn("write_gltf: 节点 {} 的 {} 个子节点看似同一几何的实例，但其中至少一个矩阵无法表示为"
+                 " TRANSLATION/ROTATION/SCALE（镜像或退化缩放）⇒ 按普通子节点写出",
+                 index,
+                 candidates.size());
+            return false;
+        }
+        (*translations)[i] = t;
+        (*rotations)[i] = vec4(r.x, r.y, r.z, r.w);
+        (*scales)[i] = s;
+    }
+
+    // ③ 落笔（此后不再有失败点：`build_accessor` 的失败分支都在写 `accessors[]` / 追加字节**之前**）。
+    const int mesh = build_mesh(*shared);
+    if (mesh < 0)
+    {
+        return false; // `build_mesh` 已 warn；退回普通子节点路径（各子节点会再判一次并跳过）
+    }
+    const int translation_accessor = build_accessor(*translations, false);
+    const int rotation_accessor = build_accessor(*rotations, false);
+    const int scale_accessor = build_accessor(*scales, false);
+    if (translation_accessor < 0 || rotation_accessor < 0 || scale_accessor < 0)
+    {
+        warn("write_gltf: 节点 {} 的逐实例属性写不出 accessor ⇒ 按普通子节点写出", index);
+        return false;
+    }
+
+    rapidjson::Value attributes(rapidjson::kObjectType);
+    attributes.AddMember("TRANSLATION", rapidjson::Value(translation_accessor), alloc());
+    attributes.AddMember("ROTATION", rapidjson::Value(rotation_accessor), alloc());
+    attributes.AddMember("SCALE", rapidjson::Value(scale_accessor), alloc());
+    rapidjson::Value extension(rapidjson::kObjectType);
+    extension.AddMember("attributes", attributes, alloc());
+    node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
+    node_extensions(index).AddMember(rapidjson::Value(kInstancingExtension, alloc()), extension, alloc());
+    instancing_used_ = true;
+
+    for (const auto* candidate : candidates)
+    {
+        folded.push_back(candidate);
+    }
+    return true;
+}
+
 int Builder::build_node(const Node& node)
 {
     const auto* geometry = dynamic_cast<const Geometry*>(&node);
@@ -1429,6 +1541,12 @@ int Builder::build_node(const Node& node)
     // 子节点（`Group` 派生，含 `MatrixTransform`）。
     if (group != nullptr)
     {
+        // 实例化（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1）：先看子节点是否是"同一几何的 N 个实例"
+        // ⇒ 折回扩展（**读侧展开的逆运算**）。位置在 `children` 之前 ⇒ 成员顺序稳定
+        //（`mesh` → `extensions` → `children`）；被折叠的子节点**不再**单独写出。
+        std::vector<const Node*> folded;
+        fold_instancing(*group, index, folded);
+
         // 祖先世界变换累积：把本层的 `matrix`（缺省即恒等）乘进去 —— 相机的局部矩阵要用它
         // 除去祖先变换（灯用自己的局部 position/direction ⇒ 不受影响）。
         const mat4 saved_ancestor = ancestor_world_;
@@ -1439,6 +1557,10 @@ int Builder::build_node(const Node& node)
             if (child == nullptr)
             {
                 continue;
+            }
+            if (std::find(folded.begin(), folded.end(), child.get()) != folded.end())
+            {
+                continue; // 已折进 `EXT_mesh_gpu_instancing`
             }
             const int child_index = build_node(*child);
             if (child_index >= 0)
@@ -1547,9 +1669,13 @@ bool Builder::build(const ref_ptr<Object>& root)
     // 顺序固定（**字母序**：`EXT_` < `KHR_`，同前缀内按字母）⇒ 同一场景两次导出逐字节一致。
     // 两个第二源扩展**互斥**（`image_codec` 是单值枚举）⇒ `KHR_texture_basisu` 落在 KHR 段末尾
     //（`KHR_node_visibility` < `KHR_texture_basisu`），任一档都不会破坏字母序。
-    if (!lights_.empty() || emissive_strength_used_ || visibility_used_ || second_source_used_)
+    if (!lights_.empty() || emissive_strength_used_ || visibility_used_ || second_source_used_ || instancing_used_)
     {
         rapidjson::Value used(rapidjson::kArrayType);
+        if (instancing_used_)
+        {
+            used.PushBack(rapidjson::Value(kInstancingExtension, alloc()), alloc()); // EXT_mesh_… < EXT_texture_…
+        }
         if (second_source_used_ && options_.image_codec == GltfImageCodec::WebP)
         {
             used.PushBack(rapidjson::Value(kTextureWebpExtension, alloc()), alloc());

@@ -25,7 +25,7 @@ namespace asg
 class ASG_API BinaryInput : public Input
 {
 public:
-    BinaryInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const Options> options = {});
+    BinaryInput(std::istream& input, ref_ptr<ObjectFactory> object_factory, ref_ptr<const IoOptions> options = {});
     BinaryInput(const BinaryInput&) = delete;
     BinaryInput& operator=(const BinaryInput&) = delete;
 

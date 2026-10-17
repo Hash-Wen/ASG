@@ -6,7 +6,7 @@
 namespace asg
 {
 
-AsciiOutput::AsciiOutput(std::ostream& output, ref_ptr<const Options> options) :
+AsciiOutput::AsciiOutput(std::ostream& output, ref_ptr<const IoOptions> options) :
     Output(options),
     output_(output)
 {

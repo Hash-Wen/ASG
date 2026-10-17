@@ -4,6 +4,8 @@
 >
 > **归属依据**：`decisions.md` **`D102`**（判据 = 是否 Khronos 注册的 Ratified 扩展）⇒ `KHR_texture_basisu`
 > 在官方注册表 **Ratified 节** ⇒ **归库本体**（与 `EXT_texture_webp` 同一处置，见 `planning/texture_webp.md`）。
+> ⚠️ **2026-10-16：判据已修订**为「**本体能否承载**」（本扩展**归属不变**），见
+> `backlog.md`「2026-10-16：glTF 扩展归属判据修订」。
 >
 > **上游依据**：`planning/target_format_mapping.md` **§3.6**
 > **规范原文**：KhronosGroup/glTF `extensions/2.0/Khronos/KHR_texture_basisu/README.md` —— **联网核实 2026-10-13**，

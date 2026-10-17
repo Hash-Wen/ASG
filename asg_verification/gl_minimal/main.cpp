@@ -134,6 +134,9 @@ const char* backend_name(Backend backend)
 }
 
 // 解析命令行后端参数（对齐官方 -m d3d11/d3d12/gl/vk）。默认 OpenGL。
+// ⚠️ 本文件**有意不**改走库内 `config::CommandLine` / `asg::backend_from_name`（`V6.16` `C3` 余项
+//    收口时逐文件评估过）：本目标 = "**不经 asg 封装、直链 DG 四后端**"的对照实现（CMake 里只链
+//    glfw + DG），`Backend` **就是 DG 的枚举** ⇒ 引 asg 会破坏这条独立性。同上：`*_probe`。
 Backend parse_backend(int argc, const char* const* argv)
 {
     for (int i = 1; i + 1 < argc; ++i)

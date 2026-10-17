@@ -20,7 +20,7 @@ VSG `io` 模块的迁移档案。
 | Logger.h | Logger.cpp | 日志 | ✅已实现（logger.h/cpp + format.h，阶段 3）|
 | mem_stream.h | mem_stream.cpp | 内存流 | |
 | ObjectFactory.h | ObjectFactory.cpp | 对象工厂 | ✅已实现（object_factory.h/cpp，阶段 4）|
-| Options.h | Options.cpp | 选项 | ✅已实现（options.h/cpp，阶段 5）|
+| Options.h | Options.cpp | 选项 | ✅已实现（io_options.h/cpp，阶段 5）|
 | Output.h | Output.cpp | 输出基类 | |
 | Path.h | Path.cpp | 路径 | ✅已实现（path.h/path.cpp，阶段 1）|
 | read_line.h | read_line.cpp | 读行 | |
@@ -43,10 +43,10 @@ VSG `io` 模块的迁移档案。
 | 2 流 | `stream` | path + 全部 maths；砍 `core/Exception`（禁用异常）、`utils/CoordinateSpace` |
 | 3 日志 | `logger` | stream（可只取 `indentation`） |
 | 4 类型注册 | `object_factory` | core/object + core/type_name（注册表方案 D-2 已定：显式集中注册，见下） |
-| 5 选项 | `options` | file_system + inherit + copy_op + maths/transform（CoordinateConvention）；砍 `state/StateCommand`、`utils/Instrumentation`、`utils/CommandLine`（readOptions） |
+| 5 选项 | `io_options` | file_system + inherit + copy_op（+ ~~maths/transform（CoordinateConvention）~~：**`C97` 已随坐标字段删除**）；砍 `state/StateCommand`、`utils/Instrumentation`、`utils/CommandLine`（readOptions） |
 | 6 序列化核心 | `input`、`output` | file_system + object_factory + maths + core/Data | ✅已实现（input.h/output.h + 回补 read/write，见下） |
-| 7 读写分派 | `read`、`write`、`reader_writer` | file_system + options | ✅已实现（reader_writer.h + read/write + Options 回补，见下） |
-| 8 格式实现 | `ascii_input/output`、`binary_input/output` | input/output + options（+logger） | ✅已实现（4 格式类 + Options::class_name 补 + ObjectFactory 剥前缀兜底，见下） |
+| 7 读写分派 | `read`、`write`、`reader_writer` | file_system + io_options | ✅已实现（reader_writer.h + read/write + IoOptions 回补，见下） |
+| 8 格式实现 | `ascii_input/output`、`binary_input/output` | input/output + io_options（+logger） | ✅已实现（4 格式类 + IoOptions::class_name 补 + ObjectFactory 剥前缀兜底，见下） |
 | 9 引爆全库 | 各域补 `read`/`write` | 验收：AsciiOutput 写 → AsciiInput 读回 → 树相等（round-trip） | ✅已实现（Group/Geometry 序列化 + vec3 便捷通道回补 + type_name 规范化，见下） |
 
 **砍掉不迁**（7 个）：`glsl`/`spirv`（asg 用 HLSL + Diligent）、`json`/`JSONParser`（无 JSON 需求）、`mem_stream`（只服务 JSON）、`tile`（OSG 遗留，依赖 `nodes/TileDatabase`）、`DatabasePager`（roadmap §3.2 已搁置，依赖 threading/utils）、`VSG.h`（集成头）、`txt.h`（按需，可不做）。
@@ -80,7 +80,7 @@ VSG `io` 模块的迁移档案。
 - **命名整改**（对齐 asg「getter 不加 get_ 前缀」惯例，同 `getAuxiliary`→`auxiliary`）：`getEnv`→`env`、`getEnvPaths`→`env_paths`、`getDirectoryContents`→`directory_contents`；其余 camelCase 一并 snake_case（`fileType`→`file_type`、`fileExists`→`file_exists`、`findFile`→`find_file`、`makeDirectory`→`make_directory`、`executableFilePath`→`executable_file_path`）。
 - **C++20 改进**：变参 `env_paths` 用**折叠表达式**展开，取代 VSG 的递归模板实例化。
 - **平台分支**：保留 MSVC / POSIX / Apple（`_NSGetExecutablePath`）；砍 Android 与 iOS 分支（原版即 "Not currently implemented"）。补 VSG 遗漏的 `<cerrno>`、`<sys/stat.h>`（MSVC 分支下 `errno`/`_wstat64` 需要）。
-- **`Options` 前向声明**：`find_file(filename, options)` 只取指针，不 include `options.h`（后者反向依赖本文件，会成环）。
+- **`IoOptions` 前向声明**：`find_file(filename, options)` 只取指针，不 include `io_options.h`（后者反向依赖本文件，会成环）。
 
 ### stream（header-only，阶段 2）
 
@@ -149,11 +149,14 @@ VSG `io` 模块的迁移档案。
 - **裁剪**：`RegisterWithObjectFactoryProxy`（隐式注册机制，已弃用）不迁移。
 - **测试**：`add<Object>`/`add<Group>`（`create` 后 `cast<T>` 取回具体类型）、未注册返回空、显式 key 注册。注意单例跨测试共享，测试内先 `clear()` 自足。
 
-### Options（阶段 5）
+### Options → `IoOptions`（阶段 5）
+
+- **asg 改名（v6 `V6.16` = `C6`，2026-10-16）**：类型 `Options` → **`IoOptions`**、文件 `options.h`/`options.cpp` → **`io_options.h`/`io_options.cpp`**、自由函数 `prepend_path_to_options_if_required` → **`prepend_path_to_io_options_if_required`**、`class_name()` 返回 **`"asg::IoOptions"`**（`ObjectFactory` 剥前缀 key 随之 = `"IoOptions"`）。**⚠️ 这一步与 VSG 的逐字名对照断开**（VSG = `vsg::Options` / `vsg::prependPathToOptionsIfRequired`）—— 依据 `decisions.md` **`D106`** ①：机制名让给 `Settings` 后，io 这块名字以**准确**为准（用户口径「咱们的实现已经跟 VSG 不一样了哈」）。**代价已实测 = 破坏面 0**（类名只出现在代码与文档里，仓内**零**含该类名的已落盘序列化资产）。
 
 - **保留成员**：`check_filename_hint`、`paths`、`find_file_callback`、`file_cache`、`extension_hint`、`map_rgb_to_rgba_hint`、`scene_coordinate_convention`、`format_coordinate_conventions`（含默认表：glTF/glb/dae→YUp，stl/obj→NoPreference）。
+  - ⚠️ **后续修正（v6 `V6.15` / `C97`，2026-10-16）**：其中 **4 个零消费者字段已删** —— `file_cache`、`map_rgb_to_rgba_hint`、`scene_coordinate_convention`、`format_coordinate_conventions`（**两个坐标字段成对**）。宿主 = **多格式数据桥**（`C64` 已整体摘除）或从未落地 ⇒ 纪律"**字段 = 有消费者才进**"（`AGENTS.md` §1）。**现活字段** = `check_filename_hint` / `paths` / `find_file_callback` / `extension_hint` / `reader_writers`。
 - **`reader_writers` 容器 + `add()` + 变参构造整体推迟到阶段 7**：`ref_ptr<ReaderWriter>` 作成员变量需**完整类型**才能编译（析构调用 `unref()`），阶段 5 无 `ReaderWriter.h` 故不保留。阶段 7 一次性局部补回（前向声明 + 容器成员 + 两个 `add` + 变参构造 + 拷贝构造/compare 各补一行），接口形态与 VSG 一致，不涉及重设计。
-- **`read()`/`write()` 推迟到阶段 6**：asg `Object` 届时才增加 Input/Output 虚函数（当前基类没有，无法 override），Options 一并回补。
+- **`read()`/`write()` 推迟到阶段 6**：asg `Object` 届时才增加 Input/Output 虚函数（当前基类没有，无法 override），`IoOptions` 一并回补。
 - **`FindFileHint`/`FindFileCallback` 命名整改**：VSG 无作用域枚举 `CHECK_ORIGINAL_FILENAME_EXISTS_FIRST` 等 → `enum class FindFileHint` + PascalCase 值（纯分类标记，按 AGENTS.md 6.1-7）；回调类型 `FindFileCallback` 保持 PascalCase（类型）。
 - **`find_file(filename, options)` 已按原版补全**（阶段 1 遗留项勾销）：callback 优先分流 → 按 `check_filename_hint` 控制「原文件名直查」在 paths 搜索前（First）/后（Last）/不直查（OnlyCheckPaths）。
 - **裁剪清单（逐项理由）**：
@@ -169,7 +172,7 @@ VSG `io` 模块的迁移档案。
   | `instanceNodeHint` | ReaderWriter 实例化节点提示 | 无消费者；assimp 加载有自己的实例化策略 |
   | `readOptions(CommandLine&)` | 从命令行解析参数（utils 域） | 依赖整个 `utils/CommandLine` 解析体系，asg 无；examples 用简单 argc/argv 判断 |
 
-- **拷贝构造不复制 Auxiliary 元数据**：VSG 原版 `getAuxiliary()->userObjects = ...` 整表复制；asg 的 `Auxiliary` 元数据容器为私有且无整表拷贝接口，且 Options 元数据无消费者，故跳过（需要时再给 Auxiliary 加 copy 接口）。**⚠️ 更正（2026-09-18，M2）**：**本限制已消除** —— 容器拆到 **`Metadata`** 后提供整表接口（`snapshot()`/`assign()`），`Options` 拷贝构造**现整表复制**元数据（`tests/io/options_test.cpp` 有断言）。
+- **拷贝构造不复制 Auxiliary 元数据**：VSG 原版 `getAuxiliary()->userObjects = ...` 整表复制；asg 的 `Auxiliary` 元数据容器为私有且无整表拷贝接口，且 `IoOptions` 元数据无消费者，故跳过（需要时再给 Auxiliary 加 copy 接口）。**⚠️ 更正（2026-09-18，M2）**：**本限制已消除** —— 容器拆到 **`Metadata`** 后提供整表接口（`snapshot()`/`assign()`），`IoOptions` 拷贝构造**现整表复制**元数据（`tests/io/io_options_test.cpp` 有断言）。
 
 ### Data 体系（core 域，阶段 6 前置）
 
@@ -182,8 +185,8 @@ VSG `io` 模块的迁移档案。
 - **`imageViewType` 改 `enum class ImageViewType : int8_t`**（值对齐 VkImageViewType：Undefined=-1, Type1D=0…CubeArray=6）：`face_depth_and_count` 用枚举分支而非 Vulkan 宏，backend 互转 1:1 数值映射。
 - **`Origin`/`DataVariance` 改 `enum class`**（AGENTS.md 6.1-7 纯分类标记约定）：值保留 VSG 数值（TopLeft=0, BottomLeft=2；StaticData=0…），序列化兼容。
 - **不迁移 `operator new`/`delete`**：VSG Data 用 `vsg::allocate` 定制分配；asg Object 无自定义 operator new，保持一致性（简单分配 + 显式 allocator_type 三态策略在 `Array::_allocate/_delete`）。
-- **`_copy` 不复制 Auxiliary 元数据**（含 mipmap 布局引用）：同 Options 先例，asg Auxiliary 无整表拷贝接口且元数据无消费者。**⚠️ 更正（2026-09-18，D92/M2）**：① `MipmapLayout` 已整件删除（D92）；② 容器 = **`Metadata`**，已提供整表接口 ⇒ "不复制"**是语义选择而非接口限制**（`data.cpp` 注释同）。
-- **`read()`/`write()` 推迟到 io 阶段 6**：Data/Array 的序列化虚函数届时回补（Input/Output 落地后，同 Options 先例）。
+- **`_copy` 不复制 Auxiliary 元数据**（含 mipmap 布局引用）：同 `IoOptions` 先例，asg Auxiliary 无整表拷贝接口且元数据无消费者。**⚠️ 更正（2026-09-18，D92/M2）**：① `MipmapLayout` 已整件删除（D92）；② 容器 = **`Metadata`**，已提供整表接口 ⇒ "不复制"**是语义选择而非接口限制**（`data.cpp` 注释同）。
+- **`read()`/`write()` 推迟到 io 阶段 6**：Data/Array 的序列化虚函数届时回补（Input/Output 落地后，同 `IoOptions` 先例）。
 - ~~**`MipmapLayout` 用自定 `Mipmap { x, y, z }` 结构**~~：**该类型已于 2026-09-18 删除**（D92）—— 本条为历史记录（VSG 用 `vsg::uivec4`，当年 asg 裁掉 w 分量）。
 - **`class_name()` 用函数内 static 缓存 `type_name`**：asg `type_name<T>()` 是运行时 demangle（返回 `std::string` 临时量），不能直接返回 c_str()。序列化类名形如 `"Array<vec3>"`（去 `asg::` 前缀），与 `ObjectFactory::add<T>()` 的注册 key 同源，round-trip 一致。
 - **`Array::accept` 派发到 `Visitor::apply(Data&)` 兜底重载**：asg Visitor/ConstVisitor 各补一个 `apply(Data&)`/`apply(const Data&)`（数组元素类型不参与双重派发，数据访问者以 Data 基类统一处理）；不迁移 VSG Visitor.h 的逐数组类型模板重载机制。
@@ -205,25 +208,25 @@ VSG `io` 模块的迁移档案。
   - `Object`（object.h）：`read(Input&)`/`write(Output&) const` **新增虚函数，空默认实现**（Object 自身无序列化状态；VSG 默认读 userObjects，asg Auxiliary 元数据无消费者故跳过）。**⚠️ 更正（2026-09-18）**：容器现为 **`Metadata`**；`Object::read/write` **至今仍为空** —— 元数据落盘 = **M5** 的 glTF `extras` 工作（`planning/auxiliary_split.md` §6）。core 公共头仅**前向声明** io 类型，保持零依赖。
   - `Data`（data.cpp）：覆写读写 9 个 Properties 字段（format/stride/mip_levels/block_width/block_height/block_depth/origin/image_view_type/data_variance）。**无 VSG 的 0.6.1 版本分支**（asg 无历史版本）；allocator_type 为分配策略不落盘（VSG 同款）。
   - `Array<T>`（array.h，模板 header）：Data 元数据后读写 `count` + 实际存储元素（mipmap 由 properties 承载，读回后 `compute_value_count_including_mipmaps` 恢复语义）。元素走模板 `read(size_t, T*)`：POD（vec3 等）按原始字节，自定义结构体（有 read/write 成员）逐元素。
-  - `Options`（options.cpp）：只序列化 `extension_hint`（对齐 VSG 只写 extension_hints 的先例，其余成员为运行时配置不落盘）。
+  - `IoOptions`（`io_options.cpp`）：只序列化 `extension_hint`（对齐 VSG 只写 extension_hints 的先例，其余成员为运行时配置不落盘）。
   - ~~`MipmapLayout` **未回补**~~：**该类型已于 2026-09-18 删除**（D92，零消费者 ⇒ 连类型一起删，不再是"未回补"）。
 - **裁剪项**：`long double`/`wstring` 通道（asg 无消费者）；`VsgVersion`/`version_less`/`version_greater_equal`（无历史版本包袱，AGENTS.md「不保留向后兼容」）；vec/mat/quat/box/plane/sphere 显式便捷重载（模板 `read(size_t, T*)` 原始字节通道对 POD 覆盖同等效果，`HasReadWrite` 检测分发；⚠️ **阶段 9 已回补 vec3**——Geometry 顶点 / `Array<vec3>` 逐分量读写、ascii 坐标可读，其余 vec2/vec4/mat/quat/box/plane/sphere 无消费者仍裁，见「引爆全库（阶段 9）」）；`readValues`/`readObjects` 容器模板（Group 显式循环替代，未回补容器模板本身）；拷贝构造/赋值（delete，VSG 同款）。
 - **`HasReadWrite<T>` trait 在 input.h 唯一定义**（检测成员 read(Input&)/write(Output&)），output.h include input.h 复用——两文件各自定义会在同 TU 重复定义（构建期抓出）。
-- **域间唯一反向依赖（核心架构决策）**：`Array<T>::read/write` 是模板，必须 header 定义且需完整 Input/Output 类型 → `core/array.h` include `asg/io/input.h`/`output.h`（VSG 原版 Array.h 同款做法）。`Data`/`Options` 的 read/write 定义在各自 cpp（include io 头），公共头仅前向声明，core 公共头保持零依赖。
-- **测试**：极简内存格式 stub（`StubInput`/`StubOutput`，实现全部纯虚通道，string/Path 空实现占位）验证：基类构造与 0 号 ID 去重映射、`read_value`/`write_value` 数值透传、`HasReadWrite` 静态断言（vec3/int false，Array true）、`Data`/`Array`/`Options` 序列化回调链（属性名按序 + 字节数）。round-trip 真值测试留待阶段 8（真实格式落地）。
+- **域间唯一反向依赖（核心架构决策）**：`Array<T>::read/write` 是模板，必须 header 定义且需完整 Input/Output 类型 → `core/array.h` include `asg/io/input.h`/`output.h`（VSG 原版 Array.h 同款做法）。`Data`/`IoOptions` 的 read/write 定义在各自 cpp（include io 头），公共头仅前向声明，core 公共头保持零依赖。
+- **测试**：极简内存格式 stub（`StubInput`/`StubOutput`，实现全部纯虚通道，string/Path 空实现占位）验证：基类构造与 0 号 ID 去重映射、`read_value`/`write_value` 数值透传、`HasReadWrite` 静态断言（vec3/int false，Array true）、`Data`/`Array`/`IoOptions` 序列化回调链（属性名按序 + 字节数）。round-trip 真值测试留待阶段 8（真实格式落地）。
 
 ### 读写分派（阶段 7）
 
-迁移 VSG `io/read.h`/`io/write.h`/`io/ReaderWriter.h`（+ 对应 cpp）为 asg `io/read.h`/`io/write.h`/`io/reader_writer.h`（`read.cpp`/`write.cpp`/`reader_writer.cpp` out-of-line）。这是格式无关的分派层：`Options::reader_writers` 插件列表按注册顺序遍历，首个「支持并成功」的插件负责实际读写。
+迁移 VSG `io/read.h`/`io/write.h`/`io/ReaderWriter.h`（+ 对应 cpp）为 asg `io/read.h`/`io/write.h`/`io/reader_writer.h`（`read.cpp`/`write.cpp`/`reader_writer.cpp` out-of-line）。这是格式无关的分派层：`IoOptions::reader_writers` 插件列表按注册顺序遍历，首个「支持并成功」的插件负责实际读写。
 
-- **`ReaderWriter` 插件基类（不继承 Inherit）**：虚函数表仅两个——`read(const Path&, ref_ptr<const Options>)`（返回 `Result<ref_ptr<Object>>`）与 `write(const Object*, const Path&, ref_ptr<const Options>)`（bool），默认 read 返回 NotSupported、write 返回 false。**直接继承 `Object` 而非 `Inherit<Object, ReaderWriter>`**：asg `Visitor` 的 `apply` 是虚函数具体重载、**无模板兜底**，`Inherit::accept` 的 `visitor.apply(Derived&)` 会因无对应重载编译失败；ReaderWriter 非场景图节点，不参与 accept/apply 派发，故 create()/protected 析构自备（VSG 用 Inherit 是因为其 Visitor 有模板兜底）。用 `using Object::read;`/`using Object::write;` 引入阶段 6 的序列化虚函数，防同名重载隐藏。
+- **`ReaderWriter` 插件基类（不继承 Inherit）**：虚函数表仅两个——`read(const Path&, ref_ptr<const IoOptions>)`（返回 `Result<ref_ptr<Object>>`）与 `write(const Object*, const Path&, ref_ptr<const IoOptions>)`（bool），默认 read 返回 NotSupported、write 返回 false。**直接继承 `Object` 而非 `Inherit<Object, ReaderWriter>`**：asg `Visitor` 的 `apply` 是虚函数具体重载、**无模板兜底**，`Inherit::accept` 的 `visitor.apply(Derived&)` 会因无对应重载编译失败；ReaderWriter 非场景图节点，不参与 accept/apply 派发，故 create()/protected 析构自备（VSG 用 Inherit 是因为其 Visitor 有模板兜底）。用 `using Object::read;`/`using Object::write;` 引入阶段 6 的序列化虚函数，防同名重载隐藏。
 - **`read` 返回 `Result`（2026-09 完整 core 目标，废弃 VSG 的 ReadError）**：错误处理统一到 Status/Result 值类型体系（见 01_core_mapping.md「Status/Result」）。三态映射为两态 + 错误码：`Ok(ref_ptr)` = 成功；`Err(NotSupported)` = 插件不处理该格式（分发层据此 continue）；`Err(其他码 + 消息)` = 识别格式但解析出错（分发层停止透传）。原 VSG 的 ReadError 对象错误被废弃。
 - **`read`/`write` 便捷函数**：`read(filename, options)` → `Result<ref_ptr<Object>>`，`write(object, filename, options)` → `bool`。options 为空直接返回 NotSupported/false（无插件可分派）。文件字节级 I/O 不在本层，留阶段 8 插件内部用 `file_system`。
-- **Options 回补（兑现阶段 5 TODO）**：`reader_writers` 容器成员（单线程无互斥锁，VSG 的 readerWriterMutex 裁）、`add(ref_ptr<ReaderWriter>)`/`add(ReaderWriter*)` 重载（空指针忽略）、变参便捷构造 `Options(Args&&...)`（对齐 VSG）、拷贝构造浅拷贝共享插件实例、`compare` 补逐元素三态比较（对齐 VSG compare_pointer_container：指针相同→相等；空指针最小；否则按内容）。
-- **变参构造 SFINAE 约束（构建期实测抓出）**：`Options(Args&&...)` 若不加约束，会以完美匹配抢走拷贝构造/默认构造（`Options<Options&>` 实例化后 add 无法转换）。约束为「所有参数可转 `ReaderWriter*` 或 `ref_ptr<ReaderWriter>`」（双条件：asg ref_ptr 无 `operator T*`，仅指针可转条件会误杀 ref_ptr 参数）。
+- **`IoOptions` 回补（兑现阶段 5 TODO）**：`reader_writers` 容器成员（单线程无互斥锁，VSG 的 readerWriterMutex 裁）、`add(ref_ptr<ReaderWriter>)`/`add(ReaderWriter*)` 重载（空指针忽略）、变参便捷构造 `IoOptions(Args&&...)`（对齐 VSG）、拷贝构造浅拷贝共享插件实例、`compare` 补逐元素三态比较（对齐 VSG compare_pointer_container：指针相同→相等；空指针最小；否则按内容）。
+- **变参构造 SFINAE 约束（构建期实测抓出）**：`IoOptions(Args&&...)` 若不加约束，会以完美匹配抢走拷贝构造/默认构造（`IoOptions<IoOptions&>` 实例化后 add 无法转换）。约束为「所有参数可转 `ReaderWriter*` 或 `ref_ptr<ReaderWriter>`」（双条件：asg ref_ptr 无 `operator T*`，仅指针可转条件会误杀 ref_ptr 参数）。
 - **裁剪项**：istream/ostream/memory 重载（无流式消费者，阶段 8 插件直接 fopen）、多文件 `read(Paths)` 并行加载（无消费者）、`read_cast<T>` 便捷模板（无消费者，阶段 9 按需）、`readOptions(Options&, CommandLine&)`（asg 无 CommandLine/utils 域）、`getFeatures`/`FeatureMask`（插件自行用 `compatible_extension` 判定扩展名，无查询消费者）、互斥锁（单线程）。
 - **`write` 实现细节**：`ReaderWriter::write` 参数为 `const Object*`，调用侧 `ref_ptr` 需显式 `.get()`（asg ref_ptr 无隐式 `operator T*`）。
-- **测试**：stub 插件（支持 `.stub`）与 ErrorReaderWriter（`.bad` 返回 ParseError）验证：变参构造注册、`add` ×2（ref_ptr/裸指针/空指针忽略）、分发命中与未命中（NotSupported）、错误透传（ParseError + message）、write 布尔语义、Options 拷贝（共享插件实例）与 compare（插件数/内容差异）。
+- **测试**：stub 插件（支持 `.stub`）与 ErrorReaderWriter（`.bad` 返回 ParseError）验证：变参构造注册、`add` ×2（ref_ptr/裸指针/空指针忽略）、分发命中与未命中（NotSupported）、错误透传（ParseError + message）、write 布尔语义、`IoOptions` 拷贝（共享插件实例）与 compare（插件数/内容差异）。
 
 ### 格式实现（阶段 8）
 
@@ -232,12 +235,12 @@ VSG `io` 模块的迁移档案。
 - **AsciiInput/AsciiOutput（文本格式）**：属性名 token 显式写出/匹配（`match_property_name`）；数值经 `istream>>`/流输出，**每行最多 12 个**（对齐 VSG `_maximumNumbersPerLine`）；**float 精度 6 / double 精度 12**（对齐 VSG），**NaN/Inf 兜底写 0.0**（防读端解析失败）；**int8/uint8 经 int16/uint16 中转**（防 istream 按字符处理，读写对称）；字符串**引号包裹，仅转义 `"`**（读端 `_read` 仅还原 `\"`，其余字符含真实换行/反斜杠逐字符原样，round-trip 自洽）；对象头 `id=N 类名` + `{ ... }` 嵌套块，**缩进 2 空格/层、封顶 24 空格**（对齐 VSG）。读端对象流程：`id=N` → 查 `object_id_map`（命中即引用去重）→ 类名 → `ObjectFactory::create` → `match("{")` → `object->read` → `match("}")`；**先入 map 再填充**（对象自引用时内层 read 能取回外层，对齐 VSG）。`_read_object_id` 用 `std::from_chars`（不抛异常，asg 禁用异常；VSG 用 stringstream>> 语义等价）。
 - **BinaryInput/BinaryOutput（二进制格式）**：`match_property_name` 恒 true、`write_property_name`/`write_end_of_line` 空操作（不写盘）；数值**内存原样字节**（原生字节序，同机 round-trip；跨端字节序问题与 VSG 一致不处理）；字符串 **uint32 长度前缀 + 原始字节**；对象：uint32 ID + 类名字符串。
 - **引用去重（两端对称）**：Output 构造预置 `object_id_map[nullptr] = 0`；首次写对象分配自增 ID 写全文，已见对象只写 ID 引用；读端 `object_id_map[id]` 命中直接返回已建实例（0 号即 nullptr）。nullptr 写读往返为空。
-- **类名体系对齐（构建期实测抓出，根因在 class_name）**：`Inherit` **不提供** `class_name()`（inherit.h 约定派生类自备），`Options` 此前未 override → 写盘类名错为 `"asg::Object"`，读端 create 到 Object 实例、`Object::read` 空实现不消费属性 → round-trip 全部错位。修复：`Options::class_name()` override 返回 `"asg::Options"`（对齐 Group 模式）。
-- **ObjectFactory 剥前缀兜底（随阶段 8 引入）**：`class_name()` 约定返回完整名（`"asg::Options"`，Group/ui 事件同款），而注册 key 是 `type_name<T>()` 去前缀名（`"Options"`）——`create()` 未命中时剥离 `"asg::"` 前缀再查一次（兼容 ui 域等完整名 class_name 的序列化，见 13_ui_mapping）。**注意**：`create()` 仅命中 ObjectFactory 注册的类型，测试/阶段 9 需自行 `add<T>()` 注册可序列化类型。
+- **类名体系对齐（构建期实测抓出，根因在 class_name）**：`Inherit` **不提供** `class_name()`（inherit.h 约定派生类自备），`IoOptions` 此前未 override → 写盘类名错为 `"asg::Object"`，读端 create 到 Object 实例、`Object::read` 空实现不消费属性 → round-trip 全部错位。修复：`IoOptions::class_name()` override 返回 `"asg::IoOptions"`（对齐 Group 模式）。
+- **ObjectFactory 剥前缀兜底（随阶段 8 引入）**：`class_name()` 约定返回完整名（`"asg::IoOptions"`，Group/ui 事件同款），而注册 key 是 `type_name<T>()` 去前缀名（`"IoOptions"`）——`create()` 未命中时剥离 `"asg::"` 前缀再查一次（兼容 ui 域等完整名 class_name 的序列化，见 13_ui_mapping）。**注意**：`create()` 仅命中 ObjectFactory 注册的类型，测试/阶段 9 需自行 `add<T>()` 注册可序列化类型。
 - **格式类析构 public（有意差异）**：VSG 原版格式类继承 `Inherit`（protected 析构），asg 的格式类非 ref_ptr 侵入式管理对象，析构放 public 允许栈上/裸使用（与 StubInput 测试模式一致）。
 - **裁剪项**：wstring/long double 通道（asg Input/Output 无）、`objectID()` 虚函数（asg 无版本协商与跨 DSO 查询消费者，改格式类私有辅助）、AsciiOutput 可调 precision 成员（常量硬编码，无外部消费者）。
 - **已知限制（阶段 9 已决策）**：asg Input/Output 的通用模板 `read/write(num, T*)` 对无 `read/write` 成员的自定义 POD 走**逐字节**通道（reinterpret 到 uint8_t）。阶段 9 回补 vec3 便捷通道后，坐标类数据（Geometry 顶点、`Array<vec3>`）走逐分量可读路径；**其余 POD（如自定 struct 数组）仍走逐字节**——ascii 下膨胀为 0-255 字节数字、跨平台依赖 sizeof/字节序一致。当前无此类消费者，遇真实需求时按需补便捷重载（见「引爆全库（阶段 9）」）。
-- **测试**（9 用例 27 断言）：Options round-trip（ascii/binary）、共享引用去重（写同一对象两次 + nullptr → 读回同一实例）、字符串转义（含引号/反斜杠/真实换行逐字符往返）、数值通道 + NaN 兜底（读回 0.0）、未注册类名 → 空、AsciiOutput 文本形态锚点断言。
+- **测试**（9 用例 27 断言）：`IoOptions` round-trip（ascii/binary）、共享引用去重（写同一对象两次 + nullptr → 读回同一实例）、字符串转义（含引号/反斜杠/真实换行逐字符往返）、数值通道 + NaN 兜底（读回 0.0）、未注册类名 → 空、AsciiOutput 文本形态锚点断言。
 
 ### 引爆全库（阶段 9）
 
@@ -246,7 +249,7 @@ VSG `io` 模块的迁移档案。
 - **vec3 便捷通道回补(决策点落定)**：Input/Output 各加纯虚 `read(size_t, vec3*)`/`write(size_t, const vec3*)`,4 个格式类实现。**ascii 逐分量走 float 通道**(每分量一值、precision 6、每行 12 值换行计数、NaN 兜底全部复用);**binary 逐字节**(vec3 是 3×float 连续无 padding,与 float 连续布局等价,直接 `_read`/`_write`)。理由:① ascii 格式的可读设计目标(阶段 8 投入)对坐标数据必须成立——逐字节通道下顶点坐标膨胀为 0-255 数字、完全不可读;② 对齐 VSG 已验证模式;③ 里程碑 C 的 Geometry 分离数组(`Array<vec3>`)必然需要,现在补为 C 铺路。**只补 vec3**(当前唯一消费者:Geometry position/color + `Vec3Array`);vec2/vec4/mat/quat/box/plane/sphere 无消费者仍裁。
 - **Group 序列化 + 三态 compare**：`read`/`write` 显式循环(`child_count` + 逐个 `read_object<Node>("child")`/`write_object`),**未回补 readObjects/writeObjects 容器模板**(显式循环最简,语义等价 VSG 容器版,见「Input/Output（阶段 6）」裁剪项)。`compare`:Node::compare(类型 + 元数据)后比较子节点容器——数量三态优先,逐元素 ref_ptr 解引用递归 compare(双空/一空/内容差异,对齐 VSG `compare_pointer_container` 语义;asg compare.h 的 `compare_pointer` 是 bool 语义不同,故内联实现)。
 - **Geometry 序列化 + 三态 compare**：交错 Vertex 当前布局(`vertex_count` + 逐顶点 `position`/`color` 经 `read_value<vec3>`/`write_value<vec3>` 便捷通道)。`compare`:顶点数量 + 逐顶点逐分量**精确比较**(`==`)。注意:**浮点精确比较仅对 round-trip 逐位一致的值成立**——binary 天然满足,ascii 6 位精度下测试须选用可精确表示的值(整数/二分值);真实数据经 ascii 有微误差时需容差比较(compare.h 的 `compare_value` 已备),当前无此消费者。
-- **`ObjectFactory` 库内注册公共类型**：`add<Group>()`/`add<Geometry>()`/`add<Vec3Array>()`(构造函数集中注册,对齐 VSG 模式);io 内部类 Options 由消费方按需注册(测试自足注册)。**注意**:测试的 `register_io_round_trip_types()` 会 `clear()` 后重建,须自行补注册库内类型。
+- **`ObjectFactory` 库内注册公共类型**：`add<Group>()`/`add<Geometry>()`/`add<Vec3Array>()`(构造函数集中注册,对齐 VSG 模式);io 内部类 `IoOptions` 由消费方按需注册(测试自足注册)。**注意**:测试的 `register_io_round_trip_types()` 会 `clear()` 后重建,须自行补注册库内类型。
 - **修复 `Input::read_object` 裸指针转换(阶段 6 潜伏,阶段 9 首用暴露)**：`Object::cast<T>()` 返回裸指针 `T*`(object.h,VSG 同款),`arg = obj->cast<T>()` 赋给 `ref_ptr<T>&` 编译失败(explicit 构造)。阶段 6 无 read_object 消费者,模板懒实例化未暴露;Group 首个使用触发。改 `arg = ref_ptr<T>(obj->cast<T>())`。
 - **修复 `type_name` 的 MSVC 嵌套模板空格(构建期抓出,根因在类型名规范化)**：MSVC `typeid` 名对嵌套模板产生 `> >`(带空格),`type_name<Array<Vec3<float>>>()` 返回 `Array<Vec3<float> >`(内部含空格)——ascii 格式按 `istream >>` 分词把类名截断成 `Array<Vec3<float>`,ObjectFactory::create 未命中(binary 长度前缀无此问题,仅 ascii 失败)。修复:`strip_qualifiers` 规范化 `> >` → `>>`(对 GCC/Clang demangle 幂等安全)。这是**平台可移植性陷阱**:模板类序列化类名必须是无空格 token。
 - **Node 零改动**：无成员,read/write 走 Object 空实现、compare 走 Object 类型比较。

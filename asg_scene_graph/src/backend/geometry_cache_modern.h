@@ -28,6 +28,7 @@ namespace asg
 
 class Data;
 class Geometry;
+class InstancingNode;
 
 namespace backend
 {
@@ -104,7 +105,49 @@ public:
     // 返回 indices 的索引缓冲（IMMUTABLE）。indices 为空返回 nullptr。
     Diligent::IBuffer* ensure_index(const Data* indices);
 
+    // 实例缓冲（v6 `V6.5` 步 2，路线 A）：逐实例 `T`(12) + `R`(16) + `S`(12) 交错成 **stride 40**
+    // 的一个顶点缓冲（绑**槽 1**；元素表见 `modern_pipeline.cpp` 的 `instance_elements`）。
+    // 键 = 三个逐实例数组的数据指针（同顶点键的"只认指针"）；实例数 = `InstancingNode::instance_count()`。
+    // ⚠️ 与顶点缓冲的**关键差异**：逐实例数据是**可动数据**（逐帧改它就是动画）⇒ 命中后仍按
+    // `Data::get_modified_count` 判断是否需要重建，不做"一次创建永久复用"。
+    // 返回 nullptr = 没有实例可画 / 数组数据不可用 / 创建失败 ⇒ 调用方跳过该 draw。
+    Diligent::IBuffer* ensure_instances(const asg::InstancingNode& node);
+
+    // **只查不建**（v6 `V6.5` 步 2 录制期）：语义同 `find_interleaved` 的 `M3b` 口径 ——
+    // 未命中（含"本帧未预热到"/数据已变）返回 nullptr，调用方**跳过该 draw**；
+    // worker 线程**不建资源、不写缓存**。命中判定含三个数组的修改计数与实例数。
+    Diligent::IBuffer* find_instances(const asg::InstancingNode& node);
+
 private:
+    // 实例缓冲键：三个逐实例数组（T / R / S）的数据指针。
+    using InstanceBufferKey = std::tuple<const void*, const void*, const void*>;
+
+    // 实例缓冲查询件：`find_instances` / `ensure_instances` 的**唯一**查询输入（键 + 只读数组
+    // 指针 + 脏检查基准 + 实例数）—— 两个入口共用同一份键/脏检查算术，避免两处漂移。
+    struct InstanceProbe
+    {
+        InstanceBufferKey key{};
+        const asg::Data* arrays[3] = {nullptr, nullptr, nullptr}; // T / R / S
+        std::uint32_t modified[3] = {0u, 0u, 0u};
+        std::uint32_t count = 0;
+    };
+
+    // 构造查询件；返回 false = 无实例 / 数组数据不可用（调用方一律返回 nullptr，不画）。
+    bool build_instance_probe(const asg::InstancingNode& node, InstanceProbe& out) const;
+
+    // 按查询件查表：**只读**（`map::find`，不插条目）+ 键/修改计数/实例数全匹配 ⇒ 返回缓冲。
+    Diligent::IBuffer* query_instances(const InstanceProbe& probe) const;
+
+    // 实例缓冲缓存条目：缓冲 + **三个**修改计数（任一变化 ⇒ 重建）+ 实例数 + 保活引用。
+    struct CachedInstances
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+        std::uint32_t modified[3] = {~0u, ~0u, ~0u};
+        std::uint32_t count = 0;
+        // v6 V6.3 M2 保活口径（同 `CachedBuffer::keep_alive`）：条目持这三个 `Data` ⇒ 键有效。
+        std::vector<asg::ref_ptr<const asg::Object>> keep_alive;
+    };
+
     // 按数据指针缓存一个 DG 缓冲 + 容量 + 修改计数（数据未变时复用）。
     struct CachedBuffer
     {
@@ -128,6 +171,9 @@ private:
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers_;
+
+    // 实例缓冲（按三个逐实例数组的数据指针去重 ⇒ 同一份逐实例数据被多个实例组复用时共享缓冲）。
+    std::map<InstanceBufferKey, CachedInstances> instance_buffers_;
 };
 
 } // namespace backend

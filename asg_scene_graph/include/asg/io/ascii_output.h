@@ -25,7 +25,7 @@ namespace asg
 class ASG_API AsciiOutput : public Output
 {
 public:
-    explicit AsciiOutput(std::ostream& output, ref_ptr<const Options> options = {});
+    explicit AsciiOutput(std::ostream& output, ref_ptr<const IoOptions> options = {});
     AsciiOutput(const AsciiOutput&) = delete;
     AsciiOutput& operator=(const AsciiOutput&) = delete;
 

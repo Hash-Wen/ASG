@@ -76,6 +76,22 @@ inline constexpr std::uint32_t k_normal_map_offset = 112;
 // —— 顶点缓冲可跨实例共享（缓存键不含矩阵值），材质/变换变化不再触发顶点重打。
 // offset 与上面一致（0/12/20/32），仅无 slice 字段、stride 更小。
 // ---------------------------------------------------------------------------
-inline constexpr std::uint32_t k_modern_vertex_stride = 44; // 12(pos) + 8(uv) + 12(color) + 12(normal)
+inline constexpr std::uint32_t k_modern_vertex_stride = 44;
+
+// 现代端**实例缓冲**（v6 `V6.5` 步 2，路线 A）：逐实例 T(vec3, 12) + R(vec4, 16) + S(vec3, 12)
+// + **颜色(vec3, 12)** = **52 字节**（颜色 v6 `V6.5` 之后补：`colors` 空时打包成 (1,1,1) ⇒ 乘 1
+// 逐位不变）。⚠️ 它绑在**槽 1**（`INPUT_ELEMENT_FREQUENCY_PER_INSTANCE`，步进 1），
+// 与槽 0 的逐顶点缓冲是两个缓冲、两套 stride；元素偏移 0 / 12 / 28 / 40 见
+// `modern_pipeline.cpp` 的 `instance_elements`。
+inline constexpr std::uint32_t k_instance_stride = 52; // 12(T) + 16(R) + 12(S) + 12(颜色)
+
+// GL 端**实例缓冲**（v6 `V6.5` 步 3）：逐实例 **3 × float4 = 48 B** —— `W_i = parent · T_i · R_i · S_i`
+// 的 **4×3** 部分（行主序：行 i = `{ A[i][0], A[i][1], A[i][2], t[i] }`）。⚠️ 绑**槽 1**（步进 1），
+// 且**用满 GL 的全部属性余量**（ATTRIB13/14/15 ⇒ 13 + 3 = **16** = `GL_MAX_VERTEX_ATTRIBS` 上限）。
+// 为什么不像现代端那样传 T/R/S（40 B）：GL 端**没有** per-draw uniform 通道（不重放）⇒ 父级 `world`
+// 无处可传、也无法在 shader 里合成 ⇒ 只能在 CPU 侧预乘成整槽矩阵。
+// 实测依据 = `docs/verification/instancing.md` **P7**（16 元素顶格 + 矩阵整槽，四端 ok）；
+// 元素偏移 0 / 16 / 32 见 `scene_pipeline.cpp` 的 `instance_layout_elements`。
+inline constexpr std::uint32_t k_instance_matrix_stride = 48; // 3 × float4（4×3 矩阵整槽）
 
 } // namespace asg

@@ -24,12 +24,12 @@
 // 与 VSG 原版的差异（记录于 08_io_mapping.md「Data 体系」段扩展条目）：
 //   - 不提供 traverse(RecordTraversal&)：asg backend 域自研 RecordTraversal
 //     非 Visitor 体系，External 是序列化期元数据，无渲染遍历需求。
-//   - class_name() 返回完整名 "asg::External"（同 Group/Options）；写盘名与
+//   - class_name() 返回完整名 "asg::External"（同 Group/IoOptions）；写盘名与
 //     ObjectFactory 注册 key（type_name 去前缀 "External"）的桥接靠 create
 //     的剥前缀兼容查找（object_factory.cpp）。
 //   - read 端不迁移 VSG 的 vsg::read(Paths) 多文件并行加载（asg 无此重载），
 //     循环调用单文件 asg::read（Result 语义，失败条目置空对象）。
-//   - options 成员仅前向声明 ref_ptr<Options>：本头不 include io/options.h
+//   - options 成员仅前向声明 ref_ptr<IoOptions>：本头不 include io/io_options.h
 //     （构造/析构在 external.cpp 引入完整类型）。
 //   - 头文件引入 io/path.h（PathObjects 公共成员需要完整 Path/PathObjects；
 //     core→io 域内引用先例同 array.h 含 io/input.h、io/output.h）。
@@ -42,7 +42,7 @@ namespace asg
 {
 
 // io 域前向声明：options 公共成员仅需声明（ref_ptr 在外部.cpp 析构时完整化）。
-class Options;
+class IoOptions;
 
 // 外部文件对象加载容器（见文件头注释）：entries 为「文件路径 ↔ 外链对象」
 // 映射，序列化时按 entries 把对象拆出/读入，并在 input/output 的 object_id
@@ -67,12 +67,12 @@ public:
     void read(Input& input) override;
     void write(Output& output) const override;
 
-    // 类名（对齐 Group/Options 完整名）。
+    // 类名（对齐 Group/IoOptions 完整名）。
     const char* class_name() const noexcept override;
 
     // 读取外部文件用的自定义选项（注册 ReaderWriter 插件等）；为空时读回
     // 路径使用 Input::options（与 VSG 语义一致）。公共数据成员，直接读写。
-    ref_ptr<Options> options;
+    ref_ptr<IoOptions> options;
 
     // 文件路径 ↔ 外链对象 映射（有序，序列化时按序遍历）。
     PathObjects entries;

@@ -109,6 +109,16 @@ target_link_libraries(checker_texture PRIVATE asg::scenegraph)
 asg_examples_deploy_shaders(checker_texture)
 asg_examples_copy_runtime(checker_texture)
 
+# v6 `V6.5` 之后：百万~千万级实例化演示（`asg::InstancingNode` 一次提交画 N 实例）。
+# 程序化立方体场：逐实例 大小/位置/颜色 各异（颜色 = 现代三端；GL 因 16 属性顶格降级为单色）。
+# 标题栏实时 FPS（Viewer 内建）；支持 -m / --instances / --threads / --env / --msaa。
+add_executable(instancing
+    instancing/main.cpp
+)
+target_link_libraries(instancing PRIVATE asg::scenegraph)
+asg_examples_deploy_shaders(instancing)
+asg_examples_copy_runtime(instancing)
+
 # D5 模型查看器：加载 glTF 模型（带 UV + 贴图 + 法线），Trackball 控制查看。
 # **只吃 glTF**（库内原生 `GltfReaderWriter`）—— 桥出局后不再有 assimp 多格式路径。
 add_executable(model_viewer

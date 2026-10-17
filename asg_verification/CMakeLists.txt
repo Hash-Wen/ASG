@@ -282,6 +282,25 @@ endif()
 add_executable(msaa_probe
     msaa_probe/main.cpp
 )
+
+# 实例化语义探针（v6 `V6.5` 的 `I0` 硬前置，见 `docs/planning/instancing.md` §11）：回答**只能实测**
+# 的五件事 —— ① 逐实例元素（`PER_INSTANCE`，两个逐实例槽）+ `DrawIndexed(NumInstances=3)` 四端能否
+# 真跑通且像素级正确；② **GL 专项**：同 PSO 连续两次实例化 draw、各自换实例缓冲，第二次是否生效
+#    （即 §8.3 那条"GL 不按 draw 重放"的限制**是否也覆盖顶点缓冲** —— 直接决定 GL 旁路的粒度）；
+# ③ 带逐实例元素的 PSO 能否用于非实例化绘制；④ 含 / 不含逐实例元素的两种布局可各自建 PSO 并共存
+#    （⇒ "逐实例元素属 PSO 维度、不是乘性膨胀"）；⑤ 逐实例元素用**归一化整型**（`VT_UINT8` +
+#    `IsNormalized`）传值是否正确。
+# 与 ddx_probe / msaa_probe / upload_probe 同分类：不经 asg 封装、直链 DG 四后端。只测、不改 asg。
+# 用法：instancing_probe -m d3d11|d3d12|gl|vk [--expect P1-instance-attrs=ok,...]
+add_executable(instancing_probe
+    instancing_probe/main.cpp
+)
+target_link_libraries(instancing_probe PRIVATE glfw)
+target_include_directories(instancing_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(instancing_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(instancing_probe PRIVATE PLATFORM_WIN32=1)
+endif()
 target_link_libraries(msaa_probe PRIVATE glfw)
 target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
@@ -495,6 +514,33 @@ if(BUILD_TESTING)
     gpu_case(gpu_backface_identity --scene backfacebase --expect-replica differ
             --out ${_scene_diff_out}/backface-identity)
 
+    # v6 `V6.5` 步 2「实例化」（2026-10-16，判据 = planning/instancing.md §7-2/§7-3）——
+    #   场景 = 同一份逐实例 `T`/`R`/`S` 的两种落法：主档 = `InstancingNode`（现代三端
+    #   `DrawIndexed(NumInstances = N)` **一次提交**画 N 个）× 基线档 = N 个 `MatrixTransform`
+    #   （既有通道）⇒ 两侧在同一端内**逐像素 ≤1**（CPU 矩阵式 vs GPU 向量式，浮点次序不同）。
+    #   ⚠️ **四端**（步 3 起 GL 也有旁路）：GL 的实例化形态与前三个后端**不同**（顶点不折入 world +
+    #      逐实例矩阵整槽 + 惰性 PSO，见 `record_vs_gl_instanced.hlsl`），正是"跨端一致"最需要被检验
+    #      的一端；GL 侧同端 replica 对拍从此**有判别力**（不再是恒真档）。
+    #   ⚠️ 它**不可**被"四端一致性"替代：若实例化档在四端**同时**静默失效（槽 1 未绑 / 逐实例步进率
+    #      丢失 / 合成次序反了 / 逐实例属性没送进 shader），四端会一起错成同一幅画面 ⇒ 跨端照旧一致、
+    #      **一条告警都没有**。本用例是唯一能抓住它的判据 —— 逐实例值刻意**逐维互不相同** ⇒
+    #      "只画第一个实例 / N 个共用同一矩阵 / 缩放或旋转没生效"必然偏离基线。
+    gpu_case(gpu_instancing_diff --scene instanced --backends vk,d3d12,gl,d3d11
+             --expect-draws 1 --out ${_scene_diff_out}/instancing-diff)
+    # **元断言**（同 `gpu_t1_params_identity` / `gpu_backface_identity` 的手法，进 `_asg_will_fail`）：
+    #   主 / 基线**两侧都是展开档** ⇒ 二者必然逐位相同 ⇒ 配 `--expect-replica differ` **必须判失败**。
+    #   它保证上面那条不是空转（match 判据一旦退化成恒真，本用例会意外通过而**报警**）。
+    #   `--expect-draws 8` 顺带把展开档的**结构**钉住（8 个 `MatrixTransform` = 8 次提交 ⇒ 与上面那条的
+    #   `1` 形成同一场景下"落法不同 ⇒ 提交数不同"的对照）。
+    gpu_case(gpu_instancing_diff_meta --scene instancedbase --backends vk,d3d12,d3d11
+             --expect-replica differ --expect-draws 8
+             --out ${_scene_diff_out}/instancing-diff-meta)
+    # GL 的**跨实现**档：GL 实例化形态与前三个后端不同（顶点不折入 world + 矩阵整槽 + 另一支 VS，
+    #   矩阵在 CPU 预乘）⇒ `gl vs vk` 的容差档（`gl_tol`）是"两种实现算出同一幅画面"的判据 ——
+    #   它在 GL 侧同端 replica 之外，额外覆盖"GL 的整槽矩阵 + 伴随矩阵法线"这条自家路径。
+    gpu_case(gpu_instancing_diff_gl --scene instanced --backends vk,gl
+             --out ${_scene_diff_out}/instancing-diff-gl)
+
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
     set(_rg_scenes materials transform grid)
@@ -579,7 +625,7 @@ if(BUILD_TESTING)
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
     set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity gpu_msaa_resolve_floor_meta
-                       gpu_backface_identity)
+                       gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
         list(APPEND _asg_will_fail gpu_blob_criterion)
     endif()
@@ -681,6 +727,32 @@ if(BUILD_TESTING)
                          --expect ${_msaa_expect})
     endforeach()
     set_tests_properties(gpu_msaa_d3d11 gpu_msaa_d3d12 gpu_msaa_gl gpu_msaa_vk
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- 实例化：把**实测事实表**固化成断言（v6 `V6.5` 的 `I0` 硬前置，2026-10-16 四后端）-----
+    # 数据与判读见 docs/verification/instancing.md；设计见 planning/instancing.md §11。
+    # 事实（四端**全绿**）：
+    #   P1  逐实例元素（两个 `PER_INSTANCE` 槽）+ `DrawIndexed(NumInstances=3)` ⇒ 四端**像素级正确**
+    #       （每色恰 256 px = 16×16 整数块，x 重心 15.5 / 31.5 / 47.5 ⇒ 位置也对）。
+    #   P2  ⭐ **同 PSO 连续两次实例化 draw、各自换实例缓冲，四端都按 draw 生效** —— **含 GL**。
+    #       即 `troubleshooting/gl_backend.md` §8.3 那条"GL 不按 draw 重放"的限制**不含顶点缓冲**
+    #       ⇒ GL 旁路的粒度**不必**退化成"每 draw 一个 PSO"（本条最有价值的结论）。
+    #   P3  带逐实例元素的 PSO 用于 `NumInstances=1` 同样正确 ⇒ 实例化与非实例化几何可共享同一 PSO。
+    #   P4  含 / 不含逐实例元素的两种 InputLayout 可各自建 PSO 并共存 ⇒ "逐实例元素属 PSO 维度"
+    #       （换布局只是**多一份** PSO，不随实例数增长）。
+    #   P5  逐实例色用 `VT_UINT8` + `IsNormalized`（R8G8B8A8_UNORM 语义）传值正确 ⇒ 规范允许的
+    #       ROTATION 紧凑整型形态（BYTE / SHORT normalized）四端可用。
+    # 长期价值：任一端丢掉逐实例元素、GL 的缓冲重放行为变化、归一化整型属性被错解释，
+    # 都会主动报警（而不是等实例化绘制在某一端悄悄画错才发现）。
+    #   P7  16 个输入属性**顶格**（GL 上限）+ 逐实例**矩阵整槽**（3 × float4）建 PSO 并正确绘制
+    #       —— v6 `V6.5` **步 3** 的硬前置：GL 无 per-draw uniform 通道、属性只剩 3 个余量 ⇒
+    #       GL 端唯一可行形态 = "CPU 预乘 `parent·T·R·S` 后按 3 个 float4 整槽传下来"（§6 / §7 未测项）。
+    set(_instancing_expect "P1-instance-attrs=ok,P2-instance-rebind=ok,P3-instanced-pso-noninstanced=ok,P4-dual-layout-pso=ok,P5-normalized-instance-attr=ok,P7-matrix-slot-16-attrs=ok")
+    foreach(_inst_backend d3d11 d3d12 gl vk)
+        add_test(NAME gpu_instancing_${_inst_backend}
+                 COMMAND $<TARGET_FILE:instancing_probe> -m ${_inst_backend} --expect ${_instancing_expect})
+    endforeach()
+    set_tests_properties(gpu_instancing_d3d11 gpu_instancing_d3d12 gpu_instancing_gl gpu_instancing_vk
                          PROPERTIES LABELS gpu TIMEOUT 300)
 
     # --- MSAA 语义（P3，窗口路径）：默认 FBO / 交换链后备缓冲上的 sRGB resolve -------------------

@@ -80,8 +80,9 @@ ModernPipeline::~ModernPipeline() = default;
 bool ModernPipeline::create()
 {
     // 幂等保护：仅当关键资源都创建成功才直接返回；中途失败则释放全部重试（同 ScenePipeline）。
-    if (pso_[0][0] && pso_[1][0] && pso_[0][1] && pso_[1][1] && mvp_buffer_ && light_buffer_ &&
-        light_array_buffer_ && draw_item_blocks_.size() == num_srbs_)
+    if (pso_[0][0] && pso_[1][0] && pso_[0][1] && pso_[1][1] && pso_instanced_[0][0] && pso_instanced_[1][0] &&
+        pso_instanced_[0][1] && pso_instanced_[1][1] && mvp_buffer_ && light_buffer_ && light_array_buffer_ &&
+        draw_item_blocks_.size() == num_srbs_)
     {
         return true;
     }
@@ -92,7 +93,15 @@ bool ModernPipeline::create()
             entry.Release();
         }
     }
+    for (auto& cull_row : pso_instanced_)
+    {
+        for (auto& entry : cull_row)
+        {
+            entry.Release();
+        }
+    }
     vs_shader_.Release();
+    vs_instanced_shader_.Release();
     user_psos_.clear();
     mvp_buffer_.Release();
     light_buffer_.Release();
@@ -154,6 +163,41 @@ bool ModernPipeline::create()
     pso_[0][1] = create_pso(vs, ps, /*double_sided=*/false, /*transparent=*/true, "Modern PSO (cull back, blend)");
     pso_[1][1] = create_pso(vs, ps, /*double_sided=*/true, /*transparent=*/true, "Modern PSO (double sided, blend)");
     if (!pso_[0][0] || !pso_[1][0] || !pso_[0][1] || !pso_[1][1])
+    {
+        return false;
+    }
+
+    // 实例化版（v6 `V6.5` 步 2，路线 A）：与 `record.hlsl` **同源、只换 VS 区**（见该文件头注释）。
+    // ⚠️ PS **复用同一份编译产物**（两份文件的 PS 区逐字相同）—— 只有 VS 需要另一个编译单元。
+    const ShaderProgramResult instanced_program =
+        load_shader_program(asg::Path("record_instanced.hlsl"), shader_contract::Platform::modern);
+    if (!instanced_program.ok || !instanced_program.has_vertex)
+    {
+        asg::error("[modern] load record_instanced.hlsl failed: {}",
+                   instanced_program.ok ? "实例化源必须提供 `#pragma vertex`" : instanced_program.error);
+        return false;
+    }
+    Diligent::ShaderCreateInfo instanced_vs_ci = vs_ci;
+    instanced_vs_ci.Desc.Name = "Modern Instanced VS";
+    instanced_vs_ci.Source = instanced_program.vertex_source.c_str();
+    instanced_vs_ci.EntryPoint = instanced_program.vertex_entry.c_str();
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced;
+    device_->CreateShader(instanced_vs_ci, &vs_instanced);
+    if (!vs_instanced)
+    {
+        asg::error("[modern] CreateShader(instanced VS) failed");
+        return false;
+    }
+    vs_instanced_shader_ = vs_instanced;
+
+    // 四份实例化 PSO（同 [双面][透明] 两维；输入布局多槽 1 的三个逐实例率元素）。
+    pso_instanced_[0][0] = create_pso(vs_instanced, ps, false, false, "Modern PSO instanced (cull back)", true);
+    pso_instanced_[1][0] = create_pso(vs_instanced, ps, true, false, "Modern PSO instanced (double sided)", true);
+    pso_instanced_[0][1] =
+        create_pso(vs_instanced, ps, false, true, "Modern PSO instanced (cull back, blend)", true);
+    pso_instanced_[1][1] =
+        create_pso(vs_instanced, ps, true, true, "Modern PSO instanced (double sided, blend)", true);
+    if (!pso_instanced_[0][0] || !pso_instanced_[1][0] || !pso_instanced_[0][1] || !pso_instanced_[1][1])
     {
         return false;
     }
@@ -221,7 +265,7 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
                                                                             Diligent::IShader* ps,
                                                                             bool double_sided,
                                                                             bool transparent,
-                                                                            const char* name)
+                                                                            const char* name, bool instanced)
 {
     // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
     // 现代端只有 4 个属性（pos/uv/color/normal）→ AUTO 得 stride=44、offset=0/12/20/32，
@@ -231,6 +275,20 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+    };
+    // 实例化（v6 `V6.5` 步 2）：**槽 1** 的逐实例率元素 —— T(ATTRIB4) / R(ATTRIB5，四元数) / S(ATTRIB6)
+    // + **逐实例颜色(ATTRIB7)**（v6 `V6.5` 之后补）。stride 与 offset **显式给死**（52 / 0 / 12 / 28 / 40）
+    // 而不靠 AUTO：与 `pack_instances` 的交错打包一一对应；`InstanceDataStepRate = 1` = 每画一个实例
+    // 前进一个元素（探针 `gpu_instancing_*` 实证）。
+    const Diligent::LayoutElement instance_elements[] = {
+        Diligent::LayoutElement{4, 1, 3, Diligent::VT_FLOAT32, Diligent::False, 0, 52,
+                                Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
+        Diligent::LayoutElement{5, 1, 4, Diligent::VT_FLOAT32, Diligent::False, 12, 52,
+                                Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
+        Diligent::LayoutElement{6, 1, 3, Diligent::VT_FLOAT32, Diligent::False, 28, 52,
+                                Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
+        Diligent::LayoutElement{7, 1, 3, Diligent::VT_FLOAT32, Diligent::False, 40, 52,
+                                Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
     };
 
     // 资源变量（内置 PS 与用户 PS 共用同一套布局——变量名由契约保证一致，见 shader_contract.h）：
@@ -334,8 +392,26 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         rt0.RenderTargetWriteMask = Diligent::COLOR_MASK_ALL;
     }
     // 非独立混合：单 RT，保持默认（IndependentBlendEnable = False）。
-    pso_ci.GraphicsPipeline.InputLayout =
-        Diligent::InputLayoutDesc{layout_elements, sizeof(layout_elements) / sizeof(layout_elements[0])};
+    // 实例化档：槽 0 的四个逐顶点元素 + 槽 1 的四个逐实例率元素（实例缓冲在录制期绑到槽 1）。
+    // 合并表是**本函数栈上**的临时 ⇒ 只喂给下面这一次 `CreateGraphicsPipelineState` 即可
+    //（DG 的 `InputLayoutDesc` 只存指针，不深拷贝 —— 不能把它存下来）。
+    Diligent::LayoutElement merged_elements[8] = {};
+    const Diligent::LayoutElement* elements = layout_elements;
+    Diligent::Uint32 num_elements = sizeof(layout_elements) / sizeof(layout_elements[0]);
+    if (instanced)
+    {
+        for (Diligent::Uint32 i = 0; i < num_elements; ++i)
+        {
+            merged_elements[i] = layout_elements[i];
+        }
+        for (Diligent::Uint32 i = 0; i < sizeof(instance_elements) / sizeof(instance_elements[0]); ++i)
+        {
+            merged_elements[num_elements + i] = instance_elements[i];
+        }
+        elements = merged_elements;
+        num_elements += sizeof(instance_elements) / sizeof(instance_elements[0]);
+    }
+    pso_ci.GraphicsPipeline.InputLayout = Diligent::InputLayoutDesc{elements, num_elements};
     pso_ci.pVS = vs;
     pso_ci.pPS = ps;
 

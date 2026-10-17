@@ -16,14 +16,14 @@
 //     格式已识别却静默换读器会掩盖缺陷）。
 //
 // ⚠️ **参数通道**（对抗审查 HIGH-002 的闭合口径 A）：`ReaderWriter::read/write`
-//    只带 `asg::Options`（io 运行配置），而 glTF 的读写配置是独立结构
+//    只带 `asg::IoOptions`（io 运行配置），而 glTF 的读写配置是独立结构
 //    （`GltfWriteOptions` / `GltfReadOptions`）⇒ 由**本类成员**携带
 //    （`set_write_options` / `set_read_options`）。插件实例由调用方持有
-//    （`Options::add` 存 `ref_ptr`）⇒ 不需要改 `ReaderWriter` 公共契约。
+//    （`IoOptions::add` 存 `ref_ptr`）⇒ 不需要改 `ReaderWriter` 公共契约。
 // ---------------------------------------------------------------------------
 
 #include <asg/io/gltf.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/reader_writer.h>
 
 namespace asg
@@ -44,11 +44,11 @@ public:
     const GltfReadOptions& read_options() const noexcept { return read_options_; }
 
     // 读：`.gltf` / `.glb` → `read_gltf`。扩展名不符 ⇒ NotSupported；解析失败 ⇒ ParseError。
-    Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const Options> options) const override;
+    Result<ref_ptr<Object>> read(const Path& filename, ref_ptr<const IoOptions> options) const override;
 
     // 写：`write_gltf`。文件名 `.glb` 且容器仍是默认 `External` 时**自动改用 `Binary`**
     //（否则会把 `.glb` 名字写成 glTF 文本 + 旁路 `.bin`，属静默错档）。
-    bool write(const Object* object, const Path& filename, ref_ptr<const Options> options) const override;
+    bool write(const Object* object, const Path& filename, ref_ptr<const IoOptions> options) const override;
 
 protected:
     ~GltfReaderWriter() override;

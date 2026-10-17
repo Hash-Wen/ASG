@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include <asg/config/settings.h>
 #include <asg/export.h>
@@ -114,6 +116,14 @@ public:
     // 就不必用"画面少东西"来判断（那样既不可重复、也无法进门禁）。
     [[nodiscard]] uint64_t last_skipped_draws() const noexcept;
 
+    // 最近一次渲染期间**提交**的 draw 调用数（v6 `V6.5` 步 2）。
+    // 口径 = 该帧**实际下发**的 `DrawIndexed` / `Draw` 次数：一个 `InstancingNode` 的 N 个实例 =
+    // **1**（逐实例 TRS 走实例率顶点槽），而"展开成 N 个 `MatrixTransform`" = **N**。
+    // 为什么必须可读：实例化的收益是**结构性**的 —— 画面正确性判据（四端对拍）**证明不了**它
+    //（把逐实例 TRS 折进顶点再提交 N 次，画面同样正确）⇒ 这个数字是"实例化真的存在"唯一可机器
+    // 判定的形式（`planning/instancing.md` §7-1）。
+    [[nodiscard]] uint64_t last_draw_calls() const noexcept;
+
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;
 
@@ -139,5 +149,21 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// ---------------------------------------------------------------------------
+// 后端 token → 枚举（v6 `V6.16` `C3` 余项收口）：`-m d3d11 / d3d12 / gl|opengl / vk|vulkan` 的
+// **唯一真源**（对齐 DiligentEngine 官方 sample 的 `-m` 约定）。此前这段映射在每个示例/工具里各抄
+// 一份，且默认值、别名集合、错误处理三方面互不一致（`parse_backend` 三份逐字相同 + 5 种变体）。
+//
+// 两个入口，按调用方要**宽容**还是**fail-closed**选：
+//   · 本重载：认不出 ⇒ `std::nullopt`（**不告警、不猜**）—— 供"认不出就报错退出"的调用方
+//     （`scene_diff` / `upload_stress` 的 `-m` 是硬参数）自己出错误消息；
+//   · 下一个重载：认不出 ⇒ `warn` + `fallback` —— 供"有明确默认后端"的示例。
+// 空串两边都当"调用方没给 `-m`"处理（`nullopt` / 直接 `fallback`，不告警）。
+// 配套的解析入口 = `config::CommandLine`（`asg/config/command_line.h`）。
+// ---------------------------------------------------------------------------
+[[nodiscard]] ASG_API std::optional<RenderEngine::Backend> backend_from_name(std::string_view name);
+
+[[nodiscard]] ASG_API RenderEngine::Backend backend_from_name(std::string_view name, RenderEngine::Backend fallback);
 
 } // namespace asg

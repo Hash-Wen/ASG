@@ -60,6 +60,12 @@ inline std::uint64_t deferred_uploads = 0;
 // 本帧**被跳过**的 draw 数（资源未就绪 / 无顶点数据；见 `ModernPath::draw_item` 的返回语义）。
 inline std::uint64_t skipped_draws = 0;
 
+// 本帧**提交**的 draw 调用数（每条路径的每个绘制项一次 `DrawIndexed` / `Draw`；v6 `V6.5` 步 2）。
+// 为什么需要它：实例化的**收益**（N 个实例 = **一次**提交）是**结构性**的 —— 画面正确性判据
+//（四端对拍 / 与"展开成 N 个节点"逐位相同）**证明不了**它：把逐实例 TRS 折进顶点、再由 CPU 提交
+// N 次，画面同样正确。⇒ "这一个数字"是"实例化真的存在"唯一可机器判定的形式（`§7-1`）。
+inline std::uint64_t submitted_draws = 0;
+
 inline std::uint64_t take_deferred_uploads() noexcept
 {
     const std::uint64_t value = deferred_uploads;
@@ -71,6 +77,13 @@ inline std::uint64_t take_skipped_draws() noexcept
 {
     const std::uint64_t value = skipped_draws;
     skipped_draws = 0;
+    return value;
+}
+
+inline std::uint64_t take_submitted_draws() noexcept
+{
+    const std::uint64_t value = submitted_draws;
+    submitted_draws = 0;
     return value;
 }
 

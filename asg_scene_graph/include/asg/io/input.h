@@ -6,7 +6,7 @@
 // Input 是序列化读方向的核心：纯虚函数族定义每种基础类型的读取通道，具体
 // 格式（ascii/binary）在 io 阶段 8 的派生类中实现。对象读取经 ObjectFactory
 // 按类名创建后回调 object->read(*this)——asg 在 io 阶段 6 为 Object/Data/
-// Options 回补的 read/write 虚函数即此回调链的消费端。
+// IoOptions 回补的 read/write 虚函数即此回调链的消费端。
 //
 // 与 VSG 原版的差异（有意裁剪，详见 08_io_mapping.md「Input/Output（阶段 6）」）：
 //   - 裁 long double / wstring 读取通道：asg 无消费者；
@@ -23,7 +23,7 @@
 
 #include <asg/core/object.h>
 #include <asg/io/object_factory.h>
-#include <asg/io/options.h>
+#include <asg/io/io_options.h>
 #include <asg/io/path.h>
 #include <asg/maths/vec3.h>
 
@@ -63,7 +63,7 @@ public:
     using ObjectID = uint32_t;
     using ObjectIDMap = std::map<ObjectID, ref_ptr<Object>>;
 
-    Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const Options> in_options = {});
+    Input(ref_ptr<ObjectFactory> in_object_factory, ref_ptr<const IoOptions> in_options = {});
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;
 
@@ -157,7 +157,7 @@ public:
     // 已读对象按 ID 缓存（0 号保留为 nullptr），保证引用去重。
     ObjectIDMap object_id_map;
     ref_ptr<ObjectFactory> object_factory;
-    ref_ptr<const Options> options;
+    ref_ptr<const IoOptions> options;
     Path filename;
 
 protected:
