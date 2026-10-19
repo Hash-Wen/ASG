@@ -27,7 +27,7 @@
 
 | # | 项 | 现状 | 备注 |
 |---|---|---|---|
-| **V7.5** | **动画 / 蒙皮 / morph targets** | 零实现（`capability_plan.md` §5"需求未定"） | **唯一的真能力缺口**；且是阴影（`D105`）/ `V6.7` 位通道的**前置** |
+| **V7.5** | **动画 / 蒙皮 / morph targets** | ✅ **评估页已出（2026-10-19 = `planning/animation.md`）**：现状 = **完全零支持**（`joint`/`skeleton`/glTF `skins`/`animations`/`targets` 全仓 0 命中）；三条支线 **C animation(TRS) → B skinning → A morph**，全做 ≈ **3~4 周**；**待拍板 `A1`~`A6`** | **唯一的真能力缺口**；且是阴影（`D105`）/ `V6.7` 位通道的**前置** |
 
 ### B.3 质量基建（低成本、高价值）
 
