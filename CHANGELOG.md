@@ -14,6 +14,23 @@
 
 ---
 
+## [v7 C12] `V7.2` 步 3（二）—— 间接参数 CS + **SSBO 驱动 VS**
+
+**日期**：2026-10-19 ｜ **性质**：**功能（shader 层）**（门禁条数不变 = **117**）。
+
+- **`asg_indirect_args_cs.hlsl`**（1 线程）：读 cull 的计数槽（`g_count[N]`）→ 写 `g_out[0..4]` 的
+  `DrawIndexedIndirect` 参数（IndexCount / InstanceCount / StartIndex / BaseVertex / StartInstance）。
+  之所以单独一趟：cull 是多线程派发，**compute 无跨组同步**，必须第二趟收口。
+- **`record_vs_ssbo_instanced.hlsl`**：与 `record_instanced.hlsl` 逐字同源，**只换 VS 段**——
+  去掉 `ATTRIB4~7`，改读 `g_instances`（实例 SSBO，每实例 3×vec4）+ `g_visible`（cull 输出的可见索引），
+  `SV_InstanceID` → `g_visible[id]` → `g_instances[idx*3+k]`。**PS 段逐字不变**（画面必须像素级可比）。
+- **GL 不使用**：DG GL 不按 draw 重放 SRV/UAV 绑定 ⇒ GL 继续走 `record_vs_gl_instanced.hlsl` 的逐实例属性路径。
+- **已知差异**：逐实例颜色（`inst_c`）暂不在 SSBO 布局里 ⇒ 该路径恒用「顶点色 × 材质主色」。
+- **验收**：契约（`Stage::compute` 必含 `g_out` / VS 需 `SceneAttribs`+`DrawItem` / PS 禁 `DrawItem`）静态核对通过；
+  运行时验证并入步 4~5（需要 `modern_pipeline` 的新分支）。
+
+---
+
 ## [v7 C11] `V7.2` 步 3（一）—— 视锥剔除 CS（`asg_cull_cs.hlsl`）
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
