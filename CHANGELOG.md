@@ -28,14 +28,16 @@
 - **prewarm**：SSBO 档 PSO 的 per-material SRB 也要预热（否则录制期未命中 ⇒ draw 被跳过）。
 - **✅ 示例可跑**：`instancing --gpu-cull -m d3d12 --no-cull --instances 100000` 连跑 9 秒 **无任何
   DG 错误**（cull/args dispatch 与 `DrawIndexedIndirect` 都成功）。
-- **❌ 已知问题（已定位到具体调用）**：`ASG_GPU_CULL=1` 时崩溃点在 **`ctx->DrawIndexedIndirect(...)` 内部**
-  （三端一致；逐段日志确认 cull dispatch / args dispatch / `CopyBuffer` 全部返回成功，进入该调用后不再返回）。
-  两条已修的前置 bug：① `gpu_cull_of` 对 null 条目解引用；② args 缓冲**不能**同时是
-  `BIND_UNORDERED_ACCESS` + `BIND_INDIRECT_DRAW_ARGS`（D3D11 直接建不出来）⇒ 拆成两块 + `CopyBuffer`。
-- **回退（当前状态）**：`ASG_GPU_CULL` 默认不设；示例 `--gpu-cull` 只打 warning **不启用**（避免把示例跑崩）。
-  既有门禁全绿（`gpu_instancing` 7/7 + `doc`/`audit` = **11/11**）。
-- **下一步**：查 DG `DrawIndexedIndirect` 对 args 缓冲的**创建要求**（`Mode` / `ElementByteStride` /
-  `Usage` / 绑定标志），或改用 DG 的 `DrawIndexedIndirect` 官方用法（对比 DG 自带样例）。
+- **崩溃根因（三个，全部修掉）**：
+  1. `gpu_cull_of` 对 **null 条目**解引用（创建失败留空条目）；
+  2. `draw_item` 里 `if` 已改成局部 `gpu_cull`，但**函数体仍在解引用 `item.gpu_cull`**（恒为空）⇒ 段错误；
+  3. `DrawIndexedIndirectAttribs` **漏设 `IndexType`**（DG 只接受 `VT_UINT16/VT_UINT32`）。
+  另修：args 缓冲**不能**同时挂 `BIND_UNORDERED_ACCESS` + `BIND_INDIRECT_DRAW_ARGS`（D3D11 建不出来）
+  ⇒ 拆成两块（UAV 写 + INDIRECT 读）+ 每帧 `CopyBuffer`。
+- **✅ 验收（GPU 剔除开启）**：`gpu_instancing` **7/7 全过**（含四端逐像素对拍 `gpu_instancing_diff`
+  / `_meta` / `_gl`）⇒ 剔除后画面与现代/GL 各端一致；示例 `instancing -m d3d12 --no-cull --instances 500000
+  --gpu-cull` 连跑 10 秒无错误、进程存活。
+- **开关**：`ASG_GPU_CULL` 默认不设（零扰动）；示例 `--gpu-cull` 打开（GL 上 warn 并回退属性档）。
 
 ---
 

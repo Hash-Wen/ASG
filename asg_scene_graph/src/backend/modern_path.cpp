@@ -944,9 +944,12 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         if (gpu_cull != nullptr && gpu_cull->args_buffer != nullptr)
         {
             Diligent::DrawIndexedIndirectAttribs indirect;
-            indirect.pAttribsBuffer = item.gpu_cull->args_buffer;
+            indirect.pAttribsBuffer = gpu_cull->args_buffer;
             indirect.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
             indirect.DrawCount = 1;
+            indirect.DrawArgsOffset = 0;
+            // ⚠️ `IndexType` **必须**设（DG 的 `VerifyDrawIndexedIndirectAttribs` 只接受 VT_UINT16/VT_UINT32）。
+            indirect.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
             ctx->DrawIndexedIndirect(indirect);
             return true;
         }
