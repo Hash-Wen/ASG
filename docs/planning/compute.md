@@ -215,3 +215,18 @@ GPU-driven 必须 patch DG（每 draw 重放）。用户决定**先不碰 GL**�
 | `InstancingNode` 收集层开关 + 示例 + 判据 | ✅ 中 |
 
 **估时 ≈ 5~8 天**（原 1.5~2.5 周）。**补 GL 的触发条件** = DG GL 的 per-draw 重放修好（路线 A patch）。
+
+### 12.1 步 2 的数据布局（决策，2026-10-19）
+
+**实例 SSBO = 每实例 3 个 `vec4`（48 B，`Array<vec4>` 长度 3N，`ElementByteStride = 16`）**：
+
+| 槽 | 内容 | 用途 |
+|---|---|---|
+| `[i*3+0]` | `(T.xyz, radius)` | **cull**：包围球中心 + 半径 |
+| `[i*3+1]` | `(quat.xyzw)` | 渲染：旋转 |
+| `[i*3+2]` | `(S.xyz, 0)` | 渲染：缩放 |
+
+- 为什么不用自定义 POD：`Array<vec4>` 已是既有类型（`bind_srv` 直接给 `stride()`），shader 端按 `i*3+k` 取，零新类型。
+- **cull 输出**：`Array<uint32_t>` 可见索引列表（长度 N）+ `Array<uint32_t>` 计数（长度 1，每帧清零）。
+- **缺件（步 2 的一部分）**：`ComputePass` 还没有 **`bind_uniform`** —— cull 需要传视锥平面 + 实例总数 + 相机参数
+  （cbuffer `g_params`）。需先补（≈30 行，同 `bind_srv` 的手法，`USAGE_DEFAULT` + `BIND_CONSTANT_BUFFER`）。
