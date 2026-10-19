@@ -423,7 +423,13 @@ int main(int argc, char* argv[])
     viewer->set_view(view);
 
     viewer->add_event_handler(asg::CloseHandler::create());
-    viewer->add_event_handler(asg::Trackball::create(camera));
+    // 相机手感（大场景专用）：默认每格滚轮只缩 0.9 倍，而本示例的启动距离 ≈ field_extent×1.6
+    //（444 的场 ⇒ ≈720）⇒ 想拉到"贴脸"要滚四十多格，体感就是"拉不动"。这里放大缩放速率，
+    // 并把缩放下限从默认 1% 降到 0.1%（允许在实例之间穿行）。
+    auto trackball = asg::Trackball::create(camera);
+    trackball->zoom_scale = 3.0f;
+    trackball->zoom_min_distance_ratio = 0.001f;
+    viewer->add_event_handler(trackball);
     // 剔除处理器**最后注册**：FrameEvent 派发时 Trackball 已推进惯性 ⇒ 用最新相机姿态剔除。
     if (!tiles.empty())
     {
