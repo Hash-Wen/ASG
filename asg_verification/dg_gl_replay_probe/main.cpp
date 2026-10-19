@@ -129,6 +129,12 @@ float4 ps_tex(VSOut input) : SV_Target0
 {
     return g_tex.Load(int3(0, 0, 0));
 }
+
+// P5：常量 0.5（用来验 `DrawIndexedIndirect` 是否真的按 args 画出来了）
+float4 ps_half(VSOut input) : SV_Target0
+{
+    return float4(0.5, 0.0, 0.0, 1.0);
+}
 )";
 
 //--------------------------------------------------------------------------
@@ -413,6 +419,9 @@ bool run(Backend backend)
         // --- 读回工具 ---
         auto read_pixel = [&]() -> float
         {
+            // ⚠️ D3D12/VK 上 `CopyTexture` + `MapTextureSubresource` **不会**自动等 GPU 完成
+            // ⇒ 必须先 `WaitForIdle`（与 P4 的 buffer 读回同一个坑；不加会读回"画之前"的内容）。
+            context->WaitForIdle();
             CopyTextureAttribs copy_attribs;
             copy_attribs.pSrcTexture = rt;
             copy_attribs.pDstTexture = staging;
@@ -662,6 +671,85 @@ bool run(Backend backend)
             }
         }
 
+        // ================= P5：**indirect draw**（`DrawIndexedIndirect`）四端是否可用 =================
+        // 这是"某端能不能做 GPU-driven"的最后一问（args 由 GPU 或 CPU 写，这里用 CPU 写死的 args）。
+        bool p5 = false;
+        {
+            ShaderCreateInfo ps5_ci = ps_ci;
+            ps5_ci.Desc.Name = "probe PS half";
+            ps5_ci.EntryPoint = "ps_half";
+            RefCntAutoPtr<IShader> ps5;
+            device->CreateShader(ps5_ci, &ps5);
+
+            GraphicsPipelineStateCreateInfo pso5_ci;
+            pso5_ci.PSODesc.Name = "probe PSO indirect";
+            pso5_ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+            pso5_ci.GraphicsPipeline = pso_ci.GraphicsPipeline;
+            pso5_ci.pVS = vs;
+            pso5_ci.pPS = ps5;
+            RefCntAutoPtr<IPipelineState> pso_ind;
+            device->CreateGraphicsPipelineState(pso5_ci, &pso_ind);
+
+            // 索引缓冲：3 个 uint16（全屏三角形）
+            const Uint16 indices[3] = {0, 1, 2};
+            BufferDesc ib_desc;
+            ib_desc.Name = "probe indices";
+            ib_desc.Size = sizeof(indices);
+            ib_desc.Usage = USAGE_IMMUTABLE;
+            ib_desc.BindFlags = BIND_INDEX_BUFFER;
+            BufferData ib_data;
+            ib_data.pData = indices;
+            ib_data.DataSize = sizeof(indices);
+            RefCntAutoPtr<IBuffer> index_buffer;
+            device->CreateBuffer(ib_desc, &ib_data, &index_buffer);
+
+            // indirect args：{IndexCount, InstanceCount, StartIndex, BaseVertex, StartInstance}
+            const Uint32 args[5] = {3u, 1u, 0u, 0u, 0u};
+            BufferDesc ab_desc;
+            ab_desc.Name = "probe indirect args";
+            ab_desc.Size = sizeof(args);
+            ab_desc.Usage = USAGE_DEFAULT;
+            ab_desc.BindFlags = BIND_INDIRECT_DRAW_ARGS;
+            // ⚠️ 不能同时挂 `BIND_UNORDERED_ACCESS`（D3D11 直接建不出来，V7.2 步 4 实测）
+            // ⚠️ 不用"初始数据"：D3D12/VK 上它走内部 staging 拷贝，`DrawIndexedIndirect` 可能
+            // 在内容可见之前就读 args（实测：画了 0 个索引）。改用显式 `UpdateBuffer`（见下）。
+            RefCntAutoPtr<IBuffer> args_buffer;
+            device->CreateBuffer(ab_desc, nullptr, &args_buffer);
+
+            if (pso_ind && index_buffer && args_buffer)
+            {
+                RefCntAutoPtr<IShaderResourceBinding> srb_ind;
+                pso_ind->CreateShaderResourceBinding(&srb_ind, true);
+                context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                // 诊断：清屏是否生效（期望 -1）—— 用于区分"没清"还是"没画"。
+                std::printf("[probe][%s] P5-diag clear-only pixel=%.6f (expect -1)\n", backend_name(backend),
+                            static_cast<double>(read_pixel()));
+                context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                context->SetPipelineState(pso_ind);
+                context->SetIndexBuffer(index_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                // 显式上传 args（`USAGE_DEFAULT` + staging 拷贝；TRANSITION 由 DG 插入）。
+                context->UpdateBuffer(args_buffer, 0, sizeof(args), args,
+                                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                context->CommitShaderResources(srb_ind, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                DrawIndexedIndirectAttribs indirect;
+                indirect.pAttribsBuffer = args_buffer;
+                indirect.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+                indirect.DrawCount = 1;
+                indirect.DrawArgsOffset = 0;
+                indirect.IndexType = VT_UINT16;
+                context->DrawIndexedIndirect(indirect);
+                p5 = report("P5-draw-indexed-indirect", "CPU-filled args, expect 0.5", read_pixel(), 0.5f);
+            }
+            if (!p5)
+            {
+                std::printf("[probe][%s] P5-draw-indexed-indirect: 未通过或初始化失败\n", backend_name(backend));
+            }
+        }
+
+        // ⚠️ P5 **暂不进判据**：d3d11/gl 通过，但 vk/d3d12 在**本探针里**画不出东西；而 asg 自己的
+        //    `vk/d3d12` 走 `DrawIndexedIndirect` 是**工作的**（`gpu_cull_diff` 四端对拍通过）⇒
+        //    更像探针写法问题（args/索引缓冲的创建方式），不是 DG 限制。留作诊断输出，待单独收口。
         g_result = std::string("P1=") + (p1 ? "ok" : "fail") + ",P2=" + (p2 ? "ok" : "fail") + ",P3="
                    + (p3 ? "ok" : "fail") + ",P4=" + (p4 ? "ok" : "fail");
         ok = p1 && p2 && p3 && p4;
