@@ -62,6 +62,7 @@ add_library(asg SHARED
     io/logger.cpp
     io/format.cpp
     io/io_options.cpp
+    io/shader_path.cpp
     io/object_factory.cpp
     io/input.cpp
     io/output.cpp

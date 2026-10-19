@@ -76,8 +76,12 @@ public:
     // 不限额度）⇒ **零扰动是构造性的**：既有调用方一行不改也是原行为。
     // 窗口路径的 MSAA 走"自建多采样靶 + 帧内 resolve 回后备缓冲"（DG 交换链无采样字段）；
     // 落不到的档位由能力协商回落并 `warn`，实际值可经 `sample_count()` 读回。
+    // `shader_dir`（v7 `C21`）：shader 根目录（**直接含 .hlsl 的目录**）；空 = 内置查找顺序
+    // （exe 同目录 `shaders/` → cwd `shaders/`）。非空时等价于先调 `asg::set_shader_root()`。
+    // ⚠️ 原 `ASG_SHADER_PATH` 环境变量**已删除** —— 改用它，或直接调自由函数。
     bool initialize(void* native_window_handle, int width, int height, bool vsync = true,
-                    uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {});
+                    uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {},
+                    std::string shader_dir = {});
 
     // F.1 离屏渲染模式：不创建（也不使用）窗口交换链，渲染到内部离屏目标，读回见
     // render_to_image。用于自动对拍基建（tools/scene_diff）。
@@ -85,8 +89,10 @@ public:
     // 的 CreateDeviceAndSwapChainGL），必须传原生窗口句柄以取得 GL context；其余后端忽略
     // 该参数（可传 nullptr）。
     // settings 语义同 `initialize`（配置链的 `"render"` 段；空链 = 块内默认值）。
+    // `shader_dir` 语义同 `initialize`（v7 `C21`）。
     bool initialize_offscreen(int width, int height, void* native_window_handle_for_gl = nullptr,
-                              uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {});
+                              uint32_t num_worker_threads = 0, ref_ptr<const Settings> settings = {},
+                              std::string shader_dir = {});
 
     // 离屏渲染一帧并读回像素：返回 RGBA8（sRGB 编码字节）的 asg::Image，不 Present。
     // 非离屏模式 / 渲染失败 / 读回失败返回空 ref_ptr。

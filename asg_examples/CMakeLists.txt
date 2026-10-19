@@ -47,7 +47,8 @@ endif()
 # ---------------------------------------------------------------------------
 # shader 契约资产部署：`asg_deploy_shaders()` 的**等价物**（伞仓那个函数本目录拿不到）。
 # 目录来源优先级：源码树（总集 / 五仓并列检出）→ 包暴露（独立构建，V5.0.3 形态）。
-# 运行期从 **exe 同目录** `shaders/` 读取（也可用环境变量 ASG_SHADER_PATH 覆盖）。
+# 运行期从 **exe 同目录** `shaders/` 读取（也可用 `asg::set_shader_root()` 显式覆盖；
+# 原 `ASG_SHADER_PATH` 环境变量已于 v7 `C21` 删除）。
 # ---------------------------------------------------------------------------
 if(DEFINED ASG_SHADER_SOURCE_DIR AND EXISTS "${ASG_SHADER_SOURCE_DIR}")
     set(_asg_shader_dir "${ASG_SHADER_SOURCE_DIR}")

@@ -7,6 +7,7 @@
 #include <asg/backend/record_traversal.h>
 #include <asg/app/view.h>
 #include <asg/config/settings.h>
+#include <asg/io/shader_path.h> // v7 C21：shader 根目录（显式 API）
 #include <asg/core/array2d.h>
 #include <asg/io/logger.h>
 #include <asg/maths/vec4.h>
@@ -732,11 +733,19 @@ RenderEngine::Backend backend_from_name(std::string_view name, RenderEngine::Bac
 }
 
 bool RenderEngine::initialize(void* native_window_handle, int width, int height, bool vsync,
-                              uint32_t num_worker_threads, ref_ptr<const Settings> settings)
+                              uint32_t num_worker_threads, ref_ptr<const Settings> settings,
+                              std::string shader_dir)
 {
     if (impl_->initialized)
     {
         return true;
+    }
+
+    // v7 `C21`：shader 根目录（显式 API，替代已删除的 `ASG_SHADER_PATH`）。必须在任何 shader 加载之前。
+    // 空串 = 不改动（保持调用方可能已设的值 / 内置查找顺序）。
+    if (!shader_dir.empty())
+    {
+        asg::set_shader_root(std::move(shader_dir));
     }
 
     // DG 引擎创建/枚举期会输出大量 info（如 Vulkan layers/extensions 清单）；在首个
@@ -859,11 +868,18 @@ UserShaderState RenderEngine::user_shader_state(const std::string& shader_file) 
 }
 
 bool RenderEngine::initialize_offscreen(int width, int height, void* native_window_handle_for_gl,
-                                        uint32_t num_worker_threads, ref_ptr<const Settings> settings)
+                                        uint32_t num_worker_threads, ref_ptr<const Settings> settings,
+                                        std::string shader_dir)
 {
     if (impl_->initialized)
     {
         return true;
+    }
+
+    // v7 `C21`：shader 根目录（同窗口路径；空串 = 不改动）。
+    if (!shader_dir.empty())
+    {
+        asg::set_shader_root(std::move(shader_dir));
     }
 
     install_dg_log_redirect();

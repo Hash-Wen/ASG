@@ -234,6 +234,27 @@
 
 ---
 
+## [v7 C21] 最后一个运行期 env 退场 —— `ASG_SHADER_PATH` → 显式 API `asg::set_shader_root()`
+
+**日期**：2026-10-19 ｜ **性质**：**功能（公共 API + 行为）**（门禁条数不变 = **118**）。
+
+- **删掉 `ASG_SHADER_PATH`**（库本体不再读任何运行期环境变量）。新增公共头
+  **`include/asg/io/shader_path.h`**：`asg::set_shader_root(std::string)` / `asg::shader_root()`。
+- **语义变更（有意）**：传的是**直接含 `.hlsl` 的目录**（原 env 是"含 `shaders/` 的父目录"）。
+- **入口**：`RenderEngine::initialize` / `initialize_offscreen` 各加一个尾参
+  `std::string shader_dir = {}`（空 = 不改动，保持内置查找顺序）——源码兼容，既有调用方零改动。
+- **为什么不做成配置块**（决策记录）：shader 加载是**全局过程**（`shader_loader` 是自由函数、
+  调用点散在 `ModernPipeline` / `ScenePipeline` / `ComputePass`，且**早于**任何引擎实例）⇒
+  per-engine 配置块在加载期拿不到值；进程级单例只是把 env 换个存放处。参照 VSG 的
+  `vsg::Options::paths` 显式注入思路 ⇒ **显式 API + 进程级语义**。
+- **`docs/reference/env_variables.md` 重写**：现在库里只剩 **1 个** env（`ASG_TEST_OUTPUT_DIR`，
+  **只被测试读**）+ 配置机制的 `ASG_SETTINGS_*` 前缀；并列出三个已删变量及其替代。
+- **验收**：全量门禁 **118/118**；`asg_tests` **154/154、2726 断言**。
+- ⚠️ **ABI 破坏**：`initialize*` 签名变更 ⇒ 所有下游目标需**全量重编**（否则 `0xC0000139`
+  找不到入口点）——本次已全量重建验证。
+
+---
+
 ## [v7 C20] 环境变量清理 —— `ASG_BENCH` / `ASG_DG_INFO` 收进 `RenderSettings`
 
 **日期**：2026-10-19 ｜ **性质**：**功能（配置面收敛）**（门禁条数不变 = **118**）。

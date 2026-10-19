@@ -9,6 +9,7 @@
 
 #include <asg/io/file_system.h>
 #include <asg/io/path.h>
+#include <asg/io/shader_path.h> // v7 C21：shader 根目录（显式 API，替代 ASG_SHADER_PATH）
 
 #include <cctype>
 #include <cstddef>
@@ -237,7 +238,7 @@ bool expand_file(const asg::Path& file_name, const asg::Path& base_dir, shader_c
     const std::string text = read_text_file(full);
     if (text.empty())
     {
-        error = "无法读取 shader 文件（检查 cwd / exe 目录 / ASG_SHADER_PATH）: " + key;
+        error = "无法读取 shader 文件（检查 shader_root / exe 目录 / cwd）: " + key;
         open_set.erase(key);
         return false;
     }
@@ -458,9 +459,11 @@ std::string validate_t1_user_source(const std::string& scan_text)
 
 asg::Path resolve_shader_file(const asg::Path& file_name)
 {
-    if (const auto base = asg::env("ASG_SHADER_PATH"); !base.empty())
+    // v7 `C21`：显式 API 优先（原 `ASG_SHADER_PATH` 环境变量已删除）。
+    // `set_shader_root()` 传的是**shaders 目录本身**（直接含 .hlsl），故不再拼 `shaders/`。
+    if (const auto base = asg::shader_root(); !base.empty())
     {
-        const asg::Path candidate = asg::Path(base) / "shaders" / file_name;
+        const asg::Path candidate = asg::Path(base) / file_name;
         if (asg::file_exists(candidate))
         {
             return candidate;
@@ -545,7 +548,7 @@ ShaderProgramResult load_shader_program(const asg::Path& file_name, shader_contr
     const std::string raw_user = read_text_file(resolved);
     if (raw_user.empty())
     {
-        result.error = "无法读取 shader 文件（检查 cwd / exe 目录 / ASG_SHADER_PATH）: " + resolved.string();
+        result.error = "无法读取 shader 文件（检查 shader_root / exe 目录 / cwd）: " + resolved.string();
         return result;
     }
     if (raw_user.find(std::string("#include \"") + shader_contract::k_abi_include + "\"") != std::string::npos)

@@ -55,7 +55,8 @@ target_link_libraries(my_app PRIVATE asg::scenegraph)
 # shader 契约资产：运行期按 **exe 同目录** 的 shaders/ 解析
 #   - 路径来源：asg-config.cmake 暴露的 asg_SHADER_DIR（= <prefix>/share/asg/shaders）
 #   - 不部署 ⇒ 运行期找不到 shader（外部 shader 接入轨会直接失败）
-#   - 也可用环境变量覆盖：ASG_SHADER_PATH（见 docs/reference/env_variables.md）
+#   - 也可用显式 API 覆盖：asg::set_shader_root()（见 docs/reference/env_variables.md；
+#     ⚠️ 原 `ASG_SHADER_PATH` 环境变量已删除）
 # ---------------------------------------------------------------------------
 add_custom_command(TARGET my_app POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory

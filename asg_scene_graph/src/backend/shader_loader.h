@@ -5,7 +5,8 @@
 // 运行期**经 asg io 读文本**再交给 CreateShader（宽字符 fopen，中文路径安全；勿让 DG 按其
 // 窄文件系统自读，否则不进本项目的路径搜索规则且不吃中文路径）。
 // 文件解析顺序（资源位置解耦——搬目录/拆工程只改搜索列表，不惊动代码）：
-//   1) 环境变量 ASG_SHADER_PATH/shaders/<file>（显式覆盖）
+//   1) `asg::set_shader_root(dir)` 指定的 <dir>/<file>（**显式 API**，v7 `C21` 起；原
+//      `ASG_SHADER_PATH` 环境变量**已删除** —— 进程级路径不该靠环境变量互相污染）
 //   2) exe 同目录 shaders/<file>（examples POST_BUILD copy_directory 产物）
 //   3) 当前工作目录 shaders/<file>
 
