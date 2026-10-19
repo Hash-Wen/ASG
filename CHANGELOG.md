@@ -14,6 +14,21 @@
 
 ---
 
+## [v7 C6] `V7.1` `S2` —— `ComputePass`（库内 compute 子域最小面）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（新增公共 `asg::ComputePass`；门禁条数不变 = **117**）。
+
+- **公共 API**：`include/asg/backend/compute_pass.h` —— `ComputePass`（PIMPL，不暴露 DG 类型）：
+  `bind_uav(Data)` / `dispatch(x,y,z)`；创建入口 = `RenderEngine::create_compute_pass(shader_file)`。
+- **实现**（`src/backend/compute_pass.cpp`）：compute PSO + SRB + UAV 视图 + `DispatchCompute`。三处按 `S0`
+  实测结论处理：**UAV 必须绑 `IBufferView`**；每次 `bind_uav` **重建 SRB**（DG 禁覆盖 mutable 绑定）；
+  **GL 每次 `bind_uav` 重建 PSO**（GL 不重放同 PSO 的 UAV 换绑）。
+- **资源承载**：UAV = 现有 **`Data` / `Array<T>`**（不新增公共缓冲类型）。
+- **验收**：库编译 0 error；全量单测 **154/154、2726 断言**（无回归）。
+- **未做**：帧内插入点（`set_compute_passes`）+ `last_compute_dispatches()` + indirect dispatch。
+
+---
+
 ## [v7 C5] `V7.1` `S1` —— shader 契约 `Stage::compute` + `load_compute_shader`
 
 **日期**：2026-10-19 ｜ **性质**：**功能（契约 / 加载层）**（门禁条数不变 = **117**）。

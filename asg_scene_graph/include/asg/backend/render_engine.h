@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include <asg/backend/compute_pass.h>
 #include <asg/config/settings.h>
 #include <asg/export.h>
 #include <asg/nodes/node.h>
@@ -138,6 +139,10 @@ public:
     // 用途：窗口据此决定"要不要显示"（`Window::render_frame`）—— 显示一块**没画过内容**的窗口
     // 就是"白屏一闪"，这是 2026-09-15 修的那条。
     [[nodiscard]] bool render_frame(const ref_ptr<View>& view);
+
+    // v7 `V7.1`：创建 compute pass（shader 在 `shaders/` 下；契约 = `Stage::compute`）。
+    // 返回空 ⇒ 未初始化 / 加载或 PSO 失败。派发由调用方显式 `ComputePass::dispatch()` 驱动。
+    ref_ptr<ComputePass> create_compute_pass(const std::string& shader_file);
 
     // 处理交换链尺寸变化（窗口 resize 时调用）。
     void resize(int width, int height);

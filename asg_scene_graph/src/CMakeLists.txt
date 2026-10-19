@@ -116,6 +116,7 @@ add_library(asg SHARED
     backend/scene_pipeline.cpp
     backend/modern_pipeline.cpp
     backend/shader_loader.cpp
+    backend/compute_pass.cpp
     backend/prep_pool.cpp
     backend/dg_context.h
     backend/shader_contract.h

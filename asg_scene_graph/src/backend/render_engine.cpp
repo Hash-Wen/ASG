@@ -1121,6 +1121,16 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
     return recorded;
 }
 
+ref_ptr<ComputePass> RenderEngine::create_compute_pass(const std::string& shader_file)
+{
+    if (!impl_ || !impl_->device || !impl_->context)
+    {
+        return nullptr;
+    }
+    return ComputePass::create_internal(impl_->device.RawPtr(), impl_->context.RawPtr(), shader_file,
+                                        impl_->backend == Backend::OpenGL);
+}
+
 void RenderEngine::resize(int width, int height)
 {
     if (!impl_->initialized || !impl_->traversal)

@@ -1,0 +1,59 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <asg/core/inherit.h>
+#include <asg/core/ref_ptr.h>
+#include <asg/export.h>
+
+namespace asg
+{
+
+class Data;
+class RenderEngine;
+
+// ---------------------------------------------------------------------------
+// ComputePass（v7 `V7.1` 的 `S2` 最小面）
+//
+// 一次 compute 派发 = **compute PSO + SRB + UAV 绑定 + `DispatchCompute`**。PIMPL 封装 DG 类型
+// （公共接口不暴露 Diligent 头，同 `RenderEngine`）。
+//
+// 创建 = `RenderEngine::create_compute_pass(shader_file)`：shader 在 `shaders/` 下，加载走
+// `load_compute_shader`（契约 = `Stage::compute`：必含 `g_out`、禁含材质面）。
+//
+// 用法：`bind_uav(buffer)` → `dispatch(x, y, z)`（**立即**在引擎的立即上下文上派发）。
+//
+// ⚠️ GL 后端：每次 `dispatch` 前**重设 PSO** —— GL 不重放同 PSO 的 UAV 换绑
+//    （`planning/compute.md` §10 的 `S0` 实测结论）。本类内部已处理，调用方无需关心。
+// ⚠️ DG 限制：UAV 必须绑 `IBufferView`、mutable 变量不能覆盖绑定 ⇒ 每次 `bind_uav` 重建 SRB
+//    （同样已在本类内部处理）。
+// ---------------------------------------------------------------------------
+class ASG_API ComputePass : public Inherit<Object, ComputePass>
+{
+public:
+    // `Inherit<Object, ComputePass>::create()` 需要能构造 ⇒ 构造函数必须 public（项目惯例，同
+    // `Material`）。拷贝构造 / 赋值禁用（PIMPL）。
+    ComputePass();
+    ~ComputePass() override;
+    ComputePass(const ComputePass&) = delete;
+    ComputePass& operator=(const ComputePass&) = delete;
+
+    // 绑定输出缓冲（默认资源名 `g_out`）。`buffer` 必须是结构化数组（元素步长 4/8/12/16 字节）。
+    // 返回是否成功（未初始化 / 视图创建失败 ⇒ false）。
+    bool bind_uav(const ref_ptr<Data>& buffer, const char* name = "g_out");
+
+    // 在引擎的立即上下文上派发；返回是否成功。
+    bool dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
+
+    // **内部工厂**：仅供 `RenderEngine::create_compute_pass` 调用，业务方不要直接用。
+    static ref_ptr<ComputePass> create_internal(void* device, void* context, const std::string& file,
+                                                bool legacy_gl);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace asg
