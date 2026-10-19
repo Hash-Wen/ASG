@@ -113,7 +113,7 @@
 
 ---
 
-## 2026-10-17：DG GL per-draw 缓存失效 bug —— **暂不处理**（触发条件 = DG 新 release 后复测）
+## 2026-10-17 / 2026-10-19：DG GL per-draw 缓存失效 bug —— **升级为 `V7` 候选**（先探针 → 本地小补丁 → 视情况 thin fork/PR）
 
 **事实（已定位到源码级）**：DG GL 后端「同一 PSO 连续 draw 之间任何变化都不重放」（`gl_backend.md`
 §8.3 / §8.5）—— per-draw 换纹理 / `SetBufferOffset` / `SetBufferRange` / inline constants 全部失效，
@@ -126,9 +126,20 @@ legacy 模拟后端、无修复预期。
 （逐实例颜色/材质在 GL 放不下）+ GL 用户拿不到 per-draw UBO（`DrawItem` 槽）。**现代三端完全不受影响**。
 
 **决策（2026-10-17 用户拍板）**：**暂不处理**（继续 attribute 折入）。
-**若 DG 后续 release 仍未修 → 走「路线 A = patch 本地 DG GL」**（修缓存失效，根治 per-draw UBO，
-进而解放 GL 属性预算 + 用户 UBO 灵活性）。**触发条件** = **DG 发布新 release 版本后**，复测最小复现
-（`test_2quad`-类：同 PSO 两 draw 换纹理/换 UBO offset）；仍复现 ⇒ 启动路线 A。
+
+**⚠️ 2026-10-19 升级：列为 `V7` 候选 + 显式触发条件** —— 用户判断「**已经比较影响到 GL 端的未来实现**」
+（GL 从此只能折入、16 属性预算被烧光、用户拿不到 per-draw UBO）。**不是"fork DG"，而是"先证实、后小补丁"**：
+
+1. **`S0` 探针（先做，≈0.5 天）**：最小复现（同 PSO 两 draw：换纹理 / 换 UBO offset），**坐实**是哪个标志
+   未置脏（`DeviceContextGLImpl.cpp:740` 的 `DynamicBuffersIntact` / `InlineConstantsIntact` / SRB stale）。
+2. **本地小补丁**：在已有本地 DG 源码（本就独立构建 `INSTALL/`）里改，存成 `gl-fix.patch`；验证"修完是否
+   真解锁 per-draw UBO"。
+3. **视补丁量决定形态**：≤ 几行 ⇒ **patch 文件**（build 时 `git apply`，**不 fork**）；需跟踪上游 / 多人用 ⇒
+   **thin fork / 本地分支**；想贡献回上游 ⇒ **PR**（DG 为 **Apache-2.0**，合法合理）。
+4. **暂停条件**：补丁要动 DG **大结构**（非局部标志）⇒ **放弃**，继续 attribute 折入 —— **不要为一个疑似
+   几行的缓存失效 fork 整个 DG**。
+
+**DG 新 release 仍是复测触发**：届时若上游已修 ⇒ 直接升级、删掉本地补丁。
 
 **关联**：`gl_backend.md` §8.3 / §8.5 · 本文件「GPU 剔除与 compute」（B = compute → V7；与路线 A 同属
 「GL 解放 UBO / 走向 GPU-driven」的一组前置）。
