@@ -33,7 +33,7 @@
 
 | # | 项 | 现状 | 备注 |
 |---|---|---|---|
-| **V7.6** | **Sanitizers（ASAN / UBSAN / TSAN）** | 无 | `V6.3` 多线程 + 裸 DG 调用 ⇒ 价值最高的一类 |
+| **V7.6** | **Sanitizers（ASAN / UBSAN / TSAN）** | ✅ **ASAN 已落地（2026-10-19，`C1`）**：`-DASG_SANITIZE=address` + 实测两坑（注解不匹配 / 运行时 DLL）；UBSAN/TSAN 需 clang（未配置） | `V6.3` 多线程 + 裸 DG 调用 ⇒ 价值最高的一类 |
 | **V7.7** | **glTF reader fuzzing** | 无 | libFuzzer harness；解析不可信文件 |
 | **V7.8** | **静态分析 / profiler markers** | 无 | clang-tidy（clang 旁路）+ Tracy/RenderDoc markers |
 | **V7.9** | README quickstart + 截图 | 缺 | 低成本；换机/交接有用 |

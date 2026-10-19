@@ -14,6 +14,24 @@
 
 ---
 
+## [v7 C1] `V7.6` Sanitizers（ASAN）—— CMake 开关 `ASG_SANITIZE` + 实测两个必踩的坑
+
+**日期**：2026-10-19 ｜ **性质**：**构建基建**（不改运行时行为；门禁条数不变 = **116**）。
+
+- **开关**：根 `CMakeLists.txt` 新增 `-DASG_SANITIZE=address`（MSVC）/ `address,undefined` · `thread`（clang）。
+  **必须独立构建目录**（改编译 / 链接选项，不能与普通构建混用）。
+- **实测坑 1（链接）**：预编译的 `DiligentCore.lib` / `SPIRV-Tools.lib` 未插桩 ⇒ `annotate_vector` /
+  `annotate_string` 为 0，而 ASAN 默认设 1 ⇒ **LNK2038 928 处不匹配**。修法 = asg 侧加
+  `/D_DISABLE_VECTOR_ANNOTATION /D_DISABLE_STRING_ANNOTATION`（ASAN 主功能不受影响）。
+- **实测坑 2（运行）**：`clang_rt.asan_dynamic-x86_64.dll` 不在 PATH ⇒ `0xC0000135`。需从 MSVC
+  `bin/Hostx64/x64/` 拷到输出目录（或加 PATH）。
+- **验收**：`.build-asan` 全量单测 **154/154、2726 断言** 通过，无 ASAN 报告。
+- **边界**：ASAN 覆盖 **asg 自身代码**；DG 预编译未插桩 ⇒ 不覆盖 DG 内部。
+
+**说明**：MSVC 仅支持 ASAN；UBSAN / TSAN 需 clang 工具链（未配置，留待需要时）。
+
+---
+
 ## [v6 收官] **条件收官（2026-10-19）—— 活跃剩余 = 0**（剩余项全部按需 / 暂缓 / 待触发）
 
 **日期**：2026-10-19 ｜ **性质**：**文档**（不改代码；门禁条数不变 = **116** = `gpu` **93** + 非 GPU **23**）。

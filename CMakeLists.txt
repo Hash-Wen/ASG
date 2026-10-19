@@ -48,6 +48,37 @@ option(ASG_BUILD_TESTS "Build unit tests" ON)
 # 注：数据桥已整体摘除（v6「桥出局」，2026-10-12），原 `ASG_BUILD_DATA_BRIDGE` 开关已删除。
 
 # ---------------------------------------------------------------------------
+# Sanitizers（V7.6）：ASAN / UBSAN / TSAN
+# ---------------------------------------------------------------------------
+# 用法（**必须独立构建目录**：sanitizer 会改编译/链接选项，不能与普通构建混用）：
+#   cmake --preset default -B .build-asan -DASG_SANITIZE=address \
+#         -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
+#   cmake --build .build-asan --config Debug --target asg_tests
+#   # ⚠️ 运行前把 ASAN 运行时拷到输出目录（否则 0xC0000135）：
+#   #   Copy-Item "$env:VCToolsInstallDir\bin\Hostx64\x64\clang_rt.asan_dynamic-x86_64.dll" .build-asan\bin\Debug\
+#   .build-asan/bin/Debug/asg_tests.exe
+# 可选值：`address`（ASAN）· `address,undefined`（ASAN+UBSAN）· `thread`（TSAN）。
+# ⚠️ **MSVC 只支持 ASAN**（`/fsanitize=address`）；UBSAN / TSAN 需要 clang 工具链。
+# ⚠️ Diligent 是**预编译**（未插桩）⇒ sanitizer 覆盖的是 **asg 自身代码**，不覆盖 DG 内部。
+set(ASG_SANITIZE "" CACHE STRING "Sanitizers: empty | address | address,undefined | thread")
+if(ASG_SANITIZE)
+    if(MSVC)
+        if(NOT ASG_SANITIZE STREQUAL "address")
+            message(FATAL_ERROR "MSVC 仅支持 ASAN（-DASG_SANITIZE=address）；UBSAN/TSAN 请用 clang 工具链")
+        endif()
+        # ⚠️ 预编译的 DiligentCore.lib / SPIRV-Tools.lib 未插桩 ⇒ 它们的 `annotate_vector` /
+        # `annotate_string` 是 0，而 ASAN 默认把 asg 侧设为 1 ⇒ LNK2038 批量不匹配（实测 928 处）。
+        # 关掉 asg 侧的 vector/string 注解即可对齐（ASAN 主功能不受影响）。
+        add_compile_options(/fsanitize=address /Zi /D_DISABLE_VECTOR_ANNOTATION /D_DISABLE_STRING_ANNOTATION)
+        add_link_options(/fsanitize=address)
+    else()
+        add_compile_options(-fsanitize=${ASG_SANITIZE} -fno-omit-frame-pointer -g)
+        add_link_options(-fsanitize=${ASG_SANITIZE})
+    endif()
+    message(STATUS "Sanitizers enabled: ${ASG_SANITIZE}")
+endif()
+
+# ---------------------------------------------------------------------------
 # 外部 glTF 校验器与 shader 资产目录：**已随库**（见 asg_scene_graph/CMakeLists.txt）
 # ---------------------------------------------------------------------------
 # 这两块从伞仓顶层移入库仓：校验用例属于**库自己的判据**（tests 随库），shader 契约资产是
