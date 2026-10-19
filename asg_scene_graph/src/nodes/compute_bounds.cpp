@@ -1,7 +1,10 @@
 #include <asg/nodes/compute_bounds.h>
 
 #include <asg/core/data.h>
+#include <asg/maths/quat.h>
+#include <asg/maths/transform.h> // `instance_matrix` 的 `translate` / `rotate` / `scale`
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/instancing_node.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
 
@@ -11,8 +14,50 @@
 namespace asg
 {
 
+namespace
+{
+// 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省分量 = 单位值；四元数非单位先归一、零 ⇒ 无
+// 旋转）。与 `backend/scene_collect.h::instance_matrix` / 渲染着色器**同一口径** —— 这里内联一份是为了
+// 不把 `nodes` 域耦合到 `backend` 内部头（该公式在仓内已有多处同款副本）。
+mat4 instance_local_matrix(const InstancingNode& node, std::uint32_t index)
+{
+    const vec3 translation = node.translations != nullptr ? (*node.translations)[index] : vec3(0.0f, 0.0f, 0.0f);
+    const vec3 scaling = node.scales != nullptr ? (*node.scales)[index] : vec3(1.0f, 1.0f, 1.0f);
+    quat rotation(0.0f, 0.0f, 0.0f, 1.0f);
+    if (node.rotations != nullptr)
+    {
+        const vec4 q = (*node.rotations)[index];
+        const quat raw(q.x, q.y, q.z, q.w);
+        const float norm = length(raw);
+        if (norm == 1.0f)
+        {
+            rotation = raw;
+        }
+        else if (norm != 0.0f)
+        {
+            rotation = quat(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+        }
+    }
+    return translate(translation) * rotate(rotation) * scale(scaling);
+}
+} // namespace
+
 void ComputeBounds::apply(const Node& node)
 {
+    // 实例化（v6 `V6.5` 收口）：逐实例 `T·R·S` 都参与包围盒（与展开成 N 个 `MatrixTransform` 的
+    // 包围盒一致）——否则"读侧产 `InstancingNode`"后包围盒会漏掉实例铺开的范围。
+    if (const auto* instancing = node.cast<const InstancingNode>())
+    {
+        const std::uint32_t count = instancing->instance_count();
+        const mat4 parent = matrix_stack_.empty() ? mat4{} : matrix_stack_.back();
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            matrix_stack_.push_back(parent * instance_local_matrix(*instancing, i));
+            node.traverse(*this);
+            matrix_stack_.pop_back();
+        }
+        return;
+    }
     if (const auto* transform = node.cast<const MatrixTransform>())
     {
         // 与 collect_draw_children 同款：父世界矩阵左乘本节点局部矩阵（空栈时

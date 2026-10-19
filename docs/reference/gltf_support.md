@@ -81,7 +81,7 @@
 | `cameras[]` | 🟡 | 🟡 | **仅对称 `perspective`**；读侧 `zfar` 必填（缺 ⇒ 忽略该相机）、写侧正交 / 偏心 / 抖动跳过 |
 | 动画 / 蒙皮 / morph | ❌ | ❌ | 源码无解析分支，见 `include/asg/io/gltf.h:222` |
 | `KHR_node_visibility`（节点显隐） | ✅ | ✅ | `visible=false` ⇔ 清 `mask_visible`；`Node::mask` **其余 63 位不落盘** |
-| `EXT_mesh_gpu_instancing`（实例化，**节点级**） | 🟡 | 🟡 | 见 §3.1：读侧**展开**成 N 个 `MatrixTransform`（数据无损、画面正确）；写侧**反向折叠**（≥ 2 个"单子节点且同几何"的变换）。⚠️ **读侧仍产出展开形态**（N 次提交）：`asg::InstancingNode`（`C105`）+ 四端 GPU 实例化渲染（`C106`/`C107`）已就绪，但 glTF 读器**尚未接** `InstancingNode` 产出 —— "读侧产 `InstancingNode`（含自定义 shader 回退策略）"是后续项，见 `planning/instancing.md` §10 |
+| `EXT_mesh_gpu_instancing`（实例化，**节点级**） | 🟡 | 🟡 | 见 §3.1：读侧**展开**成 N 个 `MatrixTransform`（数据无损、画面正确）；写侧**反向折叠**（≥ 2 个"单子节点且同几何"的变换）。✅ **读侧已产 `InstancingNode`（双轨，`C108`）**：单 `Geometry` 且无自定义 shader ⇒ 一个 `InstancingNode`（四端一次提交画 N 实例）；多 primitive / 自定义 shader ⇒ 展开兜底 |
 
 ---
 
@@ -102,7 +102,7 @@
 | `KHR_texture_transform` | 🟡 | ❌ | — | **解析入库**（`Material` 上 7 个通道），**着色层未消费**（评估页 `planning/texture_transform.md`，待拍板 `TT1`~`TT4`） |
 | `KHR_materials_unlit` | 🟡 | ❌ | — | 置 `Material::unlit`，着色层未消费 |
 | `KHR_materials_sheen` | 🟡 | ❌ | — | 因子 / 贴图入库，着色层未消费 |
-| `EXT_mesh_gpu_instancing` | 🟡 | 🟡 | — | v6 `V6.5` **步 1（路线 C）**：读侧按逐实例 `TRANSLATION`/`ROTATION`/`SCALE` **展开**成 N 个 `MatrixTransform`（消掉真实资产的"硬拒"）；**缺失属性 = 单位变换**；写侧**反向折叠**回扩展 + `extensionsUsed`。⚠️ 读侧**仍展开**（N 次提交）：`InstancingNode` 的四端渲染已就绪（`C106`/`C107`），但读器未产出它（见 §2 表）；`_COLOR_0` 等私货属性忽略 |
+| `EXT_mesh_gpu_instancing` | 🟡 | 🟡 | — | v6 `V6.5` **步 1（路线 C）**：读侧按逐实例 `TRANSLATION`/`ROTATION`/`SCALE` **展开**成 N 个 `MatrixTransform`（消掉真实资产的"硬拒"）；**缺失属性 = 单位变换**；写侧**反向折叠**回扩展 + `extensionsUsed`。✅ 读侧**已产 `InstancingNode`**（双轨，`C108`：单几何 + 无自定义 shader）；多 primitive / 自定义 shader 展开兜底；`_COLOR_0` 等私货属性忽略 |
 
 > 写侧扩展**全部进 `extensionsUsed`、一律不进 `extensionsRequired`**（写侧从不产出 `required`）；顺序固定字母序。
 

@@ -598,6 +598,38 @@ bool collect_bounds_rec(const asg::Node& node, const asg::mat4& world, asg::vec3
         }
         return found;
     }
+    // 实例化（v6 `V6.5` 收口）：逐实例 `T·R·S` 都贡献包围盒（与展开成 N 个 MT 一致）——否则实例
+    // 铺开的范围会被漏掉、相机取景过窄。
+    if (const auto* instancing = dynamic_cast<const asg::InstancingNode*>(&node))
+    {
+        const std::uint32_t count = instancing->instance_count();
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const asg::vec3 t =
+                instancing->translations ? (*instancing->translations)[i] : asg::vec3{0.0f, 0.0f, 0.0f};
+            const asg::vec3 s = instancing->scales ? (*instancing->scales)[i] : asg::vec3{1.0f, 1.0f, 1.0f};
+            asg::quat r(0.0f, 0.0f, 0.0f, 1.0f);
+            if (instancing->rotations)
+            {
+                const asg::vec4 q = (*instancing->rotations)[i];
+                const float n = asg::length(asg::quat(q.x, q.y, q.z, q.w));
+                if (n == 1.0f)
+                {
+                    r = asg::quat(q.x, q.y, q.z, q.w);
+                }
+                else if (n != 0.0f)
+                {
+                    r = asg::quat(q.x / n, q.y / n, q.z / n, q.w / n);
+                }
+            }
+            const asg::mat4 child_world = world * (asg::translate(t) * asg::rotate(r) * asg::scale(s));
+            for (const auto& child : instancing->children())
+            {
+                found = collect_bounds_rec(*child, child_world, mn, mx) || found;
+            }
+        }
+        return found;
+    }
     if (const auto* group = dynamic_cast<const asg::Group*>(&node))
     {
         for (const auto& child : group->children())

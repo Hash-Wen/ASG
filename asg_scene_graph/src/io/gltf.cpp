@@ -11,6 +11,7 @@
 #include <asg/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/instancing_node.h> // 读侧双轨产出的 `InstancingNode` ⇒ 直接写出本扩展
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
 #include <asg/state/material.h>
@@ -1386,6 +1387,7 @@ int Builder::build_node(const Node& node)
     const auto* transform = dynamic_cast<const MatrixTransform*>(&node);
     const auto* light = dynamic_cast<const Light*>(&node);
     const auto* camera = dynamic_cast<const Camera*>(&node);
+    const auto* instancing = dynamic_cast<const InstancingNode*>(&node);
 
     // 不支持的节点类型（自研）：warn + 整棵子树跳过（不静默产出空节点）。
     if (group == nullptr && geometry == nullptr && light == nullptr && camera == nullptr)
@@ -1538,8 +1540,75 @@ int Builder::build_node(const Node& node)
         node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
     }
 
-    // 子节点（`Group` 派生，含 `MatrixTransform`）。
-    if (group != nullptr)
+    // 实例化节点（读侧双轨产出的 `InstancingNode`）：逐实例 T/R/S 直接写成本扩展 + `mesh`；
+    // 其"子节点"就是被实例化的唯一 mesh（已由扩展引用）⇒ 不再单独写 children。
+    // 缺省分量按单位值补齐（规范语义，与读侧展开档一致）；无单几何子 / accessor 建失败 ⇒ 退回
+    // 普通组（下方 children 循环照写，不丢数据）。
+    bool wrote_instancing = false;
+    if (instancing != nullptr && instancing->instance_count() > 0u)
+    {
+        const Geometry* shared = nullptr;
+        for (const auto& child : instancing->children())
+        {
+            if (child != nullptr)
+            {
+                if (const auto* candidate = child->cast<const Geometry>(); candidate != nullptr)
+                {
+                    shared = candidate;
+                    break;
+                }
+            }
+        }
+        const std::uint32_t count = instancing->instance_count();
+        if (shared != nullptr)
+        {
+            const int mesh = build_mesh(*shared);
+            auto translations = Vec3Array::create(count, vec3(0.0f, 0.0f, 0.0f));
+            auto rotations = Vec4Array::create(count, vec4(0.0f, 0.0f, 0.0f, 1.0f));
+            auto scales = Vec3Array::create(count, vec3(1.0f, 1.0f, 1.0f));
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                if (instancing->translations)
+                {
+                    (*translations)[i] = (*instancing->translations)[i];
+                }
+                if (instancing->rotations)
+                {
+                    (*rotations)[i] = (*instancing->rotations)[i];
+                }
+                if (instancing->scales)
+                {
+                    (*scales)[i] = (*instancing->scales)[i];
+                }
+            }
+            const int translation_accessor = build_accessor(*translations, false);
+            const int rotation_accessor = build_accessor(*rotations, false);
+            const int scale_accessor = build_accessor(*scales, false);
+            if (mesh >= 0 && translation_accessor >= 0 && rotation_accessor >= 0 && scale_accessor >= 0)
+            {
+                rapidjson::Value attributes(rapidjson::kObjectType);
+                attributes.AddMember("TRANSLATION", rapidjson::Value(translation_accessor), alloc());
+                attributes.AddMember("ROTATION", rapidjson::Value(rotation_accessor), alloc());
+                attributes.AddMember("SCALE", rapidjson::Value(scale_accessor), alloc());
+                rapidjson::Value extension(rapidjson::kObjectType);
+                extension.AddMember("attributes", attributes, alloc());
+                node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
+                node_extensions(index).AddMember(rapidjson::Value(kInstancingExtension, alloc()), extension, alloc());
+                instancing_used_ = true;
+                wrote_instancing = true;
+            }
+        }
+        if (!wrote_instancing)
+        {
+            warn("write_gltf: 节点 {} 的 `InstancingNode` 无法无损写出（无单几何子 / accessor 建失败）⇒ "
+                 "按普通组写出",
+                 index);
+        }
+    }
+
+    // 子节点（`Group` 派生，含 `MatrixTransform`）。`InstancingNode` 成功写出扩展时其 mesh 已由
+    // 扩展引用 ⇒ 不再单独写 children（否则会多写一份"单实例"的 mesh）。
+    if (group != nullptr && !wrote_instancing)
     {
         // 实例化（`EXT_mesh_gpu_instancing`，v6 `V6.5` 步 1）：先看子节点是否是"同一几何的 N 个实例"
         // ⇒ 折回扩展（**读侧展开的逆运算**）。位置在 `children` 之前 ⇒ 成员顺序稳定

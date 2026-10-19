@@ -187,7 +187,7 @@ T2a 用户**不写 VS**，只写 PS。VS→PS 的接口由 asg 提供的结构�
 struct AsgPSInput
 {
     float4 pos    : SV_Position;
-    float2 uv     : TEXCOORD0;   // 原始 UV
+    float2 uv     : TEXCOORD0;   // 材质级 UV（`KHR_texture_transform` 已折入；不一致/多 UV 集时=原始 UV，D107）
     float3 color  : COLOR0;      // 顶点色 × 材质主色（VS 已乘）
     float3 normal : TEXCOORD1;   // 世界空间法线（已用逆转置变换）
     float3 world  : TEXCOORD2;   // 世界空间位置

@@ -14,6 +14,67 @@
 
 ---
 
+## [v6 C110] `KHR_texture_transform` 读侧补全（折进唯一 UV，`TT1` = A 路线）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（`V6.11` 读侧补强 G3；门禁条数不变 = **116**）。
+
+- **现状**：`Material` 的逐通道 `TextureTransform`（7 个通道）此前**已读入**（2026-10-13 P2 审计），但渲染侧
+  **未消费** ⇒ 贴图只铺一格。本次把它**折进几何 UV**（唯一一条 UV）。
+- **折入口径**（`gltf_read.cpp::effective_uv_transform` / `apply_material_uv_transform`）：只在**实际存在的
+  贴图**（该通道有 `image`）之间变换**完全一致**且 `texCoord == 0` 时折入：
+  `uv' = offset + R(rotation)·(scale ⊙ uv)`（绕原点逆时针）；**新建 UV 数组**（不改共享源、新指针天然让顶点
+  缓存键区分）。不一致 / 多 UV 集 ⇒ **warn + 不折**（UV 与原样逐位相同 = 构造性零扰动）。
+- **降级验证**：ToyCar `Fabric` 的 base/normal `[3,3]` 与 occlusion `[1,1]` **不一致** ⇒ 按 `TT3` 不折
+  ⇒ 画面与今日逐位相同（`gpu_rg_toycar_*` / `gpu_msaa_diff_toycar` 全绿）。
+- **验收**：`asg_tests` **153/153**；`toycar` + `gltf_external_validate` **16/16**。
+
+**收尾已完成**：`TT2` = `decisions.md` **`D107`** + `asg_abi.hlsli` / `asg_abi_gl.hlsli` / `asg_psinput.hlsli`
+三处 `uv` 语义注释同步；**Draco primitive** 路径同样折入；**正向单测** `io/gltf.h KHR_texture_transform：
+一致变换折进 UV`（`scale (2,1)` ⇒ 断言 UV == scale ⊙ 原 UV，精确乘法）；写侧不产（`TT4` 只读）。
+
+---
+
+## [v6 C109] 逐实例颜色 + `asg_examples/instancing`（百万实例演示 + CPU 分块剔除）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（`V6.5` 后的能力面；门禁条数不变 = **116**）。
+
+- **逐实例颜色**（`InstancingNode.colors` 可选 `Vec3Array`）：现代三端逐实例属性 `ATTRIB7`，实例缓冲
+  stride **40 → 52**（T/R/S + 颜色 12B）；`colors` 空 ⇒ 打包 `(1,1,1)` ⇒ 着色器乘 1 **逐位不变**
+  （`scene_diff --scene instanced` 四端 `max=0` 不变）。⚠️ GL 端 16 属性顶格 ⇒ **忽略** `colors`（降级单色）。
+- **`asg_examples/instancing`**（程序化，无模型路径）：百万实例 2D 网格立方体场，逐实例 位置/大小/颜色
+  各异；**CPU 分块视锥剔除**（tile + `Node::mask`，`--no-cull` 可 A/B）；`-m` 四端 / `--instances N` /
+  `--threads N` / `--msaa 4` / `--env`（HDR）+ 标题栏实时 FPS（Viewer 内建）；近平面取小常量修复大场景
+  裁剪（`near` 不再随场地尺度放大）。
+- **验收**：`gpu_instancing` 7/7（含 `--expect-draws 1`）；`scene_diff --scene instanced` 四端 `max=0`；
+  `asg_tests` 全量；示例 `-m vk/gl` 冒烟出窗。
+
+**回写**：`nodes/instancing_node.h`（`colors` 口径）· `backend/vertex_layout.h` / `modern_pipeline.cpp`
+（stride + `ATTRIB7`）· `resources/shaders/record_instanced.hlsl`（`inst_c`）· `asg_examples/CMakeLists.txt`。
+
+---
+
+## [v6 C108] `V6.5` 余项：**读侧产 `InstancingNode`（双轨）** —— 实例化资产进主路径拿"一次提交"收益
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（`V6.5` 端到端收口；门禁条数不变 = **116**）。
+
+- **双轨读法**（`gltf_read.cpp`）：`EXT_mesh_gpu_instancing` 不再**一律展开**成 N 个 `MatrixTransform` ——
+  **单 `Geometry` 且无自定义 shader** ⇒ 产**一个 `InstancingNode`**（四端一次提交画 N 实例，拿绘制收益）；
+  其余（多 primitive 的 `Group` / 带自定义 shader）⇒ 展开兜底（`I3`：逐实例属性只喂内置 VS）。
+- **只落原始数组**：`read_instance_attributes` 返回 T/R/S 三数组（不合成矩阵、不归一化四元数），渲染侧
+  在用的时候归一/合成、写出侧原样落盘 ⇒ **round-trip 保真**。
+- **写出**（`gltf.cpp::build_node`）：`InstancingNode` ⇒ 直接写 `mesh` + `attributes` 三 accessor（缺省
+  分量按单位值补齐），跳过 children（mesh 已由扩展引用）；无法无损写出 ⇒ 退回普通组。
+- **包围盒**（`nodes/compute_bounds.cpp` + `scene_diff` / `model_viewer` 的 `collect_bounds_rec`）：逐实例
+  `T·R·S` 都计入（否则实例铺开的范围会漏掉、相机取景过窄）。
+- **验收**：`asg_tests` **153/153**（`io/gltf.h 实例化` 用例改为断言"读回一个 `InstancingNode` + 逐实例
+  T/R/S 合成一致"）；`gltf_external_validate_instancing`（官方校验器）**通过**；`gpu_instancing` **7/7**
+  （四端 `max=0` 不变）。
+
+**回写**：`reference/gltf_support.md`（§2/§3.1 读侧口径）· `planning/instancing.md`（§10 读侧项收口）·
+`planning/roadmap_v6.md`（`V6.5` 余项）· `decisions/backlog.md`（对应条目转已落地）。
+
+---
+
 ## [v6 C107] `V6.5` 步 3（路线 A）**GL 端**：不折入世界矩阵的实例化旁路（`V6.5` 实例化**四端齐**）
 
 **日期**：2026-10-17 ｜ **性质**：**功能（步 3 收口）+ 排障**（门禁条数不变：**116** = `gpu` **93** + 非 GPU **23**）。

@@ -42,8 +42,10 @@
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/maths/mat4.h>
+#include <asg/maths/transform.h> // 实例化节点包围盒：translate / rotate / scale
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/instancing_node.h> // 读侧双轨产出（EXT_mesh_gpu_instancing）
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
 #include <asg/state/image.h>
@@ -120,6 +122,38 @@ bool collect_bounds_rec(const asg::Node& node, const asg::mat4& world, asg::vec3
         for (const auto& child : mt->children())
         {
             found = collect_bounds_rec(*child, child_world, mn, mx) || found;
+        }
+        return found;
+    }
+    // 实例化（读侧双轨产出）：逐实例 `T·R·S` 都贡献包围盒（与展开成 N 个 MT 一致），否则实例铺开的
+    // 范围会被漏掉、相机取景过窄。
+    if (const auto* instancing = dynamic_cast<const asg::InstancingNode*>(&node))
+    {
+        const std::uint32_t count = instancing->instance_count();
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            const asg::vec3 t =
+                instancing->translations ? (*instancing->translations)[i] : asg::vec3{0.0f, 0.0f, 0.0f};
+            const asg::vec3 s = instancing->scales ? (*instancing->scales)[i] : asg::vec3{1.0f, 1.0f, 1.0f};
+            asg::quat r(0.0f, 0.0f, 0.0f, 1.0f);
+            if (instancing->rotations)
+            {
+                const asg::vec4 q = (*instancing->rotations)[i];
+                const float n = asg::length(asg::quat(q.x, q.y, q.z, q.w));
+                if (n == 1.0f)
+                {
+                    r = asg::quat(q.x, q.y, q.z, q.w);
+                }
+                else if (n != 0.0f)
+                {
+                    r = asg::quat(q.x / n, q.y / n, q.z / n, q.w / n);
+                }
+            }
+            const asg::mat4 child_world = world * (asg::translate(t) * asg::rotate(r) * asg::scale(s));
+            for (const auto& child : instancing->children())
+            {
+                found = collect_bounds_rec(*child, child_world, mn, mx) || found;
+            }
         }
         return found;
     }

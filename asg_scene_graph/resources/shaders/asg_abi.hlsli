@@ -18,7 +18,7 @@
 
 struct AsgFragmentIn
 {
-    float2 uv;        // 原始 UV（未做任何 tiling/atlas 变换）
+    float2 uv;        // 材质级 UV（`KHR_texture_transform` 已折入；通道变换不一致 / 多 UV 集时 = 原始 UV）
     float3 color;     // 顶点色 × 材质主色（VS 已乘）
     float3 normal_ws; // 世界空间法线（world 的逆转置变换后结果，未归一化）
     float3 world_pos; // 世界空间位置

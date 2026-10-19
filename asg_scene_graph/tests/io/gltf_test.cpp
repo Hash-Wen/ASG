@@ -38,11 +38,14 @@
 #include <asg/nodes/group.h>
 #include <asg/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
 #include <asg/core/array2d.h> // 纹理测试：UBVec4Array2D（2×2 RGBA8 贴图）
+#include <asg/nodes/instancing_node.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h> // 灯：`KHR_lights_punctual` 的落点类型
 #include <asg/state/material.h>
 
 #include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -724,31 +727,29 @@ TEST_CASE("io/gltf.h 实例化（EXT_mesh_gpu_instancing）：读展开 / 写折
     REQUIRE(doc["accessors"][attributes["TRANSLATION"].GetUint()]["count"].GetUint() == 3u);
     REQUIRE(doc["accessors"][attributes["ROTATION"].GetUint()]["count"].GetUint() == 3u);
 
-    // --- ② 读回：展开成 N 个 `MatrixTransform`（**共享**同一份几何）+ 逐实例矩阵一致 ---
+    // --- ② 读回：**一个 `InstancingNode`**（双轨：单几何 + 无自定义 shader ⇒ 拿"一次提交"收益）---
+    //     逐实例 T/R/S 与源一致；唯一子节点是共享的同一份几何。
     const auto reread = asg::read_gltf(path.string());
     REQUIRE(reread != nullptr);
-    const auto read_group = reread.cast<asg::Group>();
-    REQUIRE(read_group != nullptr);
-    REQUIRE(read_group->children().size() == 3u);
-    const asg::Node* shared = nullptr;
-    for (std::size_t i = 0; i < 3u; ++i)
+    const auto read_instancing = reread.cast<asg::InstancingNode>();
+    REQUIRE(read_instancing != nullptr);
+    REQUIRE(read_instancing->instance_count() == 3u);
+    REQUIRE(read_instancing->children().size() == 1u);
+    REQUIRE(read_instancing->children()[0].cast<asg::Geometry>() != nullptr);
+    REQUIRE(read_instancing->translations != nullptr);
+    REQUIRE(read_instancing->rotations != nullptr);
+    REQUIRE(read_instancing->scales != nullptr);
+    for (std::uint32_t i = 0; i < 3u; ++i)
     {
-        const auto instance = read_group->children()[i].cast<asg::MatrixTransform>();
-        REQUIRE(instance != nullptr);
         const auto source = group->children()[i].cast<asg::MatrixTransform>();
         REQUIRE(source != nullptr);
-        REQUIRE(matrices_close(instance->matrix, source->matrix));
-        REQUIRE(instance->children().size() == 1u);
-        const auto read_geometry = instance->children()[0].cast<asg::Geometry>();
-        REQUIRE(read_geometry != nullptr);
-        if (shared == nullptr)
-        {
-            shared = read_geometry.get(); // 所有实例共享**同一对象**（读侧只 `build_mesh` 一次）
-        }
-        else
-        {
-            REQUIRE(shared == read_geometry.get());
-        }
+        // 合成 `T_i · R_i · S_i` 再与源矩阵比 ⇒ 对四元数符号（q / −q 表示同一旋转）不敏感。
+        const asg::vec3 t = (*read_instancing->translations)[i];
+        const asg::vec4 q = (*read_instancing->rotations)[i];
+        const asg::vec3 s = (*read_instancing->scales)[i];
+        const asg::mat4 composed =
+            asg::translate(t) * asg::rotate(asg::quat(q.x, q.y, q.z, q.w)) * asg::scale(s);
+        REQUIRE(matrices_close(composed, source->matrix));
     }
 
     // --- ③ 折叠稳定 + 确定性：对**读回的树**再写一次 ⇒ 仍是一个节点，且逐字节可重复 ------
@@ -777,9 +778,7 @@ TEST_CASE("io/gltf.h 实例化（EXT_mesh_gpu_instancing）：读展开 / 写折
     }
     const auto required_read = asg::read_gltf(required_path.string());
     REQUIRE(required_read != nullptr);
-    const auto required_group = required_read.cast<asg::Group>();
-    REQUIRE(required_group != nullptr);
-    REQUIRE(required_group->children().size() == 3u);
+    REQUIRE(required_read.cast<asg::InstancingNode>() != nullptr);
     cleanup(required_path);
 
     // --- ⑤ 零扰动：**不得**把普通节点误折成实例化 ------------------------------------
@@ -816,6 +815,77 @@ TEST_CASE("io/gltf.h 实例化（EXT_mesh_gpu_instancing）：读展开 / 写折
 
     cleanup(path);
     cleanup(bin_path);
+}
+
+// `KHR_texture_transform`（`C110`，`TT1` = A 路线）：**一致**的单通道变换折进几何 UV。
+// 造一个"带 baseColorTexture + 单通道变换（scale (2,1)、rotation 0、offset 0)"的资产，
+// 读回断言 UV == scale ⊙ 原 UV（精确乘法）。
+TEST_CASE("io/gltf.h KHR_texture_transform：一致变换折进 UV", "[io][gltf]")
+{
+    const auto path = temp_path("asg_gltf_uv_transform.gltf");
+    const auto bin_path = temp_path("asg_gltf_uv_transform.bin");
+    std::filesystem::remove(path);
+    std::filesystem::remove(bin_path);
+
+    auto box = asg::create_box();
+    auto material = asg::Material::create();
+    auto pixels = asg::UBVec4Array2D::create(2u, 2u);
+    {
+        auto* bytes = reinterpret_cast<std::uint8_t*>(pixels->data());
+        for (std::size_t i = 0; i < 16u; ++i)
+        {
+            bytes[i] = static_cast<std::uint8_t>(64u);
+        }
+    }
+    pixels->properties.format = 37u; // RGBA8_UNORM（同 checker_texture 的 k_rgba8_unorm）
+    material->base_color_image = asg::Image::create(pixels);
+    box->material = material;
+
+    const auto source_uv = box->tex_coord_array.cast<asg::Vec2Array>();
+    REQUIRE(source_uv != nullptr);
+
+    asg::GltfWriteOptions options;
+    REQUIRE(asg::write_gltf(box, path.string(), options));
+
+    // 给 `materials[0].pbrMetallicRoughness.baseColorTexture` 加 `KHR_texture_transform`（scale 2,1）。
+    rapidjson::Document doc = parse_file(path);
+    rapidjson::Document::AllocatorType& alloc = doc.GetAllocator();
+    rapidjson::Value& info = doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"];
+    REQUIRE(info.IsObject());
+    rapidjson::Value scale(rapidjson::kArrayType);
+    scale.PushBack(2.0, alloc);
+    scale.PushBack(1.0, alloc);
+    rapidjson::Value transform(rapidjson::kObjectType);
+    transform.AddMember("scale", scale, alloc);
+    rapidjson::Value extensions(rapidjson::kObjectType);
+    extensions.AddMember("KHR_texture_transform", transform, alloc);
+    info.AddMember("extensions", extensions, alloc);
+    {
+        rapidjson::StringBuffer buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+        doc.Accept(writer);
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out.write(buffer.GetString(), static_cast<std::streamsize>(buffer.GetSize()));
+    }
+
+    const auto reread = asg::read_gltf(path.string());
+    REQUIRE(reread != nullptr);
+    const asg::ref_ptr<asg::Geometry> geometry = reread.cast<asg::Geometry>();
+    REQUIRE(geometry != nullptr);
+    const auto uv = geometry->tex_coord_array.cast<asg::Vec2Array>();
+    REQUIRE(uv != nullptr);
+    REQUIRE(uv->value_count() == source_uv->value_count());
+    for (std::size_t i = 0; i < uv->value_count(); ++i)
+    {
+        const asg::vec2 expected{(*source_uv)[i].x * 2.0f, (*source_uv)[i].y};
+        REQUIRE((*uv)[i].x == expected.x); // ×2 精确
+        REQUIRE((*uv)[i].y == expected.y);
+    }
+
+    cleanup(path);
+    cleanup(bin_path);
+    cleanup(temp_path("asg_gltf_uv_transform_tex0.png"));
 }
 
 TEST_CASE("io/gltf.h 纹理：images/samplers/textures（三形态 + 去重）+ 外部校验判据", "[io][gltf]")

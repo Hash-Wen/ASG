@@ -5,7 +5,7 @@
 //   在 include 展开时重定向——用户 shader 只依赖成员名，两端源码完全相同。
 //
 // 成员语义（§4.1）：
-//   uv       原始 UV
+//   uv       材质级 UV（`KHR_texture_transform` 已折入；不一致 / 多 UV 集时 = 原始 UV）
 //   color    顶点色 × 材质主色（VS 已乘）
 //   normal   世界空间法线（已用 world 的逆转置变换）
 //   world    世界空间位置

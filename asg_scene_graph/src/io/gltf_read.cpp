@@ -36,6 +36,7 @@
 #include <asg/nodes/group.h>
 #include <asg/maths/quat.h>       // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）；节点 TRS 的旋转
 #include <asg/maths/transform.h>  // 节点 TRS ⇒ 局部矩阵（`translate` / `rotate` / `scale`）
+#include <asg/nodes/instancing_node.h> // 读侧双轨：可安全时产 `InstancingNode`（一次提交画 N 实例）
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h> // 根级 `KHR_lights_punctual.lights[]` ⇒ 灯模板
 #include <asg/state/material.h>
@@ -425,6 +426,17 @@ enum class AccessorTarget
     UInt32  // 索引（`UNSIGNED_INT`）
 };
 
+// 逐实例 TRS 的**原始数组**（读侧双轨的共同产物）：`nullptr` = 该分量缺失（规范语义 = 单位变换）。
+// 三个数组直接进 `InstancingNode`（现代/GL 两路在**用的时候**再归一化四元数、合成矩阵），
+// 空组件时由渲染/写出侧按单位值补齐 —— 与 `scene_collect.h::instance_matrix` 同一口径。
+struct InstanceAttributes
+{
+    ref_ptr<Vec3Array> translations; // T（VEC3，可空）
+    ref_ptr<Vec4Array> rotations;    // R（VEC4 四元数，可空）
+    ref_ptr<Vec3Array> scales;       // S（VEC3，可空）
+    std::size_t count = 0u;          // 实例数（三数组的最小 count；0 = 该扩展无效）
+};
+
 class Reader
 {
 public:
@@ -490,11 +502,11 @@ private:
     // 写出器只出 `matrix`（自身往返恒等），但外来资产普遍用 TRS（ToyCar 全 TRS）⇒ 读侧按规范
     // 合成 M = T · R · S（列主序）。字段非法 ⇒ 该分量按默认值 + warn，不中断整棵树。
     void local_matrix(const rapidjson::Value& value, rapidjson::SizeType index, mat4& out);
-    // 逐实例 TRS（`EXT_mesh_gpu_instancing.attributes`）⇒ 逐实例矩阵 `M_i = T_i · R_i · S_i`。
-    // 属性缺省 ⇒ 该分量取单位值（规范语义）；结构非法 / accessor 读不出来 ⇒ false（已 warn），
-    // 调用方按"**该扩展无效**"处理（退回单个实例，不中断整棵树）。
-    bool read_instance_matrices(const rapidjson::Value& extension, rapidjson::SizeType index,
-                               std::vector<mat4>& out);
+    // 逐实例 TRS（`EXT_mesh_gpu_instancing.attributes`）⇒ **原始数组**（T/R/S）。
+    // 属性缺省 ⇒ 该分量留空（渲染/写出侧按单位值补齐）；结构非法 / accessor 读不出来 ⇒ false（已
+    // warn），调用方按"**该扩展无效**"处理（退回单个实例，不中断整棵树）。`out.count == 0` 亦视为无效。
+    bool read_instance_attributes(const rapidjson::Value& extension, rapidjson::SizeType index,
+                                  InstanceAttributes& out);
     // 根级 `extensions.KHR_lights_punctual.lights[]` ⇒ 灯**模板**。
     // 灯资源是**共享**的（多个节点可引用同一盏）⇒ 每个引用节点各 clone 一份：
     // 本引擎的 `Light` 是场景图**节点**（单父），不可能一处挂两处。
@@ -582,28 +594,90 @@ void Reader::local_matrix(const rapidjson::Value& value, rapidjson::SizeType ind
     out = translate(vec3(t[0], t[1], t[2])) * rotate(rotation) * scale(vec3(s[0], s[1], s[2]));
 }
 
-// 挂几何：**有**逐实例矩阵 ⇒ N 个 `MatrixTransform`（各挂**同一份** mesh —— 读侧展开的全部实现，
-// 零渲染改动）；**无** ⇒ 直接挂（= 未使用该扩展时的现状，逐位不变）。
-void add_mesh_or_instances(Group& parent, ref_ptr<Node> mesh, const std::vector<mat4>& matrices)
+// 子树里是否有**自定义 shader**（T1/T2）的几何：有 ⇒ 不能产 `InstancingNode`
+// （`I3`：逐实例属性只喂内置 VS，带自定义 shader 的几何挂实例化会被绘制期 fail-closed 跳过）。
+// glTF 读器本身不产自定义 shader（glTF 无此字段）⇒ 本判定是**防御性**的（将来读器若接外部着色器，
+// 也能自动退回展开档）。
+bool subtree_has_custom_shader(const Node& node)
 {
-    if (matrices.empty())
+    if (const auto* geometry = node.cast<const Geometry>())
     {
-        parent.add_child(mesh);
-        return;
+        return geometry->material != nullptr && !geometry->material->shader.empty();
     }
-    for (const mat4& matrix : matrices)
+    if (const auto* group = node.cast<const Group>())
     {
-        auto instance = MatrixTransform::create();
-        instance->matrix = matrix;
-        instance->add_child(mesh);
-        parent.add_child(instance);
+        for (const auto& child : group->children())
+        {
+            if (child != nullptr && subtree_has_custom_shader(*child))
+            {
+                return true;
+            }
+        }
     }
+    return false;
 }
 
-bool Reader::read_instance_matrices(const rapidjson::Value& extension, rapidjson::SizeType index,
-                                    std::vector<mat4>& out)
+// 逐实例矩阵 `M_i = T_i · R_i · S_i`（缺省分量 = 单位值；四元数非单位先归一、零 ⇒ 无旋转）。
+// 与 `scene_collect.h::instance_matrix` / 渲染着色器**同一口径**（展开兜底与 GPU 合成必须一致）。
+mat4 instance_local_matrix(const InstanceAttributes& attributes, std::size_t i)
 {
-    out.clear();
+    const vec3 t = attributes.translations != nullptr ? (*attributes.translations)[i] : vec3(0.0f, 0.0f, 0.0f);
+    const vec3 s = attributes.scales != nullptr ? (*attributes.scales)[i] : vec3(1.0f, 1.0f, 1.0f);
+    quat r(0.0f, 0.0f, 0.0f, 1.0f);
+    if (attributes.rotations != nullptr)
+    {
+        const vec4 q = (*attributes.rotations)[i];
+        const quat raw(q.x, q.y, q.z, q.w);
+        const float norm = length(raw);
+        if (norm == 1.0f)
+        {
+            r = raw;
+        }
+        else if (norm != 0.0f)
+        {
+            r = quat(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+        }
+    }
+    return translate(t) * rotate(r) * scale(s);
+}
+
+// 产"实例节点"（**双轨**，v6 `V6.5` 收口项）：
+//   · `count == 0` ⇒ 返回 mesh 本身（未用该扩展的现状，逐位不变）；
+//   · 单 `Geometry` **且** 无自定义 shader ⇒ **一个 `InstancingNode`**（四端一次提交画 N 实例，拿绘制
+//     收益；四元数/矩阵在渲染侧按需归一/合成，读侧只落**原始数组** ⇒ round-trip 保真）；
+//   · 其余（多 primitive 的 `Group` / 子树带自定义 shader）⇒ **`Group` 包 N 个 `MatrixTransform`**
+//     （对任何 shader 无条件正确、零渲染改动 —— `I3` 约束下的保底形态；与写出侧 `fold_instancing`
+//     的单几何口径一致，避免 round-trip 丢实例）。
+ref_ptr<Node> make_instance_node(ref_ptr<Node> mesh, const InstanceAttributes& attributes)
+{
+    if (attributes.count == 0u)
+    {
+        return mesh;
+    }
+    if (mesh->cast<const Geometry>() != nullptr && !subtree_has_custom_shader(*mesh))
+    {
+        auto instancing = InstancingNode::create();
+        instancing->translations = attributes.translations;
+        instancing->rotations = attributes.rotations;
+        instancing->scales = attributes.scales;
+        instancing->add_child(mesh);
+        return instancing;
+    }
+    auto group = Group::create();
+    for (std::size_t i = 0; i < attributes.count; ++i)
+    {
+        auto instance = MatrixTransform::create();
+        instance->matrix = instance_local_matrix(attributes, i);
+        instance->add_child(mesh);
+        group->add_child(instance);
+    }
+    return group;
+}
+
+bool Reader::read_instance_attributes(const rapidjson::Value& extension, rapidjson::SizeType index,
+                                      InstanceAttributes& out)
+{
+    out = InstanceAttributes{};
     if (!extension.IsObject() || !extension.HasMember("attributes") || !extension["attributes"].IsObject()
         || extension["attributes"].MemberCount() == 0u)
     {
@@ -711,38 +785,28 @@ bool Reader::read_instance_matrices(const rapidjson::Value& extension, rapidjson
         return false;
     }
 
-    out.reserve(count);
-    bool warned_zero_rotation = false;
-    for (std::size_t i = 0; i < count; ++i)
+    // 只落**原始数组**（不合成矩阵、不归一化）：渲染侧（现代 VS / GL 矩阵整槽 / `ComputeBounds`）
+    // 在用时归一化，写出侧原样落盘 ⇒ round-trip 保真。零四元数在此**只提示一次**（语义 = 无旋转）。
+    if (rotations != nullptr)
     {
-        // 缺省的属性 = **单位变换**（规范语义）：t=(0,0,0) / q=(0,0,0,1) / s=(1,1,1)
-        const vec3 t = translations != nullptr ? (*translations)[i] : vec3(0.0f, 0.0f, 0.0f);
-        const vec3 s = scales != nullptr ? (*scales)[i] : vec3(1.0f, 1.0f, 1.0f);
-        quat r(0.0f, 0.0f, 0.0f, 1.0f);
-        if (rotations != nullptr)
+        for (std::size_t i = 0; i < count; ++i)
         {
             const vec4 q = (*rotations)[i];
-            const quat raw(q.x, q.y, q.z, q.w);
-            const float norm = length(raw);
-            if (norm == 0.0f)
+            if (length(quat(q.x, q.y, q.z, q.w)) == 0.0f)
             {
-                if (!warned_zero_rotation)
-                {
-                    warn("read_gltf: 节点 {} 的 `{}.ROTATION` 含零四元数 ⇒ 该实例按无旋转处理"
-                         "（本提示只出现一次）",
-                         index,
-                         kInstancingExtension);
-                    warned_zero_rotation = true;
-                }
-            }
-            else
-            {
-                // 规范要求单位四元数；非单位先归一，否则 `rotate()` 会带进缩放（同 `local_matrix`）
-                r = norm == 1.0f ? raw : quat(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+                warn("read_gltf: 节点 {} 的 `{}.ROTATION` 含零四元数 ⇒ 该实例按无旋转处理"
+                     "（本提示只出现一次）",
+                     index,
+                     kInstancingExtension);
+                break;
             }
         }
-        out.push_back(translate(t) * rotate(r) * scale(s));
     }
+
+    out.translations = translations;
+    out.rotations = rotations;
+    out.scales = scales;
+    out.count = count;
     return true;
 }
 
@@ -1804,6 +1868,84 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
     return material;
 }
 
+// `KHR_texture_transform` 的**材质级有效变换**（`TT1` = A 路线：折进唯一一条 UV）。
+// 降级口径（`TT3`）：只在**实际存在的贴图**（该通道有 `image`）之间变换**完全一致**且
+// `texCoord == 0` 时折入；否则 `transform` 保持恒等并置 `dropped`（调用方据此 warn 一次）。
+struct EffectiveUv
+{
+    TextureTransform transform;
+    bool dropped = false;
+};
+
+EffectiveUv effective_uv_transform(const Material& material)
+{
+    const TextureTransform* candidates[5] = {&material.base_color_transform, &material.emissive_transform,
+                                             &material.metallic_roughness_transform, &material.occlusion_transform,
+                                             &material.normal_transform};
+    const void* images[5] = {material.base_color_image.get(), material.emissive_image.get(),
+                             material.metallic_roughness_image.get(), material.occlusion_image.get(),
+                             material.normal_image.get()};
+
+    EffectiveUv result;
+    const TextureTransform* chosen = nullptr;
+    bool non_identity_seen = false;
+    for (std::size_t i = 0; i < 5; ++i)
+    {
+        if (images[i] == nullptr)
+        {
+            continue; // 该通道无贴图 ⇒ 不参与
+        }
+        if (candidates[i]->tex_coord != 0u)
+        {
+            // 多套 UV 集（本引擎只有一套）⇒ 一律不折（UV 保持原样）。
+            result.dropped = non_identity_seen || !candidates[i]->is_identity();
+            return result;
+        }
+        if (candidates[i]->is_identity())
+        {
+            continue;
+        }
+        non_identity_seen = true;
+        if (chosen == nullptr)
+        {
+            chosen = candidates[i];
+            result.transform = *chosen;
+        }
+        else if (chosen->offset.x != candidates[i]->offset.x || chosen->offset.y != candidates[i]->offset.y
+                 || chosen->rotation != candidates[i]->rotation || chosen->scale.x != candidates[i]->scale.x
+                 || chosen->scale.y != candidates[i]->scale.y)
+        {
+            // 各通道变换不一致 ⇒ 一条 UV 表达不了 ⇒ 不折（TT3）。
+            result.transform = TextureTransform{};
+            result.dropped = true;
+            return result;
+        }
+    }
+    return result; // 无贴图 / 全恒等 ⇒ 恒等（构造性零扰动）
+}
+
+// 把材质级 UV 变换折进几何 UV：`uv' = offset + R(rotation) · (scale ⊙ uv)`（glTF 规范围绕原点
+// 逆时针）。**新建数组**而非就改源数组（源可能被多个 geometry 共享；且新指针天然让顶点缓存键区分）。
+void apply_material_uv_transform(Geometry& geometry, const TextureTransform& transform)
+{
+    const ref_ptr<Vec2Array> source = geometry.tex_coord_array.cast<Vec2Array>();
+    if (source == nullptr)
+    {
+        return;
+    }
+    const float c = std::cos(transform.rotation);
+    const float s = std::sin(transform.rotation);
+    auto transformed = Vec2Array::create(static_cast<std::uint32_t>(source->value_count()));
+    for (std::size_t i = 0; i < source->value_count(); ++i)
+    {
+        const vec2 uv = (*source)[i];
+        const float sx = uv.x * transform.scale.x;
+        const float sy = uv.y * transform.scale.y;
+        (*transformed)[i] = vec2{transform.offset.x + c * sx - s * sy, transform.offset.y + s * sx + c * sy};
+    }
+    geometry.tex_coord_array = transformed;
+}
+
 ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjson::SizeType primitive_index,
                                          rapidjson::SizeType mesh_index)
 {
@@ -1890,6 +2032,23 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
         && !generate_normals(*geometry, mesh_index, primitive_index))
     {
         return nullptr;
+    }
+    // `KHR_texture_transform`（`TT1` = A 路线）：把**材质级有效 UV 变换**折进几何 UV（唯一一条 UV）。
+    // 默认全恒等 ⇒ 不折（构造性零扰动）；不一致 / 多 UV 集 ⇒ warn + 不折（`TT3`）。
+    if (geometry->material != nullptr && geometry->tex_coord_array != nullptr)
+    {
+        const EffectiveUv effective = effective_uv_transform(*geometry->material);
+        if (effective.dropped)
+        {
+            warn("read_gltf: meshes[{}].primitives[{}] 的 `KHR_texture_transform` 各通道变换不一致或需要多套"
+                 " UV ⇒ 该变换已忽略（UV 保持原样）",
+                 mesh_index,
+                 primitive_index);
+        }
+        if (!effective.transform.is_identity())
+        {
+            apply_material_uv_transform(*geometry, effective.transform);
+        }
     }
     return geometry;
 }
@@ -1978,6 +2137,22 @@ ref_ptr<Geometry> Reader::build_draco_primitive(const rapidjson::Value& primitiv
     if (primitive.HasMember("material") && primitive["material"].IsUint())
     {
         geometry->material = build_material(primitive["material"].GetUint());
+    }
+    // `KHR_texture_transform`（同 `build_primitive`）：材质级有效 UV 变换折进唯一一条 UV。
+    if (geometry->material != nullptr && geometry->tex_coord_array != nullptr)
+    {
+        const EffectiveUv effective = effective_uv_transform(*geometry->material);
+        if (effective.dropped)
+        {
+            warn("read_gltf: meshes[{}].primitives[{}]（Draco）的 `KHR_texture_transform` 各通道不一致或需要"
+                 "多套 UV ⇒ 该变换已忽略（UV 保持原样）",
+                 mesh_index,
+                 primitive_index);
+        }
+        if (!effective.transform.is_identity())
+        {
+            apply_material_uv_transform(*geometry, effective.transform);
+        }
     }
     return geometry;
 }
@@ -2499,8 +2674,8 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     // **外层**（规范 Transformation Order）⇒ 读侧**展开**成 N 个 `MatrixTransform` 子节点，各挂
     // **同一份** mesh（路线 C：零渲染改动，今天就画得对；写出器再反向折叠，见 `io/gltf.cpp`）。
     // ⚠️ 该扩展挂在**有 `mesh` 的**节点上才有意义 ⇒ `mesh` 缺失时只提示、不展开。
-    // 读不出来（结构非法 / accessor 越界）⇒ `instance_matrices` 为空 ⇒ 按**单个实例**处理（已 warn）。
-    std::vector<mat4> instance_matrices;
+    // 读不出来（结构非法 / accessor 越界）⇒ `count == 0` ⇒ 按**单个实例**处理（已 warn）。
+    InstanceAttributes instances;
     if (value.HasMember("extensions") && value["extensions"].IsObject()
         && value["extensions"].HasMember(kInstancingExtension))
     {
@@ -2510,7 +2685,7 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         }
         else
         {
-            read_instance_matrices(value["extensions"][kInstancingExtension], index, instance_matrices);
+            read_instance_attributes(value["extensions"][kInstancingExtension], index, instances);
         }
     }
 
@@ -2635,20 +2810,30 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
             // 规范允许 node 同时有变换与 mesh（写出器自己不出这种形态）⇒ 几何挂到该变换之下
             if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr)
             {
-                add_mesh_or_instances(*transform, geometry, instance_matrices);
+                transform->add_child(make_instance_node(geometry, instances));
             }
         }
     }
     else if (value.HasMember("mesh"))
     {
-        if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr && !instance_matrices.empty())
+        if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr && instances.count > 0u)
         {
-            // 纯几何叶子 + 实例化：原形态是 `Geometry` 叶子**本身**（挂不了兄弟）⇒ 包一层 `Group`
-            // 承载 N 个实例（节点自身无 TRS ⇒ 无需额外变换层；该节点的 `children` 也挂在这一层下）。
-            auto plain = Group::create();
-            add_mesh_or_instances(*plain, geometry, instance_matrices);
-            node = plain;
-            group = plain;
+            // 纯几何叶子 + 实例化：节点本身 = 产出的实例节点（`InstancingNode` 或 `Group` 包 N 个 MT）。
+            // ⚠️ 若该节点**还有 children**，则包一层 `Group` 让实例与 children **平级**（children 不被
+            // 实例化）；无 children 时**不**多套一层（否则写出会多出一个冗余 node）。
+            auto instance_node = make_instance_node(geometry, instances);
+            if (value.HasMember("children") && value["children"].IsArray() && !value["children"].Empty())
+            {
+                auto plain = Group::create();
+                plain->add_child(instance_node);
+                node = plain;
+                group = plain;
+            }
+            else
+            {
+                node = instance_node;
+                group = instance_node.cast<Group>(); // 供下方 children 循环（此处无 children）
+            }
         }
         else
         {
