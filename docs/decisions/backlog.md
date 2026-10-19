@@ -191,12 +191,13 @@ legacy 模拟后端、无修复预期。
 （GL 从此只能折入、16 属性预算被烧光、用户拿不到 per-draw UBO）。**不是"fork DG"，而是"先证实、后小补丁"**：
 
 1. ~~**`S0` 探针（先做，≈0.5 天）**~~ ✅ **已完成（2026-10-19，`C22`）= `asg_verification/dg_gl_replay_probe`**。
-   **结果推翻了本条的原始前提**：GL 在 **graphics 路径**上**三项全好** ——
-   P1（同 PSO 改 per-draw cbuffer offset）· P2（切换 PSO）· P3（换绑纹理，两个 SRB），四端全 `ok`。
-   ⚠️ **真正异常的是 compute 的 UAV 换绑**（`compute_probe` P2：同 PSO 两次 dispatch、只换 UAV，
-   GL 第二次仍写第一个缓冲）⇒ **限制是 compute 专属**，不是"GL 整体不重放 per-draw 状态"。
-   ⇒ **本条的目标改为"修 compute 的 UAV 换绑"**（它影响 GPU 剔除每帧换可见缓冲）；
-   "解放 GL 属性额度"这条理由**不再成立**（graphics 本来就能用 per-draw 数据）。
+   **结果推翻了整条前提**：四端（含 **GL**）在 **graphics 与 compute** 上都**正确重放**逐 draw /
+   逐 dispatch 的资源绑定 —— P1（cbuffer offset）· P2（切 PSO）· P3（换纹理，两 SRB）·
+   **P4（compute 换 UAV，两 SRB）** 全 `ok`。
+   ⚠️ **重要更正**：先前 `compute_probe` P2 报"GL 换 UAV 不生效"是**探针缺 `WaitForIdle`** 的误判
+   （未同步时 d3d11/gl 过、vk/d3d12 挂 —— 正好是读回时序问题的指纹）。
+   ⇒ **本条（DG GL patch / `V7.4`）可以关闭**：没有需要修的"不重放" bug。
+   GL 侧真正待验证的只剩 **indirect draw 是否可用**（`V7.2` 补 GL 的前置，另测）。
 2. **本地小补丁**：在已有本地 DG 源码（本就独立构建 `INSTALL/`）里改，存成 `gl-fix.patch`；验证"修完是否
    真解锁 per-draw UBO"。
 3. **视补丁量决定形态**：≤ 几行 ⇒ **patch 文件**（build 时 `git apply`，**不 fork**）；需跟踪上游 / 多人用 ⇒

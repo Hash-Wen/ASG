@@ -247,12 +247,17 @@
 | **P1** 同 PSO、只改 per-draw cbuffer **offset**（0 → 256） | ✅ | ✅ | ✅ | ✅ |
 | **P2** 两次 draw **切换 PSO**（A→B） | ✅ | ✅ | ✅ | ✅ |
 | **P3** 同 PSO、**换绑纹理**（两个 SRB，white→black） | ✅ | ✅ | ✅ | ✅ |
+| **P4** **compute**：同 PSO 两次 dispatch、只换 UAV（两 SRB + 每次 `SetPipelineState`） | ✅ | ✅ | ✅ | ✅ |
 
-- **结论（推翻 `gl_backend.md` §8.3 的旧口径）**：GL 在**graphics 路径**上**会**重放 per-draw 状态。
-  ⚠️ 真正异常的是 **compute 的 UAV 换绑**（`compute_probe` 的 P2 实测：同 PSO 两次 dispatch、只换 UAV，
-  GL 第二次仍写第一个缓冲）⇒ **限制是 compute 专属，不是"GL 整体不重放"**。
-- **对 `V7.4` 的影响**：原本"改 DG 源码修 per-draw 重放"的**前提不成立**（graphics 本来就好）。
-  值得修的是 **compute 的 UAV 换绑**（影响 GPU 剔除每帧换可见缓冲）—— `V7.4` 的目标改为这一项。
+- **结论（推翻 `gl_backend.md` §8.3 的旧口径）**：**四端在 graphics 与 compute 上都会正确重放
+  逐 draw / 逐 dispatch 的资源绑定**。GL 没有任何"不重放"问题。
+- **⚠️ 重要更正**：先前 `compute_probe` 的 P2（"GL 换两次 UAV 第二次不生效"）是**探针自身的 bug**——
+  它在 `CopyBuffer` 到 staging 后**没有 `WaitForIdle` 就 `MapBuffer`**，D3D12/VK 上读回的是 dispatch
+  之前的内容。本次 P4 加上同步后，**四端全绿**。
+  （P4 的中间结果还留下一个反证：未加同步时**d3d11/gl 过、vk/d3d12 挂** —— 恰好说明问题在读回时序，
+  而不是绑定重放。）
+- **对 `V7.4` 的影响**：**"改 DG 源码修 per-draw 重放"整条前提不成立** ⇒ `V7.4`（DG patch）
+  **可以关闭**。GL 侧真正待验证的只剩 **indirect draw 是否可用**（那是 `V7.2` 补 GL 的前置，另测）。
 - **踩坑记录**（探针编写）：`CopyTexture` 读回会把 RT 转成 `COPY_SOURCE` 并结束 render pass ⇒
   后续再画**必须重新 `SetRenderTargets`**（否则 VK 在 `PrepareForDraw` 断言）；`TextureData` 收的是
   **子资源指针**（`&sub`）不是引用。

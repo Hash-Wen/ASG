@@ -721,7 +721,7 @@ if(BUILD_TESTING)
     foreach(_replay_backend d3d11 d3d12 gl vk)
         add_test(NAME gpu_dg_replay_${_replay_backend}
                  COMMAND $<TARGET_FILE:dg_gl_replay_probe> -m ${_replay_backend}
-                         --expect P1=ok,P2=ok,P3=ok)
+                         --expect P1=ok,P2=ok,P3=ok,P4=ok)
     endforeach()
     set_tests_properties(gpu_dg_replay_d3d11 gpu_dg_replay_d3d12 gpu_dg_replay_gl gpu_dg_replay_vk
                          PROPERTIES LABELS gpu TIMEOUT 300)

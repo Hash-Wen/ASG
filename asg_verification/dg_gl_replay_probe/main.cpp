@@ -132,6 +132,20 @@ float4 ps_tex(VSOut input) : SV_Target0
 )";
 
 //--------------------------------------------------------------------------
+// P4 的 CS：把常量 7 写满 `g_out`。用来判定"两次 dispatch 之间换 UAV 有没有生效"：
+//   换绑生效 ⇒ 第二个缓冲 = 7；未生效 ⇒ 第二个缓冲仍是初始值 0（第二次又写回第一个缓冲）。
+//--------------------------------------------------------------------------
+const char* k_cs_source = R"(
+RWStructuredBuffer<uint> g_out;
+
+[numthreads(1, 1, 1)]
+void cs_main(uint3 id : SV_DispatchThreadID)
+{
+    g_out[id.x] = 7u;
+}
+)";
+
+//--------------------------------------------------------------------------
 // 设备创建（参数逐项照抄 src/backend/render_engine.cpp，与 instancing_probe / compute_probe 同源）
 //--------------------------------------------------------------------------
 bool create_device(Backend backend, void* native_window, RefCntAutoPtr<IRenderDevice>& device,
@@ -545,9 +559,112 @@ bool run(Backend backend)
             }
         }
 
+        // ================= P4：**compute** —— 同 PSO 两次 dispatch、只换 UAV =================
+        // 这与 graphics 的 P3 同款手法（两个 SRB + 每次 dispatch 前重设 PSO），用来判定
+        // `compute_probe` P2 的失败是 DG 真 bug 还是探针写法问题。
+        bool p4 = false;
+        {
+            ShaderCreateInfo cs_ci;
+            cs_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+            cs_ci.Desc.Name = "probe CS";
+            cs_ci.Desc.ShaderType = SHADER_TYPE_COMPUTE;
+            cs_ci.Desc.UseCombinedTextureSamplers = True; // GL 必需（同 S0 结论）
+            cs_ci.Source = k_cs_source;
+            cs_ci.EntryPoint = "cs_main";
+            RefCntAutoPtr<IShader> cs;
+            device->CreateShader(cs_ci, &cs);
+
+            ComputePipelineStateCreateInfo cpso_ci;
+            cpso_ci.PSODesc.Name = "probe compute PSO";
+            // `g_out` 每个 SRB 各绑一份 ⇒ MUTABLE（STATIC 在建 SRB 时必须已绑）。
+            cpso_ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
+            cpso_ci.pCS = cs;
+            RefCntAutoPtr<IPipelineState> cpso;
+            device->CreateComputePipelineState(cpso_ci, &cpso);
+
+            constexpr Uint32 k_elems = 4;
+            auto make_uav = [&](const char* name) -> RefCntAutoPtr<IBuffer>
+            {
+                BufferDesc bd;
+                bd.Name = name;
+                bd.Size = k_elems * sizeof(Uint32);
+                bd.Usage = USAGE_DEFAULT;
+                bd.BindFlags = BIND_UNORDERED_ACCESS;
+                bd.Mode = BUFFER_MODE_STRUCTURED;
+                bd.ElementByteStride = sizeof(Uint32);
+                RefCntAutoPtr<IBuffer> buffer;
+                device->CreateBuffer(bd, nullptr, &buffer);
+                return buffer;
+            };
+            auto uav1 = make_uav("probe uav 1");
+            auto uav2 = make_uav("probe uav 2");
+
+            BufferDesc st_desc2;
+            st_desc2.Name = "probe uav staging";
+            st_desc2.Size = k_elems * sizeof(Uint32);
+            st_desc2.Usage = USAGE_STAGING;
+            st_desc2.BindFlags = BIND_NONE;
+            st_desc2.CPUAccessFlags = CPU_ACCESS_READ;
+            RefCntAutoPtr<IBuffer> uav_staging;
+            device->CreateBuffer(st_desc2, nullptr, &uav_staging);
+
+            if (cpso && uav1 && uav2 && uav_staging)
+            {
+                auto make_srb = [&](IBuffer* buffer) -> RefCntAutoPtr<IShaderResourceBinding>
+                {
+                    RefCntAutoPtr<IShaderResourceBinding> srb;
+                    cpso->CreateShaderResourceBinding(&srb, true);
+                    BufferViewDesc vd;
+                    vd.ViewType = BUFFER_VIEW_UNORDERED_ACCESS;
+                    RefCntAutoPtr<IBufferView> view;
+                    buffer->CreateView(vd, &view);
+                    if (srb && view)
+                    {
+                        srb->GetVariableByName(SHADER_TYPE_COMPUTE, "g_out")->Set(view);
+                    }
+                    return srb;
+                };
+                auto srb1 = make_srb(uav1);
+                auto srb2 = make_srb(uav2);
+                if (srb1 && srb2)
+                {
+                    const DispatchComputeAttribs dispatch{1, 1, 1};
+                    context->SetPipelineState(cpso);
+                    context->CommitShaderResources(srb1, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context->DispatchCompute(dispatch);
+                    // 与 graphics 路径同样的"重设同一 PSO"（`compute_probe` 里也试过）。
+                    context->SetPipelineState(cpso);
+                    context->CommitShaderResources(srb2, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context->DispatchCompute(dispatch);
+
+                    // ⚠️ D3D12/VK 上 `CopyBuffer` + `MapBuffer`（staging）**不会**自动等 GPU 完成
+                    // ⇒ 必须先 `WaitForIdle`，否则读回的是"dispatch 之前"的内容（实测会误判成
+                    //   "换绑没生效"）。这里等的是**探针的一次性读回**，不是渲染循环里的每帧同步。
+                    context->WaitForIdle();
+                    context->CopyBuffer(uav2, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, uav_staging, 0,
+                                        k_elems * sizeof(Uint32), RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context->WaitForIdle();
+                    void* mapped = nullptr;
+                    context->MapBuffer(uav_staging, MAP_READ, MAP_FLAG_NONE, mapped);
+                    const Uint32 first = mapped != nullptr ? *static_cast<const Uint32*>(mapped) : 0u;
+                    context->UnmapBuffer(uav_staging, MAP_READ);
+
+                    const bool passed = first == 7u;
+                    std::printf("[probe][%s] P4-compute-uav-rebind: uav2[0]=%u (expect 7) => %s  [two SRBs, "
+                                "PSO re-set]\n",
+                                backend_name(backend), first, passed ? "ok" : "fail");
+                    p4 = passed;
+                }
+            }
+            if (!p4)
+            {
+                std::printf("[probe][%s] P4-compute-uav-rebind: 未通过或初始化失败\n", backend_name(backend));
+            }
+        }
+
         g_result = std::string("P1=") + (p1 ? "ok" : "fail") + ",P2=" + (p2 ? "ok" : "fail") + ",P3="
-                   + (p3 ? "ok" : "fail");
-        ok = p1 && p2 && p3;
+                   + (p3 ? "ok" : "fail") + ",P4=" + (p4 ? "ok" : "fail");
+        ok = p1 && p2 && p3 && p4;
     }
 
     if (window != nullptr)
