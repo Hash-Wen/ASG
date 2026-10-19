@@ -1,0 +1,32 @@
+# ASG clang-tidy 配置（v7 `V7.8` 静态分析）
+#
+# 定位 = **补充 MSVC 的检查**（本项目主用 MSVC）：只开"能抓真 bug / 明显隐患"的组，
+# 不引入风格债（`readability-*` 默认关 —— 风格由 clang-format / AGENTS.md 管）。
+#
+# 用法（`nodes` / `core` 等**不依赖 DG** 的文件可直接跑；`backend` 需 DG 头）：
+#   clang-tidy asg_scene_graph/src/nodes/instancing_node.cpp -- \
+#       -std=c++20 -I asg_scene_graph/include -I asg_scene_graph/src
+#   # backend 文件追加：
+#   #   -I $env:DILIGENT_INSTALL_DIR/include/DiligentCore
+#
+# ⚠️ 需要 `compile_commands.json` 才能"全局跑"（VS 生成器不产；用 Ninja/clang-cl 配置时
+#    `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`）。当前按"单文件手动给 flags"的方式使用。
+
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  modernize-use-nullptr,
+  modernize-use-override,
+  modernize-use-equals-default,
+  modernize-use-equals-delete
+
+WarningsAsErrors: ''
+HeaderFilterRegex: '(include|src)/asg/.*'
+FormatStyle: none
+
+# 已知的、对本项目**不适用**的检查（有理由，不盲从）：
+CheckOptions:
+  # `performance-enum-size`：asg 刻意按"值对齐 glTF / Vulkan"选底层类型，不按取值范围压。
+  - key: performance-enum-size.IgnoreExplicitUnderlyingType
+    value: '1'

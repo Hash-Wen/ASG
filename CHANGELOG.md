@@ -14,6 +14,20 @@
 
 ---
 
+## [v7 C3] `V7.8` 静态分析 —— `.clang-tidy` 配置（profiler markers 待做）
+
+**日期**：2026-10-19 ｜ **性质**：**质量基建**（不改运行时；门禁条数不变 = **117**）。
+
+- **`.clang-tidy`**：只开"抓真 bug"的组（`bugprone-*` / `performance-*` / `modernize-use-nullptr|override|equals-*`），
+  风格类（`readability-*`）默认关（风格由 clang-format / `AGENTS.md` 管）；`HeaderFilterRegex` 限定 `asg`。
+- **跑法**（无 `compile_commands.json` 时按单文件给 flags；`nodes` / `core` 域不依赖 DG）：
+  `clang-tidy <file>.cpp -- -std=c++20 -I asg_scene_graph/include -I asg_scene_graph/src`
+- **实测**：`asg_scene_graph/src/nodes/*.cpp` 全域 **0 warning**（当前干净）。
+- **待做**：**profiler markers**（DG `BeginDebugGroup` / `InsertDebugLabel`）—— 触热路径且需 RenderDoc
+  目视验证，留待有 GPU 抓帧环境时做。
+
+---
+
 ## [v7 C2] `V7.7` glTF reader fuzzing —— 便携变异驱动（`gltf_fuzz`），门禁 116 → **117**
 
 **日期**：2026-10-19 ｜ **性质**：**质量基建**（新增 1 条非 GPU 门禁）。
