@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -47,6 +48,10 @@ public:
     // 绑定**输入**缓冲（默认资源名 `g_in`；可选 —— 契约只**必含** `g_out`）。同样是结构化数组。
     // 典型用途：GPU 剔除的 CS 读实例数据、写可见列表。
     bool bind_srv(const ref_ptr<const Data>& buffer, const char* name = "g_in");
+
+    // 绑定**常量缓冲**（默认资源名 `g_params`；可选）。`size` 需与实际 cbuffer 一致（建议 16 字节对齐）。
+    // 每次 dispatch 前若参数变化，重新调用即可（会重建 cbuffer + SRB）。
+    bool bind_uniform(const void* data, std::size_t size, const char* name = "g_params");
 
     // 在引擎的立即上下文上派发；返回是否成功。
     bool dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);

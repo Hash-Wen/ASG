@@ -14,6 +14,19 @@
 
 ---
 
+## [v7 C9] `V7.2` 步 2（一）—— `ComputePass::bind_uniform`（cull 参数 cbuffer）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
+
+- `ComputePass` 新增 **`bind_uniform(data, size, name = "g_params")`**：cull 的 CS 需要 **视锥平面 + 实例总数**
+  等参数，走 cbuffer（`BIND_UNIFORM_BUFFER`；⚠️ DG 里 cbuffer 的标志名是 `BIND_UNIFORM_BUFFER`，
+  不是 `BIND_CONSTANT_BUFFER`，实测踩过）。
+- SRB 构建 `build_srb()` 现在按 **UAV（必需）/ SRV / cbuffer（均可选）** 三项绑定。
+- **验收**：库编译 0 error（`asgd.dll` 16:31）。
+- **下一步**：步 2（二）= `InstancingNode` → `Array<vec4>`（3N）+ 可见索引/计数 `Array<uint32_t>`。
+
+---
+
 ## [v7 C8] `V7.2` 步 1 —— `ComputePass::bind_srv`（compute 读结构化缓冲）
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。

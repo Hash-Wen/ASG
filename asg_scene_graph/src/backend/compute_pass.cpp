@@ -28,9 +28,11 @@ struct ComputePass::Impl
     Diligent::RefCntAutoPtr<Diligent::IBufferView> uav_view;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> srv_buf;
     Diligent::RefCntAutoPtr<Diligent::IBufferView> srv_view;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> uniform_buf;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
     std::string uav_name = "g_out";
     std::string srv_name = "g_in";
+    std::string uniform_name = "g_params";
     bool legacy_gl = false;
     std::uint32_t group_x = 1;
     std::uint32_t group_y = 1;
@@ -65,6 +67,14 @@ struct ComputePass::Impl
             if (auto* in_var = srb->GetVariableByName(Diligent::SHADER_TYPE_COMPUTE, srv_name.c_str()))
             {
                 in_var->Set(srv_view);
+            }
+        }
+        if (uniform_buf != nullptr)
+        {
+            // 可选：`g_params`（cbuffer）。shader 未声明时不报错。
+            if (auto* u_var = srb->GetVariableByName(Diligent::SHADER_TYPE_COMPUTE, uniform_name.c_str()))
+            {
+                u_var->Set(uniform_buf);
             }
         }
         return true;
@@ -229,6 +239,38 @@ bool ComputePass::bind_srv(const ref_ptr<const Data>& buffer, const char* name)
     impl_->srv_view = view;
     impl_->srv_name = name;
     // 若 UAV 已绑则立即重建 SRB；否则等 `bind_uav` 时一并绑（顺序无关）。
+    if (impl_->uav_view != nullptr)
+    {
+        return impl_->build_srb();
+    }
+    return true;
+}
+
+bool ComputePass::bind_uniform(const void* data, std::size_t size, const char* name)
+{
+    if (impl_ == nullptr || impl_->pso == nullptr || data == nullptr || size == 0u)
+    {
+        return false;
+    }
+
+    Diligent::BufferDesc desc;
+    desc.Name = name;
+    desc.Size = size;
+    desc.Usage = Diligent::USAGE_DEFAULT;
+    desc.BindFlags = Diligent::BIND_UNIFORM_BUFFER; // DG 的 cbuffer 绑定标志名（不是 BIND_CONSTANT_BUFFER）
+    Diligent::BufferData init;
+    init.pData = const_cast<void*>(data);
+    init.DataSize = size;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+    impl_->device->CreateBuffer(desc, &init, &buffer);
+    if (!buffer)
+    {
+        error("[compute] CreateBuffer(CB '{}') failed", name);
+        return false;
+    }
+
+    impl_->uniform_buf = buffer;
+    impl_->uniform_name = name;
     if (impl_->uav_view != nullptr)
     {
         return impl_->build_srb();
