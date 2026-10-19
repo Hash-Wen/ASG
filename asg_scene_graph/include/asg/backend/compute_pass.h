@@ -44,6 +44,10 @@ public:
     // 返回是否成功（未初始化 / 视图创建失败 ⇒ false）。
     bool bind_uav(const ref_ptr<Data>& buffer, const char* name = "g_out");
 
+    // 绑定**输入**缓冲（默认资源名 `g_in`；可选 —— 契约只**必含** `g_out`）。同样是结构化数组。
+    // 典型用途：GPU 剔除的 CS 读实例数据、写可见列表。
+    bool bind_srv(const ref_ptr<const Data>& buffer, const char* name = "g_in");
+
     // 在引擎的立即上下文上派发；返回是否成功。
     bool dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
 

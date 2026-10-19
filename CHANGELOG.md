@@ -14,6 +14,19 @@
 
 ---
 
+## [v7 C8] `V7.2` 步 1 —— `ComputePass::bind_srv`（compute 读结构化缓冲）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
+
+- `ComputePass` 新增 **`bind_srv(const ref_ptr<const Data>&, name = "g_in")`**：UAV 之外的**输入**缓冲
+  （GPU 剔除的 CS 读实例数据、写可见列表）。契约仍只**必含** `g_out` ⇒ 没声明 `g_in` 时不报错。
+- SRB 构建收敛到 `Impl::build_srb()`：每次改绑重建（DG 禁覆盖 mutable 绑定），GL 的"每次重建 PSO"
+  也统一在这里处理。
+- **验收**：库编译 0 error（`asgd.dll` 16:08）。
+- **下一步**：步 2 = 实例 SSBO（`InstancingNode` → `Data`）+ cull 参数。
+
+---
+
 ## [v7 C7] `V7.1` 帧内 compute pass + `last_compute_dispatches()`
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。

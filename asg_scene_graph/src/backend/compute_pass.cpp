@@ -26,11 +26,49 @@ struct ComputePass::Impl
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> uav;
     Diligent::RefCntAutoPtr<Diligent::IBufferView> uav_view;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> srv_buf;
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> srv_view;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
+    std::string uav_name = "g_out";
+    std::string srv_name = "g_in";
     bool legacy_gl = false;
     std::uint32_t group_x = 1;
     std::uint32_t group_y = 1;
     std::uint32_t group_z = 1;
+
+    // 重建 SRB（DG 禁止覆盖 mutable 绑定 ⇒ 每次改绑都重建）。UAV 必需；SRV 可选（契约只必含 `g_out`）。
+    bool build_srb()
+    {
+        if (uav_view == nullptr || pso == nullptr)
+        {
+            return false;
+        }
+        if (legacy_gl && !create_pso())
+        {
+            return false;
+        }
+        srb.Release();
+        pso->CreateShaderResourceBinding(&srb, true);
+        if (!srb)
+        {
+            return false;
+        }
+        auto* out_var = srb->GetVariableByName(Diligent::SHADER_TYPE_COMPUTE, uav_name.c_str());
+        if (out_var == nullptr)
+        {
+            return false;
+        }
+        out_var->Set(uav_view);
+        if (srv_view != nullptr)
+        {
+            // 可选：shader 没用 `g_in` 时不报错（契约只要求 `g_out`）。
+            if (auto* in_var = srb->GetVariableByName(Diligent::SHADER_TYPE_COMPUTE, srv_name.c_str()))
+            {
+                in_var->Set(srv_view);
+            }
+        }
+        return true;
+    }
 
     bool create_pso()
     {
@@ -133,31 +171,68 @@ bool ComputePass::bind_uav(const ref_ptr<Data>& buffer, const char* name)
         return false;
     }
 
-    // ⚠️ **GL：每次绑 UAV 重建 PSO** —— `S0` 实测：GL 对同 PSO 的 UAV/SRB 换绑**不重放**，
-    // 连"重设同一 PSO"也救不回来（探针 P2）。每 dispatch 一份 PSO 是 GL 上唯一稳妥形态；
-    // 现代三端复用同一 PSO（只重建 SRB，规避 DG "mutable 变量不可覆盖"）。
-    if (impl_->legacy_gl && !impl_->create_pso())
-    {
-        return false;
-    }
-
-    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
-    impl_->pso->CreateShaderResourceBinding(&srb, true);
-    if (!srb)
-    {
-        return false;
-    }
-    auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_COMPUTE, name);
-    if (var == nullptr)
+    impl_->uav = uav;
+    impl_->uav_view = view;
+    impl_->uav_name = name;
+    // GL 的"每次绑 UAV 重建 PSO"在 `build_srb()` 里统一处理（`S0` 实测：GL 不重放 UAV/SRB 换绑）。
+    if (!impl_->build_srb())
     {
         error("[compute] SRB variable '{}' not found (契约要求声明 `g_out`)", name);
         return false;
     }
-    var->Set(view);
+    return true;
+}
 
-    impl_->uav = uav;
-    impl_->uav_view = view;
-    impl_->srb = srb;
+bool ComputePass::bind_srv(const ref_ptr<const Data>& buffer, const char* name)
+{
+    if (impl_ == nullptr || impl_->pso == nullptr || buffer == nullptr)
+    {
+        return false;
+    }
+    const std::uint64_t size = buffer->data_size();
+    const std::uint32_t stride = buffer->stride();
+    if (size == 0u || stride == 0u || buffer->data_pointer() == nullptr)
+    {
+        return false;
+    }
+
+    Diligent::BufferDesc desc;
+    desc.Name = name;
+    desc.Size = size;
+    desc.Usage = Diligent::USAGE_IMMUTABLE; // 输入缓冲：创建时一次上传
+    desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+    desc.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+    desc.ElementByteStride = stride;
+    Diligent::BufferData init;
+    init.pData = const_cast<void*>(buffer->data_pointer());
+    init.DataSize = size;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> srv_buffer;
+    impl_->device->CreateBuffer(desc, &init, &srv_buffer);
+    if (!srv_buffer)
+    {
+        error("[compute] CreateBuffer(SRV '{}') failed", name);
+        return false;
+    }
+
+    Diligent::BufferViewDesc view_desc;
+    view_desc.Name = name;
+    view_desc.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> view;
+    srv_buffer->CreateView(view_desc, &view);
+    if (!view)
+    {
+        error("[compute] CreateView(SRV '{}') failed", name);
+        return false;
+    }
+
+    impl_->srv_buf = srv_buffer;
+    impl_->srv_view = view;
+    impl_->srv_name = name;
+    // 若 UAV 已绑则立即重建 SRB；否则等 `bind_uav` 时一并绑（顺序无关）。
+    if (impl_->uav_view != nullptr)
+    {
+        return impl_->build_srb();
+    }
     return true;
 }
 
