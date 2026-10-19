@@ -115,6 +115,11 @@ struct DgContext
     // **值类型**（同 `sync_interval`）—— 它在引擎初始化时定死，各路径构造时抄一份自己的成员即可。
     // 消费方 = 现代路径的预热段；**GL 路径显式忽略**（理由见 `render_settings.h` 的语义说明）。
     std::uint32_t upload_budget_per_frame = 0;
+
+    // v7 `V7.2`：**GPU 剔除**（`RenderSettings::gpu_cull`；`false` = 关闭 = 现状）。
+    // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。
+    // 消费方 = `ModernPath`；GL 路径恒不生效（不重放 SRV/UAV 绑定）。
+    bool gpu_cull = false;
 };
 
 } // namespace asg

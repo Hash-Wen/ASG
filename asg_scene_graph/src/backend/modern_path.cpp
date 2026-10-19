@@ -54,6 +54,8 @@ ModernPath::ModernPath(const DgContext& dg_context) :
 {
     bench_ = std::getenv("ASG_BENCH") != nullptr;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
+    // v7 `V7.2`：GPU 剔除开关（`RenderSettings::gpu_cull`，默认关 ⇒ 既有场景零扰动）。
+    gpu_cull_enabled_ = dg_context.gpu_cull;
 
     if (dg_context.worker_contexts != nullptr)
     {
@@ -88,9 +90,6 @@ void ModernPath::report_bench()
 
 bool ModernPath::create()
 {
-    // v7 `V7.2`：GPU 剔除开关（临时口径：环境变量；默认 **关** ⇒ 既有场景零扰动）。
-    // 后续可接 `RenderSettings`（需要同步登记 config 块与门禁）。
-    gpu_cull_enabled_ = std::getenv("ASG_GPU_CULL") != nullptr;
     if (initialized_)
     {
         return true;

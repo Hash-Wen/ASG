@@ -234,6 +234,23 @@
 
 ---
 
+## [v7 C19] `V7.2` 收口 —— GPU 剔除改成 `RenderSettings::gpu_cull` + 新门禁 `gpu_cull_diff`（117 → **118**）
+
+**日期**：2026-10-19 ｜ **性质**：**功能 + 质量基建**。
+
+- **删掉环境变量**：`ASG_GPU_CULL` 彻底移除（不该用环境变量做功能开关）。
+- **正规开关**：`RenderSettings::gpu_cull`（配置块 `"render"` 段，键 `gpu_cull`，默认 `false` = 零扰动）⇒
+  经 `DgContext::gpu_cull` 下发到 `ModernPath`（与 `upload_budget_per_frame` 同一条链路）。
+- **示例**：`instancing --gpu-cull` 改走 `WindowTraits::render_settings`（与 `--msaa` 同款），不再 `_putenv_s`。
+- **`scene_diff --gpu-cull`**：把开关透传给离屏引擎（GL 自动走属性档 ⇒ **"现代端 GPU 剔除 vs GL 属性档"
+  的跨实现对拍正是该能力的判据**）。
+- **新门禁 `gpu_cull_diff`**：`--scene instanced --backends vk,d3d12,d3d11,gl --expect-draws 1 --views 3
+  --gpu-cull` ⇒ **Passed（9.1s）**；与既有 `gpu_instancing_diff`（不开开关 = 属性档）互补。
+- **相机手感**（`instancing` 示例）：`zoom_scale 3.0`（每格 ×0.7）+ `zoom_min_distance_ratio 0.001`
+  —— 大场景（启动距离 ≈720）原来要滚 44 格才贴近，现在约 13 格。
+
+---
+
 ## [v7 C1] `V7.6` Sanitizers（ASAN）—— CMake 开关 `ASG_SANITIZE` + 实测两个必踩的坑
 
 **日期**：2026-10-19 ｜ **性质**：**构建基建**（不改运行时行为；门禁条数不变 = **116**）。

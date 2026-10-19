@@ -137,6 +137,9 @@ struct Options
     // v6 V6.4（MSAA）：离屏靶采样数（1 = 关闭，默认）。只支持 1 / 4 两档；后端不支持时引擎
     // 自行回落并告警，落盘/比较照常 —— 但脚本侧要断言"确实 4×"时请读 `engine.sample_count()`。
     uint32_t sample_count = 1;
+    // v7 `V7.2`：GPU 剔除（`RenderSettings::gpu_cull`）。GL 端不采纳（自动走属性档），
+    // 因此本开关下"现代端 GPU 剔除 vs GL 属性档"的逐像素对拍**正是**该能力的判据。
+    bool gpu_cull = false;
     int modern_tol = 3;          // 现代三端同源档：逐通道最大差（≤ 3/255）
     int gl_tol = 8;              // GL↔VK 跨实现档：单像素差阈值（统计超限占比用）
     double gl_over_ratio = 0.02; // GL↔VK 允许的超限像素占比（默认 2%，实测校准）
@@ -317,6 +320,8 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
         std::max(command_line.value(opts.worker_threads, {"--threads"}), std::int64_t{0}));
     opts.sample_count = static_cast<uint32_t>(
         std::max(command_line.value(static_cast<std::int64_t>(opts.sample_count), {"--msaa"}), std::int64_t{1}));
+    // v7 `V7.2`：GPU 剔除开关（现代三端；GL 自动走属性档）。
+    opts.gpu_cull = command_line.has({"--gpu-cull"});
     opts.modern_tol = static_cast<int>(
         std::max(command_line.value(opts.modern_tol, {"--modern-tol"}), std::int64_t{0}));
     opts.gl_tol = static_cast<int>(std::max(command_line.value(opts.gl_tol, {"--gl-tol"}), std::int64_t{0}));
@@ -2327,7 +2332,7 @@ int main(int argc, char* argv[])
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
         // v6 V6.16（X6）：设置走配置链的 `"render"` 段（`Settings::set` = 整段替换该层）。
         auto render_settings = asg::Settings::create();
-        render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count});
+        render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count, .gpu_cull = opts.gpu_cull});
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
                                                  static_cast<uint32_t>(opts.worker_threads), render_settings))
         {

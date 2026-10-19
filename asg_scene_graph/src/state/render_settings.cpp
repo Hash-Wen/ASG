@@ -14,6 +14,7 @@ void RenderSettings::read(Input& input)
     input.read("sample_count", sample_count);
     input.read("prep_workers", prep_workers);
     input.read("upload_budget_per_frame", upload_budget_per_frame);
+    input.read("gpu_cull", gpu_cull);
 }
 
 void RenderSettings::write(Output& output) const
@@ -22,6 +23,7 @@ void RenderSettings::write(Output& output) const
     output.write("sample_count", sample_count);
     output.write("prep_workers", prep_workers);
     output.write("upload_budget_per_frame", upload_budget_per_frame);
+    output.write("gpu_cull", gpu_cull);
 }
 
 } // namespace asg

@@ -327,17 +327,12 @@ int main(int argc, char* argv[])
     const bool no_cull = command_line.has({"--no-cull"});
     // v7 `V7.2`：GPU 剔除（compute cull + `DrawIndexedIndirect`；**仅现代三端**）。
     // 通过环境变量交给 `ModernPath::create()`（临时口径，后续接 `RenderSettings`）。
-    if (command_line.has({"--gpu-cull"}))
+    // v7 `V7.2`：GPU 剔除（`RenderSettings::gpu_cull`；**仅现代三端**）。
+    bool gpu_cull = command_line.has({"--gpu-cull"});
+    if (gpu_cull && backend == asg::RenderEngine::Backend::OpenGL)
     {
-        if (backend == asg::RenderEngine::Backend::OpenGL)
-        {
-            asg::warn("[instancing] --gpu-cull 在 GL 上不可用（DG 不重放 SRV/UAV 绑定）⇒ 退回逐实例属性档");
-        }
-        else
-        {
-            _putenv_s("ASG_GPU_CULL", "1");
-            asg::info("[instancing] GPU culling ON (compute cull + indirect draw)");
-        }
+        asg::warn("[instancing] --gpu-cull 在 GL 上不可用（DG 不重放 SRV/UAV 绑定）⇒ 退回逐实例属性档");
+        gpu_cull = false;
     }
     std::uint32_t tile_size = 64;
     if (const auto text = command_line.value({"--tile-size"}))
@@ -411,11 +406,15 @@ int main(int argc, char* argv[])
     viewer->window_traits().backend = backend;
     viewer->window_traits().title = "instancing";
     viewer->window_traits().num_worker_threads = worker_threads;
-    if (msaa > 1)
+    if (msaa > 1 || gpu_cull)
     {
         auto render_settings = asg::Settings::create();
-        render_settings->set(asg::RenderSettings{.sample_count = msaa});
+        render_settings->set(asg::RenderSettings{.sample_count = msaa, .gpu_cull = gpu_cull});
         viewer->window_traits().render_settings = render_settings;
+        if (gpu_cull)
+        {
+            asg::info("[instancing] GPU culling ON (compute cull + indirect draw)");
+        }
     }
 
     auto view = asg::View::create(camera, scene);

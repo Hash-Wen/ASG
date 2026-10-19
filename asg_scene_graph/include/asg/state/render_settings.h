@@ -68,6 +68,14 @@ struct ASG_API RenderSettings
     //     ⇒ 剪细分批只会让重建次数变多（GL 侧剩余成本归 `M5`）；GL 上的额度被显式忽略并记一条日志。
     uint32_t upload_budget_per_frame = 0;
 
+    // **GPU 剔除**（v7 `V7.2`，现代三端）：`InstancingNode` 的可见性由 compute 决定 ——
+    // cull CS 写可见索引、args CS 写 `DrawIndexedIndirect` 参数，VS 用 `SV_InstanceID` 索引 SSBO。
+    //   `false` = **关闭** —— 默认，零扰动（走逐实例顶点属性档）；
+    //   `true`  = 开启（需 `InstancingNode` + **索引**几何；缺一即自动退回属性档）。
+    // ⚠️ **GL 路径不生效**：DG GL 不按 draw 重放 SRV/UAV 绑定（`gl_backend.md` §8.3 实测），
+    //    故 GL 一律走属性档并记一条日志（同 `upload_budget_per_frame` 的处理方式）。
+    bool gpu_cull = false;
+
     // 配置块的编解码（`HasReadWrite` 自动分发；定义在 `src/state/render_settings.cpp`）。
     // ⚠️ 键缺失 = 保持成员现值（`Input::read` 先 match 再读，值约定 §4.2 第 3 条）⇒ 直接以
     //    成员作入参即天然实现"缺失 = 保持块内默认值"。

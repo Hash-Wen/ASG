@@ -240,6 +240,10 @@ struct RenderEngine::Impl
     // 装配 DgContext 时读到的就是生效值。
     std::uint32_t upload_budget_per_frame_ = 0;
 
+    // v7 `V7.2`：**生效**的 GPU 剔除开关（`RenderSettings::gpu_cull`；默认 false = 零扰动）。
+    // 下发时机同 `upload_budget_per_frame_`：`initialize*` 早于 `create_*` ⇒ 装配 DgContext 时读到生效值。
+    bool gpu_cull_ = false;
+
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
 
@@ -670,6 +674,8 @@ struct RenderEngine::Impl
         // v6 V6.3 M3b：分帧额度（值拷贝；路径构造时抄走自己的成员）。四端都下发 —— **是否采纳
         // 由路径自己决定**：现代路径采纳，GL 路径显式忽略（理由见 `render_settings.h`）。
         dg_context.upload_budget_per_frame = upload_budget_per_frame_;
+        // v7 `V7.2`：GPU 剔除（路径构造期抄走；GL 路径不采纳）。
+        dg_context.gpu_cull = gpu_cull_;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
         initialized = true;
@@ -759,6 +765,8 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // v6 V6.3 M3b：分帧额度（`0` = 不限 = 默认 = 现状）。**必须在下方 create_* 之前**（
     // `create_traversal` 装配 DgContext 时读它，路径构造期抄走）。
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
+    // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
+    impl_->gpu_cull_ = settings_block.gpu_cull;
 
     bool ok = false;
     switch (impl_->backend)
@@ -872,6 +880,8 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->prep_pool.set_workers(settings_block.prep_workers);
     // v6 V6.3 M3b：分帧额度（同窗口路径；`0` = 不限 = 默认）。早于下方 create_*（同窗口路径）。
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
+    // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
+    impl_->gpu_cull_ = settings_block.gpu_cull;
 
     bool ok = false;
     switch (impl_->backend)

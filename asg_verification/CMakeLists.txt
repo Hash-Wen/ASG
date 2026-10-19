@@ -568,6 +568,16 @@ if(BUILD_TESTING)
     gpu_case(gpu_instancing_diff_gl --scene instanced --backends vk,gl
              --out ${_scene_diff_out}/instancing-diff-gl)
 
+    # v7 `V7.2`「GPU 剔除」（2026-10-19）—— 现代三端 = compute cull + `DrawIndexedIndirect` +
+    #   SSBO 驱动 VS；**GL 不采纳**（DG 不重放 SRV/UAV 绑定）⇒ 继续走逐实例属性档。
+    #   ⇒ 这里的 **`gl vs vk` 跨实现对拍就是该能力的判据**：剔除判据写错（误剔 / 漏剔 /
+    #   可见索引错位 / args 没写对）都会让现代端偏离 GL 基线；而"四端同时静默退化成属性档"
+    #   由下面的 `--expect-draws 1` 兜（属性档也是 1 次提交，故真正兜底的是画面对拍）。
+    #   ⚠️ 不开本开关的**同场景回归**由上面的 `gpu_instancing_diff` 覆盖（= 属性档），两条互补。
+    gpu_case(gpu_cull_diff --scene instanced --backends vk,d3d12,d3d11,gl
+             --expect-draws 1 --views 3 --gpu-cull
+             --out ${_scene_diff_out}/gpu-cull-diff)
+
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
     set(_rg_scenes materials transform grid)
