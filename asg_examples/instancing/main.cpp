@@ -14,6 +14,7 @@
 //   instancing --instances 10000000     # 实例数（默认 1,000,000，可到千万）
 //   instancing --tile-size 128          # 分块边长（默认 64：块越大 draw 越少、剔除越粗）
 //   instancing --no-cull                # 关剔除（单 InstancingNode，1 次 draw）
+//   instancing --gpu-cull               # GPU 剔除（现代三端：compute cull + DrawIndexedIndirect）
 //   instancing --threads 4              # worker 线程数（现代三端；GL 忽略）
 //   instancing --msaa 4                 # 4× MSAA
 //   instancing --env sky.hdr            # HDR 环境（等距柱状 2:1）+ --env-intensity N
@@ -324,6 +325,20 @@ int main(int argc, char* argv[])
     const auto env_path = command_line.value({"--env"});
     const auto env_intensity_text = command_line.value({"--env-intensity"});
     const bool no_cull = command_line.has({"--no-cull"});
+    // v7 `V7.2`：GPU 剔除（compute cull + `DrawIndexedIndirect`；**仅现代三端**）。
+    // 通过环境变量交给 `ModernPath::create()`（临时口径，后续接 `RenderSettings`）。
+    if (command_line.has({"--gpu-cull"}))
+    {
+        if (backend == asg::RenderEngine::Backend::OpenGL)
+        {
+            asg::warn("[instancing] --gpu-cull 在 GL 上不可用（DG 不重放 SRV/UAV 绑定）⇒ 退回逐实例属性档");
+        }
+        else
+        {
+            _putenv_s("ASG_GPU_CULL", "1");
+            asg::info("[instancing] GPU culling ON (compute cull + indirect draw)");
+        }
+    }
     std::uint32_t tile_size = 64;
     if (const auto text = command_line.value({"--tile-size"}))
     {

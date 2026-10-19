@@ -14,6 +14,26 @@
 
 ---
 
+## [v7 C15] `V7.2` 步 5（一）—— GPU 剔除预热段 + 示例开关（**已知问题：启用后 segfault**）
+
+**日期**：2026-10-19 ｜ **性质**：**功能（未完成）**（默认关闭；门禁条数不变 = **117**）。
+
+- **`ModernPath::prepare_gpu_cull`**（阶段 1e，立即 context）：按 `InstancingNode*` 建/复用
+  实例 SSBO（`build_instance_gpu_data`）+ 可见缓冲（N+8）+ args 缓冲 + 两个 `ComputePass`；
+  每帧算 6 个视锥平面（Reverse-Z：`-w≤x≤w` / `-w≤y≤w` / `0≤z≤w`）→ dispatch cull → dispatch args。
+- **开关**：`ASG_GPU_CULL=1`（临时口径，默认 **关** ⇒ 既有场景零扰动）；示例
+  `asg_examples/instancing --gpu-cull`（GL 上 warn 并退回属性档）。
+- **`ComputePass`** 补 `bind_uav_view` / `bind_srv_view`（外部 DG 视图）——避免 `bind_uav(Data)` 每次
+  新建缓冲、导致 cull 写的和 VS 读的不是同一块内存。
+- **prewarm**：SSBO 档 PSO 的 per-material SRB 也要预热（否则录制期未命中 ⇒ draw 被跳过）。
+- **✅ 示例可跑**：`instancing --gpu-cull -m d3d12 --no-cull --instances 100000` 连跑 9 秒 **无任何
+  DG 错误**（cull/args dispatch 与 `DrawIndexedIndirect` 都成功）。
+- **❌ 已知问题**：`ASG_GPU_CULL=1 ctest -R gpu_instancing_diff` ⇒ **SEGFAULT**（scene_diff 离屏路径）。
+  示例（窗口路径）正常、离屏路径崩溃 ⇒ 下一步要定位的差异点（离屏与窗口的 target/命令流差异）。
+- **回退**：默认关闭 ⇒ 不影响任何既有门禁（`gpu_instancing` 7/7 仍绿）。
+
+---
+
 ## [v7 C14] `V7.2` 步 4（二）—— 录制端：SSBO 绑定 + `DrawIndexedIndirect`
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（默认无效；门禁条数不变 = **117**）。

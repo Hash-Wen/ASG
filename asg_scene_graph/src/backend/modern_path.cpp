@@ -8,12 +8,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <set>
 #include <thread>
 #include <utility>
 
+#include "instance_data.h" // v7 V7.2：实例数据 GPU 打包（`build_instance_gpu_data`）
 #include "material_util.h"
 #include "prep_pool.h"
 #include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
@@ -86,6 +88,9 @@ void ModernPath::report_bench()
 
 bool ModernPath::create()
 {
+    // v7 `V7.2`：GPU 剔除开关（临时口径：环境变量；默认 **关** ⇒ 既有场景零扰动）。
+    // 后续可接 `RenderSettings`（需要同步登记 config 块与门禁）。
+    gpu_cull_enabled_ = std::getenv("ASG_GPU_CULL") != nullptr;
     if (initialized_)
     {
         return true;
@@ -357,6 +362,15 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 if (item.instancing != nullptr && shader_name(geometry).empty())
                 {
                     prewarm_material_srb(path, pipeline_->pso_instanced(two_sided, transparent), geometry);
+                    // v7 `V7.2`：GPU 剔除档是**又一份 PSO**（SSBO 驱动 VS）⇒ 其 SRB 也要预热，
+                    // 否则录制期 `material_srb(Pass::Record)` 未命中 ⇒ 该 draw 被跳过。
+                    if (gpu_cull_enabled_)
+                    {
+                        if (auto* ssbo_pso = pipeline_->pso_instanced_ssbo(two_sided, transparent))
+                        {
+                            prewarm_material_srb(path, ssbo_pso, geometry);
+                        }
+                    }
                 }
             }
         }
@@ -441,6 +455,10 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             geometry_cache_->ensure_instances(*item.instancing);
         }
     }
+
+    // 阶段 1e（v7 `V7.2`）：**GPU 剔除** —— 建/复用实例 SSBO + 可见缓冲 + args，并在**立即 context**
+    // 上 dispatch cull + args（形态 A：cull 与 draw 同 context ⇒ 无需跨 context 同步/无 fence 停顿）。
+    prepare_gpu_cull(items, input.view_proj);
 
     const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
@@ -538,6 +556,221 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     return true;
 }
 
+// v7 `V7.2`：GPU 剔除的每实例组资源（键 = `InstancingNode*`；数据静态时只建一次）。
+struct ModernPath::GpuCullResources
+{
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> instance_buffer;   // 每实例 3×vec4
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> instance_srv;  // `g_instances`
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> visible_buffer;    // [0..N-1] 索引 + [N] 计数
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_uav;   // cull 的 `g_out`
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_srv;   // args 的 `g_count`
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> args_buffer;       // 5×uint
+    Diligent::RefCntAutoPtr<Diligent::IBufferView> args_uav;
+    asg::ref_ptr<ComputePass> cull_pass;
+    asg::ref_ptr<ComputePass> args_pass;
+    GpuCullData data{};
+    std::uint32_t instance_count = 0u;
+    std::uint32_t index_count = 0u;
+};
+
+const GpuCullData* ModernPath::gpu_cull_of(const InstancingNode* node) const
+{
+    if (node == nullptr)
+    {
+        return nullptr;
+    }
+    const auto it = gpu_cull_cache_.find(node);
+    return it != gpu_cull_cache_.end() ? &it->second->data : nullptr;
+}
+
+void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj)
+{
+    if (!gpu_cull_enabled_ || device_ == nullptr || context_ == nullptr)
+    {
+        return;
+    }
+
+    // 视锥平面（Reverse-Z + ZeroToOne：-w<=x<=w、-w<=y<=w、0<=z<=w）。行向量组合法（Gribb-Hartmann）。
+    const asg::mat4& m = view_proj;
+    const auto row = [&m](int r) {
+        return asg::vec4{m.value[0][r], m.value[1][r], m.value[2][r], m.value[3][r]};
+    };
+    const asg::vec4 r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
+    asg::vec4 planes[6] = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2, r2};
+    for (asg::vec4& p : planes)
+    {
+        const float len = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        if (len > 1e-8f)
+        {
+            p.x /= len;
+            p.y /= len;
+            p.z /= len;
+            p.w /= len;
+        }
+    }
+
+    for (const DrawGeometry& item : items)
+    {
+        if (item.instancing == nullptr || item.geometry == nullptr || item.geometry->indices == nullptr)
+        {
+            continue; // 只支持**索引**几何（`DrawIndexedIndirect`）
+        }
+        const std::uint32_t count = item.instancing->instance_count();
+        if (count == 0u)
+        {
+            continue;
+        }
+
+        auto& slot = gpu_cull_cache_[item.instancing];
+        if (slot == nullptr)
+        {
+            auto res = std::make_unique<GpuCullResources>();
+            res->instance_count = count;
+            res->index_count = static_cast<std::uint32_t>(item.geometry->indices->value_count());
+
+            // ① 实例数据（每实例 3×vec4）→ SRV
+            const auto instance_data = build_instance_gpu_data(*item.instancing);
+            if (instance_data == nullptr)
+            {
+                continue;
+            }
+            Diligent::BufferDesc ib;
+            ib.Name = "asg.gpu_cull.instances";
+            ib.Size = instance_data->data_size();
+            ib.Usage = Diligent::USAGE_IMMUTABLE;
+            ib.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+            ib.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+            ib.ElementByteStride = static_cast<Diligent::Uint32>(instance_data->stride());
+            Diligent::BufferData ib_init;
+            ib_init.pData = instance_data->data_pointer();
+            ib_init.DataSize = instance_data->data_size();
+            device_->CreateBuffer(ib, &ib_init, &res->instance_buffer);
+            if (!res->instance_buffer)
+            {
+                continue;
+            }
+            Diligent::BufferViewDesc iv;
+            iv.Name = "asg.gpu_cull.instances.srv";
+            iv.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+            res->instance_buffer->CreateView(iv, &res->instance_srv);
+            if (!res->instance_srv)
+            {
+                continue;
+            }
+
+            // ② 可见列表 + 计数（N + 8 个 uint）
+            Diligent::BufferDesc vb;
+            vb.Name = "asg.gpu_cull.visible";
+            vb.Size = (static_cast<Diligent::Uint64>(count) + 8u) * sizeof(std::uint32_t);
+            vb.Usage = Diligent::USAGE_DEFAULT;
+            vb.BindFlags = Diligent::BIND_UNORDERED_ACCESS | Diligent::BIND_SHADER_RESOURCE;
+            vb.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+            vb.ElementByteStride = sizeof(std::uint32_t);
+            device_->CreateBuffer(vb, nullptr, &res->visible_buffer);
+            if (!res->visible_buffer)
+            {
+                continue;
+            }
+            Diligent::BufferViewDesc uv;
+            uv.Name = "asg.gpu_cull.visible.uav";
+            uv.ViewType = Diligent::BUFFER_VIEW_UNORDERED_ACCESS;
+            res->visible_buffer->CreateView(uv, &res->visible_uav);
+            Diligent::BufferViewDesc sv;
+            sv.Name = "asg.gpu_cull.visible.srv";
+            sv.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+            res->visible_buffer->CreateView(sv, &res->visible_srv);
+            if (!res->visible_uav || !res->visible_srv)
+            {
+                continue;
+            }
+
+            // ③ indirect args（5×uint）
+            Diligent::BufferDesc ab;
+            ab.Name = "asg.gpu_cull.args";
+            ab.Size = 5u * sizeof(std::uint32_t);
+            ab.Usage = Diligent::USAGE_DEFAULT;
+            ab.BindFlags = Diligent::BIND_UNORDERED_ACCESS | Diligent::BIND_INDIRECT_DRAW_ARGS;
+            ab.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+            ab.ElementByteStride = sizeof(std::uint32_t);
+            device_->CreateBuffer(ab, nullptr, &res->args_buffer);
+            if (!res->args_buffer)
+            {
+                continue;
+            }
+            Diligent::BufferViewDesc av;
+            av.Name = "asg.gpu_cull.args.uav";
+            av.ViewType = Diligent::BUFFER_VIEW_UNORDERED_ACCESS;
+            res->args_buffer->CreateView(av, &res->args_uav);
+            if (!res->args_uav)
+            {
+                continue;
+            }
+
+            // ④ 两趟 compute
+            res->cull_pass = ComputePass::create_internal(device_, context_, "asg_cull_cs.hlsl", false);
+            res->args_pass = ComputePass::create_internal(device_, context_, "asg_indirect_args_cs.hlsl", false);
+            if (!res->cull_pass || !res->args_pass)
+            {
+                asg::error("[gpu_cull] compute pass 创建失败 ⇒ 本实例组退回逐实例属性档");
+                continue;
+            }
+
+            res->data.instance_data_srv = res->instance_srv;
+            res->data.visible_srv = res->visible_srv;
+            res->data.args_buffer = res->args_buffer;
+            res->data.instance_count = count;
+            slot = std::move(res);
+        }
+
+        GpuCullResources& res = *slot;
+
+        // 每帧：计数清零（`[N]`）→ cull → args
+        const std::uint32_t zero = 0u;
+        context_->UpdateBuffer(res.visible_buffer,
+                               static_cast<Diligent::Uint64>(res.instance_count) * sizeof(std::uint32_t),
+                               sizeof(std::uint32_t), &zero, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+        struct CullParams
+        {
+            asg::vec4 planes[6];
+            std::uint32_t instance_count;
+            std::uint32_t pad[3];
+        };
+        CullParams cull_params{};
+        for (int p = 0; p < 6; ++p)
+        {
+            cull_params.planes[p] = planes[p];
+        }
+        cull_params.instance_count = res.instance_count;
+        if (!res.cull_pass->bind_uav_view(res.visible_uav, "g_out")
+            || !res.cull_pass->bind_srv_view(res.instance_srv, "g_in")
+            || !res.cull_pass->bind_uniform(&cull_params, sizeof(cull_params), "CullParams")
+            || !res.cull_pass->dispatch((res.instance_count + 63u) / 64u, 1, 1))
+        {
+            asg::error("[gpu_cull] cull dispatch 失败 ⇒ 本组退回属性档");
+            gpu_cull_cache_.erase(item.instancing);
+            continue;
+        }
+
+        struct ArgsParams
+        {
+            std::uint32_t count_index;
+            std::uint32_t index_count;
+            std::uint32_t start_index;
+            std::uint32_t base_vertex;
+        };
+        const ArgsParams args_params{res.instance_count, res.index_count, 0u, 0u};
+        if (!res.args_pass->bind_uav_view(res.args_uav, "g_out")
+            || !res.args_pass->bind_srv_view(res.visible_srv, "g_count")
+            || !res.args_pass->bind_uniform(&args_params, sizeof(args_params), "IndirectParams")
+            || !res.args_pass->dispatch(1, 1, 1))
+        {
+            asg::error("[gpu_cull] args dispatch 失败 ⇒ 本组退回属性档");
+            gpu_cull_cache_.erase(item.instancing);
+        }
+    }
+}
+
 bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeometry& item, size_t block,
                            size_t slot, Diligent::IPipelineState*& current_pso)
 {
@@ -568,6 +801,12 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     // （阶段 1d）建齐，这里只查（worker 不建资源、不写缓存）—— 未命中（未预热到 / 逐实例数据已变）
     // 即跳过该 draw，与顶点缓冲的 `M3b` 口径一致。
     const bool instanced = item.instancing != nullptr;
+    // v7 `V7.2`：GPU 剔除载荷优先取本路径的每帧缓存（`prepare_gpu_cull` 产出）。
+    const GpuCullData* gpu_cull = item.gpu_cull;
+    if (gpu_cull == nullptr && item.instancing != nullptr)
+    {
+        gpu_cull = gpu_cull_of(item.instancing);
+    }
     Diligent::IBuffer* instance_buffer = nullptr;
     Diligent::IPipelineState* pso = nullptr;
     if (instanced)
@@ -576,7 +815,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         {
             return false;
         }
-        if (item.gpu_cull != nullptr)
+        if (gpu_cull != nullptr)
         {
             // v7 `V7.2`：SSBO 驱动档 —— 逐实例数据走 `g_instances`、索引走 `g_visible`，
             // **不需要槽 1 的实例顶点缓冲**（可见实例数由 GPU 的 indirect args 决定）。
@@ -633,7 +872,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     pipeline_->set_draw_item_offset(srb, path_index, block, slot);
 
     // v7 `V7.2`：SSBO 驱动档的两个 DYNAMIC 变量（必须在 `CommitShaderResources` **之前**设）。
-    if (item.gpu_cull != nullptr)
+    if (gpu_cull != nullptr)
     {
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_instances"))
         {
@@ -679,7 +918,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         }
         ctx->SetIndexBuffer(idx_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         // v7 `V7.2`：GPU 剔除档 —— 一次 `DrawIndexedIndirect`，可见实例数由 args 缓冲（GPU 写）决定。
-        if (item.gpu_cull != nullptr && item.gpu_cull->args_buffer != nullptr)
+        if (gpu_cull != nullptr && gpu_cull->args_buffer != nullptr)
         {
             Diligent::DrawIndexedIndirectAttribs indirect;
             indirect.pAttribsBuffer = item.gpu_cull->args_buffer;

@@ -49,6 +49,12 @@ public:
     // 典型用途：GPU 剔除的 CS 读实例数据、写可见列表。
     bool bind_srv(const ref_ptr<const Data>& buffer, const char* name = "g_in");
 
+    // **外部视图**绑定（`Diligent::IBufferView*` 转 `void*`；保持公共头不暴露 DG 类型）。
+    // 用途：同一 GPU 缓冲既要被 compute 写（UAV）、又要被 graphics 读（SRV）时，避免 `bind_uav(Data)`
+    // 每调用一次就新建一份缓冲（那样两边不是同一块内存）。GPU 剔除路径就靠这两个入口。
+    bool bind_uav_view(void* uav_view, const char* name = "g_out");
+    bool bind_srv_view(void* srv_view, const char* name = "g_in");
+
     // 绑定**常量缓冲**（默认资源名 `g_params`；可选）。`size` 需与实际 cbuffer 一致（建议 16 字节对齐）。
     // 每次 dispatch 前若参数变化，重新调用即可（会重建 cbuffer + SRB）。
     bool bind_uniform(const void* data, std::size_t size, const char* name = "g_params");

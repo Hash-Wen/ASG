@@ -246,6 +246,29 @@ bool ComputePass::bind_srv(const ref_ptr<const Data>& buffer, const char* name)
     return true;
 }
 
+bool ComputePass::bind_uav_view(void* uav_view, const char* name)
+{
+    if (impl_ == nullptr || impl_->pso == nullptr || uav_view == nullptr)
+    {
+        return false;
+    }
+    impl_->uav_view = static_cast<Diligent::IBufferView*>(uav_view);
+    impl_->uav_name = name;
+    return impl_->build_srb();
+}
+
+bool ComputePass::bind_srv_view(void* srv_view, const char* name)
+{
+    if (impl_ == nullptr || impl_->pso == nullptr || srv_view == nullptr)
+    {
+        return false;
+    }
+    impl_->srv_view = static_cast<Diligent::IBufferView*>(srv_view);
+    impl_->srv_name = name;
+    // UAV 还没绑 ⇒ 先把 SRV 存下，等 `bind_uav*` 时一并绑（顺序无关）。
+    return impl_->uav_view != nullptr ? impl_->build_srb() : true;
+}
+
 bool ComputePass::bind_uniform(const void* data, std::size_t size, const char* name)
 {
     if (impl_ == nullptr || impl_->pso == nullptr || data == nullptr || size == 0u)

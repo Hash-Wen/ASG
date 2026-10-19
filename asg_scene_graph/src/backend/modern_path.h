@@ -10,9 +10,13 @@
 // 分叉判定只在 create_render_path 一处。
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
+
+#include <asg/backend/compute_pass.h>
+#include <asg/maths/mat4.h>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "dg_context.h"
@@ -78,6 +82,16 @@ private:
     void record_parallel(View& view, const FrameInput& input, const std::vector<DrawItemData>& slot_data,
                          const Diligent::Viewport& viewport, const Diligent::Rect& scissor);
 
+    // ---------------------------------------------------------------------
+    // v7 `V7.2`：**GPU 剔除**（形态 A —— cull / args / draw 都在**立即 context**，无跨 context 同步）。
+    // 每帧录制之前：按 `InstancingNode*` 建/复用 GPU 资源，dispatch cull + args，填 `gpu_cull_cache_`。
+    // 录制期 `draw_item` 只查缓存（`gpu_cull_of`）⇒ 命中则走 SSBO 驱动档 + `DrawIndexedIndirect`。
+    // ⚠️ GL 不走本路径（`GlCompatPath` 无此结构）。
+    // ---------------------------------------------------------------------
+    struct GpuCullResources;
+    void prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj);
+    [[nodiscard]] const GpuCullData* gpu_cull_of(const InstancingNode* node) const;
+
     Diligent::IRenderDevice* device_ = nullptr;
     RenderTargetDesc target_desc_{};
     // IBL（v5 G3）：烘焙三张图用的**主上下文**（观察指针；烘焙是一次性主线程操作，
@@ -112,6 +126,10 @@ private:
 
     bool initialized_ = false;
     bool slot_overflow_reported_ = false;
+
+    // v7 `V7.2`：GPU 剔除 —— 开关（`ASG_GPU_CULL=1` 时开；默认关 ⇒ 零扰动）+ 每实例组资源缓存。
+    bool gpu_cull_enabled_ = false;
+    std::map<const InstancingNode*, std::unique_ptr<GpuCullResources>> gpu_cull_cache_;
 
     // [bench] ASG_BENCH=1 时统计每帧「渲染提交主体」CPU 耗时（不含 vsync/Present）。
     bool bench_ = false;
