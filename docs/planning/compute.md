@@ -172,3 +172,22 @@
    - **UAV 必须绑 `IBufferView`**（绑裸 `IBuffer` 报 "buffer view is expected"）；
    - **mutable 变量不能覆盖绑定**（同一 SRB 上换资源被断言拒绝）⇒ **每 draw 一份 SRB**。
 4. GL 的 CS 必须 `UseCombinedTextureSamplers = True`（否则 HLSL→GLSL 直接失败——即便 compute 不采纹理）。
+
+---
+
+## 11. `V7.2` GPU 剔除的前置分析（2026-10-19，动手前结论）
+
+**结论：当前库 API 还不足以直接做 GPU 剔除 demo，需先补两件**。
+
+| 缺口 | 说明 |
+|---|---|
+| **SSBO 驱动的实例绘制** | GPU 剔除的产物是"可见实例列表"（UAV）；而内置实例化 VS 读的是**逐实例顶点属性**（槽 1 交错），**不读 SSBO** ⇒ 剔除结果喂不进 `InstancingNode`。 |
+| **indirect draw** | 可见数由 GPU 决定 ⇒ 需要 `DrawIndexedIndirect`；asg 的绘制路径只有直接 `Draw` / `DrawIndexed`，且 T1/T2 用户 shader 也**不暴露 SSBO**。 |
+
+**可选的最小折中**（不需要上面两件）：
+
+- compute cull 只写**可见计数**（UAV）→ CPU 读回 → 以该计数调 `Draw(..., NumInstances=count)`；
+- 代价 = **每帧一次读回停顿**（demo 量级可接受），但它**不是**真正的 GPU-driven（可见性还是 CPU 决定）。
+
+**建议**：`V7.2` 若要做"真"GPU 剔除，先补上面两件的设计（属 `V7.1` 的扩展：SSBO 绑定 + indirect draw，
+不是一天的量）；否则先做"折中版"演示 compute + 条件 draw 数。
