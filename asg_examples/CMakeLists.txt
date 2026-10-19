@@ -125,7 +125,8 @@ asg_examples_copy_runtime(instancing)
 add_executable(model_viewer
     model_viewer/main.cpp
 )
-target_link_libraries(model_viewer PRIVATE asg::scenegraph)
+# v7 `C25`：非 glTF 格式（`.obj`）走**数据桥**（assimp，独立动态库）⇒ 示例显式链接它。
+target_link_libraries(model_viewer PRIVATE asg::scenegraph asg_data_bridge)
 asg_examples_deploy_shaders(model_viewer)
 asg_examples_copy_runtime(model_viewer)
 # 拷贝示例模型到运行目录的**子目录**，示例用相对路径读取。

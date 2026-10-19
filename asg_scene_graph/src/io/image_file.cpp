@@ -12,6 +12,11 @@
 #include <stb_image_write.h>
 
 #include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <vector>
+
+#include "image_codec.h" // `asg::detail::decode_image`（库内唯一的 stb/WebP/KTX 实例化点）
 
 namespace asg
 {
@@ -59,6 +64,26 @@ ref_ptr<Image> read_hdr(const Path& filename)
 
     pixels->properties.format = k_rgba32f;
     return Image::create(pixels);
+}
+
+ref_ptr<Image> read_image_file(const Path& filename)
+{
+    std::ifstream file(filename.string(), std::ios::binary);
+    if (!file)
+    {
+        warn("read_image_file: 打不开 '{}'", filename.string());
+        return {};
+    }
+    // 整文件读入后交给 `decode_image`：与 glTF 的 `images[]` 走**同一套**解码器
+    //（PNG/JPEG/WebP/KTX2 魔数嗅探），桥/示例不必各自引入 stb。
+    const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)),
+                                          std::istreambuf_iterator<char>());
+    if (bytes.empty())
+    {
+        warn("read_image_file: 文件为空 '{}'", filename.string());
+        return {};
+    }
+    return detail::decode_image(bytes.data(), bytes.size(), filename.string().c_str());
 }
 
 bool write_png(const Image& image, const Path& filename)

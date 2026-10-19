@@ -36,7 +36,8 @@
 #include <asg/io/logger.h>
 #include <asg/io/io_options.h>
 #include <asg/io/path.h>               // exe 目录兜底：Path / file_path
-#include <asg/io/gltf_reader_writer.h> // v6「桥出局」：glTF 走原生读器插件
+#include <asg/db/model.h>              // v7 `C25`：非 glTF（.obj）走数据桥（assimp）
+#include <asg/io/gltf_reader_writer.h> // glTF 走库内原生读器（不走桥）
 #include <asg/io/image_file.h>         // 桥出局：--env 的 HDR 读入改走库内公共 API
 #include <asg/io/read.h>
 #include <asg/core/array.h>
@@ -58,6 +59,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <cctype>
 #include <string>
 #include <utility>
 #include <vector>
@@ -379,21 +381,47 @@ int main(int argc, char* argv[])
         model_file = exe_candidate;
     }
 
-    // 加载模型：只挂库内原生 **glTF** 读器（`GltfReaderWriter`）⇒ viewer 与库内测试**同一条读路径**。
-    // 桥出局（2026-10-12）：数据桥（assimp，obj/fbx 等非 glTF 格式）已整体摘除。
-    auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
-    auto result = asg::read(model_file, options);
-    if (!result.is_ok())
+    // 加载模型：**按格式分派**（v7 `C25`）——
+    //   `.gltf/.glb` → ASG 原生 `GltfReaderWriter`（库内，viewer 与库内测试同一条读路径）；
+    //   其余（`.obj` 起步）→ **数据桥** `asg::db::read_model`（assimp，独立动态库）。
+    asg::ref_ptr<asg::Node> scene;
+    std::string suffix = model_file.string();
+    const auto dot = suffix.find_last_of('.');
+    suffix = dot == std::string::npos ? std::string{} : suffix.substr(dot);
+    for (auto& ch : suffix)
     {
-        asg::error("[model_viewer] failed to load '{}': {}", model_file.string(), result.status().to_string());
-        return 1;
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
-    // result.value() 是 ref_ptr<Object>，向下转型为 Node。
-    auto scene = result.value().cast<asg::Node>();
-    if (!scene)
+
+    if (suffix == ".obj")
     {
-        asg::error("[model_viewer] '{}' did not produce a scene node", model_file.string());
-        return 1;
+        // `--obj-flip-uv 0` = 不翻转 V（默认翻转：OBJ 的 vt 原点在左下，glTF 在左上）。
+        const bool flip_uv = command_line.value(std::int64_t{1}, {"--obj-flip-uv"}) != 0;
+        // 调试：`--obj-mesh N` 只导入第 N 个网格（逐网格排查"哪个是真几何"）。
+        const auto only_mesh = static_cast<int>(command_line.value(std::int64_t{-1}, {"--obj-mesh"}));
+        scene = asg::db::read_model(model_file, flip_uv, only_mesh);
+        if (!scene)
+        {
+            asg::error("[model_viewer] failed to import '{}' via data bridge", model_file.string());
+            return 1;
+        }
+    }
+    else
+    {
+        auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
+        auto result = asg::read(model_file, options);
+        if (!result.is_ok())
+        {
+            asg::error("[model_viewer] failed to load '{}': {}", model_file.string(), result.status().to_string());
+            return 1;
+        }
+        // result.value() 是 ref_ptr<Object>，向下转型为 Node。
+        scene = result.value().cast<asg::Node>();
+        if (!scene)
+        {
+            asg::error("[model_viewer] '{}' did not produce a scene node", model_file.string());
+            return 1;
+        }
     }
 
     // 收集模型 AABB（只读，不改顶点数据）：按真实尺寸显示，相机据此自动适配。

@@ -30,6 +30,11 @@ namespace asg
 // ⚠️ stb 只吃窄路径 ⇒ 内部经 `Path::string()`（UTF-8）转换。
 [[nodiscard]] extern ASG_API ref_ptr<Image> read_hdr(const Path& filename);
 
+// **常见位图文件**（PNG / JPEG / WebP / KTX2，按魔数嗅探）→ RGBA8 `Image`。
+// 与 glTF 内部贴图解码走同一套实现（`io/image_codec.cpp` 的 `decode_image`）⇒ 格式支持一致。
+// 用途：外部格式读器（如数据桥的 OBJ/MTL `map_Kd`）需要按路径读贴图，而 `read_hdr` 只收 `.hdr`。
+[[nodiscard]] extern ASG_API ref_ptr<Image> read_image_file(const Path& filename);
+
 // 把 RGBA8 `Image`（`Array2D<ubvec4>`）写成 PNG 文件（**覆盖**已存在文件）。
 // 非 RGBA8 / 空数据 / 写盘失败 ⇒ 返回 false 并输出日志（不抛）。
 [[nodiscard]] extern ASG_API bool write_png(const Image& image, const Path& filename);

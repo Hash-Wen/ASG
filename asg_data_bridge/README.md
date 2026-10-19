@@ -1,34 +1,55 @@
-# asg_data_bridge（占位仓）
+# asg_data_bridge（数据桥）
 
-> ⚠️ **本仓当前是占位** —— 实现已于 **2026-10-12** 整体摘除（v6「桥出局」）。
-> 目录里只有 `README.md` 与占位 `CMakeLists.txt`：**不产出任何 target、不编译任何源码**。
+> **独立动态库**（对齐 VSG 的 `vsgXchange`）：只负责 **ASG 主线不支持的格式**。
+> ASG 主线**不依赖**本仓；需要额外格式的消费方（示例 / 工具）自行链接 `asg_data_bridge`。
 
-## 原职责与摘除去向
+## 职责边界（2026-10-20 用户口径）
 
-原数据桥 = **外部数据 → asg 纯数据**（对齐 `vsgXchange`），静态库、命名空间 `asg::db`：
+| 归谁 | 内容 |
+|---|---|
+| **ASG 主线** | `.gltf` / `.glb`（`asg::read_gltf`）· **图像解码**（`asg::read_image_file`，PNG/JPEG/WebP/KTX2） |
+| **本仓（桥）** | **格式解析**：`.obj` 起步，用 **assimp**（不手写解析器） |
 
-| 能力 | 原实现 | 现落点 / 摘除原因 |
-|---|---|---|
-| 模型导入（obj / gltf / glb / fbx / dae / 3ds / ply / stl） | `assimp` + `AssimpReaderWriter` | glTF 改走**库内原生** `GltfReaderWriter`（"asg × glTF 强绑定"）；其余格式**暂无入口** |
-| HDR 环境图读入（Radiance `.hdr`） | `stb_image`（`stbi_loadf`） | 已迁入**库内** `asg::read_hdr`（`asg_scene_graph/include/asg/io/image_file.h`，C64） |
-| RGBA8 PNG 落盘 | `stb_image_write` | 已迁入**库内** `asg::write_png`（同上） |
-| 贴图解码（模型内嵌 / 外部文件） | `stb_image` | 本就在库内：`asg_scene_graph/src/io/image_codec.cpp` |
+调用方按扩展名分派：`.gltf/.glb` → ASG；其余 → `asg::db::read_model()`。
+**图像解码不在桥里**：材质的 `map_Kd` 走 `asg::read_image_file`，避免第二套 stb。
 
-迁入库内的理由（原 `image_file.h` 头注释）：`read_hdr` / `write_png` **与 assimp 无关**，
-却是**四端对拍基建**与 **IBL** 的公共前置；留在数据桥里会造成"桥一关，四端像素对拍门禁全没"。
+## API
 
-## 摘除时同步收口的东西
+```cpp
+#include <asg/db/model.h>
 
-- **删**：示例 `data_bridge_demo`（整个示例只为演示桥）；
-- **改**：示例 `model_viewer` 与验证仓 `scene_diff` → **只吃 glTF**（`GltfReaderWriter`），
-  HDR 读入 / PNG 落盘改走库内 `asg::read_hdr` / `asg::write_png`；
-- **注销**：gpu 用例 `gpu_uv_tiled`（原资产 `female02` 是 `.obj`，只能靠 assimp 读）——
-  判据与代价保留在 `asg_verification/CMakeLists.txt` 的用例区注释，恢复条件见 `docs/decisions/backlog.md`；
-- **资产**：`female02` 随该用例移出验证仓；`ToyCar` / `FlightHelmet`（均为 glTF）保留；
-- **依赖**：根 / `asg_examples` / `asg_verification` 三个 `vcpkg.json` 里的 `assimp` 已移除
-  （`stb` **保留** —— 库本体 `src/io/image_codec.cpp` 需要它）。
+// flip_uv：OBJ 的 vt 原点在左下、glTF 在左上 ⇒ 默认 true 把 v 翻成 1-v。
+// only_mesh：调试用，> =0 时只导入第 N 个网格（排查资产）。
+ref_ptr<asg::Node> model = asg::db::read_model(path, /*flip_uv=*/true, /*only_mesh=*/-1);
+```
 
-## 重启条件
+产物与 glTF 读器同构：`Group` + 每个 assimp mesh 一个 `Geometry`（挂 `Material`）⇒ 渲染路径零改动。
 
-见 `docs/decisions/backlog.md`「数据桥」条。重启前需要重新拍板：① assimp 是否仍需要
-（glTF 已内建）；② 多格式导入的产品口径；③ 是否仍以独立仓形态存在。
+## 导入选项
+
+`aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals | aiProcess_PreTransformVertices`
+（`flip_uv` 时再加 `aiProcess_FlipUVs`）。
+
+`PreTransformVertices` = **烘焙节点变换**换"不重建层级"：本仓只承诺"读进来能画对"，不保留原始节点树。
+
+## 三个已验证的坑（改这里之前先读）
+
+1. **必须给 `Material::sampler`**（默认 `AddressMode::Repeat`）。
+   没有 sampler 时后端按 **ClampToEdge** 采样，而 OBJ 资产常用**平铺 UV**（female02 的头发 `u∈[-3,1.6]`）
+   ⇒ 超出部分全被夹到边缘像素 ⇒ **整片纯色**（表现为"头发没有贴图"）。
+2. **`double_sided = true`**。OBJ 没有单/双面概念，而薄壳几何（头发片）在 D3D/VK 默认背面剔除下会**打洞**。
+3. **缺 `vt` 的网格要继承 UV**。资源里常有一批"复制出来做双面/不剔除"的副本网格，它们共享几何但**没有 `vt`**，
+   assimp 会返回**未初始化的垃圾 UV**（±100）。做法：按顶点位置从兄弟网格继承（见 `model.cpp` 的
+   `kv_match_epsilon_ratio` / `k_inherit_min_ratio`），命中率不足则**保留几何但不绑贴图**。
+
+> **不要用"UV 数值范围"判断合法性**：平铺 UV 合法可到 ±20，垃圾值也可能是有限数，两者数值上不可分。
+> 判据只能是「跨网格一致性（继承命中率）」。
+
+## 依赖
+
+`assimp`（根 `vcpkg.json` 已登记；图像解码走 ASG，桥内无 stb）。
+
+## 历史
+
+- 2026-10-12「桥出局」：原桥（assimp，支持 obj/gltf/glb/fbx/dae/3ds/ply/stl）整体摘除，本仓变占位。
+- 2026-10-20 重新起用：**只做 OBJ 验证**（`v7 C25`），仍用 assimp。

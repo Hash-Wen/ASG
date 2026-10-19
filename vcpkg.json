@@ -10,6 +10,7 @@
     "libwebp",
     "ktx",
     "draco",
-    "meshoptimizer"
+    "meshoptimizer",
+    "assimp"
   ]
 }
