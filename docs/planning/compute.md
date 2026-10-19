@@ -191,3 +191,27 @@
 
 **建议**：`V7.2` 若要做"真"GPU 剔除，先补上面两件的设计（属 `V7.1` 的扩展：SSBO 绑定 + indirect draw，
 不是一天的量）；否则先做"折中版"演示 compute + 条件 draw 数。
+
+---
+
+## 12. `V7.2` 范围收缩决策（2026-10-19 用户拍板）：**只做现代三端**
+
+**决策**：真 GPU 剔除（SSBO 驱动 VS + `DrawIndexedIndirect`）**只实现 VK / D3D11 / D3D12**；
+**GL 不做**，`--gpu-cull` 在 GL 上 **warn 一次 + 回退既有实例化路径**（画面正确、无 GPU 剔除）。
+
+**为什么**：GL 的"同 PSO 不重放"（`§10` 实测）会同时命中 **indirect args 与 SRV 绑定** ⇒ GL 上做真
+GPU-driven 必须 patch DG（每 draw 重放）。用户决定**先不碰 GL**，等以后改 DG 源码修好重放再补。
+
+**影响面（收缩后）**：
+
+| 模块 | 是否动 |
+|---|---|
+| `gl_compat_path.cpp` / GL PSO / GL SRB | ❌ **完全不动** |
+| GL 的 per-draw 不重放风险 | ❌ **不存在**（GL 走既有属性路径） |
+| `ComputePass::bind_srv` | ✅ 小 |
+| 实例 SSBO + cull CS + 新 VS 变体 | ✅ 新文件 |
+| `modern_pipeline.cpp` 新分支 | ✅ 中 |
+| `modern_path.cpp` 的 `DrawIndexedIndirect` | ✅ 中 |
+| `InstancingNode` 收集层开关 + 示例 + 判据 | ✅ 中 |
+
+**估时 ≈ 5~8 天**（原 1.5~2.5 周）。**补 GL 的触发条件** = DG GL 的 per-draw 重放修好（路线 A patch）。
