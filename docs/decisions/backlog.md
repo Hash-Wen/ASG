@@ -42,6 +42,26 @@
 
 ---
 
+## 2026-10-19：shader 路径「太散」—— 待退回 **per-engine**（方案 C）
+
+**问题**（用户口径：「**这一块有问题，太散**」）：`C21` 引入的 `asg::set_shader_root()` 让"shader 从哪读"
+一个概念摆了 **4 个旋钮**：自由函数 · `RenderEngine::initialize*` 尾参 · 进程级可变全局 · 三步回退。
+
+**方案 C（待做）**：把根目录退回**引擎级注入**（与 `gpu_cull` / `bench` 同一条通道）：
+
+1. **删** `include/asg/io/shader_path.h` + `src/io/shader_path.cpp`（公共 API 撤回）；
+2. `DgContext::shader_dir`（std::string）；
+3. `ModernPipeline` / `ScenePipeline` 构造收 `shader_dir`；`ComputePass::create_internal(..., shader_dir)`；
+4. `resolve_shader_file(file, base)` / `load_shader*` 加 `base`（**纯函数，无全局**）；
+5. `RenderEngine::initialize*(..., shader_dir)` = **唯一入口**；空 = 内置顺序（行为不变）。
+
+**已核事实**：全部 shader 加载点都在 `ModernPipeline` / `ScenePipeline` / `ComputePass` 内 ⇒ **都在引擎生命周期内**
+⇒ per-engine 可行（先前"加载早于引擎"的判断是错的）。**估 ≈1.5h**，净效果 = 旋钮 4 → 1、全局状态归零。
+
+**状态**：⬜ 待做（用户已认可问题，未排期）。
+
+---
+
 ## 2026-10-19：**分层 / 多 bin（渲染队列）** + **场景数据库（OSGB 组织形式）** —— 目标 `V7`（后者为远期里程碑）
 
 ### A. 分层 / 多 bin（+ 透明排序合并）—— **目标 = `V7`**
@@ -56,6 +76,11 @@
 **状态**：⬜ **`V7` 候选**（未排期）。判据 = 多层 + 透明排序正确（四端对拍 / 排序稳定性）。
 
 ### B. 场景数据库（OSGB 组织形式）—— **远期里程碑（V8 候选），评估页待出**
+
+> ⚠️ **绑定项（2026-10-19 用户拍板，`D108`）**：**`PagedLOD` 落地后，立刻补完「进程级实例」**
+> （`asg::Application`：模块/格式注册、全局资源根、进程级缓存、日志与崩溃处理）。
+> 理由：分页/`DatabasePager`（后台加载线程 + 驻留预算 + 跨引擎缓存）**天然是进程级**，
+> 届时会强制需要那一层 —— 所以生命周期形态**不要提前拍**，等 `PagedLOD` 一起设计。
 
 **需求**（2026-10-19 用户拍板）：类似 OSGB 的**分页 / 瓦片 / LOD / 状态继承**组织形式，是引擎的**重要组成
 部分**。⚠️ **不是"不要"** —— 当前审计把 `StateGroup` / `Compilable` / `PagedLOD` / `TileDatabase` 标 C / 可缓，
