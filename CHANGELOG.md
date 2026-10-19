@@ -14,6 +14,23 @@
 
 ---
 
+## [v7 C13] `V7.2` 步 4（一）—— 现代端 **SSBO 驱动实例化 PSO** 建档
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
+
+- `ModernPipeline` 新增 **`pso_instanced_ssbo(double_sided, transparent)`**（4 份，同 [双面][透明] 两维）：
+  VS = `record_vs_ssbo_instanced.hlsl`，**输入布局只有槽 0 的 4 个逐顶点元素**（无 `ATTRIB4~7`）。
+- 资源布局：基础表 + **`g_instances` / `g_visible`** 两个 `SHADER_TYPE_VERTEX` **DYNAMIC** 变量
+  （DYNAMIC ⇒ 每 draw 可换缓冲，不必重建 SRB）。不能并进基础表——基础表里若有不存在的变量，DG 建 PSO 报错。
+- **失败即 fail-closed**：SSBO 着色器加载/建 PSO 失败 ⇒ `create()` 返回 false（而不是静默走错路径）。
+- **验收**：`gpu_instancing` **7/7**（含对拍 `gpu_instancing_diff` / `_meta` / `_gl`，四端画面不变）；
+  `asg_tests` **154/154**；`doc`/`audit` **4/4**。
+- **踩坑记录**：新增 shader 后必须**重编 `scene_diff`**（POST_BUILD 才 `copy_directory` 部署）——只编 `asg` 库
+  不会触发部署，门禁会报"无法读取 shader 文件"。
+- **下一步**：步 4（二）= `modern_path` 的 cull dispatch + `DrawIndexedIndirect` + 实例数据缓冲接线。
+
+---
+
 ## [v7 C12] `V7.2` 步 3（二）—— 间接参数 CS + **SSBO 驱动 VS**
 
 **日期**：2026-10-19 ｜ **性质**：**功能（shader 层）**（门禁条数不变 = **117**）。

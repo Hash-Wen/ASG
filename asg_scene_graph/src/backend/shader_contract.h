@@ -180,6 +180,10 @@ enum class Platform
 // v7 `V7.1`：compute 阶段的**固定资源名**（见 `planning/compute.md` §9.3）。
 inline constexpr const char* k_compute_out = "g_out"; // RWStructuredBuffer（必含）
 inline constexpr const char* k_compute_in = "g_in";   // StructuredBuffer（可选）
+// v7 `V7.2`：SSBO 驱动实例化的 VS 资源名（`record_vs_ssbo_instanced.hlsl`）——
+//   `g_instances` = 实例数据（每实例 3×vec4）· `g_visible` = cull 输出的可见索引。
+inline constexpr const char* k_instance_data = "g_instances";
+inline constexpr const char* k_visible_indices = "g_visible";
 
 enum class Stage
 {

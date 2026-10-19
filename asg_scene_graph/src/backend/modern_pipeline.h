@@ -93,6 +93,15 @@ public:
     {
         return pso_instanced_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
     }
+    // v7 `V7.2`：**SSBO 驱动**实例化 PSO（`record_vs_ssbo_instanced.hlsl`）—— 逐实例 T/R/S 从
+    // `g_instances` 读、实例索引经 `g_visible`（cull 输出），**无槽 1 顶点属性** ⇒ 可见实例数可由
+    // GPU 决定（`DrawIndexedIndirect`）。仅现代三端（GL 不重放 SRV/UAV 绑定）。
+    Diligent::IPipelineState* pso_instanced_ssbo(bool double_sided, bool transparent = false) const noexcept
+    {
+        return pso_instanced_ssbo_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
+    }
+
+    // SSBO 驱动档的两个 SRB 变量（SHADER_TYPE_VERTEX，DYNAMIC ⇒ 每 draw 可换缓冲）。
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
     // 多光源数组缓冲（v5 G2 收尾；布局见 backend/light_array.h）。
@@ -198,9 +207,11 @@ private:
     // 创建 PSO（显式指定 VS 与 PS 与**剔除模式**）：内置 PSO 传内置两者；T2a 传内置 VS + 用户 PS；
     // T2b 传用户 VS + 用户 PS。`double_sided` 决定 CullMode（见 material_util.h）。失败返回空。
     // `instanced`：输入布局额外带三个逐实例率元素（槽 1）⇒ 只给内置实例化 PSO 用。
+    // `ssbo_instanced`（v7 `V7.2`）：资源布局额外含 `g_instances` / `g_visible` 两个 VS 变量（DYNAMIC）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> create_pso(Diligent::IShader* vs, Diligent::IShader* ps,
                                                                  bool double_sided, bool transparent,
-                                                                 const char* name, bool instanced = false);
+                                                                 const char* name, bool instanced = false,
+                                                                 bool ssbo_instanced = false);
 
     // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
     // 见本文件顶部三条约束）。失败返回空。
@@ -215,6 +226,9 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_[2][2];
     // 内置**实例化** PSO：同两维键，但输入布局多三个逐实例率元素（见 pso_instanced() 注释）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_instanced_[2][2];
+    // v7 `V7.2`：**SSBO 驱动**实例化 PSO（无槽 1 元素；逐实例数据走 `g_instances`）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_instanced_ssbo_[2][2];
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced_ssbo_shader_;
     // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // 内置**实例化** VS（`record_instanced.hlsl` 的 VS 区；PS 与普通档共用同一编译产物）。

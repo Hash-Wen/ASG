@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "light_array.h"
 #include "sampler_util.h"
@@ -202,6 +203,44 @@ bool ModernPipeline::create()
         return false;
     }
 
+    // v7 `V7.2`：**SSBO 驱动**实例化（`record_vs_ssbo_instanced.hlsl`）—— 逐实例数据走 `g_instances`、
+    // 实例索引走 `g_visible`（GPU 剔除产物）⇒ **不再需要槽 1 的逐实例顶点属性**（`instanced = false`）。
+    // ⚠️ 只有现代三端走这条；GL 不重放 SRV/UAV 绑定（`gl_backend.md` §8.3 + `compute.md` §10 实测），
+    //    继续用上面的属性档（无 GPU 剔除）。
+    const ShaderProgramResult ssbo_program =
+        load_shader_program(asg::Path("record_vs_ssbo_instanced.hlsl"), shader_contract::Platform::modern);
+    if (!ssbo_program.ok || !ssbo_program.has_vertex)
+    {
+        asg::error("[modern] load record_vs_ssbo_instanced.hlsl failed: {}",
+                   ssbo_program.ok ? "该源必须提供 `#pragma vertex`" : ssbo_program.error);
+        return false;
+    }
+    Diligent::ShaderCreateInfo ssbo_vs_ci = vs_ci;
+    ssbo_vs_ci.Desc.Name = "Modern SSBO Instanced VS";
+    ssbo_vs_ci.Source = ssbo_program.vertex_source.c_str();
+    ssbo_vs_ci.EntryPoint = ssbo_program.vertex_entry.c_str();
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_ssbo;
+    device_->CreateShader(ssbo_vs_ci, &vs_ssbo);
+    if (!vs_ssbo)
+    {
+        asg::error("[modern] CreateShader(SSBO instanced VS) failed");
+        return false;
+    }
+    vs_instanced_ssbo_shader_ = vs_ssbo;
+    pso_instanced_ssbo_[0][0] =
+        create_pso(vs_ssbo, ps, false, false, "Modern PSO ssbo instanced (cull back)", false, true);
+    pso_instanced_ssbo_[1][0] =
+        create_pso(vs_ssbo, ps, true, false, "Modern PSO ssbo instanced (double sided)", false, true);
+    pso_instanced_ssbo_[0][1] =
+        create_pso(vs_ssbo, ps, false, true, "Modern PSO ssbo instanced (cull back, blend)", false, true);
+    pso_instanced_ssbo_[1][1] =
+        create_pso(vs_ssbo, ps, true, true, "Modern PSO ssbo instanced (double sided, blend)", false, true);
+    if (!pso_instanced_ssbo_[0][0] || !pso_instanced_ssbo_[1][0] || !pso_instanced_ssbo_[0][1]
+        || !pso_instanced_ssbo_[1][1])
+    {
+        return false;
+    }
+
     // MVP uniform（16 floats，每帧 Map DISCARD）。
     Diligent::BufferDesc mvp_bd;
     mvp_bd.Name = "ModernMVP";
@@ -265,7 +304,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
                                                                             Diligent::IShader* ps,
                                                                             bool double_sided,
                                                                             bool transparent,
-                                                                            const char* name, bool instanced)
+                                                                            const char* name, bool instanced,
+                                                                            bool ssbo_instanced)
 {
     // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
     // 现代端只有 4 个属性（pos/uv/color/normal）→ AUTO 得 stride=44、offset=0/12/20/32，
@@ -348,10 +388,26 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
     };
 
+    // v7 `V7.2`：SSBO 驱动档**追加**两个 VS 变量（DYNAMIC ⇒ 每 draw 可换缓冲，不重建 SRB）。
+    // 不能直接加进基础表：基础表里的变量若在 shader 中不存在，DG 会在建 PSO 时报错。
+    std::vector<Diligent::ShaderResourceVariableDesc> extended_variables;
+    const Diligent::ShaderResourceVariableDesc* layout_variables = variables;
+    Diligent::Uint32 num_layout_variables = sizeof(variables) / sizeof(variables[0]);
+    if (ssbo_instanced)
+    {
+        extended_variables.assign(variables, variables + num_layout_variables);
+        extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_instance_data,
+                                      Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+        extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_visible_indices,
+                                      Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+        layout_variables = extended_variables.data();
+        num_layout_variables = static_cast<Diligent::Uint32>(extended_variables.size());
+    }
+
     Diligent::GraphicsPipelineStateCreateInfo pso_ci;
     pso_ci.PSODesc.Name = name;
-    pso_ci.PSODesc.ResourceLayout.Variables = variables;
-    pso_ci.PSODesc.ResourceLayout.NumVariables = sizeof(variables) / sizeof(variables[0]);
+    pso_ci.PSODesc.ResourceLayout.Variables = layout_variables;
+    pso_ci.PSODesc.ResourceLayout.NumVariables = num_layout_variables;
     // 无 immutable sampler（采样器全部由 SRB 绑定，支持 per-material）。
     pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = nullptr;
     pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 0;
