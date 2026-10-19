@@ -28,9 +28,14 @@
 - **prewarm**：SSBO 档 PSO 的 per-material SRB 也要预热（否则录制期未命中 ⇒ draw 被跳过）。
 - **✅ 示例可跑**：`instancing --gpu-cull -m d3d12 --no-cull --instances 100000` 连跑 9 秒 **无任何
   DG 错误**（cull/args dispatch 与 `DrawIndexedIndirect` 都成功）。
-- **❌ 已知问题**：`ASG_GPU_CULL=1 ctest -R gpu_instancing_diff` ⇒ **SEGFAULT**（scene_diff 离屏路径）。
-  示例（窗口路径）正常、离屏路径崩溃 ⇒ 下一步要定位的差异点（离屏与窗口的 target/命令流差异）。
-- **回退**：默认关闭 ⇒ 不影响任何既有门禁（`gpu_instancing` 7/7 仍绿）。
+- **❌ 已知问题（已定位到具体调用）**：`ASG_GPU_CULL=1` 时崩溃点在 **`ctx->DrawIndexedIndirect(...)` 内部**
+  （三端一致；逐段日志确认 cull dispatch / args dispatch / `CopyBuffer` 全部返回成功，进入该调用后不再返回）。
+  两条已修的前置 bug：① `gpu_cull_of` 对 null 条目解引用；② args 缓冲**不能**同时是
+  `BIND_UNORDERED_ACCESS` + `BIND_INDIRECT_DRAW_ARGS`（D3D11 直接建不出来）⇒ 拆成两块 + `CopyBuffer`。
+- **回退（当前状态）**：`ASG_GPU_CULL` 默认不设；示例 `--gpu-cull` 只打 warning **不启用**（避免把示例跑崩）。
+  既有门禁全绿（`gpu_instancing` 7/7 + `doc`/`audit` = **11/11**）。
+- **下一步**：查 DG `DrawIndexedIndirect` 对 args 缓冲的**创建要求**（`Mode` / `ElementByteStride` /
+  `Usage` / 绑定标志），或改用 DG 的 `DrawIndexedIndirect` 官方用法（对比 DG 自带样例）。
 
 ---
 

@@ -564,8 +564,11 @@ struct ModernPath::GpuCullResources
     Diligent::RefCntAutoPtr<Diligent::IBuffer> visible_buffer;    // [0..N-1] 索引 + [N] 计数
     Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_uav;   // cull 的 `g_out`
     Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_srv;   // args 的 `g_count`
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> args_buffer;       // 5×uint
+    // ⚠️ args 必须**两块缓冲**：args CS 要写 UAV，而绘制要 `BIND_INDIRECT_DRAW_ARGS`——两者在
+    // D3D11/D3D12 上**不能同时挂在同一块**（D3D11 实测 "Failed to create Buffer"）⇒ 写完 `CopyBuffer`。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> args_uav_buffer;  // 5×uint（UAV，CS 写）
     Diligent::RefCntAutoPtr<Diligent::IBufferView> args_uav;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> args_buffer;      // 5×uint（INDIRECT_DRAW_ARGS，GPU 读）
     asg::ref_ptr<ComputePass> cull_pass;
     asg::ref_ptr<ComputePass> args_pass;
     GpuCullData data{};
@@ -580,7 +583,8 @@ const GpuCullData* ModernPath::gpu_cull_of(const InstancingNode* node) const
         return nullptr;
     }
     const auto it = gpu_cull_cache_.find(node);
-    return it != gpu_cull_cache_.end() ? &it->second->data : nullptr;
+    // ⚠️ 必须判 `it->second`：创建失败的条目会以 null 留在表里（下一次循环重建），直接解引用就是段错误。
+    return (it != gpu_cull_cache_.end() && it->second != nullptr) ? &it->second->data : nullptr;
 }
 
 void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj)
@@ -684,24 +688,35 @@ void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const 
                 continue;
             }
 
-            // ③ indirect args（5×uint）
+            // ③ indirect args —— **两块**：UAV 一份（CS 写）+ INDIRECT_DRAW_ARGS 一份（绘制读），
+            // 每帧 `CopyBuffer` 搬 20 字节。单块同时挂两个标志在 D3D11/D3D12 上建不出来（实测）。
             Diligent::BufferDesc ab;
-            ab.Name = "asg.gpu_cull.args";
+            ab.Name = "asg.gpu_cull.args_uav";
             ab.Size = 5u * sizeof(std::uint32_t);
             ab.Usage = Diligent::USAGE_DEFAULT;
-            ab.BindFlags = Diligent::BIND_UNORDERED_ACCESS | Diligent::BIND_INDIRECT_DRAW_ARGS;
+            ab.BindFlags = Diligent::BIND_UNORDERED_ACCESS;
             ab.Mode = Diligent::BUFFER_MODE_STRUCTURED;
             ab.ElementByteStride = sizeof(std::uint32_t);
-            device_->CreateBuffer(ab, nullptr, &res->args_buffer);
-            if (!res->args_buffer)
+            device_->CreateBuffer(ab, nullptr, &res->args_uav_buffer);
+            if (!res->args_uav_buffer)
             {
                 continue;
             }
             Diligent::BufferViewDesc av;
             av.Name = "asg.gpu_cull.args.uav";
             av.ViewType = Diligent::BUFFER_VIEW_UNORDERED_ACCESS;
-            res->args_buffer->CreateView(av, &res->args_uav);
+            res->args_uav_buffer->CreateView(av, &res->args_uav);
             if (!res->args_uav)
+            {
+                continue;
+            }
+            Diligent::BufferDesc db;
+            db.Name = "asg.gpu_cull.args";
+            db.Size = 5u * sizeof(std::uint32_t);
+            db.Usage = Diligent::USAGE_DEFAULT;
+            db.BindFlags = Diligent::BIND_INDIRECT_DRAW_ARGS;
+            device_->CreateBuffer(db, nullptr, &res->args_buffer);
+            if (!res->args_buffer)
             {
                 continue;
             }
@@ -760,13 +775,21 @@ void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const 
             std::uint32_t base_vertex;
         };
         const ArgsParams args_params{res.instance_count, res.index_count, 0u, 0u};
-        if (!res.args_pass->bind_uav_view(res.args_uav, "g_out")
-            || !res.args_pass->bind_srv_view(res.visible_srv, "g_count")
-            || !res.args_pass->bind_uniform(&args_params, sizeof(args_params), "IndirectParams")
-            || !res.args_pass->dispatch(1, 1, 1))
+        const bool args_ok = res.args_pass->bind_uav_view(res.args_uav, "g_out")
+                             && res.args_pass->bind_srv_view(res.visible_srv, "g_count")
+                             && res.args_pass->bind_uniform(&args_params, sizeof(args_params), "IndirectParams")
+                             && res.args_pass->dispatch(1, 1, 1);
+        if (!args_ok)
         {
             asg::error("[gpu_cull] args dispatch 失败 ⇒ 本组退回属性档");
             gpu_cull_cache_.erase(item.instancing);
+        }
+        else
+        {
+            // UAV 缓冲 → INDIRECT_DRAW_ARGS 缓冲（同 context，命令流有序 ⇒ 无需 fence）。
+            context_->CopyBuffer(res.args_uav_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                                 res.args_buffer, 0, 5u * sizeof(std::uint32_t),
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
     }
 }
@@ -876,11 +899,11 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     {
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_instances"))
         {
-            var->Set(item.gpu_cull->instance_data_srv);
+            var->Set(gpu_cull->instance_data_srv);
         }
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_visible"))
         {
-            var->Set(item.gpu_cull->visible_srv);
+            var->Set(gpu_cull->visible_srv);
         }
     }
 

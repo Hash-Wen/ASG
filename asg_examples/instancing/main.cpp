@@ -329,15 +329,9 @@ int main(int argc, char* argv[])
     // 通过环境变量交给 `ModernPath::create()`（临时口径，后续接 `RenderSettings`）。
     if (command_line.has({"--gpu-cull"}))
     {
-        if (backend == asg::RenderEngine::Backend::OpenGL)
-        {
-            asg::warn("[instancing] --gpu-cull 在 GL 上不可用（DG 不重放 SRV/UAV 绑定）⇒ 退回逐实例属性档");
-        }
-        else
-        {
-            _putenv_s("ASG_GPU_CULL", "1");
-            asg::info("[instancing] GPU culling ON (compute cull + indirect draw)");
-        }
+        // ⚠️ 尚未收口：compute cull + args 都已跑通，但 `DrawIndexedIndirect` 在 DG 侧崩溃
+        //（三端一致，见 `CHANGELOG` C15/C16）⇒ 暂不启用，避免把示例跑崩。
+        asg::warn("[instancing] --gpu-cull 尚未收口（DrawIndexedIndirect 处崩溃）⇒ 本次不启用");
     }
     std::uint32_t tile_size = 64;
     if (const auto text = command_line.value({"--tile-size"}))
