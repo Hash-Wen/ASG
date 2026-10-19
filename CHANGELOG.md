@@ -14,6 +14,23 @@
 
 ---
 
+## [v7 C4] `V7.1` `S0` 探针 —— compute 四端可用；**GL 的"同 PSO 不重放"也覆盖 UAV 换绑**
+
+**日期**：2026-10-19 ｜ **性质**：**探针**（新增 `asg_verification/compute_probe`；门禁条数不变 = **117**）。
+
+- **P1（compute PSO + `DispatchCompute` + UAV 读回）**：vk / d3d12 / d3d11 / **gl（OpenGL 4.4）四端全过**
+  ⇒ compute 的技术前提成立。
+- **P2（同 PSO 连续 dispatch、只换 UAV）**：现代三端 ✅；**GL ❌**（第二次仍写第一个缓冲）⇒
+  `gl_backend.md` §8.3 的"同 PSO 不重放"**确实覆盖 UAV/SRB 换绑**，不限于纹理 / UBO offset。
+- **DG 两坑（探针里闭环）**：UAV 必须绑 `IBufferView`（绑裸 `IBuffer` 报 "buffer view is expected"）；
+  mutable 变量**不能覆盖绑定**（每 draw 一份 SRB）。
+- **GL 专项**：CS 必须 `UseCombinedTextureSamplers = True`（否则 HLSL→GLSL 直接失败）。
+- **对设计的影响**：GL 侧 compute 按"**每次 dispatch 前重设 PSO**"实现（成本可接受：pass 数远少于 draw）。
+
+**回写**：`planning/compute.md` §10（S0 结果表 + 结论）。
+
+---
+
 ## [v7 C3] `V7.8` 静态分析 —— `.clang-tidy` 配置（profiler markers 待做）
 
 **日期**：2026-10-19 ｜ **性质**：**质量基建**（不改运行时；门禁条数不变 = **117**）。

@@ -110,3 +110,65 @@
 - **触发**：`v7` 批次 2 开跑（本项 = 批次 2 第一项）。
 - **后续**：`V7.2` GPU 剔除 demo（依赖本项的 compute + `DispatchComputeIndirect`）· 粒子 / 后处理等消费方。
 - **不做**：GPU 剔除/LOD **策略**（消费方）、bindless（`D82` 四端不成立）。
+
+---
+
+## 9. 应用与契约面（实现后能做什么 / 契约落在哪）
+
+### 9.1 能力点（可判定）
+
+| 能力 | 来源 | 可判定形式 |
+|---|---|---|
+| **compute shader** | `V7.1` | `last_compute_dispatches()` 计数 + "compute 写 → graphics 读"像素断言 |
+| **indirect draw / dispatch** | `V7.1`（升级档） | `last_indirect_calls()` + draw 数对照 |
+| **GPU-driven 渲染** | `V7.1` + `V7.2` | 可见实例数由 GPU 决定（CPU 不读回也能画对） |
+| **GPU 程序化生成** | `V7.1` | 顶点由 compute 填、CPU 只给 group count |
+| **后处理链** | `V7.1` | 固定输入 → 固定输出（像素对拍） |
+
+### 9.2 例子（按性价比）
+
+| # | 例子 | 做法 | 判据 |
+|---|---|---|---|
+| 1 | **`--gpu-cull`**（`V7.2`，最直接） | 扩展 `asg_examples/instancing`：compute cull → indirect draw，VS 用 `SV_InstanceID` 查可见列表 | `last_draw_calls == 1` + 可见数随视角变；GL 计数缓冲要 4.6（降级） |
+| 2 | **`asg_examples/particles`**（观感最直观） | compute 每帧积分位置（ping-pong SSBO），VS 画 instanced quad | `last_compute_dispatches == 1` + `last_upload_ms == 0` |
+| 3 | **`asg_examples/gpu_gen`** | compute 从高度图/噪声填顶点缓冲，VS 用 `SV_VertexID` + SSBO 直接画 | 同 seed 多次运行逐字节一致 |
+| 4 | **后处理（bloom / 模糊）** | compute 下采样 + 模糊链 + 合成 | 中间缓冲整数/位精确 |
+| 5 | **IBL 预滤波替换**（可选） | 把 `ibl_cache.cpp` 的 PS 逐面 bake 换 compute | 与现有 IBL 基线阈值对比 |
+
+### 9.3 契约面
+
+- **公共 API**（新 `include/asg/backend/compute_pass.h`）：
+  `ComputePass::create(shader_file)` · `bind_uniform(data, size)` · `bind_uav(ref_ptr<Data>, name)` ·
+  `bind_srv(ref_ptr<const Data>, name)` · `dispatch(x, y, z)` · `dispatch_indirect(args)`。
+- **`RenderEngine` 增**：`set_compute_passes(std::vector<ref_ptr<ComputePass>>)`（帧内、graphics 录制前执行）+
+  `last_compute_dispatches()` / `last_indirect_calls()`（与 `last_draw_calls` 同款"能力存在性可判定"）。
+- **资源**：UAV/SSBO **复用 `Data` / `Array<T>`**（与 `Geometry` 顶点数组同一套引用计数/序列化）⇒ **不新增公共缓冲类型**。
+- **shader 契约**（`shader_contract.h` + `shader_loader.h`）：新 `Stage::compute`；固定资源名 `g_out`
+  （`RWStructuredBuffer`）/ `g_in`（`StructuredBuffer`）/ `g_params`（cbuffer）；`[numthreads(X,Y,Z)]` 写在
+  shader 里（C++ 只给 group count）；**禁含**材质面（`AsgPSInput` / `g_base_tex` 等）。
+
+### 9.4 落点顺序
+
+**`V7.1` 能力层**（先有能力）→ **`V7.2` GPU 剔除 demo**（最快证明）→ particles / gpu_gen（展示面）。
+
+---
+
+## 10. `S0` 探针结果（2026-10-19，`asg_verification/compute_probe`）
+
+| 端 | P1（compute PSO + `DispatchCompute` + UAV 读回） | P2（同 PSO 连续 dispatch、只换 UAV） |
+|---|---|---|
+| vk | ✅ | ✅ |
+| d3d12 | ✅ | ✅ |
+| d3d11 | ✅ | ✅ |
+| **gl**（OpenGL 4.4） | ✅ | ❌ **第二次 dispatch 仍写第一个缓冲** |
+
+**结论**：
+
+1. **compute 四端可用** ⇒ `V7.1` 的技术前提成立（GL 4.4 实测）。
+2. ⚠️ **GL 的"同 PSO 不重放"确实覆盖 UAV/SRB 换绑**（不限于纹理 / UBO offset）——同一 PSO 连续两次
+   dispatch、只换 SRB/UAV ⇒ 第二次不生效。⇒ **GL 侧 compute 必须"每次 dispatch 前重设 PSO"**（成本可接受：
+   compute pass 数量远少于 draw）；与 `gl_backend.md` §8.3 同源，属**已知限制**，不是本项引入。
+3. DG 侧两个必踩的坑（探针里已闭环）：
+   - **UAV 必须绑 `IBufferView`**（绑裸 `IBuffer` 报 "buffer view is expected"）；
+   - **mutable 变量不能覆盖绑定**（同一 SRB 上换资源被断言拒绝）⇒ **每 draw 一份 SRB**。
+4. GL 的 CS 必须 `UseCombinedTextureSamplers = True`（否则 HLSL→GLSL 直接失败——即便 compute 不采纹理）。

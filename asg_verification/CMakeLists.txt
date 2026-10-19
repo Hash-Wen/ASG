@@ -314,6 +314,20 @@ if(BUILD_TESTING)
     add_test(NAME gltf_fuzz COMMAND gltf_fuzz --iterations 300)
     set_tests_properties(gltf_fuzz PROPERTIES TIMEOUT 300)
 endif()
+
+# v7 V7.1：compute shader **语义探针**（`S0` 硬前置）。
+# 验 P1（compute PSO + `DispatchCompute` + UAV 读回，四端数值正确）与 P2（同 PSO 连续 dispatch，
+# GL 是否不重放 UAV 绑定）。与 ddx_probe / msaa_probe / instancing_probe 同分类：不经 asg 封装、直链 DG。
+# 用法：compute_probe -m d3d11|d3d12|gl|vk [--expect P1=ok,P2=ok]
+add_executable(compute_probe
+    compute_probe/main.cpp
+)
+target_link_libraries(compute_probe PRIVATE glfw)
+target_include_directories(compute_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(compute_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(compute_probe PRIVATE PLATFORM_WIN32=1)
+endif()
 target_link_libraries(msaa_probe PRIVATE glfw)
 target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
