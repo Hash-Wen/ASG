@@ -14,6 +14,20 @@
 
 ---
 
+## [v7 C10] `V7.2` 步 2（二）—— 实例数据 GPU 打包（`instance_data`）
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
+
+- 新增 `src/backend/instance_data.{h,cpp}`（backend 私有）：
+  - `build_instance_gpu_data(InstancingNode)` → `Array<vec4>`（**3N**：`[T.xyz, radius]` / `[quat]` / `[S.xyz, 0]`）；
+    半径 = 单位立方体半对角线（≈0.866）× 最大缩放（保守包围球，供 cull 用）；
+  - `create_visible_indices(N)` / `create_instance_counter()` → `Array<uint32_t>`（cull 输出 + 原子计数）。
+- 缺省分量按单位值补齐（与 `scene_collect.h::instance_matrix` 同口径）；四元数**不归一化**（与读/写侧一致）。
+- **验收**：库编译 0 error（`asgd.dll` 16:57）。
+- **下一步**：步 3 = cull CS（视锥 + 写可见列表/计数）+ 新 VS 变体（`SV_InstanceID` 索引 SSBO）。
+
+---
+
 ## [v7 C9] `V7.2` 步 2（一）—— `ComputePass::bind_uniform`（cull 参数 cbuffer）
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
