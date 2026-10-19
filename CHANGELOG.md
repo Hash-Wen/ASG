@@ -14,6 +14,20 @@
 
 ---
 
+## [v7 C5] `V7.1` `S1` —— shader 契约 `Stage::compute` + `load_compute_shader`
+
+**日期**：2026-10-19 ｜ **性质**：**功能（契约 / 加载层）**（门禁条数不变 = **117**）。
+
+- `shader_contract.h`：`Stage` 新增 **`compute`**；新增固定资源名 **`k_compute_out = "g_out"`** / `k_compute_in = "g_in"`。
+- `validate_contract`：compute 档 = **必含 `g_out`**、**禁含材质面**（`DrawItem` / `SceneAttribs` / 光照 / 贴图采样器）
+  —— 与 sky 档同理单列，免得被材质 required 名单误伤。
+- `shader_loader`：新增 **`load_compute_shader(file, platform)`**（单入口、无 VS/PS 拆分；复用既有 include
+  展开 + 契约校验）。
+- **验收**：库编译 0 error；全量单测 **154/154、2726 断言**（`Stage` 扩展无回归）。
+- **下一步**：`S2` = `ComputePass`（PSO + SRB + `dispatch()`）+ 帧内插入点 + `last_compute_dispatches()`。
+
+---
+
 ## [v7 C4] `V7.1` `S0` 探针 —— compute 四端可用；**GL 的"同 PSO 不重放"也覆盖 UAV 换绑**
 
 **日期**：2026-10-19 ｜ **性质**：**探针**（新增 `asg_verification/compute_probe`；门禁条数不变 = **117**）。

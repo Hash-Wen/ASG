@@ -177,6 +177,10 @@ enum class Platform
     gl,
 };
 
+// v7 `V7.1`：compute 阶段的**固定资源名**（见 `planning/compute.md` §9.3）。
+inline constexpr const char* k_compute_out = "g_out"; // RWStructuredBuffer（必含）
+inline constexpr const char* k_compute_in = "g_in";   // StructuredBuffer（可选）
+
 enum class Stage
 {
     vertex,
@@ -186,6 +190,8 @@ enum class Stage
     // 否则会拿材质那套 required 名单（LightParams / g_base_tex / …）去要求天空盒 PS，必然失败。
     sky_vertex,
     sky_pixel,
+    // v7 `V7.1`：compute 阶段（`[numthreads]` + `SV_DispatchThreadID`；无 VS/PS、无材质面）。
+    compute,
 };
 
 } // namespace shader_contract

@@ -277,6 +277,16 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
             required = {shader_contract::k_sky_tex, shader_contract::k_sky_sampler};
         }
     }
+    else if (stage == Stage::compute)
+    {
+        // v7 `V7.1`：compute **只要求输出 UAV**（`g_out`）；禁含**材质面**（它不是材质着色，
+        // 没有 `AsgPSInput` / `DrawItem` / 贴图采样器）—— 与 sky 档同理，单列免得被材质名单误伤。
+        required = {shader_contract::k_compute_out};
+        forbidden = {shader_contract::k_draw_item,     shader_contract::k_scene_attribs,
+                     shader_contract::k_light_params,  shader_contract::k_base_tex,
+                     shader_contract::k_emissive_tex,  shader_contract::k_gl_base_tex_array,
+                     shader_contract::k_base_sampler,  shader_contract::k_emissive_sampler};
+    }
     else if (platform == Platform::modern)
     {
         if (stage == Stage::vertex)
@@ -487,6 +497,31 @@ ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platfo
     }
 
     error = validate_contract(strip_comments(expanded), platform, stage);
+    if (!error.empty())
+    {
+        result.error = file_name.string() + ": " + error;
+        return result;
+    }
+
+    result.source = std::move(expanded);
+    result.ok = true;
+    return result;
+}
+
+ShaderLoadResult load_compute_shader(const asg::Path& file_name, shader_contract::Platform platform)
+{
+    ShaderLoadResult result;
+
+    std::unordered_set<std::string> open_set;
+    std::string expanded;
+    std::string error;
+    if (!expand_file(file_name, asg::Path{}, platform, open_set, expanded, error))
+    {
+        result.error = error;
+        return result;
+    }
+
+    error = validate_contract(strip_comments(expanded), platform, shader_contract::Stage::compute);
     if (!error.empty())
     {
         result.error = file_name.string() + ": " + error;

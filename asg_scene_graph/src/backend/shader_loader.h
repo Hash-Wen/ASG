@@ -47,6 +47,10 @@ struct ShaderLoadResult
 ShaderLoadResult load_shader(const asg::Path& file_name, shader_contract::Platform platform,
                              shader_contract::Stage stage);
 
+// v7 `V7.1`：**compute 阶段**加载（单入口，无 VS/PS 拆分）。契约 = `Stage::compute`
+//（必含 `g_out`、禁含材质面）；`[numthreads]` 由 shader 自己声明，C++ 侧只给 group count。
+ShaderLoadResult load_compute_shader(const asg::Path& file_name, shader_contract::Platform platform);
+
 // ---------------------------------------------------------------------------
 // 单文件双入口（P1，契约文档 §7）
 // ---------------------------------------------------------------------------
