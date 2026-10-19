@@ -47,6 +47,12 @@ public:
     // 在引擎的立即上下文上派发；返回是否成功。
     bool dispatch(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
 
+    // 帧内派发用的 group count（`RenderEngine::set_compute_passes` 会调 `dispatch()` 重载用它）。
+    void set_dispatch_size(std::uint32_t x, std::uint32_t y = 1, std::uint32_t z = 1);
+
+    // 用 `set_dispatch_size` 设定的尺寸派发（帧内自动调用时用这个）。
+    bool dispatch();
+
     // **内部工厂**：仅供 `RenderEngine::create_compute_pass` 调用，业务方不要直接用。
     static ref_ptr<ComputePass> create_internal(void* device, void* context, const std::string& file,
                                                 bool legacy_gl);

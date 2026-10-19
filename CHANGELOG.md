@@ -14,6 +14,21 @@
 
 ---
 
+## [v7 C7] `V7.1` 帧内 compute pass + `last_compute_dispatches()`
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
+
+- `RenderEngine::set_compute_passes(std::vector<ref_ptr<ComputePass>>)`：`render_frame` 在 **graphics 录制之前**
+  按序 `dispatch()`（不占用渲染靶；传空 = 清空）。
+- `ComputePass::set_dispatch_size(x, y, z)` + **无参 `dispatch()` 重载**（帧内自动派发用它）。
+- `RenderEngine::last_compute_dispatches()`：本帧**成功的** compute dispatch 数 —— 与 `last_draw_calls` 同款
+  "能力存在性可判定"（画面正确性证明不了"这帧真的派发了 compute"）。
+- **验收**：库编译 0 error；全量单测 **154/154、2726 断言**；`doc`/`audit` **4/4**。
+- **未做**：`dispatch_indirect`（需 `BIND_INDIRECT_DRAW_ARGS` 缓冲，仅 `V7.2` GPU 剔除需要）+ 端到端 GPU 判据
+  （需 GPU 测试载体，留待 `V7.2` 一并做）。
+
+---
+
 ## [v7 C6] `V7.1` `S2` —— `ComputePass`（库内 compute 子域最小面）
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（新增公共 `asg::ComputePass`；门禁条数不变 = **117**）。

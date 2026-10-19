@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <asg/backend/compute_pass.h>
 #include <asg/config/settings.h>
@@ -124,6 +125,14 @@ public:
     //（把逐实例 TRS 折进顶点再提交 N 次，画面同样正确）⇒ 这个数字是"实例化真的存在"唯一可机器
     // 判定的形式（`planning/instancing.md` §7-1）。
     [[nodiscard]] uint64_t last_draw_calls() const noexcept;
+
+    // v7 `V7.1`：注册**帧内 compute pass**（`render_frame` 在 graphics 录制之前按序 dispatch）。
+    // 传空 = 清空。pass 的 group count 由 `ComputePass::set_dispatch_size` 预先设定。
+    void set_compute_passes(std::vector<ref_ptr<ComputePass>> passes);
+
+    // 最近一次渲染期间提交的 **compute dispatch** 数（v7 `V7.1`；口径同 `last_draw_calls` —— 能力
+    // 存在性的可判定形式：画面正确性证明不了"这帧真的派发了 compute"）。
+    [[nodiscard]] uint64_t last_compute_dispatches() const noexcept;
 
     // 实际可用的 deferred context 数量（== num_worker_threads，OpenGL 恒为 0）。
     [[nodiscard]] uint32_t num_deferred_contexts() const noexcept;

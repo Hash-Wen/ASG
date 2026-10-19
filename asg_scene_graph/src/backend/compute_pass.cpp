@@ -28,6 +28,9 @@ struct ComputePass::Impl
     Diligent::RefCntAutoPtr<Diligent::IBufferView> uav_view;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb;
     bool legacy_gl = false;
+    std::uint32_t group_x = 1;
+    std::uint32_t group_y = 1;
+    std::uint32_t group_z = 1;
 
     bool create_pso()
     {
@@ -156,6 +159,21 @@ bool ComputePass::bind_uav(const ref_ptr<Data>& buffer, const char* name)
     impl_->uav_view = view;
     impl_->srb = srb;
     return true;
+}
+
+void ComputePass::set_dispatch_size(std::uint32_t x, std::uint32_t y, std::uint32_t z)
+{
+    if (impl_ != nullptr)
+    {
+        impl_->group_x = x;
+        impl_->group_y = y;
+        impl_->group_z = z;
+    }
+}
+
+bool ComputePass::dispatch()
+{
+    return impl_ != nullptr ? dispatch(impl_->group_x, impl_->group_y, impl_->group_z) : false;
 }
 
 bool ComputePass::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)

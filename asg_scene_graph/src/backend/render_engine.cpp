@@ -230,6 +230,10 @@ struct RenderEngine::Impl
     // v6 V6.5 步 2：本帧**提交**的 draw 调用数（同口径：帧边界取走累加器）。
     std::uint64_t last_draw_calls_ = 0;
 
+    // v7 V7.1：帧内 compute pass（`render_frame` 在 graphics 录制之前按序 dispatch）。
+    std::vector<ref_ptr<ComputePass>> compute_passes;
+    std::uint64_t last_compute_dispatches_ = 0;
+
     // v6 V6.3 M3b：**生效**的分帧额度（`RenderSettings::upload_budget_per_frame`；`0` = 不限）。
     // 单独立一份的理由与 `sample_count_` 相同：它是"请求 → 生效"链路上的一环，诊断时要有处可查，
     // 而不是只藏在路径的成员里。下发时机 = `initialize*`，早于 `create_*`（`create_traversal`）⇒
@@ -1067,6 +1071,20 @@ uint64_t RenderEngine::last_draw_calls() const noexcept
     return impl_->last_draw_calls_;
 }
 
+void RenderEngine::set_compute_passes(std::vector<ref_ptr<ComputePass>> passes)
+{
+    if (impl_ != nullptr)
+    {
+        impl_->compute_passes = std::move(passes);
+    }
+}
+
+uint64_t RenderEngine::last_compute_dispatches() const noexcept
+{
+    // v7 V7.1：本帧实际成功的 compute dispatch 数（未初始化时恒 0）。
+    return impl_ != nullptr ? impl_->last_compute_dispatches_ : 0;
+}
+
 bool RenderEngine::render_frame(const ref_ptr<View>& view)
 {
     if (!impl_->initialized || !impl_->traversal)
@@ -1084,6 +1102,18 @@ bool RenderEngine::render_frame(const ref_ptr<View>& view)
     backend::take_deferred_uploads();
     backend::take_skipped_draws();
     backend::take_submitted_draws();
+
+    // v7 V7.1：帧内 compute pass —— 在 graphics 录制**之前**按序派发（不占用渲染靶）。
+    std::uint64_t compute_dispatches = 0;
+    for (const auto& pass : impl_->compute_passes)
+    {
+        if (pass != nullptr && pass->dispatch())
+        {
+            ++compute_dispatches;
+        }
+    }
+    impl_->last_compute_dispatches_ = compute_dispatches;
+
     const bool recorded = impl_->traversal->record(view);
     impl_->last_upload_ms_ = backend::take_upload_ms();
     impl_->last_deferred_uploads_ = backend::take_deferred_uploads();

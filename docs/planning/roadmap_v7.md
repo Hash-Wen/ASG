@@ -18,7 +18,7 @@
 
 | # | 项 | 现状 | 前置 / 备注 |
 |---|---|---|---|
-| **V7.1** | **compute shader 支持**（库本体） | ✅ **评估页（`planning/compute.md`）** · ✅ **`S0` 探针（`C4`）**：四端可用，GL 的"同 PSO 不重放"也覆盖 UAV 换绑 · ✅ **`S1` 契约/加载（`C5`）**：`Stage::compute` + `load_compute_shader` · ✅ **`S2`（`C6`）**：`ComputePass`（`bind_uav` + `dispatch`）+ `RenderEngine::create_compute_pass`；⏳ 帧内插入点 / `last_compute_dispatches()` / indirect 待做 | DG 四端原生（GL 4.3+ / D3D11 CS5.0 / D3D12 / VK）；**是 V7.2 的前置能力层**；不依赖 bindless |
+| **V7.1** | **compute shader 支持**（库本体） | ✅ **评估页（`planning/compute.md`）** · ✅ **`S0` 探针（`C4`）**：四端可用，GL 的"同 PSO 不重放"也覆盖 UAV 换绑 · ✅ **`S1` 契约/加载（`C5`）**：`Stage::compute` + `load_compute_shader` · ✅ **`S2`（`C6`）**：`ComputePass`（`bind_uav` + `dispatch`）+ `RenderEngine::create_compute_pass` · ✅ **帧内插入 + 计数器（`C7`）**：`set_compute_passes` / `last_compute_dispatches()`；⏳ `dispatch_indirect` + 端到端 GPU 判据（并入 `V7.2`） | DG 四端原生（GL 4.3+ / D3D11 CS5.0 / D3D12 / VK）；**是 V7.2 的前置能力层**；不依赖 bindless |
 | **V7.2** | **GPU 剔除 demo**（DG 直链，现代三端；库本体不做） | 未做 | 依赖 V7.1；消费方 demo（仿 `instancing_probe`），不进库本体 |
 | **V7.3** | **分层 / 多 bin + 透明排序合并** | 只有单渲染队列 | `draw item` 打层标签 → collect 分桶 → 逐桶排序；**必须与透明排序（`audit/state` P1-2）合并设计** |
 | **V7.4**（条件） | **DG GL per-draw patch** | 暂不处理（`backlog.md` 2026-10-17/19） | **先 `S0` 探针坐实根因** → 本地 `gl-fix.patch` → 视补丁量选 patch/thin fork/PR |
