@@ -1,0 +1,602 @@
+// ---------------------------------------------------------------------------
+// DG OpenGL「per-draw 状态不重放」最小复现探针（v7 `V7.4` 的 `S0` 硬前置）
+//
+// 回答一件**只能实测**的事（DG 层，不经 asg 封装）：
+//
+//   P1  同一 PSO 连续两次 draw，**只改 per-draw cbuffer 的 offset**（不换 buffer、不重设 PSO）
+//       —— 第二次 draw 用的是**新 offset 的数据**还是**旧 offset 的**？
+//
+//   做法：4×4 `R32_FLOAT` 渲染靶；全屏三角形（`SV_VertexID`，无顶点缓冲）；
+//         PS 直接输出 cbuffer `DrawItem` 的 `float4`。
+//           draw #1：offset 0    段（值 = 1.0）
+//           draw #2：offset 256  段（值 = 0.0）
+//         读回像素：期望 ≈ **0.0**（第二次生效）；实测 **1.0** = 复现（GL 不重放）。
+//
+//   ⚠️ 这就是 asg 的 `ModernPath` 用法（每 draw `SetBufferOffset` 指自己的槽）。GL 上不生效 ⇒
+//      asg 只能用"逐实例/逐 draw 数据折进顶点属性"这条绕路（属性额度被烧掉的根因）。
+//
+// 与 compute_probe / ddx_probe / instancing_probe 同分类：**直链 DG、不经 asg、只测不改**。
+//
+// 用法：dg_gl_replay_probe -m d3d11|d3d12|gl|vk [--expect P1=ok]
+// 退出码：0 = 自判通过且 `--expect` 全符；1 = 自判失败；2 = `--expect` 与实测不符。
+// ---------------------------------------------------------------------------
+
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+// GLFW：仅 OpenGL 后端需要原生窗口（DG 的 GL 后端无"无窗口建设备"API）。
+#include <GLFW/glfw3.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+
+#include "Common/interface/RefCntAutoPtr.hpp"
+#include "Graphics/GraphicsEngine/interface/Buffer.h"
+#include "Graphics/GraphicsEngine/interface/DeviceContext.h"
+#include "Graphics/GraphicsEngine/interface/PipelineState.h"
+#include "Graphics/GraphicsEngine/interface/RenderDevice.h"
+#include "Graphics/GraphicsEngine/interface/Shader.h"
+#include "Graphics/GraphicsEngine/interface/ShaderResourceBinding.h"
+#include "Graphics/GraphicsEngine/interface/SwapChain.h"
+#include "Graphics/GraphicsEngine/interface/Texture.h"
+#include "Graphics/GraphicsEngine/interface/TextureView.h"
+#include "Graphics/GraphicsEngineD3D11/interface/EngineFactoryD3D11.h"
+#include "Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
+#include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
+#include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
+#include "Platforms/interface/NativeWindow.h"
+
+namespace
+{
+using namespace Diligent;
+
+// `--expect` 比对用的结果串（形如 `P1=ok,P2=ok,P3=fail`；由 `run()` 填写）。
+std::string g_result = "P1=fail,P2=fail,P3=fail";
+
+//--------------------------------------------------------------------------
+// 判据常量
+//--------------------------------------------------------------------------
+constexpr Uint32 k_rt_size = 4;         // 4×4 渲染靶（读回左上角像素）
+constexpr Uint32 k_slot_stride = 256;   // per-draw 槽对齐（DG 的 UBO 偏移对齐要求）
+constexpr float k_first_value = 1.0f;   // draw #1 的值
+constexpr float k_second_value = 0.0f;  // draw #2 的值
+constexpr float k_tolerance = 1e-4f;
+
+//--------------------------------------------------------------------------
+// 后端
+//--------------------------------------------------------------------------
+enum class Backend
+{
+    D3D11,
+    D3D12,
+    OpenGL,
+    Vulkan,
+};
+
+const char* backend_name(Backend backend)
+{
+    switch (backend)
+    {
+        case Backend::D3D11: return "d3d11";
+        case Backend::D3D12: return "d3d12";
+        case Backend::OpenGL: return "gl";
+        case Backend::Vulkan: return "vk";
+    }
+    return "unknown";
+}
+
+//--------------------------------------------------------------------------
+// HLSL（DG 四端同一份源；GL 由 DG 转 GLSL）
+//   ⚠️ GL 后端**必须** `UseCombinedTextureSamplers = True`（即便不采纹理），否则 HLSL→GLSL 直接失败。
+//--------------------------------------------------------------------------
+const char* k_shader_source = R"(
+cbuffer DrawItem
+{
+    float4 g_value;
+};
+
+struct VSOut
+{
+    float4 pos : SV_Position;
+};
+
+VSOut vs_main(uint vertex_id : SV_VertexID)
+{
+    // 全屏三角形：(-1,-1) (3,-1) (-1,3)
+    float2 p = float2((vertex_id == 1u) ? 3.0 : -1.0, (vertex_id == 2u) ? 3.0 : -1.0);
+    VSOut o;
+    o.pos = float4(p, 0.0, 1.0);
+    return o;
+}
+
+float4 ps_main(VSOut input) : SV_Target0
+{
+    return g_value;
+}
+
+// P2：常量输出（用来验"切换 PSO"是否被重放）
+float4 ps_const(VSOut input) : SV_Target0
+{
+    return float4(0.0, 0.0, 0.0, 1.0);
+}
+
+// P3：采样一张 1×1 纹理（**不用 sampler** —— `Load` 免采样器，绕开 combined-sampler 的命名坑）
+Texture2D<float4> g_tex;
+
+float4 ps_tex(VSOut input) : SV_Target0
+{
+    return g_tex.Load(int3(0, 0, 0));
+}
+)";
+
+//--------------------------------------------------------------------------
+// 设备创建（参数逐项照抄 src/backend/render_engine.cpp，与 instancing_probe / compute_probe 同源）
+//--------------------------------------------------------------------------
+bool create_device(Backend backend, void* native_window, RefCntAutoPtr<IRenderDevice>& device,
+                   RefCntAutoPtr<IDeviceContext>& context, RefCntAutoPtr<ISwapChain>& swap_chain)
+{
+    IDeviceContext* contexts[1] = {nullptr};
+
+    switch (backend)
+    {
+        case Backend::D3D11:
+        {
+            auto* factory = GetEngineFactoryD3D11();
+            if (factory == nullptr)
+            {
+                std::printf("[probe] GetEngineFactoryD3D11 failed\n");
+                return false;
+            }
+            EngineD3D11CreateInfo ci;
+            factory->CreateDeviceAndContextsD3D11(ci, &device, contexts);
+            break;
+        }
+        case Backend::D3D12:
+        {
+            auto* factory = GetEngineFactoryD3D12();
+            if (factory == nullptr)
+            {
+                std::printf("[probe] GetEngineFactoryD3D12 failed\n");
+                return false;
+            }
+            if (!factory->LoadD3D12())
+            {
+                std::printf("[probe] LoadD3D12 failed\n");
+                return false;
+            }
+            EngineD3D12CreateInfo ci;
+            factory->CreateDeviceAndContextsD3D12(ci, &device, contexts);
+            break;
+        }
+        case Backend::Vulkan:
+        {
+            auto* factory = GetEngineFactoryVk();
+            if (factory == nullptr)
+            {
+                std::printf("[probe] GetEngineFactoryVk failed\n");
+                return false;
+            }
+            EngineVkCreateInfo ci;
+            factory->CreateDeviceAndContextsVk(ci, &device, contexts);
+            break;
+        }
+        case Backend::OpenGL:
+        {
+            auto* factory = GetEngineFactoryOpenGL();
+            if (factory == nullptr)
+            {
+                std::printf("[probe] GetEngineFactoryOpenGL failed\n");
+                return false;
+            }
+            if (native_window == nullptr)
+            {
+                std::printf("[probe] OpenGL backend needs a native window handle\n");
+                return false;
+            }
+            EngineGLCreateInfo ci;
+            ci.Window = NativeWindow{native_window};
+            ci.Features.SeparablePrograms = DEVICE_FEATURE_STATE_ENABLED;
+            ci.ZeroToOneNDZ = true;
+            // GL 后端没有"无窗口建设备"API（同 compute_probe）⇒ 必须顺带建交换链并**保活**
+            //（GL context 挂在它上面）。本探针渲染到离屏靶，交换链只作载体。
+            SwapChainDesc sc_desc;
+            sc_desc.Width = 64;
+            sc_desc.Height = 64;
+            sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
+            factory->CreateDeviceAndSwapChainGL(ci, &device, &context, sc_desc, &swap_chain);
+            return device && context;
+        }
+    }
+
+    if (!device || contexts[0] == nullptr)
+    {
+        std::printf("[probe] create device failed (%s)\n", backend_name(backend));
+        return false;
+    }
+    context = contexts[0];
+    return true;
+}
+
+//--------------------------------------------------------------------------
+// 主流程
+//--------------------------------------------------------------------------
+bool run(Backend backend)
+{
+    void* native_window = nullptr;
+    GLFWwindow* window = nullptr;
+
+    if (backend == Backend::OpenGL)
+    {
+        if (glfwInit() == 0)
+        {
+            std::printf("[probe] glfwInit failed\n");
+            return false;
+        }
+        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        // ⚠️ 必须 `GLFW_NO_API`（同 compute_probe）：只借窗口拿 HWND，GL context 由 DG 自己建。
+        glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+        window = glfwCreateWindow(64, 64, "dg_gl_replay_probe", nullptr, nullptr);
+        if (window == nullptr)
+        {
+            std::printf("[probe] glfwCreateWindow failed\n");
+            glfwTerminate();
+            return false;
+        }
+        native_window = glfwGetWin32Window(window);
+    }
+
+    bool ok = false;
+    {
+        RefCntAutoPtr<IRenderDevice> device;
+        RefCntAutoPtr<IDeviceContext> context;
+        RefCntAutoPtr<ISwapChain> swap_chain; // GL：必须保活（context 挂在它上面）
+        if (!create_device(backend, native_window, device, context, swap_chain))
+        {
+            if (window != nullptr)
+            {
+                glfwDestroyWindow(window);
+                glfwTerminate();
+            }
+            return false;
+        }
+
+        // --- per-draw cbuffer：两段 256B 槽（值不同） ---
+        BufferDesc cb_desc;
+        cb_desc.Name = "DrawItem slots";
+        cb_desc.Size = k_slot_stride * 2;
+        cb_desc.Usage = USAGE_DYNAMIC;
+        cb_desc.BindFlags = BIND_UNIFORM_BUFFER;
+        cb_desc.CPUAccessFlags = CPU_ACCESS_WRITE;
+        RefCntAutoPtr<IBuffer> cb_buffer;
+        device->CreateBuffer(cb_desc, nullptr, &cb_buffer);
+        if (!cb_buffer)
+        {
+            std::printf("[probe][%s] CreateBuffer(DrawItem) failed\n", backend_name(backend));
+            return false;
+        }
+        {
+            // 两段各写一个值：段 0 = 1.0、段 1 = 0.0（float4 的 x）
+            float slots[2][4] = {{k_first_value, 0.0f, 0.0f, 0.0f}, {k_second_value, 0.0f, 0.0f, 0.0f}};
+            void* mapped = nullptr;
+            context->MapBuffer(cb_buffer, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
+            if (mapped == nullptr)
+            {
+                std::printf("[probe][%s] MapBuffer(DrawItem) failed\n", backend_name(backend));
+                return false;
+            }
+            std::memcpy(mapped, slots, sizeof(slots));
+            context->UnmapBuffer(cb_buffer, MAP_WRITE);
+        }
+
+        // --- 着色器 ---
+        ShaderCreateInfo vs_ci;
+        vs_ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+        vs_ci.Desc.Name = "probe VS";
+        vs_ci.Desc.ShaderType = SHADER_TYPE_VERTEX;
+        vs_ci.Desc.UseCombinedTextureSamplers = True; // GL 必需
+        vs_ci.Source = k_shader_source;
+        vs_ci.EntryPoint = "vs_main";
+        RefCntAutoPtr<IShader> vs;
+        device->CreateShader(vs_ci, &vs);
+
+        ShaderCreateInfo ps_ci = vs_ci;
+        ps_ci.Desc.Name = "probe PS";
+        ps_ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
+        ps_ci.EntryPoint = "ps_main";
+        RefCntAutoPtr<IShader> ps;
+        device->CreateShader(ps_ci, &ps);
+        if (!vs || !ps)
+        {
+            std::printf("[probe][%s] CreateShader failed\n", backend_name(backend));
+            return false;
+        }
+
+        // --- PSO（R32_FLOAT 渲染靶；无顶点输入；`DrawItem` 标 DYNAMIC 才能逐 draw 改 offset） ---
+        GraphicsPipelineStateCreateInfo pso_ci;
+        pso_ci.PSODesc.Name = "probe PSO";
+        pso_ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+        const ShaderResourceVariableDesc variables[] = {
+            {SHADER_TYPE_PIXEL, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC}};
+        pso_ci.PSODesc.ResourceLayout.Variables = variables;
+        pso_ci.PSODesc.ResourceLayout.NumVariables = 1;
+        pso_ci.GraphicsPipeline.NumRenderTargets = 1;
+        pso_ci.GraphicsPipeline.RTVFormats[0] = TEX_FORMAT_R32_FLOAT;
+        pso_ci.GraphicsPipeline.DSVFormat = TEX_FORMAT_UNKNOWN;
+        pso_ci.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        pso_ci.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
+        pso_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+        pso_ci.GraphicsPipeline.InputLayout = InputLayoutDesc{nullptr, 0};
+        pso_ci.pVS = vs;
+        pso_ci.pPS = ps;
+        RefCntAutoPtr<IPipelineState> pso;
+        device->CreateGraphicsPipelineState(pso_ci, &pso);
+        if (!pso)
+        {
+            std::printf("[probe][%s] CreateGraphicsPipelineState failed\n", backend_name(backend));
+            return false;
+        }
+        RefCntAutoPtr<IShaderResourceBinding> srb;
+        pso->CreateShaderResourceBinding(&srb, true);
+        if (!srb)
+        {
+            std::printf("[probe][%s] CreateShaderResourceBinding failed\n", backend_name(backend));
+            return false;
+        }
+        auto* draw_item_var = srb->GetVariableByName(SHADER_TYPE_PIXEL, "DrawItem");
+        if (draw_item_var == nullptr)
+        {
+            std::printf("[probe][%s] SRB variable 'DrawItem' not found\n", backend_name(backend));
+            return false;
+        }
+        draw_item_var->Set(cb_buffer);
+
+        // --- 渲染靶 + staging ---
+        TextureDesc rt_desc;
+        rt_desc.Name = "probe RT";
+        rt_desc.Type = RESOURCE_DIM_TEX_2D;
+        rt_desc.Width = k_rt_size;
+        rt_desc.Height = k_rt_size;
+        rt_desc.Format = TEX_FORMAT_R32_FLOAT;
+        rt_desc.BindFlags = BIND_RENDER_TARGET;
+        RefCntAutoPtr<ITexture> rt;
+        device->CreateTexture(rt_desc, nullptr, &rt);
+        RefCntAutoPtr<ITextureView> rtv;
+        if (rt)
+        {
+            rtv = rt->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+        }
+        TextureDesc st_desc = rt_desc;
+        st_desc.Name = "probe staging";
+        st_desc.BindFlags = BIND_NONE;
+        st_desc.Usage = USAGE_STAGING;
+        st_desc.CPUAccessFlags = CPU_ACCESS_READ;
+        RefCntAutoPtr<ITexture> staging;
+        device->CreateTexture(st_desc, nullptr, &staging);
+        if (!rtv || !staging)
+        {
+            std::printf("[probe][%s] CreateTexture(RT/staging) failed\n", backend_name(backend));
+            return false;
+        }
+
+        // --- 两次 draw：同一 PSO、只改 offset ---
+        context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const float clear[4] = {-1.0f, 0.0f, 0.0f, 0.0f};
+        context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context->SetPipelineState(pso);
+
+        for (Uint32 i = 0; i < 2; ++i)
+        {
+            draw_item_var->SetBufferRange(cb_buffer, i * k_slot_stride, k_slot_stride);
+            context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            DrawAttribs draw;
+            draw.NumVertices = 3;
+            draw.Flags = DRAW_FLAG_VERIFY_DRAW_ATTRIBS;
+            context->Draw(draw);
+        }
+
+        // --- 读回工具 ---
+        auto read_pixel = [&]() -> float
+        {
+            CopyTextureAttribs copy_attribs;
+            copy_attribs.pSrcTexture = rt;
+            copy_attribs.pDstTexture = staging;
+            copy_attribs.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            copy_attribs.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            context->CopyTexture(copy_attribs);
+            MappedTextureSubresource mapped;
+            context->MapTextureSubresource(staging, 0, 0, MAP_READ, MAP_FLAG_NONE, nullptr, mapped);
+            const float value = mapped.pData != nullptr ? *static_cast<const float*>(mapped.pData) : -999.0f;
+            context->UnmapTextureSubresource(staging, 0, 0);
+            return value;
+        };
+        auto report = [&](const char* id, const char* what, float pixel, float expect) -> bool
+        {
+            const bool passed = std::fabs(pixel - expect) <= k_tolerance;
+            std::printf("[probe][%s] %s: pixel=%.6f (expect %.6f) => %s  [%s]\n", backend_name(backend), id,
+                        static_cast<double>(pixel), static_cast<double>(expect), passed ? "ok" : "fail", what);
+            return passed;
+        };
+
+        // ================= P1：同 PSO、只改 per-draw cbuffer offset =================
+        const float p1_pixel = read_pixel();
+        const bool p1 = report("P1-draw-offset-replay", "same PSO, cbuffer offset 0 -> 256", p1_pixel,
+                               k_second_value);
+
+        // ================= P2：两次 draw **切换 PSO** =================
+        // PSO_B 的 PS 输出常量 0.0（不读任何资源）。若 GL 不重放 PSO 切换 ⇒ 仍是 PSO_A 的 1.0。
+        bool p2 = false;
+        {
+            ShaderCreateInfo ps2_ci = ps_ci;
+            ps2_ci.Desc.Name = "probe PS const";
+            ps2_ci.EntryPoint = "ps_const";
+            RefCntAutoPtr<IShader> ps2;
+            device->CreateShader(ps2_ci, &ps2);
+            if (ps2)
+            {
+                GraphicsPipelineStateCreateInfo pso2_ci;
+                pso2_ci.PSODesc.Name = "probe PSO B";
+                pso2_ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+                pso2_ci.GraphicsPipeline = pso_ci.GraphicsPipeline;
+                pso2_ci.pVS = vs;
+                pso2_ci.pPS = ps2;
+                RefCntAutoPtr<IPipelineState> pso_b;
+                device->CreateGraphicsPipelineState(pso2_ci, &pso_b);
+                RefCntAutoPtr<IShaderResourceBinding> srb_b;
+                if (pso_b)
+                {
+                    pso_b->CreateShaderResourceBinding(&srb_b, true);
+                }
+                if (srb_b)
+                {
+                    // `read_pixel` 的 CopyTexture 会把 RT 转成 COPY_SOURCE 并结束 render pass
+                    // ⇒ 重新设一次渲染目标（否则 VK 后端在 PrepareForDraw 断言）。
+                    context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    // draw #1：PSO_A（读 cbuffer 段 0 = 1.0）
+                    context->SetPipelineState(pso);
+                    draw_item_var->SetBufferRange(cb_buffer, 0, k_slot_stride);
+                    context->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    DrawAttribs draw;
+                    draw.NumVertices = 3;
+                    context->Draw(draw);
+                    // draw #2：切到 PSO_B（常量 0.0）
+                    context->SetPipelineState(pso_b);
+                    context->CommitShaderResources(srb_b, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context->Draw(draw);
+                    p2 = report("P2-pso-switch", "PSO_A -> PSO_B", read_pixel(), k_second_value);
+                }
+            }
+            if (!p2)
+            {
+                std::printf("[probe][%s] P2-pso-switch: setup failed or mismatch\n", backend_name(backend));
+            }
+        }
+
+        // ================= P3：同 PSO、换绑**纹理**（两个 SRB） =================
+        // 这是 per-material 资源切换的最小形态。若 GL 不重放 ⇒ 第二次仍是白纹理（1.0）。
+        bool p3 = false;
+        {
+            auto make_tex = [&](float value, const char* name) -> RefCntAutoPtr<ITexture>
+            {
+                TextureDesc td;
+                td.Name = name;
+                td.Type = RESOURCE_DIM_TEX_2D;
+                td.Width = 1;
+                td.Height = 1;
+                td.Format = TEX_FORMAT_R32_FLOAT;
+                td.BindFlags = BIND_SHADER_RESOURCE;
+                td.Usage = USAGE_IMMUTABLE;
+                float data[1] = {value};
+                TextureSubResData sub(data, sizeof(float));
+                TextureData init_data(&sub, 1); // ⚠️ DG 收的是**指针**（`pSubResources`），不是引用
+                RefCntAutoPtr<ITexture> tex;
+                device->CreateTexture(td, &init_data, &tex);
+                return tex;
+            };
+            auto white = make_tex(1.0f, "probe tex white");
+            auto black = make_tex(0.0f, "probe tex black");
+            ShaderCreateInfo ps3_ci = ps_ci;
+            ps3_ci.Desc.Name = "probe PS tex";
+            ps3_ci.EntryPoint = "ps_tex";
+            RefCntAutoPtr<IShader> ps3;
+            device->CreateShader(ps3_ci, &ps3);
+            if (white && black && ps3)
+            {
+                GraphicsPipelineStateCreateInfo pso3_ci;
+                pso3_ci.PSODesc.Name = "probe PSO C";
+                pso3_ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_STATIC;
+                const ShaderResourceVariableDesc tex_var[] = {
+                    {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE}};
+                pso3_ci.PSODesc.ResourceLayout.Variables = tex_var;
+                pso3_ci.PSODesc.ResourceLayout.NumVariables = 1;
+                pso3_ci.GraphicsPipeline = pso_ci.GraphicsPipeline;
+                pso3_ci.pVS = vs;
+                pso3_ci.pPS = ps3;
+                RefCntAutoPtr<IPipelineState> pso_c;
+                device->CreateGraphicsPipelineState(pso3_ci, &pso_c);
+                if (pso_c)
+                {
+                    RefCntAutoPtr<IShaderResourceBinding> srb_white, srb_black;
+                    pso_c->CreateShaderResourceBinding(&srb_white, true);
+                    pso_c->CreateShaderResourceBinding(&srb_black, true);
+                    if (srb_white && srb_black)
+                    {
+                        srb_white->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex")->Set(white->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+                        srb_black->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex")->Set(black->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
+                        context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->SetPipelineState(pso_c);
+                        DrawAttribs draw;
+                        draw.NumVertices = 3;
+                        context->CommitShaderResources(srb_white, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+                        context->CommitShaderResources(srb_black, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+                        p3 = report("P3-texture-rebind", "white -> black via two SRBs", read_pixel(),
+                                    k_second_value);
+                    }
+                }
+            }
+            if (!p3 && !(white && black))
+            {
+                std::printf("[probe][%s] P3-texture-rebind: setup failed\n", backend_name(backend));
+            }
+        }
+
+        g_result = std::string("P1=") + (p1 ? "ok" : "fail") + ",P2=" + (p2 ? "ok" : "fail") + ",P3="
+                   + (p3 ? "ok" : "fail");
+        ok = p1 && p2 && p3;
+    }
+
+    if (window != nullptr)
+    {
+        glfwDestroyWindow(window);
+        glfwTerminate();
+    }
+    return ok;
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    Backend backend = Backend::Vulkan;
+    std::string expect;
+
+    for (int i = 1; i < argc; ++i)
+    {
+        const std::string arg = argv[i];
+        if ((arg == "-m" || arg == "--mode") && i + 1 < argc)
+        {
+            const std::string name = argv[++i];
+            if (name == "d3d11") backend = Backend::D3D11;
+            else if (name == "d3d12") backend = Backend::D3D12;
+            else if (name == "gl") backend = Backend::OpenGL;
+            else if (name == "vk") backend = Backend::Vulkan;
+            else
+            {
+                std::printf("[probe] unknown backend '%s'\n", name.c_str());
+                return 1;
+            }
+        }
+        else if (arg == "--expect" && i + 1 < argc)
+        {
+            expect = argv[++i];
+        }
+    }
+
+    const bool ok = run(backend);
+    if (expect.empty())
+    {
+        return ok ? 0 : 1;
+    }
+    if (expect == g_result)
+    {
+        return 0;
+    }
+    std::printf("[probe][%s] expect mismatch: want '%s', got '%s'\n", backend_name(backend), expect.c_str(),
+                g_result.c_str());
+    return 2;
+}

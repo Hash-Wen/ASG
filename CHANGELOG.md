@@ -234,6 +234,32 @@
 
 ---
 
+## [v7 C22] `V7.4` `S0` 探针 —— **DG per-draw 重放在 GL 上是好的**（旧结论被推翻）
+
+**日期**：2026-10-19 ｜ **性质**：**探针 + 质量基建**（新增 4 条门禁；117 → **121**，另加 C19 的 1 条 = **122**）。
+
+- 新增 `asg_verification/dg_gl_replay_probe`（DG 直链、四端）：`R32_FLOAT` 4×4 靶 + 全屏三角形，
+  逐项实测"同 PSO / 换 PSO / 换纹理"三种 per-draw 变更是否被重放。
+- **实测结果（四端全 ok）**：
+
+| 判据 | vk | d3d12 | d3d11 | **gl** |
+|---|---|---|---|---|
+| **P1** 同 PSO、只改 per-draw cbuffer **offset**（0 → 256） | ✅ | ✅ | ✅ | ✅ |
+| **P2** 两次 draw **切换 PSO**（A→B） | ✅ | ✅ | ✅ | ✅ |
+| **P3** 同 PSO、**换绑纹理**（两个 SRB，white→black） | ✅ | ✅ | ✅ | ✅ |
+
+- **结论（推翻 `gl_backend.md` §8.3 的旧口径）**：GL 在**graphics 路径**上**会**重放 per-draw 状态。
+  ⚠️ 真正异常的是 **compute 的 UAV 换绑**（`compute_probe` 的 P2 实测：同 PSO 两次 dispatch、只换 UAV，
+  GL 第二次仍写第一个缓冲）⇒ **限制是 compute 专属，不是"GL 整体不重放"**。
+- **对 `V7.4` 的影响**：原本"改 DG 源码修 per-draw 重放"的**前提不成立**（graphics 本来就好）。
+  值得修的是 **compute 的 UAV 换绑**（影响 GPU 剔除每帧换可见缓冲）—— `V7.4` 的目标改为这一项。
+- **踩坑记录**（探针编写）：`CopyTexture` 读回会把 RT 转成 `COPY_SOURCE` 并结束 render pass ⇒
+  后续再画**必须重新 `SetRenderTargets`**（否则 VK 在 `PrepareForDraw` 断言）；`TextureData` 收的是
+  **子资源指针**（`&sub`）不是引用。
+- **验收**：新门禁 `gpu_dg_replay_{d3d11,d3d12,gl,vk}` **4/4 Passed**。
+
+---
+
 ## [v7 C21] 最后一个运行期 env 退场 —— `ASG_SHADER_PATH` → 显式 API `asg::set_shader_root()`
 
 **日期**：2026-10-19 ｜ **性质**：**功能（公共 API + 行为）**（门禁条数不变 = **118**）。

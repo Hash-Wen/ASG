@@ -328,6 +328,19 @@ target_link_libraries(compute_probe PRIVATE ${_gl_minimal_dg_libs})
 if(WIN32)
     target_compile_definitions(compute_probe PRIVATE PLATFORM_WIN32=1)
 endif()
+
+# v7 `V7.4`：DG **OpenGL per-draw 状态不重放**的最小复现探针（`S0` 硬前置；也是上游 PR 的必需品）。
+# 验 P1：同一 PSO 两次 draw、只改 per-draw cbuffer 的 offset —— 第二次是否生效（期望生效）。
+# ⚠️ 判据是**方向相反**的：现代三端 `P1=ok`、**GL 预期 `P1=fail`**（复现 bug）⇒ `--expect` 按端分别传。
+add_executable(dg_gl_replay_probe
+    dg_gl_replay_probe/main.cpp
+)
+target_link_libraries(dg_gl_replay_probe PRIVATE glfw)
+target_include_directories(dg_gl_replay_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(dg_gl_replay_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(dg_gl_replay_probe PRIVATE PLATFORM_WIN32=1)
+endif()
 target_link_libraries(msaa_probe PRIVATE glfw)
 target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
@@ -696,6 +709,21 @@ if(BUILD_TESTING)
 
     set_tests_properties(gpu_dgarrays_d3d11 gpu_dgarrays_d3d12 gpu_dgarrays_vk
                          gpu_dgarrays_vk_runtime_arrays gpu_dgarrays_gl
+                         PROPERTIES LABELS gpu TIMEOUT 300)
+
+    # --- DG per-draw 状态**重放**（v7 `V7.4` 的 `S0` 探针，2026-10-19）---------------------
+    # 背景：`gl_backend.md` §8.3 长期记着"DG 的 GL 后端不按 draw 重放 per-draw 状态"，
+    #   asg 因此把逐实例矩阵折进顶点属性（烧掉 3 个属性槽）。本探针把该结论**逐项实测**：
+    #     P1 同 PSO、只改 per-draw cbuffer offset；P2 切换 PSO；P3 换绑纹理（两个 SRB）。
+    # ⚠️ **实测结论（四端全 ok）**：这三项在 **GL 上也都正常** ⇒ 旧结论对**graphics 路径不成立**
+    #   （compute 的 UAV 换绑仍异常，见 `compute_probe` 的 P2）。
+    #   这些用例的价值 = **把这个事实钉住**：哪天某端退化成"不重放"，这里会主动报警。
+    foreach(_replay_backend d3d11 d3d12 gl vk)
+        add_test(NAME gpu_dg_replay_${_replay_backend}
+                 COMMAND $<TARGET_FILE:dg_gl_replay_probe> -m ${_replay_backend}
+                         --expect P1=ok,P2=ok,P3=ok)
+    endforeach()
+    set_tests_properties(gpu_dg_replay_d3d11 gpu_dg_replay_d3d12 gpu_dg_replay_gl gpu_dg_replay_vk
                          PROPERTIES LABELS gpu TIMEOUT 300)
 
     # --- DiligentFX IBL 四端**实跑**（v5 G2 收尾，`decisions.md` **D89**）---------
