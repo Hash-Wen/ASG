@@ -301,6 +301,19 @@ target_link_libraries(instancing_probe PRIVATE ${_gl_minimal_dg_libs})
 if(WIN32)
     target_compile_definitions(instancing_probe PRIVATE PLATFORM_WIN32=1)
 endif()
+
+# v7 V7.7：glTF 读器 **便携变异 fuzzer**（非 libFuzzer：主用 MSVC，读器无需 GPU）。
+# 种子 = 写出器程序化产物；变异只动 `.gltf` JSON。崩溃 ⇒ 进程异常退出 ⇒ ctest 判失败。
+# 建议配合 ASAN 构建跑（`-DASG_SANITIZE=address`）；普通构建也能抓解析崩溃。
+# 用法：gltf_fuzz [--iterations N] [--dir TMP]
+add_executable(gltf_fuzz
+    gltf_fuzz/main.cpp
+)
+target_link_libraries(gltf_fuzz PRIVATE asg::scenegraph)
+if(BUILD_TESTING)
+    add_test(NAME gltf_fuzz COMMAND gltf_fuzz --iterations 300)
+    set_tests_properties(gltf_fuzz PROPERTIES TIMEOUT 300)
+endif()
 target_link_libraries(msaa_probe PRIVATE glfw)
 target_include_directories(msaa_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(msaa_probe PRIVATE ${_gl_minimal_dg_libs})
