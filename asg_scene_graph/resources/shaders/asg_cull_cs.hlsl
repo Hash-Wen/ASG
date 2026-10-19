@@ -36,7 +36,7 @@ void main(uint3 id : SV_DispatchThreadID)
         return;
     }
 
-    const float4 center_radius = g_in[index * 3u];
+    const float4 center_radius = g_in[index * 4u]; // 每实例 4 个 vec4（T+radius / quat / S / color）
     const float3 center = center_radius.xyz;
     const float radius = center_radius.w;
 

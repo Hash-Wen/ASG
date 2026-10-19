@@ -73,9 +73,10 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
 
     // 可见列表 → 真实实例下标 → SSBO 三元组。
     const uint instance_index = g_visible[instance_id];
-    const float4 t_r = g_instances[instance_index * 3u + 0u]; // (T.xyz, radius)
-    const float4 q   = g_instances[instance_index * 3u + 1u]; // quat
-    const float3 s   = g_instances[instance_index * 3u + 2u].xyz; // scale
+    const float4 t_r = g_instances[instance_index * 4u + 0u];      // (T.xyz, radius)
+    const float4 q   = g_instances[instance_index * 4u + 1u];      // quat
+    const float3 s   = g_instances[instance_index * 4u + 2u].xyz;  // scale
+    const float3 c   = g_instances[instance_index * 4u + 3u].rgb;  // 逐实例颜色
 
     const float4 rotation = asg_instance_rotation(q);
     // 逐实例变换在**内层**：先 S → R → T，再乘父级 `g_world`（与 `record_instanced.hlsl` 同式）。
@@ -83,8 +84,8 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
     const float4 world_pos = mul(g_world, float4(instance_pos, 1.0));
     ps_output.pos = mul(g_mvp, world_pos);
     ps_output.uv  = vs_input.uv;
-    // 逐实例颜色暂不在 SSBO 布局里 ⇒ 只用顶点色 × 材质主色（与属性路径在"无 colors 数组"时一致）。
-    ps_output.color  = vs_input.color * g_base_color.rgb;
+    // 逐实例颜色（与属性路径 `ATTRIB7` 同语义；`colors` 缺省 = (1,1,1) ⇒ 退化为逐顶点色）。
+    ps_output.color  = vs_input.color * c * g_base_color.rgb;
     // 法线：逐实例的逆缩放 + 旋转（`M_i⁻ᵀ` 的方向部分 = R · S⁻¹），再乘父级 `g_normal`。
     ps_output.normal = mul((float3x3)g_normal, asg_rotate_by_quat(vs_input.normal / s, rotation));
     ps_output.world  = world_pos.xyz;
