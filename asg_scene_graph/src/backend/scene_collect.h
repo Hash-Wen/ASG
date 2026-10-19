@@ -33,6 +33,7 @@
 #include <asg/nodes/matrix_transform.h>
 #include <asg/state/light.h>
 
+#include "gpu_cull.h" // v7 V7.2：GPU 剔除载荷（`DrawGeometry::gpu_cull`）
 #include "material_util.h"
 
 namespace asg
@@ -85,6 +86,11 @@ struct DrawGeometry
     // 世界矩阵（着色器里再乘逐实例 `T·R·S` ⇒ 与"展开成 N 个节点"逐位同源）。
     // 由"展开档"（`expand_instancing = true`，GL 过渡桥）产出的项此字段恒为空。
     const asg::InstancingNode* instancing = nullptr;
+
+    // v7 `V7.2`：**GPU 剔除**载荷（现代三端）。非空 ⇒ 本项用 SSBO 驱动 VS + `DrawIndexedIndirect`：
+    // 可见实例数由 GPU 决定（`instance_data_srv` / `visible_srv` / `args_buffer` 见 `gpu_cull.h`）。
+    // 由 `ModernPath` 的预热段产出；GL 路径恒为空（走逐实例属性档）。
+    const GpuCullData* gpu_cull = nullptr;
 };
 
 // 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省属性 = 单位变换；`ROTATION` 非单位先归一、

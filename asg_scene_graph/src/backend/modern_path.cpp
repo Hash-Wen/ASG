@@ -576,14 +576,23 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         {
             return false;
         }
-        instance_buffer = geometry_cache_->find_instances(*item.instancing);
-        if (instance_buffer == nullptr)
+        if (item.gpu_cull != nullptr)
         {
-            return false;
+            // v7 `V7.2`：SSBO 驱动档 —— 逐实例数据走 `g_instances`、索引走 `g_visible`，
+            // **不需要槽 1 的实例顶点缓冲**（可见实例数由 GPU 的 indirect args 决定）。
+            pso = pipeline_->pso_instanced_ssbo(two_sided, transparent);
         }
-        // 实例化 PSO 是**单列**的另一份（输入布局多槽 1 的三个逐实例率元素）。建失败（create 曾失败）
-        // 不能退回普通档 —— 那样槽 1 无人读、`NumInstances > 1` 会把同一顶点位置重复画 N 遍。
-        pso = pipeline_->pso_instanced(two_sided, transparent);
+        else
+        {
+            instance_buffer = geometry_cache_->find_instances(*item.instancing);
+            if (instance_buffer == nullptr)
+            {
+                return false;
+            }
+            // 实例化 PSO 是**单列**的另一份（输入布局多槽 1 的三个逐实例率元素）。建失败（create 曾失败）
+            // 不能退回普通档 —— 那样槽 1 无人读、`NumInstances > 1` 会把同一顶点位置重复画 N 遍。
+            pso = pipeline_->pso_instanced(two_sided, transparent);
+        }
         if (pso == nullptr)
         {
             return false;
@@ -623,6 +632,19 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     // 指向本 draw 的槽（数据已由 write_slot_block 写好；跨块时会重绑槽缓冲）。
     pipeline_->set_draw_item_offset(srb, path_index, block, slot);
 
+    // v7 `V7.2`：SSBO 驱动档的两个 DYNAMIC 变量（必须在 `CommitShaderResources` **之前**设）。
+    if (item.gpu_cull != nullptr)
+    {
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_instances"))
+        {
+            var->Set(item.gpu_cull->instance_data_srv);
+        }
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_visible"))
+        {
+            var->Set(item.gpu_cull->visible_srv);
+        }
+    }
+
     // raw interleaved 顶点缓冲（pos/uv/color/normal，stride 44；同一几何的多个实例共享）。
     // v6 V6.3 M3b：**只查不建** —— 预热段（阶段 1c）是本路径唯一的顶点缓冲创建点；未命中
     //（本帧被分帧额度挡住）⇒ **跳过该 draw**。几何没有兜底：顶点缓冲缺失就没有顶点可画。
@@ -638,7 +660,7 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
     const Uint64 vb_offset = 0;
     ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                           SET_VERTEX_BUFFERS_FLAG_NONE);
-    if (instanced)
+    if (instanced && instance_buffer != nullptr)
     {
         // 槽 1 = 逐实例率缓冲（stride 40；元素偏移 0/12/28 与 `InstanceDataStepRate = 1` 见
         // `modern_pipeline.cpp` 的 `instance_elements` —— 与 CPU 侧 `pack_instances` 一一对应）。
@@ -656,6 +678,16 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
             return false;
         }
         ctx->SetIndexBuffer(idx_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        // v7 `V7.2`：GPU 剔除档 —— 一次 `DrawIndexedIndirect`，可见实例数由 args 缓冲（GPU 写）决定。
+        if (item.gpu_cull != nullptr && item.gpu_cull->args_buffer != nullptr)
+        {
+            Diligent::DrawIndexedIndirectAttribs indirect;
+            indirect.pAttribsBuffer = item.gpu_cull->args_buffer;
+            indirect.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            indirect.DrawCount = 1;
+            ctx->DrawIndexedIndirect(indirect);
+            return true;
+        }
         DrawIndexedAttribs attribs;
         attribs.IndexType = geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
         attribs.NumIndices = static_cast<Uint32>(geometry.indices->value_count());

@@ -14,6 +14,24 @@
 
 ---
 
+## [v7 C14] `V7.2` 步 4（二）—— 录制端：SSBO 绑定 + `DrawIndexedIndirect`
+
+**日期**：2026-10-19 ｜ **性质**：**功能**（默认无效；门禁条数不变 = **117**）。
+
+- 新增 `backend/gpu_cull.h`：`GpuCullData`（`g_instances` SRV / `g_visible` SRV / args 缓冲 / 实例数），
+  挂在 `DrawGeometry::gpu_cull`（观察指针，生命周期归 `ModernPath` 的每帧缓存）。
+- `ModernPath::draw_item` 三条分支接线：
+  1. **PSO**：`gpu_cull` 非空 ⇒ `pso_instanced_ssbo`（不绑槽 1 实例缓冲）；否则走原 `pso_instanced`；
+  2. **绑定**：在 `CommitShaderResources` 之前设 `g_instances` / `g_visible` 两个 **DYNAMIC** 变量；
+  3. **绘制**：`gpu_cull` 非空 ⇒ `DrawIndexedIndirect`（`DrawCount=1`，可见实例数由 GPU 的 args 决定）。
+- **默认关闭 / 零扰动**：`gpu_cull` 恒为空 ⇒ 三条分支都不进（`gpu_instancing` 7/7 画面不变）。
+- **形态 A**（已定）：cull / args / draw **同一（立即）context** ⇒ 无跨 context 同步、无 fence 停顿；
+  代价 = 这些 draw 不并行录制（1 个 `InstancingNode` 本就 1 次 draw，收益≈0）。
+- **验收**：`asg_tests` **154/154**；`gpu_instancing` **7/7** + `doc`/`audit` = **11/11**。
+- **下一步**：步 5 = 预热段产出 `gpu_cull`（建缓冲 + dispatch cull/args）+ 示例 `--gpu-cull` + 判据。
+
+---
+
 ## [v7 C13] `V7.2` 步 4（一）—— 现代端 **SSBO 驱动实例化 PSO** 建档
 
 **日期**：2026-10-19 ｜ **性质**：**功能**（门禁条数不变 = **117**）。
