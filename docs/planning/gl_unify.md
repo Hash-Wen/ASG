@@ -1,0 +1,84 @@
+# GL 路径「去分叉」修复计划（`V7.4` 重定向）
+
+> **状态**：计划（2026-10-20）｜**动代码**｜前置已完成 = `dg_gl_replay_probe`（`C22`/`C23`）
+> **一句话**：旧结论「DG 的 GL 后端不重放 per-draw 状态」**已被实测推翻**，据此分出的
+> `GlCompatPath` / `ModernPath` 双实现**失去技术前提**。本页把"拆掉这条弯路"拆成三档。
+
+---
+
+## 1. 事实前提（已实测，四端门禁 `gpu_dg_replay_*`）
+
+| 判据 | 结果 |
+|---|---|
+| P1 同 PSO 改 per-draw cbuffer offset | 四端 ok |
+| P2 切换 PSO | 四端 ok |
+| P3 换绑纹理（两个 SRB） | 四端 ok |
+| P4 compute 换 UAV（两个 SRB） | 四端 ok |
+| P5 `DrawIndexedIndirect` | d3d11/gl ok；vk/d3d12 探针侧待收口 |
+
+⚠️ 探针使用与 asg **完全一致**的 `EngineGLCreateInfo`；DG 版本 `API256019-37`。
+
+---
+
+## 2. 这条弯路留下的五项代价
+
+| # | 代价 | 代码位置 |
+|---|---|---|
+| 1 | **GL 属性额度被烧 4 个**（实例矩阵整槽 3 + 逐实例色 1），16 上限只剩 8 | `record_vs_gl_instanced.hlsl` / `gl_compat_path.cpp` |
+| 2 | 每加一种逐实例数据就再烧一个属性槽 | 同上 |
+| 3 | **双实现平行维护**（PSO 变体 / VS / SRB / 绘制各一套） | `ModernPath` vs `GlCompatPath` |
+| 4 | GPU 剔除被误判"GL 做不了" ⇒ 范围收缩到现代三端 | `planning/compute.md` §12 |
+| 5 | 一条过期实测记录持续误导（含一次探针误判） | `gl_backend.md` §8.3 / §8.5（已标过时） |
+
+---
+
+## 3. 三档修复（按性价比排序）
+
+### 第一档：**GL 也上 GPU 剔除**（3~5 天）⇒ 修代价 4
+
+- 前提已齐：P1~P4 证明绑定重放正常；**P5 证明 GL 的 indirect 可用**。
+- 做法：给 `GlCompatPath` 加 SSBO 绑定（`g_instances` / `g_visible`）+ `DrawIndexedIndirect` 分支，
+  复用已有的 `asg_cull_cs.hlsl` / `asg_indirect_args_cs.hlsl` / `record_vs_ssbo_instanced.hlsl`。
+- 判据：`gpu_cull_diff` 的 `--backends` 补回 `gl`（现在 GL 走回退档）；`last_draw_calls == 1`。
+
+### 第二档：**GL 实例化改走 SSBO + per-draw UBO**（3~5 天）⇒ 修代价 1、2
+
+- 把 `record_vs_gl_instanced.hlsl` 的"矩阵整槽（3×float4）"换成 SSBO 索引（GL 4.3+ 支持）。
+- **收益：释放 4 个属性槽**（16 → 只剩 4 个在用），给蒙皮（+2）/ morph（+1~4）留出空间。
+- ⚠️ **必须在动画/蒙皮立项之前做**，否则会被 16 上限卡住。
+- 判据：`gpu_instancing_diff_gl` 逐像素不变（同端 replica 档）。
+
+### 第三档：**合并 `GlCompatPath` / `ModernPath`**（周级）⇒ 修代价 3
+
+- 假设消失后，GL 只是"能力较低的后端"，不该有第二套完整实现。
+- **纯重构、零能力收益、风险最高** ⇒ **放在 1、2 之后**，且要有"逐场景逐位不变"的全量门禁兜底。
+- 中止条件：若合并需要改动 T1/T2 用户 shader 契约或 `AsgPSInput` ⇒ **放弃**，保留双实现。
+
+---
+
+## 4. 顺序与分支策略
+
+```
+① 文档纠正（已完成）      ← 防止再被误导
+② 第一档：GL GPU 剔除     ← 兑现能力
+③ 第二档：GL 属性额度     ← 蒙皮前必做
+④ 第三档：合并双路径      ← 纯重构，最后
+```
+
+**分支**：`v7/gl-unify`（大改动独立分支，逐档合并回 `main`；每档全量门禁 122/122 + 单测 154/154 才合）。
+
+---
+
+## 5. 判据（每档都要）
+
+1. **零扰动**：不改动场景的画面**逐位不变**（同端 replica `max=0`）；
+2. **四端一致**：`gpu_*_diff` 跨端档不退化；
+3. **能力可判定**：`last_draw_calls` / `last_compute_dispatches` 数字符合预期；
+4. **元断言**：关掉开关必变（防"看起来在工作"）。
+
+---
+
+## 6. 关联
+
+`troubleshooting/gl_backend.md` §8.3 / §8.5（已标过时）· `planning/compute.md` §12（GL 范围收缩，待本计划第一档回填）·
+`decisions/backlog.md`「DG GL patch」（已关闭）· `CHANGELOG` `[v7 C22]`~`[C24]`

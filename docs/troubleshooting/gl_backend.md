@@ -140,6 +140,13 @@ model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被�
 
 ### 8.3 model_viewer -m gl「贴图竖条」根因彻底定位：DG GL 后端 per-draw 纹理切换缺陷（2026-09-05 归档）
 
+> ⛔ **本节结论已过时（2026-10-20 实测推翻）** —— 当前 DG（`API256019-37`，即 2.5.6 + 37 commits）
+> 在 **GL 上会正确重放** per-draw 变化。证据 = `asg_verification/dg_gl_replay_probe`（四端门禁
+> `gpu_dg_replay_*`）：**P1** 同 PSO 改 cbuffer offset · **P2** 切 PSO · **P3** 换纹理（两 SRB）·
+> **P4** compute 换 UAV —— **四端全 ok（含 GL）**；且该探针使用与 asg **完全一致**的
+> `EngineGLCreateInfo`（`SeparablePrograms` + `ZeroToOneNDZ`）。详见 `CHANGELOG` `[v7 C22]`/`[C23]`。
+> ⚠️ **下文保留为历史记录，勿再作为"GL 不可用"的依据**；引用前先跑一遍那四条门禁。
+
 §8.1 的"多 BufferSlot attribute bug"怀疑已证伪：asg 已按 §8.1 方案重构为 **interleaved
 单 buffer + 原生 GLSL 显式 location**，竖条仍在。经最小复现与逐层实验，**真正的根因是
 DG v2.5.6 GL 后端在同一 PSO 下按 draw 切换纹理（不同 SRB）时，texture unit 绑定不生效**：
@@ -211,6 +218,13 @@ quad 都采样同一张。曾构造单 quad 版 test_quad 证明：**单纹理�
 - 注：§8.3 保留的 per-texture SRB 架构已被本方案取代删除（VK/D3D 虽受益但为统一架构一并收敛）。
 
 ### 8.5 per-draw uniform 在 GL 后端不可用——结论与架构影响（2026-09-09 归档）
+
+> ⛔ **本节结论已过时（2026-10-20 实测推翻）** —— 当年（DG 2.5.6 早期）三种 per-draw 机制在 GL 上确实
+> 全部失效；但**当前 DG 版本四项全好**（见 §8.3 顶部注记与 `dg_gl_replay_probe` 的 P1~P4）。
+> ⇒ **"per-draw uniform 在 GL 系统性不可行"不再成立**，据此产生的
+> **`RenderPath` 双实现分叉（`ModernPath` / `GlCompatPath`）失去了技术前提**。
+> 该分叉的退役计划见 `backlog.md`「GL 属性额度 / 双路径合并」条（代价与三档修复）。
+> ⚠️ 下文"架构结论"一段应读作**历史决策的依据**，不是当前事实。
 
 §8.3 的缺陷（同 PSO 连续 draw 间按 draw 变化不被 GL 重放）不是纹理专属。E3-s-b 把
 `slice` 从顶点属性迁到 per-draw uniform 时系统性验证了三种官方 per-draw 机制，GL 全部失效：
