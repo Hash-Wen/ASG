@@ -202,8 +202,11 @@ TEST_CASE("config/settings.h RenderSettings 块往返（X6）+ 链空 = 块内�
     // --- 往返：整段写 → 逐字段读回 ------------------------------------------
     // `JsonOutput` 用 `std::map` 收集 ⇒ 键序**字典序**（与块的书写顺序无关）⇒ 可做字节级断言。
     root->set(asg::RenderSettings{.sample_count = 4, .prep_workers = 2, .upload_budget_per_frame = 8});
+    // v7 `C19`/`C20`：`render` 段新增 `gpu_cull` / `bench` / `dg_info`（默认 false）⇒ 期望文本同步。
+    // v7 `C19`/`C20`：`render` 段新增 `gpu_cull` / `bench` / `dg_info`（默认 0）。⚠️ 配置层无 bool
+    // ⇒ 以 `int8_t` 0/1 落盘（同 `trackball` 的 `supports_throw`）。
     REQUIRE(root->find_block_text("render") ==
-            std::optional<std::string>{R"({"prep_workers":2,"sample_count":4,"upload_budget_per_frame":8})"});
+            std::optional<std::string>{R"({"bench":0,"dg_info":0,"gpu_cull":0,"prep_workers":2,"sample_count":4,"upload_budget_per_frame":8})"});
 
     const auto loaded = root->find<asg::RenderSettings>();
     REQUIRE(loaded.has_value());

@@ -76,6 +76,15 @@ struct ASG_API RenderSettings
     //    故 GL 一律走属性档并记一条日志（同 `upload_budget_per_frame` 的处理方式）。
     bool gpu_cull = false;
 
+    // **每帧提交耗时统计**（原 `ASG_BENCH` 环境变量，v7 `C20` 收进配置块）：开启后渲染路径按
+    // 帧统计"渲染提交主体"的 CPU 耗时（不含 vsync/Present）并打日志。默认 `false` = 零开销。
+    bool bench = false;
+
+    // **DG 的 INFO 级日志是否保留**（原 `ASG_DG_INFO` 环境变量，v7 `C20` 收进配置块）：
+    //   `false` = DG INFO 降级为 `asg::debug`（默认级别下不显示，避免刷屏）；
+    //   `true`  = 提级为 `asg::info`（排查 DG 侧问题时打开）。
+    bool dg_info = false;
+
     // 配置块的编解码（`HasReadWrite` 自动分发；定义在 `src/state/render_settings.cpp`）。
     // ⚠️ 键缺失 = 保持成员现值（`Input::read` 先 match 再读，值约定 §4.2 第 3 条）⇒ 直接以
     //    成员作入参即天然实现"缺失 = 保持块内默认值"。

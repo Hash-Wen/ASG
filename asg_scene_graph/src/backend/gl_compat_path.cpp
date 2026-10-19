@@ -47,8 +47,8 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     context_(dg_context.context),
     prep_pool_(dg_context.prep_pool)
 {
-    // [bench] ASG_BENCH 环境变量开启每帧渲染提交耗时统计（无则零开销）。
-    bench_ = std::getenv("ASG_BENCH") != nullptr;
+    // [bench] v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`（无则零开销）。
+    bench_ = dg_context.bench;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
 
     // v6 V6.3 M3b：分帧额度在 GL 路径上**不适用**（不是遗漏）—— 它的贴图走整张 `Texture2DArray`

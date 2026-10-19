@@ -3,6 +3,8 @@
 #include <asg/io/input.h>
 #include <asg/io/output.h>
 
+#include <cstdint>
+
 namespace asg
 {
 
@@ -14,7 +16,19 @@ void RenderSettings::read(Input& input)
     input.read("sample_count", sample_count);
     input.read("prep_workers", prep_workers);
     input.read("upload_budget_per_frame", upload_budget_per_frame);
-    input.read("gpu_cull", gpu_cull);
+    // ⚠️ 配置层**没有 bool**（同 `app/trackball_settings.cpp` 的 `supports_throw`）：统一用 `int8_t`
+    //    0/1 承载 —— 直接 `read(name, bool)` 会按 uint8 写 `0/1` 而读侧语义不清（实测文本是 `0`）。
+    std::int8_t gpu_cull_flag = gpu_cull ? 1 : 0;
+    input.read("gpu_cull", gpu_cull_flag);
+    gpu_cull = gpu_cull_flag != 0;
+
+    std::int8_t bench_flag = bench ? 1 : 0;
+    input.read("bench", bench_flag);
+    bench = bench_flag != 0;
+
+    std::int8_t dg_info_flag = dg_info ? 1 : 0;
+    input.read("dg_info", dg_info_flag);
+    dg_info = dg_info_flag != 0;
 }
 
 void RenderSettings::write(Output& output) const
@@ -23,7 +37,9 @@ void RenderSettings::write(Output& output) const
     output.write("sample_count", sample_count);
     output.write("prep_workers", prep_workers);
     output.write("upload_budget_per_frame", upload_budget_per_frame);
-    output.write("gpu_cull", gpu_cull);
+    output.write_value<std::int8_t>("gpu_cull", gpu_cull ? 1 : 0);
+    output.write_value<std::int8_t>("bench", bench ? 1 : 0);
+    output.write_value<std::int8_t>("dg_info", dg_info ? 1 : 0);
 }
 
 } // namespace asg

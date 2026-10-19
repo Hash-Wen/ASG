@@ -234,6 +234,21 @@
 
 ---
 
+## [v7 C20] 环境变量清理 —— `ASG_BENCH` / `ASG_DG_INFO` 收进 `RenderSettings`
+
+**日期**：2026-10-19 ｜ **性质**：**功能（配置面收敛）**（门禁条数不变 = **118**）。
+
+- **`RenderSettings` 新增两键**：`bench`（每帧提交耗时统计）· `dg_info`（DG INFO 日志提级），均默认 `false`。
+  下发链路同 `gpu_cull`：`RenderSettings` → `Impl::bench_` / 文件静态 `g_dg_info_verbose` → `DgContext::bench` → 各路径。
+- **删掉的 env**：`ASG_BENCH`（`modern_path` / `gl_compat_path` 各一处）· `ASG_DG_INFO`（`render_engine` 回调）。
+- **⚠️ 配置层没有 `bool`**（实测落盘是 `0`/`1`，与 `trackball` 的 `supports_throw` 同款）⇒ 一律用
+  `int8_t` 0/1 中转（`input.read` / `output.write_value<std::int8_t>`），否则读侧语义不清。
+- **保留的 env（有意）**：`ASG_SHADER_PATH`（部署路径，像 `PATH`，加载期就要用）·
+  `ASG_TEST_OUTPUT_DIR`（只在 tests）· `ASG_SETTINGS_*`（**本身就是配置机制的 env 前缀**）。
+- **验收**：`asg_tests` **154/154、2726 断言**；`doc`/`audit`/`gpu_cull_diff`/`gpu_instancing` = **12/12**。
+
+---
+
 ## [v7 C19] `V7.2` 收口 —— GPU 剔除改成 `RenderSettings::gpu_cull` + 新门禁 `gpu_cull_diff`（117 → **118**）
 
 **日期**：2026-10-19 ｜ **性质**：**功能 + 质量基建**。

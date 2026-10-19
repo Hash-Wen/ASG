@@ -120,6 +120,10 @@ struct DgContext
     // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。
     // 消费方 = `ModernPath`；GL 路径恒不生效（不重放 SRV/UAV 绑定）。
     bool gpu_cull = false;
+
+    // v7 `C20`：**每帧提交耗时统计**（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。
+    // 值类型，路径构造时抄一份自己的成员（同 `upload_budget_per_frame`）。`false` = 零开销。
+    bool bench = false;
 };
 
 } // namespace asg

@@ -62,6 +62,11 @@ Uint32 dynamic_heap_size_for_slots()
 //   - DG WARNING/ERROR/FATAL → asg::warn / error / fatal
 // 用 asg Logger 的过滤/前缀体系统一输出（warn 起走 stderr），不再让 DG 默认回调
 // 直接写 stdout。
+// v7 `C20`：DG INFO 是否提级为 `asg::info`（原 `ASG_DG_INFO` 环境变量，改为
+// `RenderSettings::dg_info`）。回调是 C 风格自由函数、拿不到引擎实例 ⇒ 用本 TU 的静态量承接；
+// 由 `RenderEngine::initialize*` 在创建设备**之前**写入。
+bool g_dg_info_verbose = false;
+
 void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY severity,
                                             const char* message,
                                             const char* /*function*/,
@@ -72,11 +77,10 @@ void DILIGENT_CALL_TYPE dg_message_callback(Diligent::DEBUG_MESSAGE_SEVERITY sev
     {
         return;
     }
-    const bool keep_dg_info = std::getenv("ASG_DG_INFO") != nullptr;
     switch (severity)
     {
         case Diligent::DEBUG_MESSAGE_SEVERITY_INFO:
-            if (keep_dg_info)
+            if (g_dg_info_verbose)
             {
                 asg::info("[dg] {}", message);
             }
@@ -243,6 +247,9 @@ struct RenderEngine::Impl
     // v7 `V7.2`：**生效**的 GPU 剔除开关（`RenderSettings::gpu_cull`；默认 false = 零扰动）。
     // 下发时机同 `upload_budget_per_frame_`：`initialize*` 早于 `create_*` ⇒ 装配 DgContext 时读到生效值。
     bool gpu_cull_ = false;
+
+    // v7 `C20`：**生效**的每帧 bench 统计开关（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。
+    bool bench_ = false;
 
     // Present 的 SyncInterval（与 RecordTraversal 同步）：1 = vsync，0 = 立即呈现。
     Uint32 sync_interval = 1;
@@ -676,6 +683,7 @@ struct RenderEngine::Impl
         dg_context.upload_budget_per_frame = upload_budget_per_frame_;
         // v7 `V7.2`：GPU 剔除（路径构造期抄走；GL 路径不采纳）。
         dg_context.gpu_cull = gpu_cull_;
+        dg_context.bench = bench_;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
         initialized = true;
@@ -767,6 +775,9 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
+    // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
+    impl_->bench_ = settings_block.bench;
+    g_dg_info_verbose = settings_block.dg_info;
 
     bool ok = false;
     switch (impl_->backend)
@@ -882,6 +893,9 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
+    // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
+    impl_->bench_ = settings_block.bench;
+    g_dg_info_verbose = settings_block.dg_info;
 
     bool ok = false;
     switch (impl_->backend)
