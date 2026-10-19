@@ -258,14 +258,11 @@
   而不是绑定重放。）
 - **对 `V7.4` 的影响**：**"改 DG 源码修 per-draw 重放"整条前提不成立** ⇒ `V7.4`（DG patch）
   **可以关闭**。GL 侧真正待验证的只剩 **indirect draw 是否可用**（那是 `V7.2` 补 GL 的前置，另测）。
-- **踩坑记录**（探针编写）：`CopyTexture` 读回会把 RT 转成 `COPY_SOURCE` 并结束 render pass ⇒
-  后续再画**必须重新 `SetRenderTargets`**（否则 VK 在 `PrepareForDraw` 断言）；`TextureData` 收的是
-  **子资源指针**（`&sub`）不是引用。
+- **踩坑**：`CopyTexture` 读回会把 RT 转成 `COPY_SOURCE` 并结束 render pass ⇒ 后续再画必须重设
+  `SetRenderTargets`（否则 VK 断言）；`TextureData` 收**子资源指针**（`&sub`）；读回前必须 `WaitForIdle`。
 - **验收**：新门禁 `gpu_dg_replay_{d3d11,d3d12,gl,vk}` **4/4 Passed**。
-- **P5（indirect draw）—— 诊断项，**暂不进判据**：`d3d11/gl` ✅（pixel=0.5），`vk/d3d12` ❌（画了 0 个索引）。
-  但 **asg 自己的 `vk/d3d12` 走 `DrawIndexedIndirect` 是工作的**（`gpu_cull_diff` 四端对拍通过）
-  ⇒ 更像**探针写法**问题（args/索引缓冲的创建方式），不是 DG 限制；已排除了"清屏未生效"与"读回未同步"
-  两个因素（诊断打印：清屏值 -1 正确，`WaitForIdle` 已加）。留待单独收口。
+- **P5（indirect draw）诊断项，暂不进判据**：`d3d11/gl` ✅，`vk/d3d12` ❌（画 0 个索引；已排除清屏与读回同步）。
+  但 asg 自身 `vk/d3d12` 走 `DrawIndexedIndirect` 是好的（`gpu_cull_diff` 通过）⇒ 更像探针写法，待收口。
 
 ---
 
