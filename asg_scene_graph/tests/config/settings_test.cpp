@@ -206,7 +206,7 @@ TEST_CASE("config/settings.h RenderSettings 块往返（X6）+ 链空 = 块内�
     // v7 `C19`/`C20`：`render` 段新增 `gpu_cull` / `bench` / `dg_info`（默认 0）。⚠️ 配置层无 bool
     // ⇒ 以 `int8_t` 0/1 落盘（同 `trackball` 的 `supports_throw`）。
     REQUIRE(root->find_block_text("render") ==
-            std::optional<std::string>{R"({"bench":0,"dg_info":0,"gpu_cull":0,"prep_workers":2,"sample_count":4,"upload_budget_per_frame":8})"});
+            std::optional<std::string>{R"({"bench":0,"dg_info":0,"gl_modern_path":0,"gpu_cull":0,"prep_workers":2,"sample_count":4,"upload_budget_per_frame":8})"});
 
     const auto loaded = root->find<asg::RenderSettings>();
     REQUIRE(loaded.has_value());
