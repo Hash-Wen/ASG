@@ -85,8 +85,22 @@ GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对
 `two_quad --gl-modern` 的结果都是**逐位相同**的 `max=49 / mean=0.993 / over=6.1085% / maxblob=52153`。
 ⇒ 差异是**确定性**的，且**不在这些被改动的环节**。
 
-**建议的收口方式（未做）**：把 `ScenePipeline::draw_sky` 抽成共享的 `SkyPass`（两条路径都用它），
-**用"同一份实现"消除差异**，而不是继续找"哪一行不同"。做完后再把 GL 默认切到现代路径、删 `GlCompatPath`。
+**再排除（2026-10-21，共 14 项）**：
+- sky 确实被执行（日志 `modern sky drawing`）；
+- 采样器挂法（改成 `ImmutableSamplerDesc` 与 legacy 一致 ⇒ 数值逐位相同）；
+- 拿到手的**天空纹理规格**：两条路径都是 `256x128 / 9 mips / 同一格式`；
+- 调用序列（RTV → Clear → ClearDepthStencil(0.0) → Viewports → sky）逐条一致。
+
+> **"抽 `SkyPass` 共享实现"这条路已被证伪**：两个 `draw_sky` 的文本差异只有
+> ①`load_shader` 的平台参数 ②采样器挂法 —— 两者都单独测过且**数值逐位相同**
+> ⇒ 它们在行为上等价，合并实现不会消除差异。**差异不在 `draw_sky` 内部。**
+
+**所有改动后结果都逐位相同**：`max=49 / mean=0.993 / over=6.1085% / maxblob=52153`。
+这个"怎么改都不变"的确定性特征，说明差异来自**尚未被检查的帧内状态**（不是天空绘制本身）。
+
+**下一步唯一的候选**：把 `two_quad --gl-modern` 的 GL 帧与 GL 老路径帧**逐 draw 打点**
+（draw 序号 + PSO 指针 + RTV/DSV + 视口），确认两条路径的**实际提交序列**是否真的等价 ——
+这次要打的是"实际发生了什么"，而不是"代码写了什么"。
 
 **下次怎么查**：把两段 PSO 创建代码并排放（`modern_pipeline.cpp` 的 `draw_sky` vs
 `scene_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
