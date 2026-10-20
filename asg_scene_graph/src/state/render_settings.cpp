@@ -22,6 +22,11 @@ void RenderSettings::read(Input& input)
     input.read("gpu_cull", gpu_cull_flag);
     gpu_cull = gpu_cull_flag != 0;
 
+    // v7 `M7` 诊断开关（默认 false）。
+    std::int8_t gl_modern_flag = gl_modern_path ? 1 : 0;
+    input.read("gl_modern_path", gl_modern_flag);
+    gl_modern_path = gl_modern_flag != 0;
+
     std::int8_t bench_flag = bench ? 1 : 0;
     input.read("bench", bench_flag);
     bench = bench_flag != 0;
@@ -38,6 +43,7 @@ void RenderSettings::write(Output& output) const
     output.write("prep_workers", prep_workers);
     output.write("upload_budget_per_frame", upload_budget_per_frame);
     output.write_value<std::int8_t>("gpu_cull", gpu_cull ? 1 : 0);
+    output.write_value<std::int8_t>("gl_modern_path", gl_modern_path ? 1 : 0);
     output.write_value<std::int8_t>("bench", bench ? 1 : 0);
     output.write_value<std::int8_t>("dg_info", dg_info ? 1 : 0);
 }
