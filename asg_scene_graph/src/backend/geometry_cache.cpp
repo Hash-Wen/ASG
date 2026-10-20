@@ -540,7 +540,11 @@ Diligent::IBuffer* GeometryCache::ensure_instance_matrices(const asg::Instancing
     bd.Name = "GlInstanceMatrixBuffer";
     bd.Size = static_cast<Diligent::Uint64>(packed.size() * sizeof(float));
     bd.Usage = Diligent::USAGE_IMMUTABLE;
-    bd.BindFlags = Diligent::BIND_VERTEX_BUFFER;
+    // v7 `M2`：逐实例矩阵改作 **StructuredBuffer**（VS 里 `g_instances`），不再当顶点缓冲 ——
+    // 不再占用槽 1 的三个属性（GL 属性 16 → 13），给蒙皮/morph 腾额度。
+    bd.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+    bd.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+    bd.ElementByteStride = asg::k_instance_matrix_stride;
     Diligent::BufferData init_data;
     init_data.pData = packed.data();
     init_data.DataSize = bd.Size;

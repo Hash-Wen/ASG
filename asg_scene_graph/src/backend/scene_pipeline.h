@@ -223,6 +223,14 @@ private:
 
     // 每录制路径一个 SRB（索引 0 = 单线程/immediate；其余对应 worker deferred）。
     std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> srbs_;
+
+    // v7 `M2`：**实例化 PSO 的专属 SRB**（按 PSO 指针索引）。
+    // 为什么不能复用 `srbs_`：实例化 PSO 的签名多一个 `g_instances`（SSBO，VS）⇒ 与主 PSO 签名
+    // 不同，GL 后端会在 `CommitShaderResources` 里断言 `DvpVerifySRBCompatibility`（实测）。
+    // 与 `t1_srbs_` 同一套做法（按 PSO 各持一份）。
+    std::map<const Diligent::IPipelineState*,
+             std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>>
+        instanced_srbs_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
     // E.4 灯光参数 uniform（cbuffer LightParams，20 floats = 80B）。
     Diligent::RefCntAutoPtr<Diligent::IBuffer> light_buffer_;

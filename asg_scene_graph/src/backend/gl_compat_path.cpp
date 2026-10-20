@@ -469,21 +469,24 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
 
     // 本录制路径的 SRB（ScenePipeline：array SRV + MVP）。实例化 PSO 的**资源签名与主 PSO 相同**
     //（顶点属性不进 SRB 签名）⇒ 同一套 `srbs_` 直接用，无需另建。
+    //
+    // v7 `M2`：逐实例矩阵改为 **SSBO**（`g_instances`）—— 必须在 `CommitShaderResources` **之前**绑；
+    // 它是 DYNAMIC 变量 ⇒ 每组重设一次（GL 已证逐 draw 重绑可重放）。实例化档用的是
+    // `ScenePipeline` 为该 PSO **单独建的 SRB**（签名多 `g_instances`）。
+    if (instancing != nullptr && instance_buffer != nullptr)
+    {
+        if (auto* instances_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_instances"))
+        {
+            instances_var->Set(instance_buffer->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE));
+        }
+    }
     ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
     // 提交后绑定顶点缓冲：非实例化 = 槽 0 一份（**与既有路径逐字节一致**）；
     // 实例化 = 槽 0（逐顶点）+ 槽 1（逐实例率）。都用 `FLAG_NONE`（不清其余槽）：既有行为不动，
     // 而"实例化 → 非实例化"切换时槽 1 的旧绑定无害（非实例化 VS 不声明槽 1 的任何属性）。
-    if (instancing != nullptr)
     {
-        IBuffer* vbs[2] = {vertex_buffer, instance_buffer};
-        const Uint64 offsets[2] = {0, 0};
-        ctx->SetVertexBuffers(0, 2, vbs, offsets, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                              SET_VERTEX_BUFFERS_FLAG_NONE);
-    }
-    else
-    {
-        // 对齐 DG 官方 Tutorial03 单缓冲写法。
+        // v7 `M2`：**只有槽 0**（逐顶点）—— 逐实例数据已改走 SSBO，槽 1 不再存在。
         IBuffer* vb = vertex_buffer;
         const Uint64 vb_offset = 0;
         ctx->SetVertexBuffers(0, 1, &vb, &vb_offset, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,

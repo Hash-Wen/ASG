@@ -234,6 +234,28 @@
 
 ---
 
+## [v7 M2] GL 实例化改走 **SSBO** —— 属性占用 16 → 13（不再顶格）
+
+**日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **123**）。
+
+- **新 shader** `record_vs_gl_instanced_ssbo.hlsl`：逐实例矩阵从 `StructuredBuffer<float4> g_instances`
+  读（每实例 3 个 vec4，stride 48），不再走顶点属性。硬约束照旧：不出现"由向量构造的矩阵"
+  （DG 的 HLSL→GLSL 会转置），法线仍用伴随矩阵逐分量点积。
+- **`GeometryCache`**：逐实例缓冲由 `BIND_VERTEX_BUFFER` 改为 **`BIND_SHADER_RESOURCE` +
+  `BUFFER_MODE_STRUCTURED`**（同一份打包数据，只是换个"身份"）。
+- **`ScenePipeline`**：输入布局**删除 ATTRIB13/14/15**（矩阵整槽）；资源布局新增
+  `g_instances`（**DYNAMIC**，VS）；实例化 VS 换 SSBO 版。
+- **⚠️ 专属 SRB（本轮最大的坑）**：实例化 PSO 的签名多了 `g_instances` ⇒ **不能复用主 `srbs_`**，
+  否则 GL 在 `CommitShaderResources` 断言 `DvpVerifySRBCompatibility`。新增 `instanced_srbs_`
+  （按 PSO 指针索引，`pso_instanced()` 创建 PSO 时用 `build_srbs_for_pso` 顺带建好；`srb()` 优先命中）。
+- **`GlCompatPath`**：`CommitShaderResources` **之前**绑 `g_instances`；`SetVertexBuffers` 只设槽 0。
+- **验收**：`gpu_instancing` **7/7**（含 `_diff` / `_diff_gl` 四端逐像素对拍 ⇒ 画面不变）；
+  全量 **123/123**（`gpu_upload_d3d12` 首轮偶发失败，重跑 27/27 全过）。
+- **收益**：GL 属性 **16/16 顶格 → 13/16**，为蒙皮（+2）/morph 腾出额度；且这是"GL 走 SSBO"的
+  第一条通路 ⇒ `M3`（indirect + cull）可直接复用同一缓冲。
+
+---
+
 ## [v7 C30] 删除误判遗留代码（第二批）：`record_ps_gl_cull.hlsl` + `ComputePass` 的 GL 重建 PSO
 
 **日期**：2026-10-20 ｜ **性质**：**清理**（门禁条数不变 = **123**）。

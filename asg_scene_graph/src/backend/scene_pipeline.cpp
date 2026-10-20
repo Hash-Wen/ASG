@@ -121,6 +121,11 @@ Diligent::IShaderResourceBinding* ScenePipeline::srb(size_t path_index, asg::Add
     // T1 的 PSO 各持一套自己的 SRB（签名与主 PSO 不同，见头文件说明）；命中即用它。
     if (pso != nullptr)
     {
+        // v7 `M2`：实例化 PSO 也有专属 SRB（签名多 `g_instances`）⇒ 优先命中。
+        if (const auto instanced = instanced_srbs_.find(pso); instanced != instanced_srbs_.end())
+        {
+            return path_index < instanced->second.size() ? instanced->second[path_index] : nullptr;
+        }
         const auto it = t1_srbs_.find(pso);
         if (it != t1_srbs_.end())
         {
@@ -217,7 +222,8 @@ bool ScenePipeline::create()
     // 实例化变体 VS（v6 `V6.5` 步 3）：同一加载路径与契约档（GL VS 只要求 `SceneAttribs`、
     // 禁 `DrawItem` —— 本文件同样满足）。顶点为**局部**坐标 + 三个逐实例率矩阵槽，为什么
     // 只能走"整槽矩阵"见该文件头注释。
-    const ShaderLoadResult vs_instanced_loaded = load_shader(asg::Path("record_vs_gl_instanced.hlsl"),
+    // v7 `M2`：实例化 VS 换成 **SSBO 版**（逐实例矩阵从 `StructuredBuffer g_instances` 读）。
+    const ShaderLoadResult vs_instanced_loaded = load_shader(asg::Path("record_vs_gl_instanced_ssbo.hlsl"),
                                                              shader_contract::Platform::gl,
                                                              shader_contract::Stage::vertex);
     if (!vs_instanced_loaded.ok)
@@ -296,15 +302,8 @@ bool ScenePipeline::create()
         {
             elements.push_back(element);
         }
-        elements.push_back(Diligent::LayoutElement{13, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
-                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
-                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
-        elements.push_back(Diligent::LayoutElement{14, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
-                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
-                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
-        elements.push_back(Diligent::LayoutElement{15, 1, 4, Diligent::VT_FLOAT32, Diligent::False,
-                                                   Diligent::LAYOUT_ELEMENT_AUTO_OFFSET, 48,
-                                                   Diligent::INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1});
+        // v7 `M2`：**不再有逐实例属性**（原 ATTRIB13/14/15 的"矩阵整槽"已删除）——
+        // 逐实例矩阵改从 `StructuredBuffer g_instances` 读 ⇒ 属性占用 16 → 13。
         return elements;
     }();
 
@@ -348,6 +347,11 @@ bool ScenePipeline::create()
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v7 `M2`：逐实例矩阵（`StructuredBuffer g_instances`，VS 阶段）。
+        // **DYNAMIC**：每个实例组 draw 前重设一次（GL 已证逐 draw 重绑可重放，探针 P1/P3）。
+        // 非实例化 shader 不声明它 ⇒ 对它们无影响。
+        {Diligent::SHADER_TYPE_VERTEX, "g_instances",
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
     };
 
     // 材质阵列的 immutable sampler 表：**按寻址模式各一套**（IBL 三张恒 clamp）。
@@ -569,6 +573,15 @@ Diligent::IPipelineState* ScenePipeline::pso_instanced(bool double_sided, asg::A
         return nullptr;
     }
     const auto inserted = instanced_psos_.emplace(key, std::move(new_pso));
+    // v7 `M2`：为实例化 PSO **单独建一套 SRB**（其签名含 `g_instances`，与 `srbs_` 不兼容）。
+    if (inserted.second)
+    {
+        std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> srbs;
+        if (build_srbs_for_pso(inserted.first->second.RawPtr(), num_srbs_, srbs))
+        {
+            instanced_srbs_[inserted.first->second.RawPtr()] = std::move(srbs);
+        }
+    }
     return inserted.first->second.RawPtr();
 }
 
