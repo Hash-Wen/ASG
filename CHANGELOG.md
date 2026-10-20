@@ -234,6 +234,22 @@
 
 ---
 
+## [v7 M3 步②] GL 的可见表改为 **UAV 可写**（cull CS 的地基）
+
+**日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。
+
+- `GlCompatPath::visible_table_for`：缓冲由 `USAGE_IMMUTABLE + SRV` 改为
+  **`USAGE_DEFAULT + BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS`**，容量 **N + 8**
+  （末尾留给"计数 / indirect args"，cull CS 就写那里）；内容仍由 CPU 每帧 `UpdateBuffer` 写**恒等表**。
+- **这一步的价值 = 拆风险**：把"GL 上 UAV 缓冲能不能建、`UpdateBuffer` 能不能每帧改、SRV/UAV 能否同挂"
+  三个未知先证掉（实测全通过）。否则下一步要同时面对"绑定 + 计算 + indirect"三类问题，无法二分。
+- **验收**：`gpu_instancing` **7/7**（四端逐像素对拍不变）、全量 **123/123**。
+- **下一步（M3 步③）**：加 `asg_cull_cs.hlsl`（把命中视锥的实例下标压进可见表，写 `[N]` 计数）
+  + `asg_indirect_args_cs.hlsl`（写 args，**UAV 与 INDIRECT_DRAW_ARGS 必须两块缓冲 + `CopyBuffer`**，
+  同 `V7.2` 步 4 的实测结论）+ 绘制改 `DrawIndexedIndirect`。
+
+---
+
 ## [v7 M3 步①] GL 实例化接上**间接索引**（`g_visible`，恒等表）
 
 **日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。

@@ -429,27 +429,29 @@ Diligent::IBuffer* GlCompatPath::visible_table_for(const asg::InstancingNode& no
     {
         return entry.buffer.RawPtr();
     }
-    std::vector<std::uint32_t> identity(count);
-    for (unsigned i = 0; i < count; ++i)
-    {
-        identity[i] = i;
-    }
+    // ⚠️ 容量 = N + 8：`[0..N-1]` 存索引，末尾留给"计数 / indirect args"（cull CS 会写这里）。
+    // **UAV + SRV 双绑**：SRV 给 VS 读，UAV 给将来的 cull CS 写。
     Diligent::BufferDesc desc;
     desc.Name = "GlVisibleTable";
-    desc.Size = static_cast<Diligent::Uint64>(count) * sizeof(std::uint32_t);
-    desc.Usage = Diligent::USAGE_IMMUTABLE;
-    desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+    desc.Size = static_cast<Diligent::Uint64>(count + 8u) * sizeof(std::uint32_t);
+    desc.Usage = Diligent::USAGE_DEFAULT;
+    desc.BindFlags = Diligent::BIND_SHADER_RESOURCE | Diligent::BIND_UNORDERED_ACCESS;
     desc.Mode = Diligent::BUFFER_MODE_STRUCTURED;
     desc.ElementByteStride = sizeof(std::uint32_t);
-    Diligent::BufferData init;
-    init.pData = identity.data();
-    init.DataSize = desc.Size;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> created;
-    device_->CreateBuffer(desc, &init, &created);
+    device_->CreateBuffer(desc, nullptr, &created);
     if (!created)
     {
         return nullptr;
     }
+    // 现阶段内容 = **恒等表**（CPU 每帧写；接 cull CS 后由 GPU 写）。
+    std::vector<std::uint32_t> identity(static_cast<std::size_t>(count) + 8u, 0u);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        identity[i] = i;
+    }
+    context_->UpdateBuffer(created, 0, identity.size() * sizeof(std::uint32_t), identity.data(),
+                           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     entry.buffer = std::move(created);
     entry.count = count;
     return entry.buffer.RawPtr();
