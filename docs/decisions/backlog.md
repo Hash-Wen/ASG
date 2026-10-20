@@ -61,9 +61,18 @@ GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对
 | **采样器缺失** | 现代端用 `default_sampler_`（注释与实现均为 linear+clamp） |
 | GL 老路径本身 | 老路径 vs VK = **max=1 PASS** ⇒ GL 平台没问题，是**现代路径**的问题 |
 
-**剩余怀疑**：`ModernPipeline::draw_sky` 与 `ScenePipeline::draw_sky`（两个不同类的同名方法）
-在 **PSO 状态**上有差异 —— `DepthStencil` / `Blend` / `Rasterizer` / `SmplDesc.Count` / 拓扑。
-逐字段对照过一次但未定位（字段分散，需要更细的比对）。
+**又排除三项**（2026-10-20 当日逐字段对照 / 实测）：
+
+| 项 | 证据 |
+|---|---|
+| **PSO 光栅/深度状态** | 两个 `draw_sky` 的 PSO 描述**逐字段相同**：`DepthEnable=False`、`DepthWriteEnable=False`、`CullMode=NONE`、`FrontCounterClockwise=True`、`SmplDesc.Count=dst.sample_count`、拓扑 TRIANGLE_LIST、RTV/DSV 格式同 |
+| **shader 加载平台** | 让现代路径在 GL 设备上按 `Platform::gl` 加载 sky（与老路径一致）⇒ **`max=49` 一模一样** |
+| 采样器 | 老路径是 PSO 内 immutable（linear+clamp）；现代是 `default_sampler_`（实现同为 linear+clamp） |
+
+**剩余怀疑（都较隐蔽）**：
+1. `sky_params_buffer_` 写入的**逆矩阵约定**（两条路径可能一个写 `inv(view_proj)`、一个写别的组合）；
+2. 两条路径各自的 `ibl_cache_` 实例产出的 `environment_srv()` 在 **mip 链**上不同（VK 采到更低 mip ⇒ 柔和）；
+3. 现代 `draw_sky` 的 **DSV/RTV 绑定顺序**（是否在清屏/绘制序上差一步）。
 
 **下次怎么查**：把两段 PSO 创建代码并排放（`modern_pipeline.cpp` 的 `draw_sky` vs
 `scene_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
