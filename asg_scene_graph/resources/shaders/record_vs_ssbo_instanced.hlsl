@@ -87,7 +87,9 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
     // 逐实例颜色（与属性路径 `ATTRIB7` 同语义；`colors` 缺省 = (1,1,1) ⇒ 退化为逐顶点色）。
     ps_output.color  = vs_input.color * c * g_base_color.rgb;
     // 法线：逐实例的逆缩放 + 旋转（`M_i⁻ᵀ` 的方向部分 = R · S⁻¹），再乘父级 `g_normal`。
-    ps_output.normal = mul((float3x3)g_normal, asg_rotate_by_quat(vs_input.normal / s, rotation));
+    // v7 `M7`：同上（逐行点积）。
+    const float3 n_ls2 = asg_rotate_by_quat(vs_input.normal / s, rotation);
+    ps_output.normal = mul(g_normal, float4(n_ls2, 0.0)).xyz;
     ps_output.world  = world_pos.xyz;
     ps_output.emissive = g_emissive.rgb;
     ps_output.params = g_params;

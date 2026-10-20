@@ -64,7 +64,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     // 材质主色在 shader 内与顶点色相乘（GL 变体在 CPU 侧折入；因系数为逐几何常量，
     // 与插值可交换：lerp(c×f) == lerp(c)×f）。
     ps_output.color  = vs_input.color * g_base_color.rgb;
-    ps_output.normal = mul((float3x3)g_normal, vs_input.normal);
+    // v7 `M7`：**不用 `(float3x3)` 转换**（GLSL 不允许 C 风格转换，DG 转译会失败）。
+    // 逐行点积等价于 `mul((float3x3)g_normal, n)`，四端一致。
+    ps_output.normal = mul(g_normal, float4(vs_input.normal, 0.0)).xyz;
     ps_output.world  = world_pos.xyz;
     // 走甲：自发光系数随接口传给 PS（nointerpolation → GLSL flat，不参与插值）。
     ps_output.emissive = g_emissive.rgb;

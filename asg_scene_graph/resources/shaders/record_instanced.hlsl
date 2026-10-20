@@ -103,7 +103,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     // 逐实例颜色乘在中间：`inst_c` 缺省 (1,1,1) ⇒ `x*1` 逐位不变 ⇒ 无 colors 数组时对拍回归不破。
     ps_output.color  = vs_input.color * vs_input.inst_c * g_base_color.rgb;
     // 法线：逐实例的**逆缩放 + 旋转**（`M_i⁻ᵀ` 的方向部分 = R · S⁻¹），再乘父级的 `g_normal`（逆转置）。
-    ps_output.normal = mul((float3x3)g_normal, asg_rotate_by_quat(vs_input.normal / vs_input.inst_s, rotation));
+    // v7 `M7`：同 `record.hlsl` —— 逐行点积替代 `(float3x3)` 转换（GLSL 不允许 C 风格转换）。
+    const float3 n_ls = asg_rotate_by_quat(vs_input.normal / vs_input.inst_s, rotation);
+    ps_output.normal = mul(g_normal, float4(n_ls, 0.0)).xyz;
     ps_output.world  = world_pos.xyz;
     // 走甲：自发光系数随接口传给 PS（nointerpolation → GLSL flat，不参与插值）。
     ps_output.emissive = g_emissive.rgb;
