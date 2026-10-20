@@ -234,6 +234,24 @@
 
 ---
 
+## [v7 M3 步③] GL 实例数据补 `(radius, color)` + **GL 版 cull CS**（有意的、有死期的分叉）
+
+**日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。
+
+- **实例缓冲 3 → 4 个 float4**（stride 48 → 64）：`[0..2]` 仍是矩阵 3 行（VS 读，父级已烘焙），
+  `[3] = (radius, color.rgb)`。半径口径 = 3×3 行长的最大值 × `√3/2`（与世界端同口径，含父级缩放）。
+- **新 shader `asg_cull_cs_gl.hlsl`**：与 `asg_cull_cs.hlsl` **只差"怎么取 center/radius"**
+  （GL：`center` 取三行的 `w`、`radius` 取第 4 个 vec4 的 `x`）；剔除公式/写可见表/原子计数逐字相同。
+- **为什么分叉**：GL 没有 `DrawItem` cbuffer ⇒ 父级 `world` 只能烘进矩阵 ⇒ 实例数据里没有独立的 `T`。
+  若强行改成现代端 T/quat/S，**嵌套 `InstancingNode`（父级非单位阵）会画错，且门禁抓不到**
+  （`instanced` 场景挂在根节点下）。
+- **死期**：`M6`（GL 接入 `DrawItem`）完成后实例布局统一 ⇒ **删除本文件**，GL 改用现代版 cull CS。
+- **VS 同步**：`record_vs_gl_instanced_ssbo.hlsl` 的单实例步长 `×3` → `×4`（只读前 3 个）。
+- **验收**：`gpu_instancing` **7/7**（四端逐像素对拍不变）。
+- **下一步**：`GlCompatPath` 加"每帧 prepare"（两次 dispatch + `CopyBuffer`）+ `DrawIndexedIndirect`。
+
+---
+
 ## [v7 M3 步②] GL 的可见表改为 **UAV 可写**（cull CS 的地基）
 
 **日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。

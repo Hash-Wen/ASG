@@ -516,7 +516,13 @@ Diligent::IBuffer* GeometryCache::ensure_instance_matrices(const asg::Instancing
     // 打包：`W_i = parent · (T_i · R_i · S_i)` 的 **4×3**（行主序 12 floats）。⚠️ 与"展开档"
     //（`scene_collect.h` 的 `item.world * local`）以及着色器（`mul(a, p) + t`）**三者同源** ——
     // 差任何一处，实例化档与展开档的对拍都不会通过。
-    constexpr std::size_t k_floats_per_instance = asg::k_instance_matrix_stride / sizeof(float);
+    // v7 `M3`：每实例 **4 个 float4**（16 floats）——
+    //   [0..2] = 矩阵 3 行（VS 读，父级已烘焙）
+    //   [3]    = (radius, color.rgb) —— **GL 版 cull CS 靠它取 center/radius**
+    // 为什么不在 [0..2] 里腾地方：那 12 个数是 VS 的全部输入，加一位会破坏既有布局。
+    constexpr std::size_t k_floats_per_instance = 16;
+    // 单位立方体半对角线（`sqrt(3)/2`）—— 与世界端 `build_instance_gpu_data` 同口径。
+    constexpr float k_unit_half_diagonal = 0.8660254f;
     std::vector<float> packed(static_cast<std::size_t>(count) * k_floats_per_instance);
     for (std::uint32_t i = 0; i < count; ++i)
     {
@@ -531,6 +537,24 @@ Diligent::IBuffer* GeometryCache::ensure_instance_matrices(const asg::Instancing
             dst[row * 4 + 2] = world.value[2][row];
             dst[row * 4 + 3] = world.value[3][row];
         }
+        // 第 4 个 float4：包围球半径 + 逐实例颜色（cull CS 只读前两个分量里的 radius）。
+        // 半径口径同现代端：`max(|S|) × 单位半对角线`；父级的缩放也要算进去，故从 `world` 取 3×3 的行长。
+        // ⚠️ mat4 是**列主序**（`value[col][row]`）⇒ 行 r 的三个分量取 `value[0..2][r]`。
+        const float sx = std::sqrt(world.value[0][0] * world.value[0][0]
+                                   + world.value[1][0] * world.value[1][0]
+                                   + world.value[2][0] * world.value[2][0]);
+        const float sy = std::sqrt(world.value[0][1] * world.value[0][1]
+                                   + world.value[1][1] * world.value[1][1]
+                                   + world.value[2][1] * world.value[2][1]);
+        const float sz = std::sqrt(world.value[0][2] * world.value[0][2]
+                                   + world.value[1][2] * world.value[1][2]
+                                   + world.value[2][2] * world.value[2][2]);
+        const float max_scale = std::max({sx, sy, sz});
+        const vec3 color = node.colors != nullptr ? (*node.colors)[i] : vec3(1.0f, 1.0f, 1.0f);
+        dst[12] = max_scale * k_unit_half_diagonal;
+        dst[13] = color.x;
+        dst[14] = color.y;
+        dst[15] = color.z;
     }
 
     // v6 V6.3 M1：本段 = 实例矩阵缓冲的 GPU 创建（上行耗时口径之一，同顶点/索引缓冲）。
@@ -544,7 +568,7 @@ Diligent::IBuffer* GeometryCache::ensure_instance_matrices(const asg::Instancing
     // 不再占用槽 1 的三个属性（GL 属性 16 → 13），给蒙皮/morph 腾额度。
     bd.BindFlags = Diligent::BIND_SHADER_RESOURCE;
     bd.Mode = Diligent::BUFFER_MODE_STRUCTURED;
-    bd.ElementByteStride = asg::k_instance_matrix_stride;
+    bd.ElementByteStride = 16u * sizeof(float); // v7 `M3`：每实例 4 个 float4（3 行矩阵 + radius/color）
     Diligent::BufferData init_data;
     init_data.pData = packed.data();
     init_data.DataSize = bd.Size;

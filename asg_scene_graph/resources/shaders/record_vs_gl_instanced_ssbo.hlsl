@@ -63,7 +63,8 @@ AsgPSInput main(in VSInput vs_input)
 
     // 逐实例矩阵（4×3）：3 行分别由三个 float4 承载（xyz = 线性部分行，w = 平移分量）。
     // **间接索引**：`g_visible[i]` 才是在 `g_instances` 里的真实下标（恒等表时二者相同）。
-    const uint base = g_visible[vs_input.instance_id] * 3u;
+    // v7 `M3`：每实例 **4 个 float4**（3 行矩阵 + radius/color）⇒ 步长 4；本 VS 只读前 3 个。
+    const uint base = g_visible[vs_input.instance_id] * 4u;
     const float4 inst_m0 = g_instances[base + 0u];
     const float4 inst_m1 = g_instances[base + 1u];
     const float4 inst_m2 = g_instances[base + 2u];
