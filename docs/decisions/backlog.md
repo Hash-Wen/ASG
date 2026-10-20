@@ -70,9 +70,23 @@ GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对
 | 采样器 | 老路径是 PSO 内 immutable（linear+clamp）；现代是 `default_sampler_`（实现同为 linear+clamp） |
 
 **剩余怀疑（都较隐蔽）**：
-1. `sky_params_buffer_` 写入的**逆矩阵约定**（两条路径可能一个写 `inv(view_proj)`、一个写别的组合）；
-2. 两条路径各自的 `ibl_cache_` 实例产出的 `environment_srv()` 在 **mip 链**上不同（VK 采到更低 mip ⇒ 柔和）；
-3. 现代 `draw_sky` 的 **DSV/RTV 绑定顺序**（是否在清屏/绘制序上差一步）。
+1. ~~`sky_params_buffer_` 的逆矩阵约定~~ ⇒ **已排除**：两条路径都调同一个 `pack_sky_params(view_proj, mapped)`；
+2. ~~`ibl_cache_` 的 mip 链~~ ⇒ **已排除**：两条路径 `IblCache(device_, context_)` 同参构造、同调 `bake_if_changed`、传同一个 `environment_srv()`；
+3. ~~DSV/RTV 绑定顺序~~ ⇒ **已排除**：两条 `render_frame` 的调用序列逐条比对一致（`SetRenderTargets` → `ClearRenderTarget` →
+   `ClearDepthStencil(…, 0.0f)` → `SetViewports` → …），唯一差别是 `SetScissorRects` 的位置（改到 sky 之前实测**数值不变**）。
+
+**再排除两项（2026-10-21）**：
+| 项 | 证据 |
+|---|---|
+| sky 被跳过（`sky_srv` 空 / `sky_unavailable_`） | 加日志实测：`modern sky drawing` ⇒ **确实画了** |
+| 采样器挂法（运行期变量 vs `ImmutableSamplerDesc`） | 把现代端改成 immutable（与 legacy 一致）⇒ **数值逐位相同** |
+
+**关键观察（下一步的判据）**：无论改**平台加载方式**、**采样器挂法**、还是 **scissor 顺序**，
+`two_quad --gl-modern` 的结果都是**逐位相同**的 `max=49 / mean=0.993 / over=6.1085% / maxblob=52153`。
+⇒ 差异是**确定性**的，且**不在这些被改动的环节**。
+
+**建议的收口方式（未做）**：把 `ScenePipeline::draw_sky` 抽成共享的 `SkyPass`（两条路径都用它），
+**用"同一份实现"消除差异**，而不是继续找"哪一行不同"。做完后再把 GL 默认切到现代路径、删 `GlCompatPath`。
 
 **下次怎么查**：把两段 PSO 创建代码并排放（`modern_pipeline.cpp` 的 `draw_sky` vs
 `scene_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
