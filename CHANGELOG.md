@@ -234,6 +234,24 @@
 
 ---
 
+## [v7 C26] `test_2quad` 入仓 + 新门禁 `gpu_two_textures`（§8.3 复现场景变回归资产）
+
+**日期**：2026-10-20 ｜ **性质**：**质量基建**（门禁 122 → **123**）。
+
+- **资产入仓**：`asg_verification/assets/test_2quad/`（两张 quad / 两张不同贴图，约 50KB）
+  —— 正是 `gl_backend.md` §8.3 当年"同 PSO 换贴图不生效"的最小复现，2026-09-07 被删，
+  从 `43795a5^` 用 `git archive` **字节级**恢复（⚠️ PowerShell `>` 会写成 UTF-16，会毁掉二进制）。
+- **新场景 `--scene two_quad`**：走**数据桥**（OBJ / assimp）⇒ 同时回归"桥 → 渲染"整条链路；
+  `--model` 未给时自动用 exe 旁 `test_2quad/`（CMake POST_BUILD 部署）。
+- **两层判据**：
+  1. **元断言（构建期）**：两个 quad 必须挂到 **≥2 张不同 `Image`**；退化成一张即失败
+     （覆盖"四端都一致但都错"的盲区）；
+  2. **渲染期**：`vk vs gl` 逐像素对拍（实测 `max=7`，PASS）。
+- **新门禁 `gpu_two_textures`**：`--scene two_quad --backends vk,gl --views 2` ⇒ **Passed 5.5s**。
+- **验收**：全量 **123/123**（其中 `asset_tracking_audit` 要求资产先 `git add`）。
+
+---
+
 ## [v7 C25] 数据桥重启 —— OBJ 导入（assimp）+ 三个必踩的坑
 
 **日期**：2026-10-20 ｜ **性质**：**功能（新仓能力）**（门禁条数不变）。

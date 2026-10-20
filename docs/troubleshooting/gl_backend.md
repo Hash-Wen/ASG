@@ -146,6 +146,11 @@ model_viewer GL 端纹理竖条问题（§8.1）独立于本修改项，未被�
 > **P4** compute 换 UAV —— **四端全 ok（含 GL）**；且该探针使用与 asg **完全一致**的
 > `EngineGLCreateInfo`（`SeparablePrograms` + `ZeroToOneNDZ`）。详见 `CHANGELOG` `[v7 C22]`/`[C23]`。
 > ⚠️ **下文保留为历史记录，勿再作为"GL 不可用"的依据**；引用前先跑一遍那四条门禁。
+>
+> 📌 **本节当年的最小复现资产已入仓并成为门禁**（`v7 C26`）：
+> `asg_verification/assets/test_2quad/`（两张 quad / 两张不同贴图）+ 门禁 **`gpu_two_textures`**
+> （`--scene two_quad --backends vk,gl`）。元断言"必须挂到 ≥2 张不同贴图"覆盖
+> "四端都一致但都错"的盲区 ⇒ 若日后再退化，这条会红。
 
 §8.1 的"多 BufferSlot attribute bug"怀疑已证伪：asg 已按 §8.1 方案重构为 **interleaved
 单 buffer + 原生 GLSL 显式 location**，竖条仍在。经最小复现与逐层实验，**真正的根因是

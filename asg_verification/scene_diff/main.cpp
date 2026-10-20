@@ -88,6 +88,7 @@
 #include <asg/maths/vec4.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/geometry_builder.h>
+#include <asg/db/model.h> // v7 C26：`--scene two_quad` 走数据桥（OBJ / assimp）
 #include <asg/nodes/group.h>
 #include <asg/nodes/instancing_node.h> // v6 V6.5 步 2：--scene instanced 的实例化档
 #include <asg/nodes/matrix_transform.h>
@@ -1473,9 +1474,110 @@ SceneSetup build_lights(float aspect, bool use_rig)
     return setup;
 }
 
+// ---------------------------------------------------------------------------
+// `--scene two_quad`（2026-10-20，`v7 C26`）：**两张 quad、两张不同贴图** 的最小复现资产
+// —— 正是 `gl_backend.md` §8.3 当年的现场（"同 PSO 换贴图不生效 ⇒ 全场景采样同一张"）。
+// 走**数据桥**（OBJ，assimp）而不是 glTF：本场景同时验证"桥 → 渲染"整条链路。
+//
+// 判据分两层：
+//   ① **元断言（本函数内）**：两个 quad 必须挂到**两张不同的 Image**（指针不同）。
+//      若哪天桥/材质装配退化成一个材质，这里直接失败 —— 这正是"两端都正确但都错"的盲区。
+//   ② 跨端逐像素对拍（`--backends vk,gl`）：GL 若采样错层，与 VK 的差异会暴露。
+// ---------------------------------------------------------------------------
+bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out)
+{
+    asg::Path model_file(model_path);
+    const asg::Path exe_dir = asg::file_path(asg::executable_file_path());
+    const asg::Path exe_candidate = exe_dir / asg::Path(model_path);
+    if (asg::file_exists(exe_candidate))
+    {
+        model_file = exe_candidate;
+    }
+    // `--model` 没给（= 默认的 ToyCar 路径）时，用本场景自带资产（CMake 拷到 exe 旁 `test_2quad/`）。
+    if (!asg::file_exists(model_file))
+    {
+        const asg::Path fallback = exe_dir / asg::Path("test_2quad/test_2quad.obj");
+        if (asg::file_exists(fallback))
+        {
+            model_file = fallback;
+        }
+    }
+    if (!asg::file_exists(model_file))
+    {
+        asg::error("[scene_diff] two_quad 资产缺失: {}", model_file.string());
+        return false;
+    }
+
+    auto scene = asg::db::read_model(model_file);
+    if (scene == nullptr)
+    {
+        asg::error("[scene_diff] two_quad 导入失败: {}", model_file.string());
+        return false;
+    }
+
+    // ① 元断言：统计"不同贴图"的数量（按 Image 指针去重），必须 ≥ 2。
+    struct ImageCollector
+    {
+        std::vector<const asg::Image*> images; // 用 vector 去重，省一个 `<set>` include
+        void visit(asg::Node& node)
+        {
+            if (auto* geometry = dynamic_cast<asg::Geometry*>(&node))
+            {
+                if (geometry->material != nullptr && geometry->material->base_color_image != nullptr)
+                {
+                    const asg::Image* image = geometry->material->base_color_image.get();
+                    if (std::find(images.begin(), images.end(), image) == images.end())
+                    {
+                        images.push_back(image);
+                    }
+                }
+            }
+            // 只有 `Group` 带 `children()`（`Node` 是叶子基类，无子节点容器）。
+            if (auto* group = dynamic_cast<asg::Group*>(&node))
+            {
+                for (const auto& child : group->children())
+                {
+                    if (child != nullptr)
+                    {
+                        visit(*child);
+                    }
+                }
+            }
+        }
+    } collector;
+    collector.visit(*scene);
+    if (collector.images.size() < 2)
+    {
+        asg::error("[scene_diff] two_quad 元断言失败：只挂到 {} 张不同贴图（期望 ≥ 2）"
+                   " ⇒ 两个 quad 会被采样成同一张（§8.3 的旧症状）",
+                   collector.images.size());
+        return false;
+    }
+    asg::info("[scene_diff] two_quad: {} 个几何 / {} 张不同贴图", collector.images.size(),
+              collector.images.size());
+
+    asg::vec3 mn{1e9f, 1e9f, 1e9f};
+    asg::vec3 mx{-1e9f, -1e9f, -1e9f};
+    if (!collect_bounds_rec(*scene, asg::mat4{}, mn, mx))
+    {
+        asg::error("[scene_diff] two_quad 没有顶点数据");
+        return false;
+    }
+    const asg::vec3 center = (mn + mx) * 0.5f;
+    const float radius = asg::length(mx - mn) * 0.5f;
+
+    out.scene = scene;
+    out.camera = make_orbit_camera(center, radius, aspect, &out);
+    return true;
+}
+
 bool build_scene_setup(const Options& opts, SceneSetup& out)
 {
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
+    if (opts.scene == "two_quad")
+    {
+        return build_two_quad(opts.model_path, aspect, out);
+    }
     if (opts.scene == "toycar")
     {
         // 资产默认由 CMake POST_BUILD 拷到运行目录（源 = **本仓** `assets/ToyCar/glTF/`，V5.2.4 定案）；

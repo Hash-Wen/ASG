@@ -131,7 +131,19 @@ set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
 add_executable(scene_diff
     scene_diff/main.cpp
 )
-target_link_libraries(scene_diff PRIVATE asg::scenegraph)
+# v7 `C26`：`--scene two_quad` 走**数据桥**读 OBJ（assimp，独立动态库）。
+target_link_libraries(scene_diff PRIVATE asg::scenegraph asg_data_bridge)
+
+# `test_2quad` 资产（§8.3 当年的最小复现：两张 quad、两张不同贴图）拷到 exe 旁。
+if(EXISTS "${ASG_VERIFICATION_ASSET_DIR}/test_2quad")
+    add_custom_command(TARGET scene_diff POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${ASG_VERIFICATION_ASSET_DIR}/test_2quad"
+                "$<TARGET_FILE_DIR:scene_diff>/test_2quad"
+        COMMENT "Deploying test_2quad assets")
+else()
+    message(WARNING "test_2quad 资产缺失：`--scene two_quad` 将不可用（${ASG_VERIFICATION_ASSET_DIR}/test_2quad）")
+endif()
 target_link_libraries(scene_diff PRIVATE glfw)
 asg_verification_deploy_shaders(scene_diff)
 # ToyCar 资产（对拍场景集 ①）拷到运行目录：scene_diff 默认读 ToyCar/glTF/ToyCar.gltf。
@@ -590,6 +602,13 @@ if(BUILD_TESTING)
     gpu_case(gpu_cull_diff --scene instanced --backends vk,d3d12,d3d11,gl
              --expect-draws 1 --views 3 --gpu-cull
              --out ${_scene_diff_out}/gpu-cull-diff)
+
+    # v7 `C26`「两张贴图」（2026-10-20）—— §8.3 当年的最小复现场景（两张 quad / 两张不同贴图）。
+    #   两层判据：① 场景构建期的**元断言**（必须挂到 2 张不同 Image；否则两个 quad 会被采样成同一张）；
+    #            ② 渲染期 `vk vs gl` 逐像素对拍（GL 采样错层 / 纹理数组 slice 错位会暴露）。
+    #   ⚠️ 本场景走**数据桥**（OBJ / assimp）⇒ 同时是"桥 → 渲染"整条链路的回归。
+    gpu_case(gpu_two_textures --scene two_quad --backends vk,gl --views 2
+             --out ${_scene_diff_out}/two-textures)
 
     # 标准回归：场景 × 线程 0/4（无自定义 shader → 不触发落地断言，纯图像对拍回归）。
     # `toycar` 场景读**默认资产 ToyCar**（D97）⇒ 资产缺失时不注册（避免假红）。
