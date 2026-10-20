@@ -432,7 +432,10 @@ bool ScenePipeline::create()
                     two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
                 // ⚠️ GL 后端**不应用**上面的 `CullMode`（§8.10 实测）⇒ 单面变体必须换成**剔除变体的 PS**
                 //（二者都设：现代三端走管线状态、GL 走着色器层 discard，语义一致）。
-                pso_ci.pPS = two_sided ? ps : ps_cull;
+                // v7 `C28`：**不再切到 discard 版 PS** —— 上面 `CullMode` 已按单/双面设置，而
+    // `ps_cull` 里的"首行 discard 背面"是当年**误以为 GL 不认 CullMode** 时加的冗余保险
+    //（§8.10 已于 2026-10-20 实测推翻）。保留它只会多一个 PSO 变体 + 每像素一次 discard。
+    pso_ci.pPS = ps;
                 Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
                 device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
                 if (!new_pso)
@@ -555,7 +558,7 @@ Diligent::IPipelineState* ScenePipeline::pso_instanced(bool double_sided, asg::A
     ci.PSODesc.Name = k_names[m][t][i];
     ci.GraphicsPipeline.RasterizerDesc.CullMode =
         double_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
-    ci.pPS = double_sided ? ps_shader_.RawPtr() : ps_cull_shader_.RawPtr();
+    ci.pPS = ps_shader_.RawPtr(); // v7 `C28`：剔除交给 `CullMode`，不再用 discard 版 PS
 
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
     device_->CreateGraphicsPipelineState(ci, &new_pso);

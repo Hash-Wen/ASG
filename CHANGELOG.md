@@ -234,6 +234,21 @@
 
 ---
 
+## [v7 C28] 删掉 GL 的 `discard` 剔除保险（`ps_cull`）—— 又一处误判遗留
+
+**日期**：2026-10-20 ｜ **性质**：**清理**（门禁条数不变 = **123**）。
+
+- **背景**：GL 的 PSO **本来就在设** `RasterizerDesc.CullMode`（`scene_pipeline.cpp:431`：
+  `two_sided ? NONE : BACK`）；当年因误信「GL 不认 CullMode」（§8.10，**已推翻**）又叠了一层保险 ——
+  单面时切到 `record_ps_gl_cull.hlsl`（**首行 `discard` 背面**）。
+- **改动**：两处 `pPS` 一律用 `record_ps_gl.hlsl`；剔除交给 `CullMode`。
+- **收益**：少一个 PSO 变体、少一次每像素 `discard`；GL 的剔除方式与三端一致。
+- **判据**：`gpu_instancing* / gpu_two_textures / gpu_materials*` **8/8**、全量 **123/123** ——
+  画面**逐像素不变** ⇒ 旧保险本就是冗余。
+- **遗留**：`record_ps_gl_cull.hlsl` 与 `ps_cull` 成员仍在（已无人使用），随 S5 合并删除。
+
+---
+
 ## [v7 C26] `test_2quad` 入仓 + 新门禁 `gpu_two_textures`（§8.3 复现场景变回归资产）
 
 **日期**：2026-10-20 ｜ **性质**：**质量基建**（门禁 122 → **123**）。
