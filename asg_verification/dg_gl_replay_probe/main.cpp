@@ -1,4 +1,4 @@
-// ---------------------------------------------------------------------------
+﻿// ---------------------------------------------------------------------------
 // DG OpenGL「per-draw 状态不重放」最小复现探针（v7 `V7.4` 的 `S0` 硬前置）
 //
 // 回答一件**只能实测**的事（DG 层，不经 asg 封装）：
@@ -87,6 +87,29 @@ const char* backend_name(Backend backend)
     return "unknown";
 }
 
+// P6 专用源：**不声明 DrawItem**（否则 DG 把它当 STATIC 变量、要求绑定）
+const char* k_ssbo_shader_source = R"(
+StructuredBuffer<float4> g_draw;
+
+struct VSOut6
+{
+    float4 pos : SV_Position;
+};
+
+VSOut6 vs_ssbo(uint vertex_id : SV_VertexID)
+{
+    float2 p = float2((vertex_id == 1u) ? 3.0 : -1.0, (vertex_id == 2u) ? 3.0 : -1.0);
+    VSOut6 o;
+    o.pos = float4(p, 0.0, 1.0);
+    return o;
+}
+
+float4 ps_ssbo(VSOut6 input) : SV_Target0
+{
+    return g_draw[0];
+}
+)";
+
 //--------------------------------------------------------------------------
 // HLSL（DG 四端同一份源；GL 由 DG 转 GLSL）
 //   ⚠️ GL 后端**必须** `UseCombinedTextureSamplers = True`（即便不采纹理），否则 HLSL→GLSL 直接失败。
@@ -118,6 +141,19 @@ float4 ps_main(VSOut input) : SV_Target0
 
 // P2：常量输出（用来验"切换 PSO"是否被重放）
 float4 ps_const(VSOut input) : SV_Target0
+{
+    return float4(0.0, 0.0, 0.0, 1.0);
+}
+
+// P6：**SSBO 版**常量（验证"每 draw 换 SRV 缓冲的 range"是否生效 —— asg 想用它替代 cbuffer）
+StructuredBuffer<float4> g_draw;
+
+float4 ps_ssbo(VSOut input) : SV_Target0
+{
+    return g_draw[0];
+}
+
+float4 ps_old_const(VSOut input) : SV_Target0
 {
     return float4(0.0, 0.0, 0.0, 1.0);
 }
@@ -750,6 +786,95 @@ bool run(Backend backend)
         // ⚠️ P5 **暂不进判据**：d3d11/gl 通过，但 vk/d3d12 在**本探针里**画不出东西；而 asg 自己的
         //    `vk/d3d12` 走 `DrawIndexedIndirect` 是**工作的**（`gpu_cull_diff` 四端对拍通过）⇒
         //    更像探针写法问题（args/索引缓冲的创建方式），不是 DG 限制。留作诊断输出，待单独收口。
+        // ================= P6：**per-draw 数据走 SSBO**（asg 的 `M6-b` 想用它替代 cbuffer）==========
+        // 形态：1 个 SRB + 2 个共享布局的 PSO；每 draw 只改 SRV 缓冲的 **range**（不换 buffer）。
+        // 若成立 ⇒ GL 可以靠 SSBO 把逐几何常量搬离顶点属性（13 → 4）。
+        bool p6 = false;
+        {
+            ShaderCreateInfo vs6_ci = vs_ci;
+            vs6_ci.Desc.Name = "probe VS ssbo";
+            vs6_ci.Source = k_ssbo_shader_source;
+            vs6_ci.EntryPoint = "vs_ssbo";
+            RefCntAutoPtr<IShader> vs6;
+            device->CreateShader(vs6_ci, &vs6);
+            ShaderCreateInfo ps6_ci = ps_ci;
+            ps6_ci.Desc.Name = "probe PS ssbo";
+            ps6_ci.Source = k_ssbo_shader_source;
+            ps6_ci.EntryPoint = "ps_ssbo";
+            RefCntAutoPtr<IShader> ps6;
+            device->CreateShader(ps6_ci, &ps6);
+
+            // 结构化缓冲：2 条记录（每条 1×float4）。记录 0 = 1.0，记录 1 = 0.0。
+            constexpr Uint32 k_rec = 16; // sizeof(float4)
+            BufferDesc bd6;
+            bd6.Name = "probe draw consts";
+            bd6.Size = k_rec; // 每几何一个缓冲（D'：整块 Set，不用 range）
+            bd6.Usage = USAGE_DEFAULT;
+            bd6.BindFlags = BIND_SHADER_RESOURCE;
+            bd6.Mode = BUFFER_MODE_STRUCTURED;
+            bd6.ElementByteStride = k_rec;
+            const float rec_hi[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+            const float rec_lo[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            BufferData bd_hi; bd_hi.pData = rec_hi; bd_hi.DataSize = sizeof(rec_hi);
+            BufferData bd_lo; bd_lo.pData = rec_lo; bd_lo.DataSize = sizeof(rec_lo);
+            RefCntAutoPtr<IBuffer> consts, consts_lo;
+            device->CreateBuffer(bd6, &bd_hi, &consts);
+            device->CreateBuffer(bd6, &bd_lo, &consts_lo);
+            BufferViewDesc vd6; vd6.ViewType = BUFFER_VIEW_SHADER_RESOURCE;
+            RefCntAutoPtr<IBufferView> view_hi, view_lo;
+            if (consts) { consts->CreateView(vd6, &view_hi); }
+            if (consts_lo) { consts_lo->CreateView(vd6, &view_lo); }
+
+            if (vs6 && ps6 && consts)
+            {
+                GraphicsPipelineStateCreateInfo c6;
+                c6.PSODesc.Name = "probe PSO ssbo A";
+                const ShaderResourceVariableDesc vars6[] = {
+                    {SHADER_TYPE_PIXEL, "g_draw", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC}};
+                c6.PSODesc.ResourceLayout.Variables = vars6;
+                c6.PSODesc.ResourceLayout.NumVariables = 1;
+                c6.GraphicsPipeline = pso_ci.GraphicsPipeline;
+                c6.pVS = vs6;
+                c6.pPS = ps6;
+                RefCntAutoPtr<IPipelineState> pso_a6, pso_b6;
+                device->CreateGraphicsPipelineState(c6, &pso_a6);
+                c6.PSODesc.Name = "probe PSO ssbo B";
+                device->CreateGraphicsPipelineState(c6, &pso_b6);
+
+                if (pso_a6 && pso_b6)
+                {
+                    RefCntAutoPtr<IShaderResourceBinding> srb6;
+                    pso_a6->CreateShaderResourceBinding(&srb6, true);
+                    if (srb6)
+                    {
+                        auto* var6 = srb6->GetVariableByName(SHADER_TYPE_PIXEL, "g_draw");
+                        context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        DrawAttribs draw;
+                        draw.NumVertices = 3;
+
+                        // draw #1：记录 0（=1.0）
+                        context->SetPipelineState(pso_a6);
+                        var6->Set(view_hi);
+                        context->CommitShaderResources(srb6, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+
+                        // draw #2：换 PSO + 只改 range 到记录 1（=0.0）
+                        context->SetPipelineState(pso_b6);
+                        var6->Set(view_lo);
+                        context->CommitShaderResources(srb6, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+                        p6 = report("P6-ssbo-range", "1 SRB + 2 PSO + SSBO range per draw", read_pixel(),
+                                    k_second_value);
+                    }
+                }
+            }
+            if (!p6)
+            {
+                std::printf("[probe][%s] P6-ssbo-range: 未通过或初始化失败\n", backend_name(backend));
+            }
+        }
+
         g_result = std::string("P1=") + (p1 ? "ok" : "fail") + ",P2=" + (p2 ? "ok" : "fail") + ",P3="
                    + (p3 ? "ok" : "fail") + ",P4=" + (p4 ? "ok" : "fail");
         ok = p1 && p2 && p3 && p4;
