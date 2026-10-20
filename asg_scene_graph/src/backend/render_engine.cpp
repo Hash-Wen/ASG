@@ -650,15 +650,7 @@ struct RenderEngine::Impl
         }
         dg_context.target_desc = target_desc;
         // v4 F.2 分叉判定依据：DG GL 后端不按 draw 重放 per-draw 状态（gl_backend.md §8.5）。
-        // v7 `M7`：**GL 默认走现代路径**（`ModernPath`）—— `GlCompatPath` 不再被使用，只留待删除。
-        // 背景：`C22`/`C23` 已推翻「GL 不重放 per-draw 状态」，`M2`/`M3`/`M6` 把 GL 的
-        // SSBO / GPU 剔除 / 属性额度（4/16）全部对齐现代端；`M7` 步①②③ 又让现代 shader 能在
-        // GL 上编译。⇒ 分叉的技术理由已全部消失。
-        // ⚠️ **已知差异**：`two_quad` 场景下 GL 的天空/地平线与三端有约 1% 面积的差
-        //    （`max≈49`），原因未定位（14 项已排除，见 `docs/decisions/backlog.md` 2026-10-20 条）。
-        //    这是**唯一**已知偏差，其余场景逐像素一致。
-        dg_context.legacy_gl = false;
-        (void)gl_modern_; // 保留设置项兼容（旧命令行 `--gl-modern` 不再需要）
+        dg_context.legacy_gl = backend == Backend::OpenGL && !gl_modern_;
         // 固定靶：传**地址**（不拷贝）—— 靶结构由本 Impl 持有（`fixed_target_`），resize 时就地
         // 改写即可让 RecordTraversal 看到新靶，无需任何更新入口。
         dg_context.fixed_target = fixed_target;
