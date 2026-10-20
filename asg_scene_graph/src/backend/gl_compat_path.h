@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // GL 兼容路径（v4 F.2 分叉后的「第二实现」）：attribute 折入 + 单 Texture2DArray + 单 SRB。
 //
@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "Common/interface/RefCntAutoPtr.hpp"
+#include <asg/backend/compute_pass.h> // v7 M3：GPU 剔除的两趟 compute
 #include "dg_context.h"
 #include "geometry_cache.h"
 #include "ibl_cache.h"
@@ -117,6 +118,29 @@ private:
     };
     std::map<const asg::InstancingNode*, VisibleTable> visible_tables_;
     [[nodiscard]] Diligent::IBuffer* visible_table_for(const asg::InstancingNode& node);
+
+    // ---------------------------------------------------------------------
+    // v7 `M3`：**GPU 剔除**（GL 侧）。与 `ModernPath` 同构：
+    //   每帧录制前 dispatch cull（`asg_cull_cs_gl.hlsl`）→ dispatch args（`asg_indirect_args_cs.hlsl`，
+    //   **直接复用现代版**）→ `CopyBuffer`（args 的 UAV 缓冲 → INDIRECT 缓冲，**必须两块**）。
+    //   录制期 `DrawIndexedIndirect`，实例数由 args（GPU 写）决定。
+    // 开关 = `RenderSettings::gpu_cull`；关 ⇒ 走恒等表 + `DrawIndexed`（零扰动）。
+    // ---------------------------------------------------------------------
+    struct CullResources
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> args_uav_buffer;   // 5×uint（CS 写）
+        Diligent::RefCntAutoPtr<Diligent::IBufferView> args_uav;
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> args_buffer;       // 5×uint（INDIRECT_DRAW_ARGS）
+        asg::ref_ptr<asg::ComputePass> cull_pass;
+        asg::ref_ptr<asg::ComputePass> args_pass;
+        unsigned count = 0u;
+        unsigned index_count = 0u;
+        bool ready = false;
+    };
+    std::map<const asg::InstancingNode*, CullResources> cull_;
+    bool gpu_cull_enabled_ = false;
+    void prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj);
+    [[nodiscard]] const CullResources* cull_of(const asg::InstancingNode* node) const;
     std::unique_ptr<ScenePipeline> pipeline_;
 
     // IBL（v5 G3）：三张全局预计算图。GL 端**不需要折进顶点**——它们全局唯一、不随 draw 变化，

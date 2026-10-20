@@ -234,6 +234,25 @@
 
 ---
 
+## [v7 M3 完成] **GL 也有 GPU 剔除了** —— cull → args → `DrawIndexedIndirect`
+
+**日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **123**）。
+
+- **`GlCompatPath::prepare_gpu_cull`**：录制前——算 6 个视锥平面 → `dispatch` cull（`asg_cull_cs_gl.hlsl`）
+  → `dispatch` args（`asg_indirect_args_cs.hlsl`，**复用现代版**）→ `CopyBuffer`（args 的 UAV →
+  `INDIRECT_DRAW_ARGS`，**必须两块缓冲**）。
+- **绘制**：`cull_of(instancing)` 命中 ⇒ `DrawIndexedIndirect`（`IndexType` 必设），否则维持原
+  `DrawIndexed`（恒等表）。**开关 = `RenderSettings::gpu_cull`**（关 ⇒ `prepare` 直接返回，零开销）。
+- **每实例组资源**：可见表（UAV+SRV，N+8）、args×2、两个 `ComputePass`（`legacy_gl=true`）。
+- **验收**：`gpu_cull_diff` **Passed** —— 现在 GL 与 vk/d3d12/d3d11 **四端都在真剔除**后逐像素对拍；
+  `gpu_instancing` **7/7**（默认关，零扰动）；`doc`/`audit` 全绿。
+- **实证**：`scene_diff --scene instanced --backends gl --gpu-cull` **无任何 `[gl][gpu_cull]` 回退日志**
+  ⇒ 走的是 cull→args→indirect 真链路，不是静默降级。
+- **踩坑**：新增 shader 必须拷到运行目录 `shaders/`（否则 `ComputePass::create_internal` 失败 ⇒ 静默回退）；
+  `ComputePass` 的命名空间是 `asg::`（不是 `asg::backend::`）。
+
+---
+
 ## [v7 M3 步③] GL 实例数据补 `(radius, color)` + **GL 版 cull CS**（有意的、有死期的分叉）
 
 **日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。

@@ -47,6 +47,9 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     context_(dg_context.context),
     prep_pool_(dg_context.prep_pool)
 {
+    // v7 `M3`：GPU 剔除开关（`RenderSettings::gpu_cull`；默认关 ⇒ 恒等表 + `DrawIndexed`，零扰动）。
+    gpu_cull_enabled_ = dg_context.gpu_cull;
+
     // [bench] v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`（无则零开销）。
     bench_ = dg_context.bench;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -347,6 +350,10 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         Diligent::IPipelineState* current_pso =
             pipeline_->pso(/*double_sided=*/true, asg::AddressMode::ClampToEdge);
 
+        // v7 `M3`：**GPU 剔除的每帧准备**（必须在录制之前：视锥 → cull dispatch → args dispatch
+        // → `CopyBuffer`）。开关关闭时 `prepare_gpu_cull` 直接返回 ⇒ 零开销、零扰动。
+        prepare_gpu_cull(*input.draw_items, input.view_proj);
+
         // 单线程提交：immediate context，用路径 0 的 SRB，遍历 draw_items（含世界矩阵）。
         // 材质为 T1 轨时切到其独立 PSO（**同寻址变体**的 SRB 可共用：签名一致），内置材质切回。
         for (const auto& draw_item : *input.draw_items)
@@ -412,6 +419,165 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
         }
     }
     return true;
+}
+
+const GlCompatPath::CullResources* GlCompatPath::cull_of(const asg::InstancingNode* node) const
+{
+    if (node == nullptr)
+    {
+        return nullptr;
+    }
+    const auto it = cull_.find(node);
+    return (it != cull_.end() && it->second.ready) ? &it->second : nullptr;
+}
+
+void GlCompatPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj)
+{
+    if (!gpu_cull_enabled_ || device_ == nullptr || context_ == nullptr)
+    {
+        return;
+    }
+
+    // 视锥平面（Reverse-Z + ZeroToOne：`-w≤x≤w` / `-w≤y≤w` / `0≤z≤w`），行向量组合（Gribb-Hartmann）。
+    const asg::mat4& m = view_proj;
+    const auto row = [&m](int r) {
+        return asg::vec4{m.value[0][r], m.value[1][r], m.value[2][r], m.value[3][r]};
+    };
+    const asg::vec4 r0 = row(0);
+    const asg::vec4 r1 = row(1);
+    const asg::vec4 r2 = row(2);
+    const asg::vec4 r3 = row(3);
+    asg::vec4 planes[6] = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2, r2};
+    for (asg::vec4& p : planes)
+    {
+        const float len = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+        if (len > 1e-8f)
+        {
+            p.x /= len;
+            p.y /= len;
+            p.z /= len;
+            p.w /= len;
+        }
+    }
+
+    for (const DrawGeometry& item : items)
+    {
+        if (item.instancing == nullptr || item.geometry == nullptr || item.geometry->indices == nullptr)
+        {
+            continue; // 只支持**索引**几何（`DrawIndexedIndirect`）
+        }
+        const unsigned count = static_cast<unsigned>(item.instancing->instance_count());
+        if (count == 0u)
+        {
+            continue;
+        }
+
+        CullResources& res = cull_[item.instancing];
+        if (!res.ready)
+        {
+            res.count = count;
+            res.index_count = static_cast<unsigned>(item.geometry->indices->value_count());
+
+            // args：**两块**（UAV 写 + INDIRECT 读）。单块同挂两个标志在 D3D11 建不出来（`V7.2` 实测）。
+            Diligent::BufferDesc ab;
+            ab.Name = "GlGpuCullArgsUav";
+            ab.Size = 5u * sizeof(std::uint32_t);
+            ab.Usage = Diligent::USAGE_DEFAULT;
+            ab.BindFlags = Diligent::BIND_UNORDERED_ACCESS;
+            ab.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+            ab.ElementByteStride = sizeof(std::uint32_t);
+            device_->CreateBuffer(ab, nullptr, &res.args_uav_buffer);
+            Diligent::BufferViewDesc av;
+            av.ViewType = Diligent::BUFFER_VIEW_UNORDERED_ACCESS;
+            if (res.args_uav_buffer)
+            {
+                res.args_uav_buffer->CreateView(av, &res.args_uav);
+            }
+            Diligent::BufferDesc ib;
+            ib.Name = "GlGpuCullArgs";
+            ib.Size = 5u * sizeof(std::uint32_t);
+            ib.Usage = Diligent::USAGE_DEFAULT;
+            ib.BindFlags = Diligent::BIND_INDIRECT_DRAW_ARGS;
+            device_->CreateBuffer(ib, nullptr, &res.args_buffer);
+            if (!res.args_uav || !res.args_buffer)
+            {
+                cull_.erase(item.instancing);
+                continue;
+            }
+
+            // 两趟 compute：cull 用 **GL 变体**（取 center/radius 的方式不同），args 复用现代版。
+            res.cull_pass = ComputePass::create_internal(device_, context_, "asg_cull_cs_gl.hlsl", true);
+            res.args_pass = ComputePass::create_internal(device_, context_, "asg_indirect_args_cs.hlsl", true);
+            if (!res.cull_pass || !res.args_pass)
+            {
+                error("[gl][gpu_cull] compute pass 创建失败 ⇒ 本组退回属性档");
+                cull_.erase(item.instancing);
+                continue;
+            }
+            res.ready = true;
+        }
+
+        CullResources& active = cull_[item.instancing];
+        IBuffer* visible = visible_table_for(*item.instancing);
+        IBuffer* instances = geometry_cache_->ensure_instance_matrices(*item.instancing, item.world);
+        if (visible == nullptr || instances == nullptr)
+        {
+            continue;
+        }
+        auto* visible_uav = visible->GetDefaultView(Diligent::BUFFER_VIEW_UNORDERED_ACCESS);
+        auto* visible_srv = visible->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE);
+        auto* instances_srv = instances->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE);
+
+        // 计数槽清零（`[N]`）—— 每帧重来。
+        const std::uint32_t zero = 0u;
+        context_->UpdateBuffer(visible, static_cast<Diligent::Uint64>(active.count) * sizeof(std::uint32_t),
+                               sizeof(std::uint32_t), &zero,
+                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+        struct CullParams
+        {
+            asg::vec4 planes[6];
+            std::uint32_t instance_count;
+            std::uint32_t pad[3];
+        };
+        CullParams cull_params{};
+        for (int p = 0; p < 6; ++p)
+        {
+            cull_params.planes[p] = planes[p];
+        }
+        cull_params.instance_count = active.count;
+        if (!active.cull_pass->bind_uav_view(visible_uav, "g_out")
+            || !active.cull_pass->bind_srv_view(instances_srv, "g_in")
+            || !active.cull_pass->bind_uniform(&cull_params, sizeof(cull_params), "CullParams")
+            || !active.cull_pass->dispatch((active.count + 63u) / 64u, 1, 1))
+        {
+            error("[gl][gpu_cull] cull dispatch 失败 ⇒ 本组退回属性档");
+            cull_.erase(item.instancing);
+            continue;
+        }
+
+        struct ArgsParams
+        {
+            std::uint32_t count_index;
+            std::uint32_t index_count;
+            std::uint32_t start_index;
+            std::uint32_t base_vertex;
+        };
+        const ArgsParams args_params{active.count, active.index_count, 0u, 0u};
+        if (!active.args_pass->bind_uav_view(active.args_uav, "g_out")
+            || !active.args_pass->bind_srv_view(visible_srv, "g_count")
+            || !active.args_pass->bind_uniform(&args_params, sizeof(args_params), "IndirectParams")
+            || !active.args_pass->dispatch(1, 1, 1))
+        {
+            error("[gl][gpu_cull] args dispatch 失败 ⇒ 本组退回属性档");
+            cull_.erase(item.instancing);
+            continue;
+        }
+        // 同 context、命令流有序 ⇒ 无需 fence。
+        context_->CopyBuffer(active.args_uav_buffer, 0, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                             active.args_buffer, 0, 5u * sizeof(std::uint32_t),
+                             Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    }
 }
 
 // v7 `M3`：可见索引表（现阶段**恒等表** 0..N-1）。
@@ -553,6 +719,20 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
             return false;
         }
         ctx->SetIndexBuffer(idx_buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        // v7 `M3`：GPU 剔除命中 ⇒ 一次 `DrawIndexedIndirect`（实例数由 args 决定，GPU 写）。
+        if (const CullResources* cull = cull_of(instancing); cull != nullptr && cull->args_buffer)
+        {
+            Diligent::DrawIndexedIndirectAttribs indirect;
+            indirect.pAttribsBuffer = cull->args_buffer;
+            indirect.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            indirect.DrawCount = 1;
+            indirect.DrawArgsOffset = 0;
+            // ⚠️ `IndexType` **必须**设（DG 的 `VerifyDrawIndexedIndirectAttribs` 只接受 VT_UINT16/32）。
+            indirect.IndexType =
+                geometry.indices->value_size() == sizeof(std::uint16_t) ? VT_UINT16 : VT_UINT32;
+            ctx->DrawIndexedIndirect(indirect);
+            return true;
+        }
         DrawIndexedAttribs attribs;
         // 索引类型按实际索引元素宽度设置：UShortArray（uint16）→ VT_UINT16，
         // UIntArray（uint32）→ VT_UINT32（assimp 加载的索引是 uint32）。
