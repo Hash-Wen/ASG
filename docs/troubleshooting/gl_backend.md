@@ -412,6 +412,20 @@ F.3 把现代端 per-draw 数据从「每路径一块 64KB 槽缓冲（上限 25
 
 ### 8.10 GL 后端**不应用 PSO 的光栅状态（剔除）**（v4 收官补齐时实测，2026-09-12）
 
+> ⛔ **本节结论已过时（2026-10-20 实测推翻）** —— 当前 DG 的 GL 后端**会**按 PSO 剔除背面：
+> 源码侧 `DeviceContextGLImpl.cpp:102` → `GLContextState::SetCullMode` → `glEnable(GL_CULL_FACE)` +
+> `glCullFace(...)` 是完整实现。
+>
+> **实测（`scene_diff --scene two_quad_back`，开放面片、背面固定视角、PNG 体积作判据）**：
+> 双面 → 约 242 KB，**单面 → 约 220 KB（= 纯背景基线）**，**GL / VK / D3D12 / D3D11 四端一致**；
+> 正面视角对照：单面与双面几乎相同（正面不被剔除）⇒ 剔除确实生效、且方向正确。
+>
+> ⚠️ 当年为何误判：用的是**封闭体**几何 —— 背面本就被正面遮挡，"画面对比"没有判别力。
+> **这正是本节末尾那条教训本身**（"封闭体上的画面没变不能用来验收剔除类改动"）。
+>
+> **对 asg 的影响**：数据桥（OBJ）里的 `Material::double_sided = true` **不再是"绕过 GL 缺陷"**，
+> 而只是**尊重资产语义**（这类 OBJ 的材质名即 `...noCulling`）。
+
 **现象**：v4 收官补齐 `Material::double_sided` 时，对 GL 端做与 VK 同样的**反证**——把 GL 路径
 **两份**内置 PSO 的 `CullMode` **无条件**设为 `CULL_MODE_FRONT`（剔除正面）后重建，
 `scene_diff --scene materials --backends gl` 的输出与基线**逐位相同**

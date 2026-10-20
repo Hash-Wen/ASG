@@ -98,7 +98,7 @@ vec4 diffuse_factor(const aiMaterial& material)
 
 } // namespace
 
-ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh)
+ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool double_sided)
 {
     const std::string file_name = filename.string();
 
@@ -289,7 +289,7 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh)
                 // OBJ 没有"单/双面"概念，而本类资产（材质名带 `noCulling`）本意就是**双面渲染**：
                 //   D3D/VK 默认背面剔除 ⇒ 薄壳头发被打洞（破面）；GL 不剔除所以只看得到黑块。
                 // ⇒ 桥导入的材质一律**双面**（与 MeshLab / three.js `side: DoubleSide` 一致）。
-                material->double_sided = true;
+                material->double_sided = double_sided;
                 material->sampler = obj_sampler; // Repeat（平铺 UV 必需，见上）
                 // UV 不可用的网格：**不绑贴图**（否则用垃圾 UV 采样 = 整片黑块）。
                 if (use_texture)

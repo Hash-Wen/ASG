@@ -141,6 +141,9 @@ struct Options
     // v7 `V7.2`：GPU 剔除（`RenderSettings::gpu_cull`）。GL 端不采纳（自动走属性档），
     // 因此本开关下"现代端 GPU 剔除 vs GL 属性档"的逐像素对拍**正是**该能力的判据。
     bool gpu_cull = false;
+    // v7 `C27`：`--scene two_quad` 专用 —— 强制**单面**材质，用于验证"后端是否真的按 PSO 剔除背面"。
+    // 判据：背面视角（`--views 2` 的第 2 个视角）与双面版本的 PNG 必须**不同**；相同 ⇒ 剔除没生效。
+    bool single_sided = false;
     int modern_tol = 3;          // 现代三端同源档：逐通道最大差（≤ 3/255）
     int gl_tol = 8;              // GL↔VK 跨实现档：单像素差阈值（统计超限占比用）
     double gl_over_ratio = 0.02; // GL↔VK 允许的超限像素占比（默认 2%，实测校准）
@@ -323,6 +326,8 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
         std::max(command_line.value(static_cast<std::int64_t>(opts.sample_count), {"--msaa"}), std::int64_t{1}));
     // v7 `V7.2`：GPU 剔除开关（现代三端；GL 自动走属性档）。
     opts.gpu_cull = command_line.has({"--gpu-cull"});
+    // v7 `C27`：仅 `two_quad` 有意义（其它场景不受影响）。
+    opts.single_sided = command_line.has({"--single-sided"});
     opts.modern_tol = static_cast<int>(
         std::max(command_line.value(opts.modern_tol, {"--modern-tol"}), std::int64_t{0}));
     opts.gl_tol = static_cast<int>(std::max(command_line.value(opts.gl_tol, {"--gl-tol"}), std::int64_t{0}));
@@ -1484,7 +1489,8 @@ SceneSetup build_lights(float aspect, bool use_rig)
 //      若哪天桥/材质装配退化成一个材质，这里直接失败 —— 这正是"两端都正确但都错"的盲区。
 //   ② 跨端逐像素对拍（`--backends vk,gl`）：GL 若采样错层，与 VK 的差异会暴露。
 // ---------------------------------------------------------------------------
-bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out)
+bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out, bool single_sided,
+                    bool back_view = false)
 {
     asg::Path model_file(model_path);
     const asg::Path exe_dir = asg::file_path(asg::executable_file_path());
@@ -1508,7 +1514,9 @@ bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out
         return false;
     }
 
-    auto scene = asg::db::read_model(model_file);
+    // `--single-sided`：材质按单面导入 ⇒ 若后端真的剔除背面，背面视角会看不见。
+    auto scene = asg::db::read_model(model_file, /*flip_uv=*/true, /*only_mesh=*/-1,
+                                     /*double_sided=*/!single_sided);
     if (scene == nullptr)
     {
         asg::error("[scene_diff] two_quad 导入失败: {}", model_file.string());
@@ -1568,6 +1576,19 @@ bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out
 
     out.scene = scene;
     out.camera = make_orbit_camera(center, radius, aspect, &out);
+    if (back_view)
+    {
+        // **背面固定视角**（不做视角扫描）：判定"单面材质时背面是否被剔除"。
+        const float dist = radius / std::tan(k_fov_y * 0.5f) * 1.2f;
+        const asg::vec3 eye = center - orbit_dir0() * dist;
+        const float z_near = std::max((dist - radius) * 0.05f, radius * 0.001f);
+        const float z_far = dist + radius * 2.0f;
+        auto camera = asg::Camera::create();
+        camera->set_perspective(k_fov_y, aspect, z_near, z_far);
+        camera->set_look_at(eye, center, asg::vec3{0.0f, 1.0f, 0.0f});
+        out.camera = camera;
+        out.orbit_radius = 0.0f; // 固定相机 ⇒ 多视角退化为单视角
+    }
     return true;
 }
 
@@ -1576,7 +1597,12 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "two_quad")
     {
-        return build_two_quad(opts.model_path, aspect, out);
+        return build_two_quad(opts.model_path, aspect, out, opts.single_sided);
+    }
+    if (opts.scene == "two_quad_back")
+    {
+        // 背面固定视角：配 `--single-sided` 用 ⇒ 若背面被正确剔除，画面应为**纯背景**。
+        return build_two_quad(opts.model_path, aspect, out, opts.single_sided, /*back_view=*/true);
     }
     if (opts.scene == "toycar")
     {

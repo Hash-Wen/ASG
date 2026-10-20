@@ -30,7 +30,9 @@ namespace asg::db
 // glTF 约定一致。留成参数是为了**可 A/B**：某些资产/管线若已自行翻转，传 false 即可。
 // `only_mesh`（调试用，默认 -1 = 全部）：只导入第 N 个网格 —— 用于逐网格排查
 //   "哪个网格是带贴图的真几何 / 哪个是平色壳"。
+// `double_sided`（默认 true）：桥默认把 OBJ 材质设为双面（OBJ 无此概念，基线工具同款）。
+//   传 false 用于**验证后端是否真的按 PSO 剔除背面**（开放面片 + 背面视角下应当看不见）。
 [[nodiscard]] ASG_DB_API ref_ptr<Node> read_model(const Path& filename, bool flip_uv = true,
-                                                  int only_mesh = -1);
+                                                  int only_mesh = -1, bool double_sided = true);
 
 } // namespace asg::db
