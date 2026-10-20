@@ -366,6 +366,9 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
                 fill_draw_item(slot_items[i], slot_data_[i]);
                 if (slot_items[i].geometry != nullptr)
                 {
+                    // v7 `M6-b` 收尾：两个 slice 也进 cbuffer（PS 仍从 `AsgPSInput` 读）。
+                    slot_data_[i].base_slice = texture_bank_->resolve_base_slice(*slot_items[i].geometry);
+                    slot_data_[i].emissive_slice = texture_bank_->resolve_emissive_slice(*slot_items[i].geometry);
                     slot_data_[i].mr_slice = texture_bank_->resolve_mr_slice(*slot_items[i].geometry);
                     slot_data_[i].occlusion_slice = texture_bank_->resolve_occlusion_slice(*slot_items[i].geometry);
                     slot_data_[i].normal_slice = texture_bank_->resolve_normal_slice(*slot_items[i].geometry);

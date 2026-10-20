@@ -59,8 +59,7 @@ struct VSInput
     float2 uv             : ATTRIB1;
     float3 color          : ATTRIB2;
     float3 normal         : ATTRIB3; // **局部**法线
-    float  slice          : ATTRIB4; // 主色 texture array slice index
-    float  emissive_slice : ATTRIB5; // 自发光 texture array slice index
+    // v7 `M6-b` 收尾：两个 slice 改从 `DrawItem` 读 ⇒ 属性 6 → 4。
     uint   instance_id    : SV_InstanceID; // 逐实例索引（非实例化路径恒为 0）
 };
 
@@ -97,8 +96,8 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.normal = normalize(float3(dot(c0, vs_input.normal), dot(c1, vs_input.normal),
                                         dot(c2, vs_input.normal)) / det);
     ps_output.world  = world_pos;
-    ps_output.slice          = vs_input.slice;
-    ps_output.emissive_slice = vs_input.emissive_slice;
+    ps_output.slice          = g_tex_slices.x;
+    ps_output.emissive_slice = g_tex_slices.y;
     ps_output.emissive       = g_emissive.xyz;
     ps_output.params         = g_params;
     ps_output.mr             = g_pbr.xy;

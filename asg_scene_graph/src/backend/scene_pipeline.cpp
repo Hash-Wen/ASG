@@ -275,8 +275,6 @@ bool ScenePipeline::create()
         Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False, 12, 120},
         Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False, 20, 120},
         Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False, 32, 120},
-        Diligent::LayoutElement{4, 0, 1, Diligent::VT_FLOAT32, Diligent::False, 44, 120},
-        Diligent::LayoutElement{5, 0, 1, Diligent::VT_FLOAT32, Diligent::False, 48, 120},
     };
 
     // 实例化档输入布局（v6 `V6.5` 步 3）：在上述 13 个**逐顶点**元素之上追加 3 个**逐实例率**

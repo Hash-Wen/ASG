@@ -252,6 +252,25 @@
 
 ---
 
+## [v7 M6-b 收尾] **GL 属性 13 → 4**（两个 slice 也进 `DrawItem`）—— 属性债还清
+
+**日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **124**）。
+
+- `record_vs_gl.hlsl` / `record_vs_gl_instanced_ssbo.hlsl`：**删掉 ATTRIB4/5**，
+  `ps_output.slice` / `emissive_slice` 改从 `g_tex_slices.x/.y` 读。
+  ⇒ **属性 6 → 4**（pos / uv / color / normal），**PS 一行未改**（仍读 `AsgPSInput` 的同名成员）。
+- `ScenePipeline` 输入布局只剩 4 个元素（显式 `offset 0/12/20/32`、`stride 120`）。
+- `GlCompatPath` 的槽数据补 `base_slice` / `emissive_slice`（`fill_draw_item` 原本不填这两个）。
+- **判据**：`gpu_instancing*` / `gpu_materials*` / `gpu_two_textures` / `gpu_cull*` **10/10**、
+  全量 **124/124** —— 画面逐像素不变。
+- **产能对照**：GL 属性占用 **16 → 13（M2）→ 6（M6-b）→ 4（本步）**，与三端持平；
+  蒙皮（+2）/ morph（+1~4）从此有额度。
+- ⚠️ **没有**直接改用现代 `record.hlsl`：两者 ABI 不同（现代 `AsgPSInput.occlusion` 是 `float`、
+  GL 版是 `float2` 且带 slice 成员；现代 VS 还依赖 `g_world`/`g_normal` 做世界变换）⇒
+  真正合并要动 `AsgPSInput`，属 `M7` 的范围，不在本步。
+
+---
+
 ## [v7 M6-b 完成] **GL 属性 13 → 6**（逐几何常量改走 `DrawItem` cbuffer）+ **BOM 崩溃根因**
 
 **日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **124**）。

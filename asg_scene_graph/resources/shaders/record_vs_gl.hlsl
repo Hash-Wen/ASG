@@ -42,8 +42,7 @@ struct VSInput
     float2 uv             : ATTRIB1;
     float3 color          : ATTRIB2;
     float3 normal         : ATTRIB3; // 法线（world，未归一化也可，PS normalize）
-    float  slice          : ATTRIB4; // 主色 texture array slice index
-    float  emissive_slice : ATTRIB5; // 自发光 texture array slice index（v4 F.2b）
+    // v7 `M6-b` 收尾：`slice` / `emissive_slice` 也从 `DrawItem` 读 ⇒ **属性 6 → 4**。
 };
 
 AsgPSInput main(in VSInput vs_input)
@@ -54,8 +53,9 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.color          = vs_input.color;
     ps_output.normal         = vs_input.normal;
     ps_output.world          = vs_input.pos;
-    ps_output.slice          = vs_input.slice;
-    ps_output.emissive_slice = vs_input.emissive_slice;
+    // v7 `M6-b` 收尾：两个 slice 也来自 cbuffer（PS 侧不用改，仍读 `AsgPSInput` 的同名成员）。
+    ps_output.slice          = g_tex_slices.x;
+    ps_output.emissive_slice = g_tex_slices.y;
     // v7 `M6-b`：以下由 `DrawItem` cbuffer 提供（原为 ATTRIB6..12 折入）。
     ps_output.emissive       = g_emissive.xyz;
     ps_output.params         = g_params;
