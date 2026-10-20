@@ -1511,10 +1511,13 @@ SceneSetup build_lights(float aspect, bool use_rig)
 bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out, bool single_sided,
                     bool back_view = false)
 {
-    asg::Path model_file(model_path);
+    // ⚠️ `--model` 没给时**不得**落到默认模型（ToyCar）—— 本场景必须用自己的资产，
+    // 否则会静默渲染 ToyCar 而元断言仍通过（曾真实发生，2026-10-20 发现）。
+    const bool default_model = model_path == "ToyCar/glTF/ToyCar.gltf";
+    asg::Path model_file = default_model ? asg::Path() : asg::Path(model_path);
     const asg::Path exe_dir = asg::file_path(asg::executable_file_path());
     const asg::Path exe_candidate = exe_dir / asg::Path(model_path);
-    if (asg::file_exists(exe_candidate))
+    if (!default_model && asg::file_exists(exe_candidate))
     {
         model_file = exe_candidate;
     }
