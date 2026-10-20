@@ -1,4 +1,4 @@
-﻿// ModernPipeline 实现：现代端 PSO / 槽缓冲 / per-material SRB（见 modern_pipeline.h）。
+// ModernPipeline 实现：现代端 PSO / 槽缓冲 / per-material SRB（见 modern_pipeline.h）。
 
 #include "modern_pipeline.h"
 
@@ -107,7 +107,9 @@ bool ModernPipeline::create()
     vs_ci.Desc.Name = "Modern VS";
     vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
     // 现代端用**独立采样器变量**（per-material 采样器由 SRB 绑定），不走 combined 约定。
-    vs_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    // v7 `M7`：**GL 后端强制要求 combined sampler**（否则 DG 拒绝把 HLSL 转 GLSL：
+    // `Combined texture samplers are required to convert HLSL source to GLSL`）。
+    vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     vs_ci.Source = program.vertex_source.c_str();
     vs_ci.EntryPoint = program.vertex_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> vs;
@@ -122,7 +124,7 @@ bool ModernPipeline::create()
     ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     ps_ci.Desc.Name = "Modern PS";
     ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
-    ps_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     ps_ci.Source = program.pixel_source.c_str();
     ps_ci.EntryPoint = program.pixel_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
@@ -505,7 +507,9 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
         vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
         vs_ci.Desc.Name = shader_file.c_str();
         vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
-        vs_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+        // v7 `M7`：**GL 后端强制要求 combined sampler**（否则 DG 拒绝把 HLSL 转 GLSL：
+    // `Combined texture samplers are required to convert HLSL source to GLSL`）。
+    vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         vs_ci.Source = program.vertex_source.c_str();
         vs_ci.EntryPoint = program.vertex_entry.c_str();
         device_->CreateShader(vs_ci, &user_vs);
@@ -520,7 +524,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
     ps_ci.Desc.Name = shader_file.c_str();
     ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
-    ps_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+    ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     ps_ci.Source = program.pixel_source.c_str();
     // 入口名：有 `#pragma fragment` 时取自 pragma，否则按契约约定为 "main"（§2.2）。
     ps_ci.EntryPoint = program.pixel_entry.c_str();
@@ -608,7 +612,9 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
         vs_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
         vs_ci.Desc.Name = "Modern sky VS";
         vs_ci.Desc.ShaderType = Diligent::SHADER_TYPE_VERTEX;
-        vs_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+        // v7 `M7`：**GL 后端强制要求 combined sampler**（否则 DG 拒绝把 HLSL 转 GLSL：
+    // `Combined texture samplers are required to convert HLSL source to GLSL`）。
+    vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         vs_ci.Source = vs_loaded.source.c_str();
         vs_ci.EntryPoint = "main";
         Diligent::RefCntAutoPtr<Diligent::IShader> vs;
@@ -618,7 +624,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
         ps_ci.SourceLanguage = Diligent::SHADER_SOURCE_LANGUAGE_HLSL;
         ps_ci.Desc.Name = "Modern sky PS";
         ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
-        ps_ci.Desc.UseCombinedTextureSamplers = Diligent::False;
+        ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         ps_ci.Source = ps_loaded.source.c_str();
         ps_ci.EntryPoint = "main";
         Diligent::RefCntAutoPtr<Diligent::IShader> ps;

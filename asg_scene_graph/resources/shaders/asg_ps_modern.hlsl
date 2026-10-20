@@ -24,6 +24,9 @@ float4 main(in AsgPSInput ps_input) : SV_Target
     // v6 批次 1（半透明 · MASK 档）：T1 的裁剪判据与内置 PS **同一定义**（glTF：主色贴图 .a ×
     // 主色系数 .a），由 asg 侧施加 —— 用户 shader 既不参与也无需感知（`asg_sample_base` 是 ABI
     // 白名单函数，见 shader_contract.md §4.1）。非 MASK ⇒ cutoff 0 ⇒ 永不触发。
-    clip(asg_sample_base(f).a * ps_input.alpha_params.y - ps_input.alpha_params.x);
+    if ((asg_sample_base(f).a * ps_input.alpha_params.y - ps_input.alpha_params.x) < 0.0)
+    {
+        discard; // v7 `M7`：GLSL 无 `clip()`（DG 报 C7506）
+    }
     return asg_material(f);
 }

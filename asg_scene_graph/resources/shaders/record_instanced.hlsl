@@ -188,7 +188,10 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     // `g_alpha.y` 送达）。⚠️ 非 MASK 材质 `x == 0` ⇒ `clip(alpha - 0)` **永不触发**（alpha ≥ 0）
     // ⇒ 既有不透明场景**逐位不变**是构造性保证（见 docs/planning/alpha_blending.md §2）。
     const float4 base_sample = g_base_tex.Sample(g_base_sampler, ps_input.uv);
-    clip(base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x);
+    if ((base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x) < 0.0)
+    {
+        discard; // v7 `M7`：GLSL 无 `clip()`（DG 报 C7506）
+    }
     const float3 albedo = base_sample.rgb * ps_input.color;
     const float3 emissive =
         g_emissive_tex.Sample(g_emissive_sampler, ps_input.uv).rgb * ps_input.emissive;

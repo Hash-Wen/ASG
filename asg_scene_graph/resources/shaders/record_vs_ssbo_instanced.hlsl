@@ -146,7 +146,10 @@ cbuffer LightArray
 float4 ps_main(in AsgPSInput ps_input) : SV_Target
 {
     const float4 base_sample = g_base_tex.Sample(g_base_sampler, ps_input.uv);
-    clip(base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x);
+    if ((base_sample.a * ps_input.alpha_params.y - ps_input.alpha_params.x) < 0.0)
+    {
+        discard; // v7 `M7`：GLSL 无 `clip()`（DG 报 C7506）
+    }
     const float3 albedo = base_sample.rgb * ps_input.color;
     const float3 emissive =
         g_emissive_tex.Sample(g_emissive_sampler, ps_input.uv).rgb * ps_input.emissive;
