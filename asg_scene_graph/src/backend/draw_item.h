@@ -65,6 +65,16 @@ struct DrawItemData
     // 0**）—— 0 使 PS 里切线空间扰动的 xy 归零 ⇒ `normalize(N)` == 原法线（构造性逐位不变）。
     // 默认 0.0 = 与"无贴图"同语义（未显式填充者也不会动画面）。
     float normal_scale = 0.0f;
+
+    // v7 `M6-b`：**GL 专用的 3 个贴图 slice**（MR / 遮蔽 / 法线）。
+    // 为什么在 `DrawItem` 里：GL 走 `Texture2DArray`，这三张的图层号原本折在顶点属性
+    // （ATTRIB9 / ATTRIB11.x / ATTRIB12.x）；搬进 cbuffer 后 GL 的属性可降到 4 个。
+    // 现代端**不用**它们（走 per-material 纹理），保持 0 即可。
+    // ⚠️ 占用的是**槽里原本空着的最后 16B**（payload 240 → 256 = 槽大小）⇒
+    //    **槽尺寸与块容量都不变**，不是"扩容量"。
+    float mr_slice = 0.0f;
+    float occlusion_slice = 0.0f;
+    float normal_slice = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -76,7 +86,9 @@ struct DrawItemData
 //    下次再加 per-draw 字段前必须先按 `verification/uniform_cost.md` 的口径算账 —— 要么改用
 //    更省的通道，要么复现「复用 spare 分量」的既有做法。**v6 批次 3 步 2 即按此复用了
 //    `g_surface.y`（法线强度）**，payload / 槽尺寸**零增长**（zw 仍是 spare）。
-inline constexpr std::uint32_t k_draw_item_payload_size = 240;
+// v7 `M6-b`：payload 240 → **256**（吃掉槽里原本空着的最后 16B：3 个 GL slice + 1 个保留）。
+// ⇒ **槽尺寸 256B 与块容量（16384 draw/路径）都不变**，这是"零成本扩容"的最后一格。
+inline constexpr std::uint32_t k_draw_item_payload_size = 256;
 inline constexpr std::uint32_t k_draw_item_slot_size = 256;
 
 // 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
@@ -89,8 +101,10 @@ inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g
 inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
 inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
 inline constexpr std::uint32_t k_draw_item_surface_offset = 56;    // float4   g_surface（x=遮蔽强度, y=法线强度；zw 备用）
+// v7 `M6-b`：GL 专用 slice 组（现代端不读，保持 0）。占用槽里最后一格 16B。
+inline constexpr std::uint32_t k_draw_item_gl_slices_offset = 60;  // float4   g_gl_slices（x=mr, y=occlusion, z=normal）
 
-static_assert(k_draw_item_surface_offset + 4 == k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_gl_slices_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
 

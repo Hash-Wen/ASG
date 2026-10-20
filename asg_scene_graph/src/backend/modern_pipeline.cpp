@@ -64,6 +64,10 @@ void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_paylo
     payload[k_draw_item_alpha_offset + 2] = data.blend_alpha; // v6 步骤 2：BLEND 开关（PS 据此输出真 alpha）
     payload[k_draw_item_surface_offset] = data.occlusion_strength;     // v6 批次 3 步 1：遮蔽强度
     payload[k_draw_item_surface_offset + 1] = data.normal_scale;       // v6 批次 3 步 2：有效法线强度
+    // v7 `M6-b`：GL 专用的三个 slice（现代端恒 0 —— 它走 per-material 纹理，不读这几个）。
+    payload[k_draw_item_gl_slices_offset] = data.mr_slice;
+    payload[k_draw_item_gl_slices_offset + 1] = data.occlusion_slice;
+    payload[k_draw_item_gl_slices_offset + 2] = data.normal_slice;
 }
 
 } // namespace

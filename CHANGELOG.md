@@ -252,6 +252,22 @@
 
 ---
 
+## [v7 M6-b 步①] `DrawItem` 补 3 个 GL slice —— **零成本扩容**（payload 240 → 256，槽不变）
+
+**日期**：2026-10-20 ｜ **性质**：**功能（ABI 追加）**（门禁条数不变 = **124**）。
+
+- `DrawItemData` 追加 `mr_slice` / `occlusion_slice` / `normal_slice`（GL 走 `Texture2DArray` 才需要，
+  现代端恒 0）；`k_draw_item_gl_slices_offset = 60`（float 偏移）。
+- **关键：这不是"扩容量"**——槽本来就是 256B（64 float），payload 只用到 60 个 ⇒ 最后一格 16B
+  **一直是空的**。payload 240 → 256 正好填满 ⇒ **槽尺寸、块容量（16384 draw/路径）、显存全都不变**。
+- **ABI**：字段**追加在尾部**，既有偏移不变 ⇒ 现有 shader 无需改（它们不读）。`pack_draw_item`
+  里补三行（现代端写 0）。`static_assert` 同步更新为 `gl_slices_offset + 4 == payload/4`。
+- **验收**：全量 **124/124**（现代端逐像素不变）。
+- **下一步**：GL 侧改 Vertex 打包（去掉 6 组折入）+ `ScenePipeline` 加 `DrawItem`(DYNAMIC) +
+  `GlCompatPath` 接 `DrawItemSlots`（共享件已在 `M2` 前抽好）。
+
+---
+
 ## [v7 M6 安全带] 新增 `--scene instanced_nested` + 门禁 `gpu_instancing_nested_gl`（123 → **124**）
 
 **日期**：2026-10-20 ｜ **性质**：**质量基建**（补一个"没有它就会漏"的场景）。
