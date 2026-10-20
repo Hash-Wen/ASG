@@ -72,8 +72,9 @@ struct ASG_API RenderSettings
     // cull CS 写可见索引、args CS 写 `DrawIndexedIndirect` 参数，VS 用 `SV_InstanceID` 索引 SSBO。
     //   `false` = **关闭** —— 默认，零扰动（走逐实例顶点属性档）；
     //   `true`  = 开启（需 `InstancingNode` + **索引**几何；缺一即自动退回属性档）。
-    // ⚠️ **GL 路径不生效**：DG GL 不按 draw 重放 SRV/UAV 绑定（`gl_backend.md` §8.3 实测），
-    //    故 GL 一律走属性档并记一条日志（同 `upload_budget_per_frame` 的处理方式）。
+    // ✅ **四端都生效**（v7 `M3` 起）：GL 走 `GlCompatPath::prepare_gpu_cull`（cull CS → args CS →
+    //    `DrawIndexedIndirect`）。旧注记「DG GL 不重放 per-draw 状态 ⇒ GL 只能走属性档」**已作废**
+    //    （`dg_gl_replay_probe` P1~P4 四端全 ok，见 `gl_backend.md` §8.3/§8.5 顶部）。
     bool gpu_cull = false;
 
     // **每帧提交耗时统计**（原 `ASG_BENCH` 环境变量，v7 `C20` 收进配置块）：开启后渲染路径按

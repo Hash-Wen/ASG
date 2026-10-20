@@ -99,7 +99,9 @@ struct DgContext
     //   （离屏不 Present；窗口 MSAA **仍要** Present 到交换链 —— 帧内先把多采样靶 resolve 过去）。
     const backend::RenderTarget* fixed_target = nullptr;
 
-    // v4 F.2 分叉判定依据：是否「不按 draw 重放 per-draw 状态」的 DG GL 后端（legacy 模拟）。
+    // 路径分叉键：true = GL（`GlCompatPath`，attribute 折入）· false = 现代三端（`ModernPath`，per-draw 槽）。
+    // ⚠️ 原始理由「GL 不按 draw 重放 per-draw 状态」**已被实测推翻**（`v7 C22`/`C23`），
+    //    分叉本身仍在（合并是 `gl_unify.md` 的 `M6`/`M7`），但**不再是技术必需**。
     // true → attribute 折入路径（GlCompatPath）；false → 现代 per-draw uniform 槽（ModernPath）。
     // 由 RenderEngine 在装配 DgContext 时设置（见 create_render_path，唯一分叉点）。
     bool legacy_gl = false;
@@ -118,7 +120,7 @@ struct DgContext
 
     // v7 `V7.2`：**GPU 剔除**（`RenderSettings::gpu_cull`；`false` = 关闭 = 现状）。
     // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。
-    // 消费方 = `ModernPath`；GL 路径恒不生效（不重放 SRV/UAV 绑定）。
+    // 消费方 = `ModernPath` **与** `GlCompatPath`（v7 `M3` 起 GL 也真剔除）。
     bool gpu_cull = false;
 
     // v7 `C20`：**每帧提交耗时统计**（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。

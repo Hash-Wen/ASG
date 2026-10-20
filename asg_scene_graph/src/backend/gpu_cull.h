@@ -11,7 +11,7 @@ namespace backend
 {
 
 // ---------------------------------------------------------------------------
-// v7 `V7.2`：GPU 剔除载荷（**现代三端**；GL 不产 —— DG GL 不重放 SRV/UAV 绑定）。
+// v7 `V7.2`：GPU 剔除载荷（现代三端；**GL 自 `M3` 起也产**，见 `GlCompatPath::prepare_gpu_cull`）。
 //
 // 由"预热段"（立即 context，形态 A：cull / args / draw 同一 context，无跨 context 同步）产出：
 //   cull CS  → `visible`（[0..N-1] 可见索引 + [N] 计数）

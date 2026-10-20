@@ -234,6 +234,24 @@
 
 ---
 
+## [v7 M4+M5] GL 的 GPU 剔除**收口**：示例去掉回退 + 注释/门禁说明对齐
+
+**日期**：2026-10-20 ｜ **性质**：**收口（行为 + 文档）**（门禁条数不变 = **123**）。
+
+- **`instancing --gpu-cull` 在 GL 上不再回退**：删除"GL 不可用 ⇒ `gpu_cull = false` + warn"那段
+  （其依据「DG GL 不重放 SRV/UAV 绑定」已推翻）；用法注释改成"**四端**"。
+- **把因这次变更而变成错话的注释全部改掉**（都是"决策依据"级别，不能留）：
+  - `RenderSettings::gpu_cull`：「GL 路径不生效」→ **四端都生效**；
+  - `DgContext::gpu_cull`：消费方增列 `GlCompatPath`；
+  - `DgContext::legacy_gl`：说明**分叉仍在但不再是技术必需**（原理由已推翻）；
+  - `gpu_cull.h`：载荷"GL 不产"→ GL 自 `M3` 起也产；
+  - `asg_verification/CMakeLists.txt`：`gpu_cull_diff` 的说明由"现代三端 vs GL 属性档"
+    改为"**四端剔除结果一致性**"。
+- **`gl_unify.md` 第一档标"已完成"**，并记下那份**有死期**的 `asg_cull_cs_gl.hlsl`（`M6` 后删除）。
+- **验收**：全量 **123/123**；`instancing` 重编通过。
+
+---
+
 ## [v7 M3 完成] **GL 也有 GPU 剔除了** —— cull → args → `DrawIndexedIndirect`
 
 **日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **123**）。

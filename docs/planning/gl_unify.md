@@ -92,7 +92,13 @@
 
 ## 3. 三档修复（按性价比排序）
 
-### 第一档：**GL 也上 GPU 剔除**（3~5 天）⇒ 修代价 4
+### 第一档：**GL 也上 GPU 剔除**（3~5 天）⇒ 修代价 4 —— ✅ **已完成（`M2`/`M3`）**
+
+**落地结果**：`GlCompatPath::prepare_gpu_cull`（视锥 → cull dispatch → args dispatch → `CopyBuffer`）
++ `DrawIndexedIndirect`；实例数据走 SSBO（`g_instances` / `g_visible`）；**属性 16 → 13**。
+开关 = `RenderSettings::gpu_cull`（四端都生效）。判据 `gpu_cull_diff` 现在是**四端剔除后对拍**。
+一份**有死期**的分叉：`asg_cull_cs_gl.hlsl`（GL 无 `DrawItem` ⇒ 父级烘进矩阵 ⇒ 实例数据无独立 `T`），
+`M6` 完成后删除。
 
 - 前提已齐：P1~P4 证明绑定重放正常；**P5 证明 GL 的 indirect 可用**。
 - 做法：给 `GlCompatPath` 加 SSBO 绑定（`g_instances` / `g_visible`）+ `DrawIndexedIndirect` 分支，

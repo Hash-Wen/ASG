@@ -593,12 +593,11 @@ if(BUILD_TESTING)
     gpu_case(gpu_instancing_diff_gl --scene instanced --backends vk,gl
              --out ${_scene_diff_out}/instancing-diff-gl)
 
-    # v7 `V7.2`「GPU 剔除」（2026-10-19）—— 现代三端 = compute cull + `DrawIndexedIndirect` +
-    #   SSBO 驱动 VS；**GL 不采纳**（DG 不重放 SRV/UAV 绑定）⇒ 继续走逐实例属性档。
-    #   ⇒ 这里的 **`gl vs vk` 跨实现对拍就是该能力的判据**：剔除判据写错（误剔 / 漏剔 /
-    #   可见索引错位 / args 没写对）都会让现代端偏离 GL 基线；而"四端同时静默退化成属性档"
-    #   由下面的 `--expect-draws 1` 兜（属性档也是 1 次提交，故真正兜底的是画面对拍）。
-    #   ⚠️ 不开本开关的**同场景回归**由上面的 `gpu_instancing_diff` 覆盖（= 属性档），两条互补。
+    # v7 `V7.2`/`M3`「GPU 剔除」—— **四端都走** compute cull + `DrawIndexedIndirect` + SSBO 驱动 VS
+    #   （GL 自 `M3` 起也真剔除，见 `docs/planning/gl_unify.md`）。
+    #   ⇒ 这里的跨端逐像素对拍是**四端剔除结果一致性**的判据：剔除判据写错（误剔 / 漏剔 /
+    #   可见索引错位 / args 没写对）都会让某端偏离基线。
+    #   ⚠️ 不开本开关的**同场景回归**由上面的 `gpu_instancing_diff` 覆盖（= 恒等表 + 属性/索引槽路径），两条互补。
     gpu_case(gpu_cull_diff --scene instanced --backends vk,d3d12,d3d11,gl
              --expect-draws 1 --views 3 --gpu-cull
              --out ${_scene_diff_out}/gpu-cull-diff)
