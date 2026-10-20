@@ -593,6 +593,12 @@ if(BUILD_TESTING)
     gpu_case(gpu_instancing_diff_gl --scene instanced --backends vk,gl
              --out ${_scene_diff_out}/instancing-diff-gl)
 
+    # v7 `M6` 安全带：**嵌套实例化**（父级 = 平移 + 绕 Y 旋转 + 非均匀缩放）。
+    #   存在的理由：GL 现在把父级 `world` **烘进实例矩阵**；`M6-b` 要改成走 per-draw cbuffer，
+    #   那是**全新路径**。根节点下的 `instanced`（父级=单位阵）对此**毫无判别力** ⇒ 必须单列一条。
+    gpu_case(gpu_instancing_nested_gl --scene instanced_nested --backends vk,gl --views 2
+             --out ${_scene_diff_out}/instancing-nested-gl)
+
     # v7 `V7.2`/`M3`「GPU 剔除」—— **四端都走** compute cull + `DrawIndexedIndirect` + SSBO 驱动 VS
     #   （GL 自 `M3` 起也真剔除，见 `docs/planning/gl_unify.md`）。
     #   ⇒ 这里的跨端逐像素对拍是**四端剔除结果一致性**的判据：剔除判据写错（误剔 / 漏剔 /

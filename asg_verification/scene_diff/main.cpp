@@ -1359,7 +1359,7 @@ SceneSetup build_grid(int n, float aspect)
 // 也是它**不可**被"四端一致性"替代的理由（共同静默失效时四端会一起错成同一幅画面）。
 // ⚠️ 为什么判据是**容差 ≤1** 而不是逐位：shader 侧用向量式四元数旋转 + 逐实例 `1/s`，CPU 侧展开档用
 //    `translate·rotate·scale` 矩阵式 + 逆转置，**浮点次序不同**（`record_instanced.hlsl` 头注释已注明）。
-SceneSetup build_instanced(float aspect, bool expanded)
+SceneSetup build_instanced(float aspect, bool expanded, bool nested = false)
 {
     constexpr std::uint32_t k_count = 8u;
     constexpr float k_spacing = 1.6f;
@@ -1382,6 +1382,22 @@ SceneSetup build_instanced(float aspect, bool expanded)
 
     auto root = asg::Group::create();
     const asg::vec4 color{0.82f, 0.84f, 0.90f, 1.0f};
+
+    // v7 `M6` 前的安全带：**嵌套实例化**（父级带旋转 + 非均匀缩放 + 平移）。
+    // 为什么必须单独一个场景：GL 现在把"父级 world"**烘进实例矩阵**；一旦改成走 per-draw
+    // cbuffer（`M6-b`），这条路径就是全新的 —— 而根节点下的实例（父级=单位阵）**根本测不出错**。
+    asg::Group* dest = root.get();
+    asg::ref_ptr<asg::MatrixTransform> parent_xform;
+    if (nested)
+    {
+        const asg::mat4 parent = asg::translate(asg::vec3{0.0f, 0.8f, 0.0f})
+                                 * asg::rotate(asg::quat(0.0f, std::sin(0.30f), 0.0f, std::cos(0.30f)))
+                                 * asg::scale(asg::vec3{1.30f, 0.80f, 1.10f});
+        parent_xform = asg::MatrixTransform::create(parent);
+        root->add_child(parent_xform);
+        dest = parent_xform.get();
+    }
+
     if (!expanded)
     {
         auto node = asg::InstancingNode::create();
@@ -1389,7 +1405,7 @@ SceneSetup build_instanced(float aspect, bool expanded)
         node->rotations = rotations;
         node->scales = scales;
         node->add_child(make_colored_box(color));
-        root->add_child(node);
+        dest->add_child(node);
     }
     else
     {
@@ -1404,7 +1420,7 @@ SceneSetup build_instanced(float aspect, bool expanded)
                 asg::translate(t) * asg::rotate(asg::quat(q.x, q.y, q.z, q.w)) * asg::scale(s);
             auto mt = asg::MatrixTransform::create(world);
             mt->add_child(make_colored_box(color));
-            root->add_child(mt);
+            dest->add_child(mt);
         }
     }
 
@@ -1748,6 +1764,14 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     {
         // 剔除场景的**基线版**（双面材质）：副本对拍的基线，也可单独跑（对照图）。
         out = build_backface(aspect, /*double_sided=*/true);
+        return true;
+    }
+    if (opts.scene == "instanced_nested")
+    {
+        // v7 `M6` 安全带：**嵌套实例化**（父级 = 平移 + 绕 Y 旋转 + 非均匀缩放）。
+        // GL 现在把父级烘进实例矩阵；等 `M6-b` 改成走 per-draw cbuffer，这条路径是全新的
+        // ⇒ 必须有场景盯着（根节点下的 `instanced` 父级是单位阵，测不出错）。
+        out = build_instanced(aspect, /*expanded=*/false, /*nested=*/true);
         return true;
     }
     if (opts.scene == "instanced")

@@ -252,6 +252,21 @@
 
 ---
 
+## [v7 M6 安全带] 新增 `--scene instanced_nested` + 门禁 `gpu_instancing_nested_gl`（123 → **124**）
+
+**日期**：2026-10-20 ｜ **性质**：**质量基建**（补一个"没有它就会漏"的场景）。
+
+- **场景**：`build_instanced(..., nested=true)` —— `InstancingNode` 挂在
+  **父级 `MatrixTransform`**（平移 + 绕 Y 旋转 + **非均匀缩放** `1.30/0.80/1.10`）之下。
+- **为什么必须单独有**：GL 目前把父级 `world` **烘进实例矩阵**；`M6-b` 要改成走 per-draw
+  cbuffer —— 那是**全新路径**。而根节点下的 `instanced`（父级 = 单位阵）对它**毫无判别力**
+  （乘不乘一个单位阵，画面完全一样）。
+- **门禁**：`gpu_instancing_nested_gl`（`--backends vk,gl --views 2`）⇒ **Passed 4.6s**
+  （`max=21 / maxblob 0.0123%`，在容差内 ⇒ 现有"父级烘焙"路径在 GL 上是对的）。
+- **验收**：全量 **124/124**。
+
+---
+
 ## [v7 M3 完成] **GL 也有 GPU 剔除了** —— cull → args → `DrawIndexedIndirect`
 
 **日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **123**）。
