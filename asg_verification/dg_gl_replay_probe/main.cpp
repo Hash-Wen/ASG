@@ -786,6 +786,80 @@ bool run(Backend backend)
         // ⚠️ P5 **暂不进判据**：d3d11/gl 通过，但 vk/d3d12 在**本探针里**画不出东西；而 asg 自己的
         //    `vk/d3d12` 走 `DrawIndexedIndirect` 是**工作的**（`gpu_cull_diff` 四端对拍通过）⇒
         //    更像探针写法问题（args/索引缓冲的创建方式），不是 DG 限制。留作诊断输出，待单独收口。
+        // ================= P7：**换 PSO + 改 cbuffer 偏移 + 同一个 SRB**（asg 的真实用法）==========
+        // P1 只换偏移（同一 PSO）；P2 换 PSO 但用两个 SRB；asg 是**三者叠加**。若 GL 在
+        // 换 PSO 后没有重新应用动态偏移，这里就会读到 draw #1 的值（1.0）而不是 0.0。
+        bool p7 = false;
+        {
+            constexpr Uint32 k_slot7 = 256;
+            BufferDesc cb7_desc;
+            cb7_desc.Name = "probe p7 cbuffer";
+            cb7_desc.Size = 2 * k_slot7;
+            cb7_desc.Usage = USAGE_DYNAMIC;
+            cb7_desc.BindFlags = BIND_UNIFORM_BUFFER;
+            cb7_desc.CPUAccessFlags = CPU_ACCESS_WRITE;
+            RefCntAutoPtr<IBuffer> cb7;
+            device->CreateBuffer(cb7_desc, nullptr, &cb7);
+            if (cb7)
+            {
+                void* mapped7 = nullptr;
+                context->MapBuffer(cb7, MAP_WRITE, MAP_FLAG_DISCARD, mapped7);
+                if (mapped7 != nullptr)
+                {
+                    auto* base = static_cast<float*>(mapped7);
+                    base[0] = 1.0f;                      // 槽 0 = 1.0
+                    base[k_slot7 / sizeof(float)] = 0.0f; // 槽 1 = 0.0
+                }
+                context->UnmapBuffer(cb7, MAP_WRITE);
+
+                // 两个 PSO：同一份 shader（`ps_main` 读 `g_value`），只是名字不同。
+                GraphicsPipelineStateCreateInfo c7;
+                c7.PSODesc.Name = "probe PSO p7 A";
+                const ShaderResourceVariableDesc vars7[] = {
+                    {SHADER_TYPE_PIXEL, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC}};
+                c7.PSODesc.ResourceLayout.Variables = vars7;
+                c7.PSODesc.ResourceLayout.NumVariables = 1;
+                c7.GraphicsPipeline = pso_ci.GraphicsPipeline;
+                c7.pVS = vs;
+                c7.pPS = ps;
+                RefCntAutoPtr<IPipelineState> pso_a7, pso_b7;
+                device->CreateGraphicsPipelineState(c7, &pso_a7);
+                c7.PSODesc.Name = "probe PSO p7 B";
+                device->CreateGraphicsPipelineState(c7, &pso_b7);
+
+                if (pso_a7 && pso_b7)
+                {
+                    RefCntAutoPtr<IShaderResourceBinding> srb7;
+                    pso_a7->CreateShaderResourceBinding(&srb7, true);
+                    auto* var7 = srb7 != nullptr ? srb7->GetVariableByName(SHADER_TYPE_PIXEL, "DrawItem")
+                                                 : nullptr;
+                    if (var7 != nullptr)
+                    {
+                        context->SetRenderTargets(1, &rtv, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        DrawAttribs draw;
+                        draw.NumVertices = 3;
+
+                        context->SetPipelineState(pso_a7);
+                        var7->SetBufferRange(cb7, 0, k_slot7);
+                        context->CommitShaderResources(srb7, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+
+                        context->SetPipelineState(pso_b7); // ← 换 PSO（同 shader、同布局）
+                        var7->SetBufferRange(cb7, k_slot7, k_slot7);
+                        context->CommitShaderResources(srb7, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                        context->Draw(draw);
+                        p7 = report("P7-pso-switch-offset", "2 PSO + 1 SRB + offset per draw",
+                                    read_pixel(), k_second_value);
+                    }
+                }
+            }
+            if (!p7)
+            {
+                std::printf("[probe][%s] P7-pso-switch-offset: 未通过或初始化失败\n", backend_name(backend));
+            }
+        }
+
         // ================= P6：**per-draw 数据走 SSBO**（asg 的 `M6-b` 想用它替代 cbuffer）==========
         // 形态：1 个 SRB + 2 个共享布局的 PSO；每 draw 只改 SRV 缓冲的 **range**（不换 buffer）。
         // 若成立 ⇒ GL 可以靠 SSBO 把逐几何常量搬离顶点属性（13 → 4）。
