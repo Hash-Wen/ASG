@@ -40,26 +40,16 @@ struct ComputePass::Impl
 
     // 重建 SRB（DG 禁止覆盖 mutable 绑定 ⇒ 每次改绑都重建）。UAV 必需；SRV 可选（契约只必含 `g_out`）。
     //
-    // ── 关于 `legacy_gl` 这里多出来的 `create_pso()`（**保留，待测后清理**）────────────────────
-    // 【它做什么】GL 上每次改绑都会**重建整个 compute PSO**（不只是 SRB）。
-    // 【它为什么存在】写于「GL 不重放同 PSO 的 UAV/SRB 换绑」这条旧结论之下
-    //   （`gl_backend.md` §8.3/§8.5，2026-09 于 DG 2.5.6 早期实测）。
-    // 【现在的证据】该结论**已被推翻**（`dg_gl_replay_probe` 的 P4：同 PSO 两次 dispatch、
-    //   只换 UAV（两个 SRB + 每次重设 PSO）—— **四端全 ok**，含 GL）⇒ 这个 PSO 重建
-    //   **很可能已是纯开销**。
-    // 【为什么仍保留】① 下面 `srb.Release(); CreateShaderResourceBinding()` 是**另一条**真约束
-    //   （DG 不允许覆盖 mutable 绑定），两者历史上捆在一起，拆开需要单独验证；
-    //   ② GPU 剔除路径每帧多次 dispatch，去掉前要先确认 GL 上没有"程序对象与 SSBO 绑定
-    //   生命周期"相关的隐性依赖。⇒ **保留现状**，等专门的清理轮次（注释与实现一并收口）。
-    // 【要删它时的判据】去掉后跑 `gpu_dg_replay_gl` + `gpu_cull_diff`（GL 走属性档基线）+
-    //   `gpu_two_textures`，全绿即说明重建无用；若只有 compute 相关门禁红 ⇒ 才是真依赖。
+    // ── v7 `C30`：**删掉了 GL 上"每次改绑重建 PSO"**（原 `legacy_gl → create_pso()`）───────
+    // 【为什么曾经有】2026-09 的旧结论「DG 的 GL 后端不重放同 PSO 的 UAV/SRB 换绑」，于是每次改绑
+    //   把整个 compute PSO 也重建一遍（GL 上每帧多次 dispatch ⇒ 实打实的开销）。
+    // 【为什么现在删】该结论已被 `dg_gl_replay_probe` 的 **P4 推翻**：同 PSO 两次 dispatch、只换 UAV
+    //   （两个 SRB + 每次重设 PSO）—— **四端全 ok（含 GL）** ⇒ 重建 PSO 无任何作用。
+    // 【保留的只有 SRB 重建】下面 `srb.Release() + CreateShaderResourceBinding()` 是**另一条真约束**
+    //   （DG 不允许覆盖 mutable 变量绑定），与"重放"无关，必须留着。
     bool build_srb()
     {
         if (uav_view == nullptr || pso == nullptr)
-        {
-            return false;
-        }
-        if (legacy_gl && !create_pso())
         {
             return false;
         }

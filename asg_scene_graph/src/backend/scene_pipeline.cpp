@@ -1,4 +1,4 @@
-// ScenePipeline 实现：统一纹理管线 PSO/SRB/MVP（见 scene_pipeline.h）。
+﻿// ScenePipeline 实现：统一纹理管线 PSO/SRB/MVP（见 scene_pipeline.h）。
 
 #include "scene_pipeline.h"
 
@@ -187,7 +187,8 @@ bool ScenePipeline::create()
 
     // 像素着色器：**两份变体**（2026-09-15；GL 端没有可用的 PSO 级剔除，剔除必须做在 shader 层）——
     //   `record_ps_gl.hlsl`      = 双面（不剔除）；
-    //   `record_ps_gl_cull.hlsl` = 单面（首行 `discard` 背面；"为什么"见该文件头）。
+    //   （曾另有 `record_ps_gl_cull.hlsl` = 单面"`discard` 背面"变体，已于 v7 `C30` **删除**：
+//     剔除由 `RasterizerDesc.CullMode` 承担，GL 后端会应用它。）
     // 变体选择复用**已有的** PSO 变体维度（`pso_[剔除][阵列寻址]`）⇒ **不新增数据通道/缓存键**。
     // 用同一份 desc 建两个 shader（一处改、两处同步，避免"改了不报错"的复制粘贴型偏差）。
     auto create_ps = [this](const char* file, Diligent::RefCntAutoPtr<Diligent::IShader>& out) -> bool {
@@ -240,8 +241,10 @@ bool ScenePipeline::create()
     }
 
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
-    Diligent::RefCntAutoPtr<Diligent::IShader> ps_cull;
-    if (!create_ps("record_ps_gl.hlsl", ps) || !create_ps("record_ps_gl_cull.hlsl", ps_cull))
+    // v7 `C28`/`C30`：**不再加载 `record_ps_gl_cull.hlsl`**（那份"首行 discard 背面"的变体已删除）。
+    // 剔除一律由 PSO 的 `RasterizerDesc.CullMode` 承担 —— GL 后端**本来就会应用它**
+    //（`scene_pipeline.cpp` 的 `CullMode = two_sided ? NONE : BACK`），删掉后四端逐像素不变。
+    if (!create_ps("record_ps_gl.hlsl", ps))
     {
         return false;
     }
@@ -430,12 +433,10 @@ bool ScenePipeline::create()
                 const bool two_sided = (i == 1);
                 pso_ci.GraphicsPipeline.RasterizerDesc.CullMode =
                     two_sided ? Diligent::CULL_MODE_NONE : Diligent::CULL_MODE_BACK;
-                // ⚠️ GL 后端**不应用**上面的 `CullMode`（§8.10 实测）⇒ 单面变体必须换成**剔除变体的 PS**
-                //（二者都设：现代三端走管线状态、GL 走着色器层 discard，语义一致）。
-                // v7 `C28`：**不再切到 discard 版 PS** —— 上面 `CullMode` 已按单/双面设置，而
-    // `ps_cull` 里的"首行 discard 背面"是当年**误以为 GL 不认 CullMode** 时加的冗余保险
-    //（§8.10 已于 2026-10-20 实测推翻）。保留它只会多一个 PSO 变体 + 每像素一次 discard。
-    pso_ci.pPS = ps;
+                // v7 `C30`：剔除**只**靠上面的 `CullMode` —— GL 后端会应用它（旧「§8.10 GL 不认
+                // CullMode」的结论已于 2026-10-20 实测推翻）。曾在此处按单面切到"`discard` 背面"
+                // 的 PS 变体（`record_ps_gl_cull.hlsl`），是那次误判叠的保险，已删除（四端逐像素不变）。
+                pso_ci.pPS = ps;
                 Diligent::RefCntAutoPtr<Diligent::IPipelineState> new_pso;
                 device_->CreateGraphicsPipelineState(pso_ci, &new_pso);
                 if (!new_pso)
@@ -468,11 +469,10 @@ bool ScenePipeline::create()
         pso_template_[m] = pso_ci;
     }
     vs_shader_ = vs;
-    // 实例化档（v6 V6.5 步 3）：另一支 VS + 两份 PS（剔除维度靠换 PS，GL 无 PSO 级剔除）；
+    // 实例化档（v6 V6.5 步 3）：另一支 VS + 一份 PS（剔除维度走 `CullMode`，v7 `C30` 起不再换 PS）；
     // 它的 PSO 模板已在上面的循环里按 [寻址][透明] 装配好，等首次用到时惰性创建。
     vs_instanced_shader_ = vs_instanced;
     ps_shader_ = ps;
-    ps_cull_shader_ = ps_cull;
     has_pso_template_ = true;
 
     // MVP uniform 缓冲（16 个 float = 64 字节，每帧 Map DISCARD 更新）。
@@ -536,8 +536,7 @@ Diligent::IPipelineState* ScenePipeline::pso_instanced(bool double_sided, asg::A
 
     // 惰性创建（首次用到该变体）。模板已含：实例化 InputLayout / 实例化 VS / 资源变量 /
     // 该寻址模式的 immutable sampler（按 m）/ 透明档的 Blend 与深度写（按 t）。
-    // 这里只按**剔除**维度补两项 —— CullMode 与 PS 变体（GL 后端**不应用** `CullMode`，
-    // 剔除实际由 cull 版 PS 的 `discard` 承担，见 `record_ps_gl_cull.hlsl` 与 `pso()` 的说明）。
+    // 这里按**剔除**维度只补一项 —— `CullMode`（v7 `C30` 起不再换 PS：GL 后端会应用 CullMode）。
     // 名字按变体区分：多份 PSO 同名会让 DG 的签名/兼容性断言无法定位是哪一份。**static**：
     // PSO 描述会引用该字符串，须长期有效。
     static const char* const k_names[k_pso_address_variants][2][2] = {
@@ -604,7 +603,10 @@ Diligent::IPipelineState* ScenePipeline::t1_pso_for(const std::string& shader_fi
 
     // T1 轨判据在加载器内（**用户源原文**是否 include ABI 头）。非 T1（T2 a/b）→ 返回 nullptr 并记入
     // rejected（供 user_shader_state 判定），由调用方统一告警"GL 不支持 + 回退内置"。
-    // 单面材质取**剔除变体**包装源（GL 无 PSO 级剔除可用；见 `asg_ps_gl_cull.hlsl` 文件头）。
+    // 单面材质取**剔除变体**包装源（`asg_ps_gl_cull.hlsl`）。
+    // ⚠️ **遗留 shim（待清）**：它当年存在的理由是"GL 无 PSO 级剔除"，该理由已被推翻（v7 `C30`）。
+    // 但这条路是 **T1 契约轨**（用户 shader 包装源，`shader_contract.h::k_abi_wrapper_gl_cull`），
+    // 换掉要同时改包装源选择 + 契约测试 ⇒ 归入 T1 收口，不在本次 GL 合并里动。
     const ShaderProgramResult program =
         load_shader_program(asg::Path(shader_file), shader_contract::Platform::gl, !double_sided);
     if (!program.is_t1)

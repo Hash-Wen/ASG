@@ -234,6 +234,23 @@
 
 ---
 
+## [v7 C30] 删除误判遗留代码（第二批）：`record_ps_gl_cull.hlsl` + `ComputePass` 的 GL 重建 PSO
+
+**日期**：2026-10-20 ｜ **性质**：**清理**（门禁条数不变 = **123**）。
+
+- **删 `record_ps_gl_cull.hlsl`**（含 `ps_cull` 加载与成员）：单面时"`discard` 背面"的 PS 变体。
+  剔除已由 `RasterizerDesc.CullMode` 承担（GL 后端会应用，旧 §8.10 已推翻）⇒ 死代码。
+- **删 `ComputePass::build_srb()` 里的 `legacy_gl → create_pso()`**：原为"GL 不重放同 PSO 的
+  UAV/SRB 换绑"而每次改绑重建整个 compute PSO；P4 已证**换绑正常**（四端）⇒ 纯开销。
+  保留的 `srb.Release() + CreateShaderResourceBinding()` 是**另一条真约束**（DG 不允许覆盖 mutable 绑定）。
+- **验证**：`doc`/`audit` + 全量 **123/123** 逐项通过（GL 画面逐像素不变）。
+- ⚠️ **覆盖度说明**：`ComputePass` 目前只有 GPU 剔除（现代三端）在用，**GL 侧无调用者**
+  ⇒ 这次删除今天无可观测影响；其正确性将在 `M2/M3`（GL 接入 GPU 剔除）时由 `gpu_cull_diff` 覆盖。
+- **遗留（归 T1 收口）**：`asg_ps_gl_cull.hlsl`（T1 契约轨的剔除变体包装源）仍在用，
+  理由同样已过时，但换掉要动包装源选择 + 契约测试 ⇒ 不在本次改动范围。
+
+---
+
 ## [v7 C28] 删掉 GL 的 `discard` 剔除保险（`ps_cull`）—— 又一处误判遗留
 
 **日期**：2026-10-20 ｜ **性质**：**清理**（门禁条数不变 = **123**）。

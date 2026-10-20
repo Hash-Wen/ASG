@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 // backend 私有组件：统一纹理管线的 shader/PSO/SRB/MVP 缓冲与默认采样器。
 //
@@ -179,10 +179,9 @@ private:
     // 内置 VS：T1 材质的 PSO 复用它（VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // 实例化档（v6 `V6.5` 步 3）：另一支 VS + 惰性 PSO 表 + 它的装配模板 + 两份 PS
-    //（GL 无 PSO 级剔除 ⇒ 剔除维度靠换 PS；见 `pso()` 的同款说明）。
+    //（剔除维度走 `RasterizerDesc.CullMode` —— v7 `C30` 起不再换 PS，`ps_cull_shader_` 已删除）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced_shader_;
     Diligent::RefCntAutoPtr<Diligent::IShader> ps_shader_;
-    Diligent::RefCntAutoPtr<Diligent::IShader> ps_cull_shader_;
     std::map<std::tuple<unsigned, unsigned, unsigned>, Diligent::RefCntAutoPtr<Diligent::IPipelineState>>
         instanced_psos_;
     // **按 [寻址变体][透明] 各一份**：immutable sampler 与透明档的 Blend/深度写都在 desc 里
