@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 // GL 兼容路径（v4 F.2 分叉后的「第二实现」）：attribute 折入 + 单 Texture2DArray + 单 SRB。
 //
@@ -19,6 +19,8 @@
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include <asg/backend/compute_pass.h> // v7 M3：GPU 剔除的两趟 compute
+#include "draw_item.h"
+#include "draw_item_slots.h"
 #include "dg_context.h"
 #include "geometry_cache.h"
 #include "ibl_cache.h"
@@ -74,7 +76,7 @@ public:
 private:
     // 单 draw：打包 interleaved 顶点缓冲（含世界矩阵烘焙）+ Commit SRB + DrawIndexed/Draw。
     bool draw_geometry(Diligent::IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
-                       const DrawGeometry& item);
+                       const DrawGeometry& item, std::size_t slot_index);
 
     // 并行录制：各 worker 在 deferred context 上录制一个子集，主线程统一提交。
     void record_parallel(View& view, const FrameInput& input, const Diligent::Viewport& viewport,
@@ -116,6 +118,9 @@ private:
         Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
         unsigned count = 0u;
     };
+    std::unique_ptr<DrawItemSlots> draw_item_slots_;
+    std::vector<DrawItemData> slot_data_;
+
     std::map<const asg::InstancingNode*, VisibleTable> visible_tables_;
     [[nodiscard]] Diligent::IBuffer* visible_table_for(const asg::InstancingNode& node);
 

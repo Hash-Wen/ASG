@@ -31,6 +31,20 @@ cbuffer SceneAttribs
     float4x4 g_mvp;
 };
 
+cbuffer DrawItem
+{
+    float4x4 g_world;
+    float4x4 g_normal;
+    float4   g_base_color;
+    float4   g_emissive;
+    float4   g_tex_slices;
+    float4   g_params;
+    float4   g_pbr;
+    float4   g_alpha;
+    float4   g_surface;
+    float4   g_gl_slices;
+};
+
 // 逐实例数据（SSBO，只读）。每实例 3 个 float4 —— 与 CPU 侧打包一致。
 StructuredBuffer<float4> g_instances;
 
@@ -47,13 +61,6 @@ struct VSInput
     float3 normal         : ATTRIB3; // **局部**法线
     float  slice          : ATTRIB4; // 主色 texture array slice index
     float  emissive_slice : ATTRIB5; // 自发光 texture array slice index
-    float3 emissive       : ATTRIB6; // 自发光系数（逐几何常量折入）
-    float4 params         : ATTRIB7; // 自定义参数（逐几何常量折入）
-    float2 mr             : ATTRIB8; // PBR metallic/roughness（逐几何常量折入）
-    float  mr_slice       : ATTRIB9; // MR 贴图 array slice index
-    float3 alpha_params   : ATTRIB10; // 半透明参数（x = cutoff，y = 主色系数 a，z = BLEND 开关）
-    float2 occlusion      : ATTRIB11; // 遮蔽（x = occlusion slice，y = 遮蔽强度）
-    float2 normal_params  : ATTRIB12; // 法线（x = normal slice，y = **有效**法线强度）
     uint   instance_id    : SV_InstanceID; // 逐实例索引（非实例化路径恒为 0）
 };
 
@@ -92,12 +99,12 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.world  = world_pos;
     ps_output.slice          = vs_input.slice;
     ps_output.emissive_slice = vs_input.emissive_slice;
-    ps_output.emissive       = vs_input.emissive;
-    ps_output.params         = vs_input.params;
-    ps_output.mr             = vs_input.mr;
-    ps_output.mr_slice       = vs_input.mr_slice;
-    ps_output.alpha_params   = vs_input.alpha_params;
-    ps_output.occlusion      = vs_input.occlusion;
-    ps_output.normal_params  = vs_input.normal_params;
+    ps_output.emissive       = g_emissive.xyz;
+    ps_output.params         = g_params;
+    ps_output.mr             = g_pbr.xy;
+    ps_output.mr_slice       = g_gl_slices.x;
+    ps_output.alpha_params   = g_alpha.xyz;
+    ps_output.occlusion      = float2(g_gl_slices.y, g_surface.x);
+    ps_output.normal_params  = float2(g_gl_slices.z, g_surface.y);
     return ps_output;
 }

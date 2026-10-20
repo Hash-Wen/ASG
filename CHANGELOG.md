@@ -252,6 +252,26 @@
 
 ---
 
+## [v7 M6-b 完成] **GL 属性 13 → 6**（逐几何常量改走 `DrawItem` cbuffer）+ **BOM 崩溃根因**
+
+**日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **124**）。
+
+- **属性 13 → 6**：`slice` / `emissive_slice` 仍走 ATTRIB4/5，其余 7 组（emissive / params /
+  pbr / alpha / occlusion / normal / 三个 texture-array slice）改从 **`DrawItem` cbuffer** 读。
+  - 输入布局：显式 `offset + stride=120`（**顶点缓冲不变**，`GeometryCache` 打包器无需改）；
+  - `ScenePipeline`：`DrawItem` 声明为 **DYNAMIC**（VS）；
+  - `GlCompatPath`：每帧用共享件 `DrawItemSlots` 写槽，录制时按 draw 序号绑动态偏移；
+  - `shader_loader`：GL 的 **VS 允许** `DrawItem`，PS 仍禁止（走甲）。
+- 🔴 **真正的阻塞点：UTF-8 BOM**。`CreateShader` 在 DG 的 GL 着色器编译器里**直接崩**
+  （无任何日志、`exit=3`），而**只要 shader 文件带 BOM 就会崩**。本轮排查一度归因于
+  "DG 不支持 GL VS 用第二个 cbuffer"（已证伪：去掉 BOM 后同样的 shader 正常编译）。
+  ⇒ **纪律：改 shader 文件不得写 BOM**（PowerShell 的 `Set-Content -Encoding UTF8` 会写，
+  必须用 `[IO.File]::WriteAllBytes` + `UTF8Encoding($false)`）。已写进 `record_vs_gl.hlsl` 头注释。
+- **判据**：`vk vs gl` `two_quad` max=7 / `instanced` max=1，replica 两视角 **max=0**；
+  全量 **124/124**（`gpu_upload_d3d12`/`gpu_upload_vk` 首轮偶发失败，复跑全过）。
+
+---
+
 ## [v7 M6-b 步②] `pack_draw_item` 提为共享 inline + 槽写入改为**逐项落位**（修一个真 bug）
 
 **日期**：2026-10-20 ｜ **性质**：**缺陷修复 + 重构**（门禁条数不变 = **124**）。

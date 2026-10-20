@@ -50,6 +50,11 @@ GlCompatPath::GlCompatPath(const DgContext& dg_context) :
     // v7 `M3`：GPU 剔除开关（`RenderSettings::gpu_cull`；默认关 ⇒ 恒等表 + `DrawIndexed`，零扰动）。
     gpu_cull_enabled_ = dg_context.gpu_cull;
 
+    if (device_ != nullptr)
+    {
+        draw_item_slots_ = std::make_unique<DrawItemSlots>(device_);
+    }
+
     // [bench] v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`（无则零开销）。
     bench_ = dg_context.bench;
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -352,6 +357,31 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
 
         // v7 `M3`：**GPU 剔除的每帧准备**（必须在录制之前：视锥 → cull dispatch → args dispatch
         // → `CopyBuffer`）。开关关闭时 `prepare_gpu_cull` 直接返回 ⇒ 零开销、零扰动。
+        if (draw_item_slots_ != nullptr && texture_bank_ != nullptr)
+        {
+            const auto& slot_items = *input.draw_items;
+            slot_data_.resize(slot_items.size());
+            for (std::size_t i = 0; i < slot_items.size(); ++i)
+            {
+                fill_draw_item(slot_items[i], slot_data_[i]);
+                if (slot_items[i].geometry != nullptr)
+                {
+                    slot_data_[i].mr_slice = texture_bank_->resolve_mr_slice(*slot_items[i].geometry);
+                    slot_data_[i].occlusion_slice = texture_bank_->resolve_occlusion_slice(*slot_items[i].geometry);
+                    slot_data_[i].normal_slice = texture_bank_->resolve_normal_slice(*slot_items[i].geometry);
+                }
+            }
+            const std::size_t blocks = (slot_items.size() + k_draw_item_slots_per_block - 1) / k_draw_item_slots_per_block;
+            draw_item_slots_->begin_frame();
+            draw_item_slots_->ensure_blocks(1, blocks);
+            for (std::size_t b = 0; b < blocks; ++b)
+            {
+                const std::size_t first = b * k_draw_item_slots_per_block;
+                const std::size_t n = std::min<std::size_t>(k_draw_item_slots_per_block, slot_items.size() - first);
+                draw_item_slots_->write_block(context_, 0, b, slot_data_.data() + first, n);
+            }
+        }
+
         prepare_gpu_cull(*input.draw_items, input.view_proj);
 
         // 单线程提交：immediate context，用路径 0 的 SRB，遍历 draw_items（含世界矩阵）。
@@ -398,7 +428,8 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
             // v6 `V6.5` 步 3（§7-1）：成功提交才计数 —— 实例化档**一次提交**画 N 个实例（步 3 起 GL
             // 也走实例化旁路，见 `RenderPath::supports_instancing`）；该数字与展开档的 N 次对照即
             // "实例化的收益真的拿到了"的直接证据（`gpu_instancing_diff --expect-draws 1`）。
-            if (draw_geometry(input.context, pipeline_->srb(0, address, want), draw_item))
+            if (draw_geometry(input.context, pipeline_->srb(0, address, want), draw_item,
+                        static_cast<std::size_t>(&draw_item - input.draw_items->data())))
             {
                 ++submitted_draws;
             }
@@ -624,7 +655,7 @@ Diligent::IBuffer* GlCompatPath::visible_table_for(const asg::InstancingNode& no
 }
 
 bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
-                                 const DrawGeometry& draw_item)
+                                 const DrawGeometry& draw_item, std::size_t slot_index)
 {
     if (ctx == nullptr || srb == nullptr || draw_item.geometry == nullptr)
     {
@@ -696,6 +727,11 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
                 visible_var->Set(visible->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE));
             }
         }
+    }
+    if (draw_item_slots_ != nullptr)
+    {
+        draw_item_slots_->bind(srb, 0, slot_index / k_draw_item_slots_per_block,
+                               slot_index % k_draw_item_slots_per_block);
     }
     ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
@@ -904,7 +940,7 @@ void GlCompatPath::record_parallel(View& view, const FrameInput& input, const Vi
             // `num_deferred_contexts` 恒 0 ⇒ `worker_contexts_` 为空）。若将来可达，提交计数
             //（`submitted_draws`）必须照 `ModernPath::record_parallel` 的做法**按 worker 汇总**
             // 后再并入进程级全局（非原子全局，worker 直写即数据竞争）。
-            draw_geometry(worker_ctx, pipeline_->srb(w, address, want), draw_items[i]);
+            draw_geometry(worker_ctx, pipeline_->srb(w, address, want), draw_items[i], i);
         }
         worker_ctx->FinishCommandList(&lists[w]);
     };

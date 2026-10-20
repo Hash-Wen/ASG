@@ -1,9 +1,11 @@
 // record_vs_gl.hlsl —— GL 兼容变体顶点着色器（v4 F.2 分叉的「第二实现」，仅 DG GL 后端使用）。
 //
-// 与 record_vs.hlsl（现代变体）语义相同、送达方式不同：DG GL 后端不按 draw 重放任何
-// per-draw 变化（换 SRB/纹理、per-draw uniform、inline constants 均失效，见
-// docs/troubleshooting/gl_backend.md §8.3/§8.5），故 world 矩阵 / 法线矩阵 / 材质主色 /
-// slice / 自发光系数全部由 CPU 折进顶点属性（GlCompatPath + GeometryCache）。
+// v7 `M6-b`：**逐几何常量改走 `DrawItem` cbuffer**（原为 ATTRIB6..12 折入），
+// 属性占用 13 → 6（`slice` / `emissive_slice` 仍走 ATTRIB4/5）。
+//
+// ⚠️ **本文件不得带 UTF-8 BOM**：DG 的 GL 着色器编译器遇到 BOM 会**直接崩溃**
+//    （不是报错，是 `CreateShader` 里 abort，现场无任何日志 —— 2026-10-20 实测踩过，
+//     用 PowerShell `Set-Content -Encoding UTF8` 改文件就会写出 BOM）。
 //
 // v4 F.4：VS→PS 接口结构体改由 asg 提供的 include 给出——`asg_psinput.hlsli` 在 GL 平台
 // 展开为 `asg_psinput_gl.hlsli`（成员名相同、语义索引保持 GL 既有分配），
@@ -19,6 +21,21 @@ cbuffer SceneAttribs
     float4x4 g_mvp;
 };
 
+// 逐几何常量（布局与 `draw_item.h` / `record.hlsl` 完全一致）。
+cbuffer DrawItem
+{
+    float4x4 g_world;      // 不用（世界矩阵已烘进顶点）
+    float4x4 g_normal;     // 不用（法线已烘进顶点）
+    float4   g_base_color; // 不用（主色系数已乘进顶点色）
+    float4   g_emissive;   // 自发光系数（原 ATTRIB6）
+    float4   g_tex_slices; // 主色/自发光 slice（GL 仍走 ATTRIB4/5，此处不读）
+    float4   g_params;     // 用户自定义参数（原 ATTRIB7）
+    float4   g_pbr;        // x=metallic, y=roughness（原 ATTRIB8）
+    float4   g_alpha;      // x=有效 cutoff, y=主色系数 a, z=BLEND 开关（原 ATTRIB10）
+    float4   g_surface;    // x=遮蔽强度, y=有效法线强度（原 ATTRIB11.y / ATTRIB12.y）
+    float4   g_gl_slices;  // x=MR slice, y=遮蔽 slice, z=法线 slice（原 ATTRIB9/11.x/12.x）
+};
+
 struct VSInput
 {
     float3 pos            : ATTRIB0;
@@ -27,16 +44,6 @@ struct VSInput
     float3 normal         : ATTRIB3; // 法线（world，未归一化也可，PS normalize）
     float  slice          : ATTRIB4; // 主色 texture array slice index
     float  emissive_slice : ATTRIB5; // 自发光 texture array slice index（v4 F.2b）
-    float3 emissive       : ATTRIB6; // 自发光系数（v4 F.2b；逐几何常量折入）
-    float4 params         : ATTRIB7; // 自定义参数（v4 F.4 收尾验证实例；逐几何常量折入）
-    float2 mr             : ATTRIB8; // PBR metallic/roughness（v5 G2；逐几何常量折入）
-    float  mr_slice       : ATTRIB9; // MR 贴图 texture array slice index（v5 G2 收尾）
-    float3 alpha_params   : ATTRIB10; // 半透明参数（v6 批次 1：x = 有效 alpha cutoff，y = 主色系数 a，
-                                  // z = BLEND 开关 ⇒ PS 据此输出真 alpha）
-    float2 occlusion      : ATTRIB11; // 遮蔽（v6 批次 3 步 1：x = occlusion array slice，y = 遮蔽强度；
-                                  // 两值合并为一个 float2 属性，见 vertex_layout.h）
-    float2 normal_params  : ATTRIB12; // 法线（v6 批次 3 步 2：x = normal array slice，y = **有效**
-                                  // 法线强度（无贴图 ⇒ 0）；同款两值合并，见 vertex_layout.h）
 };
 
 AsgPSInput main(in VSInput vs_input)
@@ -49,12 +56,13 @@ AsgPSInput main(in VSInput vs_input)
     ps_output.world          = vs_input.pos;
     ps_output.slice          = vs_input.slice;
     ps_output.emissive_slice = vs_input.emissive_slice;
-    ps_output.emissive       = vs_input.emissive;
-    ps_output.params         = vs_input.params;
-    ps_output.mr             = vs_input.mr;
-    ps_output.mr_slice       = vs_input.mr_slice;
-    ps_output.alpha_params   = vs_input.alpha_params;
-    ps_output.occlusion      = vs_input.occlusion;
-    ps_output.normal_params  = vs_input.normal_params;
+    // v7 `M6-b`：以下由 `DrawItem` cbuffer 提供（原为 ATTRIB6..12 折入）。
+    ps_output.emissive       = g_emissive.xyz;
+    ps_output.params         = g_params;
+    ps_output.mr             = g_pbr.xy;
+    ps_output.mr_slice       = g_gl_slices.x;
+    ps_output.alpha_params   = g_alpha.xyz;
+    ps_output.occlusion      = float2(g_gl_slices.y, g_surface.x);
+    ps_output.normal_params  = float2(g_gl_slices.z, g_surface.y);
     return ps_output;
 }

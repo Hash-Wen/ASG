@@ -1,4 +1,4 @@
-// shader 文本加载实现（见 shader_loader.h）。原为 scene_pipeline.cpp 的匿名 namespace
+﻿// shader 文本加载实现（见 shader_loader.h）。原为 scene_pipeline.cpp 的匿名 namespace
 // 实现，v4 F.2 起被 ScenePipeline（GL 变体）与 ModernPipeline（现代变体）共用而提出。
 //
 // v4 F.4 起新增 include 展开 + 契约校验（load_shader）：
@@ -322,15 +322,14 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
     }
     else
     {
-        // GL 端：per-draw 数据折进顶点属性，故 VS/PS 均不得出现 DrawItem；
-        // PS 纹理为 Texture2DArray + immutable sampler（采样器名由 DG 按纹理名自动关联）。
-        forbidden = {shader_contract::k_draw_item};
+        // GL 端：v7 `M6-b` 起 VS 使用 `DrawItem`；PS 仍禁止（走甲）。
         if (stage == Stage::vertex)
         {
-            required = {shader_contract::k_scene_attribs};
+            required = {shader_contract::k_scene_attribs, shader_contract::k_draw_item};
         }
         else
         {
+            forbidden = {shader_contract::k_draw_item};
             required = {shader_contract::k_light_params, shader_contract::k_gl_base_tex_array,
                         shader_contract::k_emissive_tex};
             if (abi_surface)

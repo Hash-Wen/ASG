@@ -1,4 +1,4 @@
-﻿// ScenePipeline 实现：统一纹理管线 PSO/SRB/MVP（见 scene_pipeline.h）。
+// ScenePipeline 实现：统一纹理管线 PSO/SRB/MVP（见 scene_pipeline.h）。
 
 #include "scene_pipeline.h"
 
@@ -271,21 +271,12 @@ bool ScenePipeline::create()
     // 与 GeometryCache 的打包（vertex_layout.h 的 k_vertex_stride=120）严格一致。
     // **static**：PSO 模板（pso_template_）会持有指向本数组的指针，出栈后仍须有效。
     static const Diligent::LayoutElement layout_elements[] = {
-        Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{4, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{5, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{6, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{7, 0, 4, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{8, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{9, 0, 1, Diligent::VT_FLOAT32, Diligent::False},
-        Diligent::LayoutElement{10, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
-        // v6 批次 3 步 1：遮蔽（slice + 强度合并为 float2，stride 104 → 112）。
-        Diligent::LayoutElement{11, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
-        // v6 批次 3 步 2：法线（slice + 有效强度合并为 float2，stride 112 → 120）。
-        Diligent::LayoutElement{12, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
+        Diligent::LayoutElement{0, 0, 3, Diligent::VT_FLOAT32, Diligent::False, 0, 120},
+        Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False, 12, 120},
+        Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False, 20, 120},
+        Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False, 32, 120},
+        Diligent::LayoutElement{4, 0, 1, Diligent::VT_FLOAT32, Diligent::False, 44, 120},
+        Diligent::LayoutElement{5, 0, 1, Diligent::VT_FLOAT32, Diligent::False, 48, 120},
     };
 
     // 实例化档输入布局（v6 `V6.5` 步 3）：在上述 13 个**逐顶点**元素之上追加 3 个**逐实例率**
@@ -347,6 +338,8 @@ bool ScenePipeline::create()
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         // v7 `M2`：逐实例矩阵（`StructuredBuffer g_instances`，VS 阶段）。
         // **DYNAMIC**：每个实例组 draw 前重设一次（GL 已证逐 draw 重绑可重放，探针 P1/P3）。
         // 非实例化 shader 不声明它 ⇒ 对它们无影响。
