@@ -15,8 +15,8 @@
 //   g_instances[i*3 + 2] = { A[2][0], A[2][1], A[2][2], t[2] }
 //   （A = `parent · T_i · R_i · S_i` 的 3×3，t = 平移；缺省实例在 CPU 侧已写成单位矩阵）
 //
-// ⚠️ 现在用 `SV_InstanceID` **直接索引**（无剔除）。等 `M3` 接入 cull 后，改为
-//    `g_visible[instance_id]`（与 `record_vs_ssbo_instanced.hlsl` 同口径）。
+// 索引口径与 `record_vs_ssbo_instanced.hlsl` 一致：`g_visible[SV_InstanceID]` → `g_instances`。
+// 现阶段沿用**恒等表**（CPU 写 0..N-1），接入 compute 剔除后由 cull CS 填表、GPU 决定实例数。
 //
 // ⚠️ **本文件不出现任何"由向量构造的矩阵"** —— 硬约束，原因同 `record_vs_gl_instanced.hlsl`
 //    文件头（DG 的 HLSL→GLSL 转换器只替换类型名，`float3x3(a,b,c)` 会被**转置**）。世界坐标与
@@ -33,6 +33,11 @@ cbuffer SceneAttribs
 
 // 逐实例数据（SSBO，只读）。每实例 3 个 float4 —— 与 CPU 侧打包一致。
 StructuredBuffer<float4> g_instances;
+
+// 可见实例索引表（SSBO，只读）：`g_visible[i]` = 第 i 个"要画的实例"在 `g_instances` 里的下标。
+// v7 `M3` 起走**间接索引**：现阶段 CPU 写**恒等表**（0..N-1）⇒ 画面与直接索引逐像素相同；
+// 接入 compute 剔除后，cull CS 会把命中视锥的下标压进这张表，`DrawIndexedIndirect` 的实例数也由 GPU 决定。
+StructuredBuffer<uint> g_visible;
 
 struct VSInput
 {
@@ -57,7 +62,8 @@ AsgPSInput main(in VSInput vs_input)
     AsgPSInput ps_output;
 
     // 逐实例矩阵（4×3）：3 行分别由三个 float4 承载（xyz = 线性部分行，w = 平移分量）。
-    const uint base = vs_input.instance_id * 3u;
+    // **间接索引**：`g_visible[i]` 才是在 `g_instances` 里的真实下标（恒等表时二者相同）。
+    const uint base = g_visible[vs_input.instance_id] * 3u;
     const float4 inst_m0 = g_instances[base + 0u];
     const float4 inst_m1 = g_instances[base + 1u];
     const float4 inst_m2 = g_instances[base + 2u];

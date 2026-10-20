@@ -352,6 +352,9 @@ bool ScenePipeline::create()
         // 非实例化 shader 不声明它 ⇒ 对它们无影响。
         {Diligent::SHADER_TYPE_VERTEX, "g_instances",
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        // v7 `M3`：可见实例索引表（`StructuredBuffer<uint> g_visible`，VS）。
+        // 现阶段绑**恒等表**；接入 cull 后由 compute 写。同样 DYNAMIC。
+        {Diligent::SHADER_TYPE_VERTEX, "g_visible", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
     };
 
     // 材质阵列的 immutable sampler 表：**按寻址模式各一套**（IBL 三张恒 clamp）。

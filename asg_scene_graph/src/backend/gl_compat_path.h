@@ -106,6 +106,17 @@ private:
     // backend 私有组件（生命周期随本类）。
     std::unique_ptr<TextureBank> texture_bank_;
     std::unique_ptr<GeometryCache> geometry_cache_;
+
+    // v7 `M3`：**可见实例索引表**（`g_visible`）。
+    // 现阶段 = 恒等表（0..N-1，CPU 写一次）；接入 compute 剔除后改由 cull CS 写。
+    // 键 = `InstancingNode*`；`count` 变了就重建（实例数可变）。
+    struct VisibleTable
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+        unsigned count = 0u;
+    };
+    std::map<const asg::InstancingNode*, VisibleTable> visible_tables_;
+    [[nodiscard]] Diligent::IBuffer* visible_table_for(const asg::InstancingNode& node);
     std::unique_ptr<ScenePipeline> pipeline_;
 
     // IBL（v5 G3）：三张全局预计算图。GL 端**不需要折进顶点**——它们全局唯一、不随 draw 变化，

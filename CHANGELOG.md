@@ -234,6 +234,22 @@
 
 ---
 
+## [v7 M3 步①] GL 实例化接上**间接索引**（`g_visible`，恒等表）
+
+**日期**：2026-10-20 ｜ **性质**：**功能（地基）**（门禁条数不变 = **123**）。
+
+- **shader**：`record_vs_gl_instanced_ssbo.hlsl` 新增 `StructuredBuffer<uint> g_visible`，
+  索引改为 `g_instances[g_visible[SV_InstanceID] * 3]`（与 `record_vs_ssbo_instanced.hlsl` 同口径）。
+- **`ScenePipeline`**：资源布局新增 `g_visible`（**DYNAMIC**，VS）。
+- **`GlCompatPath`**：新增 `VisibleTable`（键 = `InstancingNode*`，`count` 变则重建），
+  现阶段写**恒等表** 0..N-1，在 `CommitShaderResources` 前与 `g_instances` 一起绑。
+- **验收**：`gpu_instancing` **7/7**（含四端逐像素对拍 —— 恒等表 ⇒ 画面必须**完全不变**）、全量 **123/123**。
+- **为什么先做这一步**：接 compute 剔除时，"可见表绑在哪、谁重建、何时提交"必须先定；
+  先跑通**间接索引**链路（画面零变化），cull CS 只需把表内容换掉 + args 交给 GPU，
+  否则改动面会同时包含"索引口径"和"绑定生命周期"两个变量，出问题无法二分。
+
+---
+
 ## [v7 M2] GL 实例化改走 **SSBO** —— 属性占用 16 → 13（不再顶格）
 
 **日期**：2026-10-20 ｜ **性质**：**功能**（门禁条数不变 = **123**）。

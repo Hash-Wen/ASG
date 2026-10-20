@@ -414,6 +414,47 @@ bool GlCompatPath::render_frame(View& view, const FrameInput& input)
     return true;
 }
 
+// v7 `M3`：可见索引表（现阶段**恒等表** 0..N-1）。
+// 现在就要有的原因：接 compute 剔除时，`g_visible` 的绑定位置/生命周期/重建时机必须先定下来；
+// 恒等表让"间接索引"这条链路先跑通且**画面零变化**（`gpu_instancing` 逐像素对拍即判据）。
+Diligent::IBuffer* GlCompatPath::visible_table_for(const asg::InstancingNode& node)
+{
+    const unsigned count = static_cast<unsigned>(node.instance_count());
+    if (count == 0u || device_ == nullptr)
+    {
+        return nullptr;
+    }
+    VisibleTable& entry = visible_tables_[&node];
+    if (entry.buffer != nullptr && entry.count == count)
+    {
+        return entry.buffer.RawPtr();
+    }
+    std::vector<std::uint32_t> identity(count);
+    for (unsigned i = 0; i < count; ++i)
+    {
+        identity[i] = i;
+    }
+    Diligent::BufferDesc desc;
+    desc.Name = "GlVisibleTable";
+    desc.Size = static_cast<Diligent::Uint64>(count) * sizeof(std::uint32_t);
+    desc.Usage = Diligent::USAGE_IMMUTABLE;
+    desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+    desc.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+    desc.ElementByteStride = sizeof(std::uint32_t);
+    Diligent::BufferData init;
+    init.pData = identity.data();
+    init.DataSize = desc.Size;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> created;
+    device_->CreateBuffer(desc, &init, &created);
+    if (!created)
+    {
+        return nullptr;
+    }
+    entry.buffer = std::move(created);
+    entry.count = count;
+    return entry.buffer.RawPtr();
+}
+
 bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceBinding* srb,
                                  const DrawGeometry& draw_item)
 {
@@ -478,6 +519,14 @@ bool GlCompatPath::draw_geometry(IDeviceContext* ctx, Diligent::IShaderResourceB
         if (auto* instances_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_instances"))
         {
             instances_var->Set(instance_buffer->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE));
+        }
+        // v7 `M3`：可见索引表（现阶段恒等；接 cull 后由 compute 写）。
+        if (auto* visible_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_visible"))
+        {
+            if (IBuffer* visible = visible_table_for(*instancing))
+            {
+                visible_var->Set(visible->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE));
+            }
         }
     }
     ctx->CommitShaderResources(srb, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
