@@ -1,4 +1,4 @@
-// ModernPipeline 实现：现代端 PSO / 槽缓冲 / per-material SRB（见 modern_pipeline.h）。
+﻿// ModernPipeline 实现：现代端 PSO / 槽缓冲 / per-material SRB（见 modern_pipeline.h）。
 
 #include "modern_pipeline.h"
 
@@ -44,31 +44,8 @@ using namespace Diligent;
 // + surface(4，v6 批次 3：x = 遮蔽强度，y = 有效法线强度，zw 备用)。
 // 与 record.hlsl（VS 区）的 cbuffer DrawItem 逐字段对齐，不得漂移。
 // ⚠️ 偏移一律取 draw_item.h 的 `k_draw_item_*_offset` 常量（**单一真源**）——不再写偏移字面量。
-void pack_draw_item(const DrawItemData& data, float (&payload)[k_draw_item_payload_size / sizeof(float)])
-{
-    for (float& value : payload)
-    {
-        value = 0.0f;
-    }
-    std::memcpy(payload + k_draw_item_world_offset, data.world.data(), 16 * sizeof(float));
-    std::memcpy(payload + k_draw_item_normal_offset, data.normal_matrix.data(), 16 * sizeof(float));
-    std::memcpy(payload + k_draw_item_base_color_offset, data.base_color.value, 4 * sizeof(float));
-    std::memcpy(payload + k_draw_item_emissive_offset, data.emissive.value, 4 * sizeof(float));
-    payload[k_draw_item_slices_offset] = data.base_slice;
-    payload[k_draw_item_slices_offset + 1] = data.emissive_slice;
-    std::memcpy(payload + k_draw_item_params_offset, data.shader_params.value, 4 * sizeof(float));
-    payload[k_draw_item_pbr_offset] = data.metallic;
-    payload[k_draw_item_pbr_offset + 1] = data.roughness;
-    payload[k_draw_item_alpha_offset] = data.alpha_cutoff;
-    payload[k_draw_item_alpha_offset + 1] = data.base_alpha;
-    payload[k_draw_item_alpha_offset + 2] = data.blend_alpha; // v6 步骤 2：BLEND 开关（PS 据此输出真 alpha）
-    payload[k_draw_item_surface_offset] = data.occlusion_strength;     // v6 批次 3 步 1：遮蔽强度
-    payload[k_draw_item_surface_offset + 1] = data.normal_scale;       // v6 批次 3 步 2：有效法线强度
-    // v7 `M6-b`：GL 专用的三个 slice（现代端恒 0 —— 它走 per-material 纹理，不读这几个）。
-    payload[k_draw_item_gl_slices_offset] = data.mr_slice;
-    payload[k_draw_item_gl_slices_offset + 1] = data.occlusion_slice;
-    payload[k_draw_item_gl_slices_offset + 2] = data.normal_slice;
-}
+// v7 `M6-b`：`pack_draw_item` 已移入 `draw_item.h`（inline，现代端与 GL 共用同一实现）。
+
 
 } // namespace
 

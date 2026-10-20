@@ -252,6 +252,25 @@
 
 ---
 
+## [v7 M6-b 步②] `pack_draw_item` 提为共享 inline + 槽写入改为**逐项落位**（修一个真 bug）
+
+**日期**：2026-10-20 ｜ **性质**：**缺陷修复 + 重构**（门禁条数不变 = **124**）。
+
+- **根因**：`DrawItemSlots::write_block` 早期实现是 `memcpy(items, count * 256)` ——
+  直接把 `DrawItemData` **结构体**搬进槽。但**结构体布局 ≠ cbuffer 的 float4 槽位**
+  （`base_slice` / `emissive_slice` 两个独立 float 在 cbuffer 里挤在**同一个 float4**）。
+  ⇒ shader 按 cbuffer 偏移读，读到的全是错位/0。
+- **修法**：把 `pack_draw_item`（原本藏在 `modern_pipeline.cpp` 的匿名命名空间）
+  **提成 `draw_item.h` 的 inline**（现代端与 GL 共用**唯一实现**）；
+  `write_block` 改为**逐项 `pack_draw_item` 后拷贝**。
+- **为什么值得单列**：这条 bug 会让"槽通道"整体失效，且**表现为"绑了但读不到"**——
+  实测排查路径：塌缩探针（|cbuffer−属性|>ε 就把几何塌到原点）看到画面体积骤降 ⇒ 确认值不一致；
+  再对比 `prepare`/`bind` 日志确认流程都执行 ⇒ 只剩"数据格式"。
+- **验收**：`gpu_instancing` / `gpu_materials` / `gpu_cull` **9/9**（现代端零回归）。
+- **下一步**：把 GL 的 cbuffer 通路接回来（`M6-b` 主体），此时槽内容才是对的。
+
+---
+
 ## [v7 M6-b 步①] `DrawItem` 补 3 个 GL slice —— **零成本扩容**（payload 240 → 256，槽不变）
 
 **日期**：2026-10-20 ｜ **性质**：**功能（ABI 追加）**（门禁条数不变 = **124**）。

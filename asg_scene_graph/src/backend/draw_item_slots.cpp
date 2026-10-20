@@ -87,7 +87,15 @@ std::size_t DrawItemSlots::write_block(Diligent::IDeviceContext* ctx, std::size_
         error("[slots] Map(DISCARD) 失败（path={} block={}）", path, block);
         return 0;
     }
-    std::memcpy(mapped, items, count * k_draw_item_slot_size);
+    // ⚠️ **逐项落位**，不能 `memcpy(DrawItemData)` —— 结构体布局 ≠ cbuffer 的 float4 槽位。
+    // （v7 `M6-b` 踩过：直接拷结构体 ⇒ shader 读到全 0/错位。）
+    auto* dst = static_cast<std::uint8_t*>(mapped);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        float payload[k_draw_item_payload_size / sizeof(float)];
+        pack_draw_item(items[i], payload);
+        std::memcpy(dst + i * k_draw_item_slot_size, payload, sizeof(payload));
+    }
     ctx->UnmapBuffer(blocks_[path][block], Diligent::MAP_WRITE);
     // 本帧该块换了新分配 ⇒ 绑定备忘失效（否则 DG 会断言 "dynamic allocation ... out-of-date"）。
     binding_memo_[path].clear();

@@ -11,6 +11,7 @@
 // 矩阵语义：列主序 mat4，顶点列向量 p_world = world * p（与 scene_collect 一致）。
 
 #include <cstdint>
+#include <cstring> // v7 M6-b：`pack_draw_item` 的 memcpy
 
 #include <asg/maths/mat3.h>
 #include <asg/maths/mat4.h>
@@ -107,6 +108,35 @@ inline constexpr std::uint32_t k_draw_item_gl_slices_offset = 60;  // float4   g
 static_assert(k_draw_item_gl_slices_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
+
+// 把 `DrawItemData` 落位成 cbuffer 布局（**唯一实现**：现代端与 GL 都调它）。
+// ⚠️ 不能用 `memcpy(sizeof(DrawItemData))` —— 结构体布局（含对齐/分开的 float 成员）与 cbuffer 的
+//    float4 槽位**不是同一套偏移**，直接拷结构体会让 shader 读到错位/全 0（v7 `M6-b` 实测踩过）。
+inline void pack_draw_item(const DrawItemData& data,
+                           float (&payload)[k_draw_item_payload_size / sizeof(float)])
+{
+    for (float& value : payload)
+    {
+        value = 0.0f;
+    }
+    std::memcpy(payload + k_draw_item_world_offset, data.world.data(), 16 * sizeof(float));
+    std::memcpy(payload + k_draw_item_normal_offset, data.normal_matrix.data(), 16 * sizeof(float));
+    std::memcpy(payload + k_draw_item_base_color_offset, data.base_color.value, 4 * sizeof(float));
+    std::memcpy(payload + k_draw_item_emissive_offset, data.emissive.value, 4 * sizeof(float));
+    payload[k_draw_item_slices_offset] = data.base_slice;
+    payload[k_draw_item_slices_offset + 1] = data.emissive_slice;
+    std::memcpy(payload + k_draw_item_params_offset, data.shader_params.value, 4 * sizeof(float));
+    payload[k_draw_item_pbr_offset] = data.metallic;
+    payload[k_draw_item_pbr_offset + 1] = data.roughness;
+    payload[k_draw_item_alpha_offset] = data.alpha_cutoff;
+    payload[k_draw_item_alpha_offset + 1] = data.base_alpha;
+    payload[k_draw_item_alpha_offset + 2] = data.blend_alpha;
+    payload[k_draw_item_surface_offset] = data.occlusion_strength;
+    payload[k_draw_item_surface_offset + 1] = data.normal_scale;
+    payload[k_draw_item_gl_slices_offset] = data.mr_slice;
+    payload[k_draw_item_gl_slices_offset + 1] = data.occlusion_slice;
+    payload[k_draw_item_gl_slices_offset + 2] = data.normal_slice;
+}
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
 // 单块 64KB（= 256 槽 × 256B）是 **D3D11 constant buffer 的硬上限**，所以不能靠"换成一块更大的
