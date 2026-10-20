@@ -42,6 +42,35 @@
 
 ---
 
+## 2026-10-20：M7 步④ 唯一已知差异 —— **GL 现代路径的天空（sky）渲染**
+
+**状态**：⏸ **暂缓**（用户决定：先把 GL 全面切到现代路径，再回来细查）。
+
+**现象**（`scene_diff --scene two_quad --backends vk,gl --gl-modern`）：
+`max=49 / over(8)=6.11% / maxblob≈5.7%`，**全部集中在天空**：VK 的地平线是**柔和渐变**，
+GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对**（肉眼 + 数据双重确认）。
+
+**已排除**（都有证据）：
+| 项 | 证据 |
+|---|---|
+| 贴图/UV/材质绑定 | `two_quad` 画面内容一致；无 `material SRB not prewarmed` |
+| 色彩空间 / sRGB | 两端均值差 <1 灰阶 |
+| MSAA | `--msaa 4` 仍 FAIL |
+| **shader 不同** | 两条路径用的**是同一份** `sky_vs.hlsl` / `sky_ps.hlsl` |
+| **纹理不同** | 两条路径都传 `ibl_cache_->environment_srv()`（同一张） |
+| **采样器缺失** | 现代端用 `default_sampler_`（注释与实现均为 linear+clamp） |
+| GL 老路径本身 | 老路径 vs VK = **max=1 PASS** ⇒ GL 平台没问题，是**现代路径**的问题 |
+
+**剩余怀疑**：`ModernPipeline::draw_sky` 与 `ScenePipeline::draw_sky`（两个不同类的同名方法）
+在 **PSO 状态**上有差异 —— `DepthStencil` / `Blend` / `Rasterizer` / `SmplDesc.Count` / 拓扑。
+逐字段对照过一次但未定位（字段分散，需要更细的比对）。
+
+**下次怎么查**：把两段 PSO 创建代码并排放（`modern_pipeline.cpp` 的 `draw_sky` vs
+`scene_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
+用 `two_quad --gl-modern` 的 `max` 是否归零作判据。
+
+---
+
 ## 2026-10-20：`DrawItem` 容量策略（**即将填满**：240 B / 槽 256 B）
 
 **事实**：`k_draw_item_payload_size = 240`、`k_draw_item_slot_size = 256`。
