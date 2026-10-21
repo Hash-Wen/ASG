@@ -391,9 +391,23 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     pso_ci.PSODesc.Name = name;
     pso_ci.PSODesc.ResourceLayout.Variables = layout_variables;
     pso_ci.PSODesc.ResourceLayout.NumVariables = num_layout_variables;
-    // 无 immutable sampler（采样器全部由 SRB 绑定，支持 per-material）。
-    pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = nullptr;
-    pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 0;
+    // 【实验】GL 上运行期绑定的采样器**不生效**（DG `PipelineResourceSignatureGLImpl.cpp:148`：
+    // "in OpenGL immutable samplers should be defined for textures directly"，且
+    // `FindAssignedSampler` 传的 suffix 是 nullptr ⇒ 找不到 `<tex>_sampler`）⇒ 贴图用 GL 默认过滤。
+    // 这里先给材质纹理挂上默认采样器（linear/clamp/三线性），验证"画面是否终于会变"。
+    const Diligent::SamplerDesc immutable_desc = default_sampler_desc();
+    const Diligent::ImmutableSamplerDesc immutable_samplers[] = {
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex, immutable_desc},
+    };
+    pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
+    pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
+        device_->GetDeviceInfo().IsGLDevice()
+            ? static_cast<Diligent::Uint32>(sizeof(immutable_samplers) / sizeof(immutable_samplers[0]))
+            : 0u;
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
     pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
     pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
