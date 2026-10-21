@@ -655,14 +655,27 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
             return;
         }
 
-        const Diligent::ShaderResourceVariableDesc variables[] = {
+        // v7 `M7`：**布局按设备分两套**。
+        //   - GL：`k_sky_sampler` 不能当运行期变量（GL 后端忽略运行期采样器，
+        //     `PipelineResourceSignatureGLImpl.cpp:148`）⇒ 走 immutable sampler；
+        //   - 其它端：仍是运行期变量（它们本来就工作正常）。
+        // ⚠️ 早前一版把 GL 的那套布局套给了所有后端 ⇒ 三端报
+        //    "No resource is assigned to static shader variable 'g_sky_sampler'"。
+        const bool sky_use_immutable = device_->GetDeviceInfo().IsGLDevice();
+
+        const Diligent::ShaderResourceVariableDesc sky_vars_immutable[] = {
             {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_sky_params,
              Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex,
              Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-            // v7 `M7`：**不能**把 `k_sky_sampler` 当运行期变量 —— GL 后端忽略运行期采样器
-            // （`PipelineResourceSignatureGLImpl.cpp:148`），必须走下面的 immutable sampler，
-            // 否则天空用 GL 默认过滤（`NEAREST_MIPMAP_LINEAR`）⇒ 地平线出现硬边。
+        };
+        const Diligent::ShaderResourceVariableDesc sky_vars_runtime[] = {
+            {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_sky_params,
+             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex,
+             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_sampler,
+             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         };
 
         // linear + clamp（等距柱状 U 方向接缝靠 clamp 兜）。
@@ -673,8 +686,13 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
 
         Diligent::GraphicsPipelineStateCreateInfo pso_ci;
         pso_ci.PSODesc.Name = "Modern sky PSO";
-        pso_ci.PSODesc.ResourceLayout.Variables = variables;
-        pso_ci.PSODesc.ResourceLayout.NumVariables = sizeof(variables) / sizeof(variables[0]);
+        pso_ci.PSODesc.ResourceLayout.Variables =
+            sky_use_immutable ? sky_vars_immutable : sky_vars_runtime;
+        pso_ci.PSODesc.ResourceLayout.NumVariables =
+            sky_use_immutable ? static_cast<Diligent::Uint32>(sizeof(sky_vars_immutable) /
+                                                             sizeof(sky_vars_immutable[0]))
+                              : static_cast<Diligent::Uint32>(sizeof(sky_vars_runtime) /
+                                                             sizeof(sky_vars_runtime[0]));
         pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = sky_immutable;
         pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
             device_->GetDeviceInfo().IsGLDevice()
