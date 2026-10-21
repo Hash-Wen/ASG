@@ -350,6 +350,19 @@ add_executable(dg_gl_replay_probe
 target_link_libraries(dg_gl_replay_probe PRIVATE glfw)
 target_include_directories(dg_gl_replay_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(dg_gl_replay_probe PRIVATE ${_gl_minimal_dg_libs})
+
+# v7 `M7`：**mip 专用探针**（只回答"带 mip 的纹理能不能取到第 N 层"）。
+# 单独一个可执行的理由：`dg_gl_replay_probe` 已叠 8 代探针，主 shader 源里混着多代声明，
+# GL 后端会把 PSO 未声明的资源判为 STATIC 并中止进程 ⇒ P8 在 GL 上跑不到。
+add_executable(mip_probe
+    mip_probe/main.cpp
+)
+target_link_libraries(mip_probe PRIVATE glfw)
+target_include_directories(mip_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(mip_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(mip_probe PRIVATE PLATFORM_WIN32=1)
+endif()
 if(WIN32)
     target_compile_definitions(dg_gl_replay_probe PRIVATE PLATFORM_WIN32=1)
 endif()
