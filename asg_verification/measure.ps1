@@ -64,6 +64,9 @@ Write-Host "=== [2/3] double-run check ===" -ForegroundColor Cyan
 $rows = @()
 foreach ($scene in $Scenes)
 {
+    # Warm-up: the first run right after a build can differ (shader/PSO warm-up). Discard it,
+    # otherwise a transient first-run state is reported as UNRELIABLE.
+    $null = Get-Fingerprint $scene
     $a = Get-Fingerprint $scene
     $b = Get-Fingerprint $scene
     $ok = ($a -eq $b)
