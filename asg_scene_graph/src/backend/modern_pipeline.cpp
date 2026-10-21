@@ -395,7 +395,11 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     // "in OpenGL immutable samplers should be defined for textures directly"，且
     // `FindAssignedSampler` 传的 suffix 是 nullptr ⇒ 找不到 `<tex>_sampler`）⇒ 贴图用 GL 默认过滤。
     // 这里先给材质纹理挂上默认采样器（linear/clamp/三线性），验证"画面是否终于会变"。
-    const Diligent::SamplerDesc immutable_desc = default_sampler_desc();
+    Diligent::SamplerDesc immutable_desc = default_sampler_desc();
+    // 【实验】glTF 默认寻址是 REPEAT，三端用的是材质采样器（repeat）；GL 之前被硬塞成 clamp。
+    immutable_desc.AddressU = Diligent::TEXTURE_ADDRESS_WRAP;
+    immutable_desc.AddressV = Diligent::TEXTURE_ADDRESS_WRAP;
+    immutable_desc.AddressW = Diligent::TEXTURE_ADDRESS_WRAP;
     const Diligent::ImmutableSamplerDesc immutable_samplers[] = {
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex, immutable_desc},
