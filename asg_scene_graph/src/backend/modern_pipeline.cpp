@@ -656,16 +656,26 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
              Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex,
              Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_sampler,
-             Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+            // v7 `M7`：**不能**把 `k_sky_sampler` 当运行期变量 —— GL 后端忽略运行期采样器
+            // （`PipelineResourceSignatureGLImpl.cpp:148`），必须走下面的 immutable sampler，
+            // 否则天空用 GL 默认过滤（`NEAREST_MIPMAP_LINEAR`）⇒ 地平线出现硬边。
+        };
+
+        // linear + clamp（等距柱状 U 方向接缝靠 clamp 兜）。
+        const Diligent::SamplerDesc sky_sampler_desc = default_sampler_desc();
+        const Diligent::ImmutableSamplerDesc sky_immutable[] = {
+            {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_sky_tex, sky_sampler_desc},
         };
 
         Diligent::GraphicsPipelineStateCreateInfo pso_ci;
         pso_ci.PSODesc.Name = "Modern sky PSO";
         pso_ci.PSODesc.ResourceLayout.Variables = variables;
         pso_ci.PSODesc.ResourceLayout.NumVariables = sizeof(variables) / sizeof(variables[0]);
-        pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = nullptr;
-        pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers = 0;
+        pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = sky_immutable;
+        pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
+            device_->GetDeviceInfo().IsGLDevice()
+                ? static_cast<Diligent::Uint32>(sizeof(sky_immutable) / sizeof(sky_immutable[0]))
+                : 0u;
         pso_ci.GraphicsPipeline.NumRenderTargets = 1;
         pso_ci.GraphicsPipeline.RTVFormats[0] = target_desc_.color_format;
         pso_ci.GraphicsPipeline.DSVFormat = target_desc_.depth_format;
