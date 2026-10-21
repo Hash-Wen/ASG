@@ -336,7 +336,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     bd.Size = sizeof(MipParams);
     bd.Usage = USAGE_DEFAULT; // ⚠️ UpdateBuffer 只接受 DEFAULT
     bd.BindFlags = BIND_UNIFORM_BUFFER;
-    bd.CPUAccessFlags = CPU_ACCESS_WRITE;
+    // ⚠️ USAGE_DEFAULT 不得设 CPUAccessFlags（否则 CreateBuffer 失败）
     RefCntAutoPtr<IBuffer> cb;
     device->CreateBuffer(bd, nullptr, &cb);
     context->UpdateBuffer(cb, 0, sizeof(MipParams), &params, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
