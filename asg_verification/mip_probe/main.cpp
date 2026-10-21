@@ -69,13 +69,6 @@ const char* k_shader_source = R"(
 Texture2D    g_tex;
 SamplerState g_samp;
 
-cbuffer MipParams
-{
-    float g_lod;
-    float g_uv_scale;
-    float2 _pad;
-};
-
 struct VSOut
 {
     float4 pos : SV_Position;
@@ -83,22 +76,29 @@ struct VSOut
 
 VSOut vs_main(uint vertex_id : SV_VertexID)
 {
-    float2 p = float2((vertex_id == 1u) ? 3.0 : -1.0, (vertex_id == 2u) ? 3.0 : -1.0);
+    float2 p = float2(-1.0, -1.0);
+    if (vertex_id == 1u) { p.x = 3.0; }
+    if (vertex_id == 2u) { p.y = 3.0; }
     VSOut o;
     o.pos = float4(p, 0.0, 1.0);
     return o;
 }
 
-float4 ps_level(VSOut input) : SV_Target0
+float4 ps_lod0(VSOut input) : SV_Target
 {
-    // 屏幕 uv：[0,1]²，再按 g_uv_scale 缩放（放大可制造高 LOD 需求）。
-    const float2 uv = (input.pos.xy * 0.5 + 0.5) * g_uv_scale;
-    return float4(g_tex.SampleLevel(g_samp, uv, g_lod).rgb, 1.0);
+    const float2 uv = input.pos.xy * 0.5 + 0.5;
+    return float4(g_tex.SampleLevel(g_samp, uv, 0.0).rgb, 1.0);
 }
 
-float4 ps_auto(VSOut input) : SV_Target0
+float4 ps_lod1(VSOut input) : SV_Target
 {
-    const float2 uv = (input.pos.xy * 0.5 + 0.5) * g_uv_scale;
+    const float2 uv = input.pos.xy * 0.5 + 0.5;
+    return float4(g_tex.SampleLevel(g_samp, uv, 1.0).rgb, 1.0);
+}
+
+float4 ps_auto(VSOut input) : SV_Target
+{
+    const float2 uv = input.pos.xy * 0.5 + 0.5;
     return float4(g_tex.Sample(g_samp, uv).rgb, 1.0);
 }
 )";
@@ -179,7 +179,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
             return 2;
         }
         glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-        glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+        // ⚠️ 不要隐藏窗口：DG 的 GL 后端需要真实可用的 window/context（隐藏窗口会让初始化静默失败）
         window = glfwCreateWindow(64, 64, "mip_probe", nullptr, nullptr);
         if (window == nullptr)
         {
@@ -192,6 +192,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     RefCntAutoPtr<IRenderDevice> device;
     RefCntAutoPtr<IDeviceContext> context;
     RefCntAutoPtr<ISwapChain> swap_chain;
+    std::printf("[mip_probe] 设备创建中...");
     if (!create_device(backend, native_window, device, context, swap_chain))
     {
         return 2;
@@ -207,6 +208,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     rt_desc.BindFlags = BIND_RENDER_TARGET;
     RefCntAutoPtr<ITexture> rt;
     device->CreateTexture(rt_desc, nullptr, &rt);
+    std::printf("[mip_probe] RT ok=%d", rt != nullptr);
 
     TextureDesc st_desc = rt_desc;
     st_desc.Name = "mip_probe staging";
@@ -215,6 +217,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     st_desc.CPUAccessFlags = CPU_ACCESS_READ;
     RefCntAutoPtr<ITexture> staging;
     device->CreateTexture(st_desc, nullptr, &staging);
+    std::printf("[mip_probe] staging ok=%d", staging != nullptr);
     if (!rt || !staging)
     {
         std::printf("[mip_probe] RT/staging 创建失败\n");
@@ -237,7 +240,9 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     TextureSubResData subs[2] = {{mip0.data(), 2 * 4}, {mip1.data(), 1 * 4}};
     TextureData init(subs, 2);
     RefCntAutoPtr<ITexture> tex;
+    std::printf("[mip_probe] 建纹理...");
     device->CreateTexture(td, &init, &tex);
+    std::printf("[mip_probe] tex ok=%d", tex != nullptr);
     if (!tex)
     {
         std::printf("[mip_probe] 纹理创建失败\n");
@@ -262,7 +267,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     ps_ci.Desc.ShaderType = SHADER_TYPE_PIXEL;
     ps_ci.Desc.UseCombinedTextureSamplers = combined ? True : False;
     ps_ci.Source = k_shader_source;
-    ps_ci.EntryPoint = auto_mode ? "ps_auto" : "ps_level";
+    ps_ci.EntryPoint = auto_mode ? "ps_auto" : (lod >= 0.5f ? "ps_lod1" : "ps_lod0");
     RefCntAutoPtr<IShader> ps;
     device->CreateShader(ps_ci, &ps);
     if (!vs || !ps)
@@ -274,13 +279,12 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     const ShaderResourceVariableDesc variables[] = {
         {SHADER_TYPE_PIXEL, "g_tex", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {SHADER_TYPE_PIXEL, "g_samp", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-        {SHADER_TYPE_PIXEL, "MipParams", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
     };
 
     GraphicsPipelineStateCreateInfo pso_ci;
     pso_ci.PSODesc.Name = "mip_probe PSO";
     pso_ci.PSODesc.ResourceLayout.Variables = variables;
-    pso_ci.PSODesc.ResourceLayout.NumVariables = 3;
+    pso_ci.PSODesc.ResourceLayout.NumVariables = 2;
     pso_ci.GraphicsPipeline.NumRenderTargets = 1;
     pso_ci.GraphicsPipeline.RTVFormats[0] = rt_desc.Format;
     pso_ci.GraphicsPipeline.DSVFormat = TEX_FORMAT_UNKNOWN;
@@ -321,26 +325,6 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
     srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_tex")->Set(tex->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
     srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_samp")->Set(samp);
 
-    // 参数 UBO
-    struct MipParams
-    {
-        float lod;
-        float uv_scale;
-        float pad[2];
-    } params{};
-    params.lod = lod;
-    params.uv_scale = uv_scale;
-
-    BufferDesc bd;
-    bd.Name = "mip_probe params";
-    bd.Size = sizeof(MipParams);
-    bd.Usage = USAGE_DEFAULT; // ⚠️ UpdateBuffer 只接受 DEFAULT
-    bd.BindFlags = BIND_UNIFORM_BUFFER;
-    // ⚠️ USAGE_DEFAULT 不得设 CPUAccessFlags（否则 CreateBuffer 失败）
-    RefCntAutoPtr<IBuffer> cb;
-    device->CreateBuffer(bd, nullptr, &cb);
-    context->UpdateBuffer(cb, 0, sizeof(MipParams), &params, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    srb->GetVariableByName(SHADER_TYPE_PIXEL, "MipParams")->Set(cb);
 
     // ---------- 画 + 读回 ----------
     const float clear[4] = {-1.0f, -1.0f, -1.0f, -1.0f};
@@ -386,6 +370,7 @@ int run(Backend backend, float lod, bool auto_mode, float uv_scale)
 
 int main(int argc, char* argv[])
 {
+    setvbuf(stdout, nullptr, _IONBF, 0); // 崩溃时也能看到进度
     Backend backend = Backend::OpenGL;
     float lod = 1.0f;
     bool auto_mode = false;
