@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 #include <asg/animation/animation.h>
+#include <asg/animation/skinning.h>
 #include <asg/io/gltf.h>
 #include <asg/core/array.h>
 #include <asg/nodes/geometry.h>
@@ -220,4 +221,50 @@ TEST_CASE("io/gltf 蒙皮：skin 关联挂到节点上", "[io][animation][skin]"
     const asg::Group* skinned = find_skinned_group(*scene);
     REQUIRE(skinned != nullptr);
     REQUIRE(skinned->skin() == 0);
+}
+TEST_CASE("animation 蒙皮矩阵：单位骨架 ⇒ 单位矩阵；平移关节 ⇒ 等价平移", "[animation][skin]")
+{
+    // 合成骨架（不依赖资产）：2 个关节、IBM 均为单位。
+    asg::Skeleton skeleton;
+    skeleton.joints.resize(2, nullptr);
+    skeleton.inverse_bind.assign(2u * 16u, 0.0f);
+    for (std::size_t j = 0; j < 2u; ++j)
+    {
+        skeleton.inverse_bind[j * 16u + 0u] = 1.0f;
+        skeleton.inverse_bind[j * 16u + 5u] = 1.0f;
+        skeleton.inverse_bind[j * 16u + 10u] = 1.0f;
+        skeleton.inverse_bind[j * 16u + 15u] = 1.0f;
+    }
+
+    SECTION("关节与网格全为单位 ⇒ 蒙皮矩阵为单位")
+    {
+        const std::vector<asg::mat4> joint_world{asg::mat4{}, asg::mat4{}};
+        const std::vector<asg::mat4> matrices = asg::skin_matrices(skeleton, joint_world, asg::mat4{});
+        REQUIRE(matrices.size() == 2u);
+        for (const asg::mat4& m : matrices)
+        {
+            // 对角为 1、其余为 0。
+            for (int i = 0; i < 16; ++i)
+            {
+                const float expected = ((i % 5) == 0) ? 1.0f : 0.0f;
+                REQUIRE(m.data()[i] == expected);
+            }
+        }
+    }
+
+    SECTION("关节平移 (3,0,0)、网格为单位 ⇒ 蒙皮矩阵把原点搬到 (3,0,0)")
+    {
+        const asg::mat4 joint = asg::translate(asg::vec3{3.0f, 0.0f, 0.0f});
+        const std::vector<asg::mat4> joint_world{joint, asg::mat4{}};
+        const std::vector<asg::mat4> matrices = asg::skin_matrices(skeleton, joint_world, asg::mat4{});
+
+        const asg::vec4 origin{0.0f, 0.0f, 0.0f, 1.0f};
+        const asg::vec4 moved = matrices[0] * origin;
+        REQUIRE(moved.x == 3.0f);
+        REQUIRE(moved.y == 0.0f);
+        REQUIRE(moved.z == 0.0f);
+
+        const asg::vec4 still = matrices[1] * origin; // 关节 1 未动
+        REQUIRE(still.x == 0.0f);
+    }
 }
