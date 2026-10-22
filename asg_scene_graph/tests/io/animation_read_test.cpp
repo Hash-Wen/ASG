@@ -268,3 +268,32 @@ TEST_CASE("animation 蒙皮矩阵：单位骨架 ⇒ 单位矩阵；平移关节
         REQUIRE(still.x == 0.0f);
     }
 }
+TEST_CASE("animation 蒙皮矩阵：float4 行展开（矩阵自由 SSBO 布局）", "[animation][skin]")
+{
+    // 平移 (1,2,3) ⇒ 行布局应为
+    //   row0 = (1,0,0,1)  row1 = (0,1,0,2)  row2 = (0,0,1,3)  row3 = (0,0,0,1)
+    const std::vector<asg::mat4> matrices{asg::translate(asg::vec3{1.0f, 2.0f, 3.0f})};
+
+    std::vector<float> rows;
+    asg::append_joint_rows(matrices, rows);
+
+    REQUIRE(rows.size() == 16u);
+    const float expected[16] = {1, 0, 0, 1, 0, 1, 0, 2, 0, 0, 1, 3, 0, 0, 0, 1};
+    for (std::size_t i = 0; i < 16u; ++i)
+    {
+        REQUIRE(rows[i] == expected[i]);
+    }
+
+    // 行 × 点的语义与矩阵乘法一致：把原点搬到 (1,2,3)。
+    const float p[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float out[4] = {};
+    for (int r = 0; r < 4; ++r)
+    {
+        out[r] = rows[r * 4 + 0] * p[0] + rows[r * 4 + 1] * p[1] + rows[r * 4 + 2] * p[2] +
+                 rows[r * 4 + 3] * p[3];
+    }
+    REQUIRE(out[0] == 1.0f);
+    REQUIRE(out[1] == 2.0f);
+    REQUIRE(out[2] == 3.0f);
+    REQUIRE(out[3] == 1.0f);
+}

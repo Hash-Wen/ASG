@@ -54,4 +54,24 @@ inline std::vector<mat4> skin_matrices(const Skeleton& skeleton, const std::vect
     return out;
 }
 
+// 把蒙皮矩阵表展开成**矩阵自由的 SSBO 载荷**：每个关节 4 个 `float4`（= 矩阵的 4 个**行**）。
+//
+// 为什么是行而不是列：shader 侧只做 `dot(row_i, p)`，不出现任何矩阵类型 ——
+// 这样绕开 DG 的 HLSL→GLSL 对 `float4x4(...)` 的转置行为（`troubleshooting/gl_backend.md` §GL 转置坑）。
+// 行 = `(m[0][r], m[1][r], m[2][r], m[3][r])`（`mat4` 是**列主序**存储 ⇒ 行要跨列取）。
+inline void append_joint_rows(const std::vector<mat4>& matrices, std::vector<float>& out)
+{
+    out.reserve(out.size() + matrices.size() * 16u);
+    for (const mat4& m : matrices)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            out.push_back(m[0][r]);
+            out.push_back(m[1][r]);
+            out.push_back(m[2][r]);
+            out.push_back(m[3][r]);
+        }
+    }
+}
+
 } // namespace asg
