@@ -2900,7 +2900,7 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
                 group = instance_node.cast<Group>(); // 供下方 children 循环（此处无 children）
             }
         }
-        else if (index < anim_target_nodes_.size() && anim_target_nodes_[index] != 0)
+        else if ((index < anim_target_nodes_.size() && anim_target_nodes_[index] != 0) || value.HasMember("skin"))
         {
             // v7 `V7.5`：该节点被动画驱动，但自身没有 TRS ⇒ 补一个**单位** `MatrixTransform`
             // 作为可写落点（否则通道无处可写，画面永远静止）。
@@ -2927,6 +2927,20 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         auto plain = Group::create();
         node = plain;
         group = plain;
+    }
+
+    // v7 `V7.5`：`skin` 是**节点级**（同 mesh 可被不同 node 用不同 skin）⇒ 挂在节点（`Group`）上，
+    // 收集期随子树继承，再随绘制项送进渲染路径。
+    if (value.HasMember("skin") && value["skin"].IsUint() && node != nullptr)
+    {
+        if (auto as_group = node.cast<Group>())
+        {
+            as_group->set_skin(static_cast<std::int32_t>(value["skin"].GetUint()));
+        }
+        else
+        {
+            warn("read_gltf: node {} 声明了 `skin` 但节点不是 Group ⇒ 蒙皮信息丢失", index);
+        }
     }
 
     if (node == nullptr)

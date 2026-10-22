@@ -182,3 +182,42 @@ TEST_CASE("io/gltf 蒙皮：JOINTS_0 / WEIGHTS_0 顶点属性读入", "[io][anim
     REQUIRE(joints->size() == positions->size());
     REQUIRE(weights->size() == positions->size());
 }
+namespace
+{
+const asg::Group* find_skinned_group(const asg::Node& node)
+{
+    if (const auto* group = node.cast<const asg::Group>())
+    {
+        if (group->has_skin())
+        {
+            return group;
+        }
+        for (const auto& child : group->children())
+        {
+            if (child != nullptr)
+            {
+                if (const auto* found = find_skinned_group(*child))
+                {
+                    return found;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("io/gltf 蒙皮：skin 关联挂到节点上", "[io][animation][skin]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    // glTF 的 skin 是**节点级**：CesiumMan 里恰好一个节点引用 skins[0]。
+    const asg::Group* skinned = find_skinned_group(*scene);
+    REQUIRE(skinned != nullptr);
+    REQUIRE(skinned->skin() == 0);
+}

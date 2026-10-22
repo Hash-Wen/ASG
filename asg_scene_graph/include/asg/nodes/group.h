@@ -89,6 +89,13 @@ public:
     std::int32_t render_bin() const noexcept { return render_bin_; }
     float render_bin_value() const noexcept { return render_bin_value_; }
 
+    // ---- 蒙皮（v7 `V7.5`）----
+    // glTF 的 `skin` 是**节点级**（同一 mesh 可被不同 node 用不同 skin）⇒ 与 bin 同样挂在 Group、
+    // 随遍历继承（子树生效，内层覆盖外层）。
+    void set_skin(std::int32_t skin) noexcept { skin_ = skin; }
+    bool has_skin() const noexcept { return skin_ >= 0; }
+    std::int32_t skin() const noexcept { return skin_; }
+
 protected:
     // 析构设为 protected（与 Node 一致）：生命周期经 ref_ptr 管理。
     ~Group() override;
@@ -100,6 +107,8 @@ private:
     Children children_;
     std::int32_t render_bin_ = k_no_render_bin;
     float render_bin_value_ = 0.0f;
+    // `-1` = 未设（不占额外标志位）。
+    std::int32_t skin_ = -1;
 };
 
 } // namespace asg

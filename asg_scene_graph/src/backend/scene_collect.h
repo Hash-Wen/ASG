@@ -96,6 +96,9 @@ struct DrawGeometry
     // 排序键次序 = **alpha 段 → bin → value → 自然序**（理由见 `nodes/group.h`）。
     std::int32_t bin = 0;
     float bin_value = 0.0f;
+
+    // v7 `V7.5`：所属骨架索引（`-1` = 非蒙皮），同样从祖先 `Group::set_skin` 继承。
+    std::int32_t skin = -1;
 };
 
 // 遍历期的分桶状态（按值在递归中传递 ⇒ 天然成对，不会"压栈未弹"）。
@@ -103,6 +106,7 @@ struct RenderBinState
 {
     std::int32_t bin = 0;
     float value = 0.0f;
+    std::int32_t skin = -1; // v7 `V7.5`：所属骨架（`-1` = 非蒙皮）
 };
 
 // 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省属性 = 单位变换；`ROTATION` 非单位先归一、
@@ -225,6 +229,11 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         state.bin = group.render_bin();
         state.value = group.render_bin_value();
     }
+    if (group.has_skin())
+    {
+        // v7 `V7.5`：蒙皮同样是**子树继承、内层覆盖外层**（glTF 的 `skin` 是节点级）。
+        state.skin = group.skin();
+    }
     for (const auto& child : group.children())
     {
         if (!child)
@@ -255,7 +264,8 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         {
             if (geometry->vertex_array && geometry->vertex_array->data_available())
             {
-                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value});
+                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value,
+                   state.skin});
             }
         }
         // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。
