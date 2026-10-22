@@ -143,7 +143,16 @@ void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometr
                          {
                              return a.bin < b.bin;
                          }
-                         return a.bin_value < b.bin_value;
+                         if (a.bin_value != b.bin_value)
+                         {
+                             return a.bin_value < b.bin_value;
+                         }
+                         // v7 `V7.3` 第 2 批：同 (bin, value) ⇒ 按**材质**聚簇（SRB/PSO 复用）。
+                         // DG `HnRenderPass` 是 `pPSO → SRB → pMaterial → id`；本层拿不到 PSO 对象，
+                         // 材质指针是同一意图的可用代理。`stable_sort` ⇒ 材质也同者保持**收集序**。
+                         const void* ma = (a.geometry != nullptr) ? a.geometry->material.get() : nullptr;
+                         const void* mb = (b.geometry != nullptr) ? b.geometry->material.get() : nullptr;
+                         return ma < mb;
                      });
 
     const auto count = static_cast<std::size_t>(items.end() - first_transparent);
