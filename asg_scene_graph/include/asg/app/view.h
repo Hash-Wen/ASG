@@ -4,6 +4,7 @@
 
 #include <asg/app/camera.h>
 #include <asg/core/copy_op.h>
+#include <asg/animation/animation.h> // v7 `V7.5`：Skeleton（蒙皮）
 #include <asg/nodes/group.h>
 #include <asg/state/light.h>
 
@@ -49,6 +50,15 @@ public:
         }
     }
 
+    // ---- 骨架（v7 `V7.5` 蒙皮）----
+    // 渲染路径（`ModernPath`）在收集期拿到的是 `DrawGeometry::skin`（**下标**）、
+    // 但骨架数据（关节链 + 逆绑定矩阵）来自 glTF 读侧，属于**应用层** ⇒ 挂在 View 上，
+    // 与 `add_light` 同一思路（View 是"渲染所需数据的容器"）。
+    // 顺序必须与 `DrawGeometry::skin` 的语义一致（= glTF `skins[]` 的下标）。
+    void add_skeleton(Skeleton skeleton) { skeletons_.push_back(std::move(skeleton)); }
+    const std::vector<Skeleton>& skeletons() const noexcept { return skeletons_; }
+    std::size_t skeleton_count() const noexcept { return skeletons_.size(); }
+
     const char* class_name() const noexcept override;
 
 protected:
@@ -56,6 +66,7 @@ protected:
 
 private:
     ref_ptr<Camera> camera_;
+    std::vector<Skeleton> skeletons_;
 };
 
 } // namespace asg
