@@ -295,7 +295,9 @@
 
 - `T3` 成立：`JOINTS_0` 原样读入（`gltf_read.cpp:2040-2042`），`Skeleton.joints` 严格按 `skin.joints` 顺序（`:3360-3367`）⇒ **不需要 offset**。
   但两个边角：① 关节若无 TRS 且不是动画目标 ⇒ `nullptr`（要补单位 MT）；② skin 缺 `joints` 时 `skeletons` 下标会**前移**，`DrawGeometry::skin` 会指错骨架 ⇒ 需对齐。
-- `StructuredBuffer<float4x4>` 在 GL 上**无先例**（只有 `float4`/`uint`），而"拼矩阵"退路正撞已知 GL 转置坑 ⇒ **先做最小探针**。
+- ~~`StructuredBuffer<float4x4>` 在 GL 上无先例~~ ⇒ **已决：走「矩阵自由」路线**：SSBO 存 `float4`（每关节 4 行），
+  shader 里用 4 次 `dot` 还原 `M·p`（与 `g_instances` 同一形态，GL 已有先例），**彻底绕开** `float4x4` 的转置坑。
+- 原顾虑（保留记录）："拼矩阵"退路正撞已知 GL 转置坑 ⇒ **先做最小探针**。
 - **门禁有盲区**：四端共用同一份 CPU 求值与 HLSL，任何约定错误（漏乘 `inverse(mesh_world)`、IBM 顺序反、矩阵转置）都"四端一致地错" ⇒ `gpu_anim_diff` 恒绿。
   ⇒ 必须加**绑定姿态恒等门**：`--skin off` 与蒙皮后的绑定姿态**逐像素相同**（1 个开关 + 1 条 `compare_files`，一击命中全部错法）。
 

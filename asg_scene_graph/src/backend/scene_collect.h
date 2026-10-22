@@ -20,6 +20,7 @@
 // geometry_cache 注释）。
 
 #include <algorithm>
+#include <unordered_map>
 #include <vector>
 
 #include <asg/app/view.h>
@@ -358,6 +359,53 @@ inline void collect_light_children(const Group& group, const asg::mat4& parent_w
 }
 
 // 收集整棵场景树的灯（View 本身是 Group 派生，identity 起步）。掩码语义同上（View 自身掩码参与）。
+// v7 `V7.5`：收集**变换节点的世界矩阵**（蒙皮要按关节取）。
+//
+// 为什么是**独立一趟**，而不是塞进 `collect_draw_children`（评审结论）：
+//   ① 递归里会按掩码剪枝 —— "不可见但仍是关节"的节点会被整棵跳过；
+//   ② 实例化展开档把逐实例 TRS 折进了 `world`，关节世界矩阵不含实例 TRS（且蒙皮与实例化 fail-closed）。
+// 开销 = 每帧一次 O(节点数) 遍历；只在"场景里有蒙皮"时才需要调用。
+inline void collect_transform_worlds(const Node& node, const asg::mat4& parent_world,
+                                     std::unordered_map<const MatrixTransform*, asg::mat4>& out,
+                                     Mask traversal_mask)
+{
+    if ((node.mask() & traversal_mask) == 0u)
+    {
+        return;
+    }
+    if (const auto* transform = node.cast<const MatrixTransform>())
+    {
+        const asg::mat4 world = parent_world * transform->matrix;
+        out[transform] = world;
+        for (const auto& child : transform->children())
+        {
+            if (child != nullptr)
+            {
+                collect_transform_worlds(*child, world, out, traversal_mask);
+            }
+        }
+        return;
+    }
+    if (const auto* group = node.cast<const Group>())
+    {
+        for (const auto& child : group->children())
+        {
+            if (child != nullptr)
+            {
+                collect_transform_worlds(*child, parent_world, out, traversal_mask);
+            }
+        }
+    }
+}
+
+inline void collect_transform_worlds(const Group& root,
+                                     std::unordered_map<const MatrixTransform*, asg::mat4>& out,
+                                     Mask traversal_mask = mask_all)
+{
+    out.clear();
+    collect_transform_worlds(root, asg::mat4{}, out, traversal_mask & root.mask());
+}
+
 inline void collect_lights(const Group& root, std::vector<LightInstance>& out, Mask traversal_mask = mask_all)
 {
     out.clear();
