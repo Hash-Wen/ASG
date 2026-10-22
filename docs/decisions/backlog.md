@@ -7,7 +7,22 @@
 
 ---
 
-## 2026-10-22：GL 与三端在**掠射视角**的 IBL 差异（`gpu_two_textures` view1，14.5%）—— **未解决，已定位性质**
+## 2026-10-22：**`MaterialKey` 不含三张 IBL SRV** —— 换环境图后 SRB 不会重绑（潜伏 bug，待修）
+
+**位置**：`modern_pipeline.cpp` 的 `MaterialKey{pso, base, emissive, mr, occlusion, normal, sampler}`
+与 `if (!srb)` 才 `Set` 的分支。
+
+**问题**：三张 IBL（irradiance / prefiltered / BRDF LUT）是**每帧传入**的指针，但不在缓存键里，
+且 `Set` 只在 SRB 新建时执行一次 ⇒ **重新烘焙（换环境图 `--env`）之后，所有已建 SRB 仍绑旧纹理**。
+
+**影响**：换环境不生效（画面还是旧环境）；也让"替换 LUT 再对拍"这类实验**默认失真**
+（本轮判断失误的直接原因之一）。
+
+**修法**：把三张 IBL SRV 纳入 `MaterialKey`（或检测指针变化时重绑）。
+
+---
+
+## 2026-10-22：GL 与三端在**掠射视角**的 IBL 差异（`gpu_two_textures` view1，14.5%）—— **已解决**
 
 **状态**：⏸ 停查（用户决定：先收尾，记录结论）。
 
