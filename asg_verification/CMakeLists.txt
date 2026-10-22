@@ -770,6 +770,14 @@ if(BUILD_TESTING)
                          WILL_FAIL TRUE
                          DEPENDS "gpu_anim_render_t0;gpu_anim_render_t1")
 
+    # v7 `V7.5`：**四端一致性** —— 动画求值在 CPU 侧、四端共用同一份节点矩阵
+    # ⇒ 同一 `--time` 下四端应当逐像素一致（任何一端不同都说明"求值结果没被四端同等消费"）。
+    add_test(NAME gpu_anim_diff
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_anim_asset}
+                     --backends vk,d3d12,d3d11,gl --views 1 --time 1
+                     --out ${_scene_diff_out}/anim-diff)
+    set_tests_properties(gpu_anim_diff PROPERTIES LABELS gpu TIMEOUT 180)
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
