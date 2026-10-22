@@ -81,3 +81,6 @@ Thumbs.db
 # 守门：`asset_tracking_audit`（`cmake/check_assets_tracked.cmake`）会核对"构建要读的源码树文件都已入库"。
 !asg_verification/assets/**/*.obj
 !asg_examples/**/*.obj
+
+# AI 助手的本地记忆/会话目录（不属于工程）
+.workbuddy/
