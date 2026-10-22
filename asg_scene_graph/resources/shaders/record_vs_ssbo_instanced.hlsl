@@ -115,7 +115,12 @@ Texture2D    g_normal_tex;
 SamplerState g_normal_sampler;
 
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。现代三端 `ddy` 与 HLSL 语义一致。
+#ifdef ASG_IS_GL
+// GL：窗口 y 向上且 DG 未对导数补偿 ⇒ ddy 必须整体取反（见 asg_tbn.hlsli 头注释）。
+#define ASG_DDY(v) (-(ddy(v)))
+#else
 #define ASG_DDY(v) ddy(v)
+#endif
 #include "asg_tbn.hlsli"
 
 // 整帧灯参（ABI 冻结面：不得追加/重排）。

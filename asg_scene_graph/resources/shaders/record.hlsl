@@ -104,7 +104,12 @@ SamplerState g_normal_sampler;
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。⚠️ 本 include 之前必须定义 `ASG_DDY`：现代三端
 // （D3D11/D3D12/VK）的 `ddy` 与 HLSL 语义一致 ⇒ 直接 `ddy`；GL 端窗口 y 向上、DG 未补偿
 // ⇒ 那里取反（见 record_ps_gl.hlsl 与 docs/verification/ddx_convention.md）。
+#ifdef ASG_IS_GL
+// GL：窗口 y 向上且 DG 未对导数补偿 ⇒ ddy 必须整体取反（见 asg_tbn.hlsli 头注释）。
+#define ASG_DDY(v) (-(ddy(v)))
+#else
 #define ASG_DDY(v) ddy(v)
+#endif
 #include "asg_tbn.hlsli"
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。

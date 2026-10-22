@@ -33,6 +33,19 @@ namespace asg
 {
 namespace backend
 {
+namespace
+{
+// 前置声明：定义在文件后半（`create_pso` 之前），调用点更早。
+void apply_gl_macros(Diligent::ShaderCreateInfo& ci, bool is_gl);
+} // namespace
+} // namespace backend
+} // namespace asg
+
+
+namespace asg
+{
+namespace backend
+{
 
 namespace
 {
@@ -111,6 +124,7 @@ bool ModernPipeline::create()
     // `Combined texture samplers are required to convert HLSL source to GLSL`）。
     vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     vs_ci.Source = program.vertex_source.c_str();
+    apply_gl_macros(vs_ci, device_->GetDeviceInfo().IsGLDevice());
     vs_ci.EntryPoint = program.vertex_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> vs;
     device_->CreateShader(vs_ci, &vs);
@@ -126,6 +140,7 @@ bool ModernPipeline::create()
     ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
     ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     ps_ci.Source = program.pixel_source.c_str();
+    apply_gl_macros(ps_ci, device_->GetDeviceInfo().IsGLDevice());
     ps_ci.EntryPoint = program.pixel_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> ps;
     device_->CreateShader(ps_ci, &ps);
@@ -164,6 +179,7 @@ bool ModernPipeline::create()
     Diligent::ShaderCreateInfo instanced_vs_ci = vs_ci;
     instanced_vs_ci.Desc.Name = "Modern Instanced VS";
     instanced_vs_ci.Source = instanced_program.vertex_source.c_str();
+    apply_gl_macros(instanced_vs_ci, device_->GetDeviceInfo().IsGLDevice());
     instanced_vs_ci.EntryPoint = instanced_program.vertex_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced;
     device_->CreateShader(instanced_vs_ci, &vs_instanced);
@@ -201,6 +217,7 @@ bool ModernPipeline::create()
     Diligent::ShaderCreateInfo ssbo_vs_ci = vs_ci;
     ssbo_vs_ci.Desc.Name = "Modern SSBO Instanced VS";
     ssbo_vs_ci.Source = ssbo_program.vertex_source.c_str();
+    apply_gl_macros(ssbo_vs_ci, device_->GetDeviceInfo().IsGLDevice());
     ssbo_vs_ci.EntryPoint = ssbo_program.vertex_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_ssbo;
     device_->CreateShader(ssbo_vs_ci, &vs_ssbo);
@@ -282,6 +299,20 @@ bool ModernPipeline::create()
     }
     return true;
 }
+
+namespace
+{
+// v7 `M7`：GL 上 `ddy` 必须整体取反（`asg_tbn.hlsli` 的 `ASG_DDY` 约定）。
+// 以前靠 `Platform::gl` 的加载路径注入，现在 GL 也走现代 shader ⇒ 改用显式宏。
+void apply_gl_macros(Diligent::ShaderCreateInfo& ci, bool is_gl)
+{
+    if (is_gl)
+    {
+        static const Diligent::ShaderMacro k_gl_macro{"ASG_IS_GL", "1"};
+        ci.Macros = Diligent::ShaderMacroArray{&k_gl_macro, 1};
+    }
+}
+} // namespace
 
 Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Diligent::IShader* vs,
                                                                             Diligent::IShader* ps,
@@ -533,6 +564,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     // `Combined texture samplers are required to convert HLSL source to GLSL`）。
     vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         vs_ci.Source = program.vertex_source.c_str();
+        apply_gl_macros(vs_ci, device_->GetDeviceInfo().IsGLDevice());
         vs_ci.EntryPoint = program.vertex_entry.c_str();
         device_->CreateShader(vs_ci, &user_vs);
         if (!user_vs)
@@ -548,6 +580,7 @@ Diligent::IPipelineState* ModernPipeline::pso_for(const std::string& shader_file
     ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
     ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
     ps_ci.Source = program.pixel_source.c_str();
+    apply_gl_macros(ps_ci, device_->GetDeviceInfo().IsGLDevice());
     // 入口名：有 `#pragma fragment` 时取自 pragma，否则按契约约定为 "main"（§2.2）。
     ps_ci.EntryPoint = program.pixel_entry.c_str();
     Diligent::RefCntAutoPtr<Diligent::IShader> user_ps;
@@ -638,6 +671,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
     // `Combined texture samplers are required to convert HLSL source to GLSL`）。
     vs_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         vs_ci.Source = vs_loaded.source.c_str();
+        apply_gl_macros(vs_ci, device_->GetDeviceInfo().IsGLDevice());
         vs_ci.EntryPoint = "main";
         Diligent::RefCntAutoPtr<Diligent::IShader> vs;
         device_->CreateShader(vs_ci, &vs);
@@ -648,6 +682,7 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
         ps_ci.Desc.ShaderType = Diligent::SHADER_TYPE_PIXEL;
         ps_ci.Desc.UseCombinedTextureSamplers = device_->GetDeviceInfo().IsGLDevice() ? Diligent::True : Diligent::False;
         ps_ci.Source = ps_loaded.source.c_str();
+        apply_gl_macros(ps_ci, device_->GetDeviceInfo().IsGLDevice());
         ps_ci.EntryPoint = "main";
         Diligent::RefCntAutoPtr<Diligent::IShader> ps;
         device_->CreateShader(ps_ci, &ps);
