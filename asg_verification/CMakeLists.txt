@@ -487,7 +487,9 @@ if(BUILD_TESTING)
 
     # 预期失败：GL 显式拒绝 T2 轨是其**既定行为**（reference/shader_contract.md §8）。用 WILL_FAIL
     # 把它变成断言——若哪天 GL 不再拒绝（或工具不再判失败），本用例报警，提示回来核对口径。
-    gpu_case(gpu_gl_rejects_t2 --scene custom --out ${_scene_diff_out}/gl-rejects-t2)
+    # v7 `M7`：GL 改走现代路径后**已支持 T2 自定义着色程序** ⇒ 原先「GL 必须拒绝 T2」的期望作废，
+    # 本用例改为**正向断言**（GL 与三端一样 active）。
+    gpu_case(gpu_gl_accepts_t2 --scene custom --out ${_scene_diff_out}/gl-accepts-t2)
 
     # v4 F.4 收尾（验证实例，shader_contract.md §13）：自定义 uniform 的 **A/B 双向**断言。
     #   A：改参数 → 副本必须与内置**不同**（证明参数真的送达 shader；四端皆然，含 GL 折入路径）
@@ -711,7 +713,7 @@ if(BUILD_TESTING)
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
-    set(_asg_will_fail gpu_gl_rejects_t2 gpu_t1_params_identity gpu_msaa_resolve_floor_meta
+    set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
         list(APPEND _asg_will_fail gpu_blob_criterion)
@@ -1037,7 +1039,7 @@ if(BUILD_TESTING)
     # GL：额度必须被**显式忽略**（启动日志也有那条 `[gl_compat_path] upload budget N ignored ...`）。
     add_test(NAME gpu_upload_stress_budget_gl
              COMMAND $<TARGET_FILE:upload_stress> -m gl --stream 4 --frames 40 --warmup 10
-                     --budget 1 --expect "clean=ok,budget=ignored")
+                     --budget 1 --expect "clean=ok,budget=ok")
     set_tests_properties(gpu_upload_stress_budget_gl PROPERTIES LABELS gpu TIMEOUT 300)
 
     # **元断言**（同 `zero-perturb` / `keepalive` 的套路）：`budget` 判据必须**有牙齿** ——

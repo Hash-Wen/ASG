@@ -36,11 +36,27 @@ IBL 烘焙产物（三端均值差 **1e-9**）/ 关闭 mip（`MipLevels=1`，数
   **view1 的 14.5118% / 133741px 完全没变** ❌
   ⇒ **LUT 不是 view1 的原因**。
 
-**结论**：差异 = 掠射角下**亚 1%（8-bit 量化以下）的浮点差**被 IBL/镜面项放大；
-属于不同后端的浮点实现差异，**代码层未找到可修点**。
+**✅ 已解决（2026-10-22，一次改动 + 独立审查纠正了错误结论）**
 
-**待决**：门禁判据（`maxblob ≤ 0.1%`）对这类"掠射放大"是否过严 ——
-建议：正面视角保持严格，掠射视角单设容差，而不是继续追。
+**真因**：GL 的 **IBL immutable 采样器寻址用了 `WRAP`**，而三端的 IBL 采样器是
+`pipeline_->sampler(nullptr)` = `default_sampler_desc()` = **`CLAMP`**
+（老 GL 路径同样是 clamp）。LUT 的查表坐标是 `u = n·v`、`v = roughness`，
+**掠射时 `u → 0`，正是 WRAP 与 CLAMP 唯一分歧的地方**；cubemap 面边界同理。
+⇒ 完美解释"只在 IBL 参与时出现 / 只在掠射视角出现 / 面积恰等于物体面积"。
+
+**修法**（`modern_pipeline.cpp`）：IBL 三张单独用 `ibl_immutable_desc = default_sampler_desc()`
+（clamp），材质那 5 张仍用自己的 desc。
+
+**结果**：`two_quad` view0/view1 双双 **`max=1` PASS**；全量门禁由
+**97/124** 提升到 **124/124**（另两条红是"GL 二等公民"时代的过期断言，已同步更新：
+`gpu_gl_rejects_t2`→`gpu_gl_accepts_t2`；`upload_stress --budget` 的 GL 判据
+`budget=ignored`→`budget=ok`）。
+
+> ⚠️ **记录一次判断失误**：本条曾被我判定为"掠射角浮点放大、不可修"，
+> 依据是"换 CPU BRDF LUT 后 view1 面积不变"。该推理**错**在两点：
+> ① `MaterialKey` 不含三张 IBL SRV，SRB 只在创建时绑一次 ⇒ 换 LUT 的实验可能根本没生效；
+> ② 真正的原因是**采样器的寻址模式**，与 LUT 内容无关。
+> 结论来自一次独立代码审查（逐行核对 immutable 表的构造），而不是继续加探针。
 
 **遗留可选改进**（未合入）：CPU 版 BRDF LUT 能让**现代三端** LUT 同源
 （`max=1`），是与"四端同源"目标一致的独立收益；因对 view1 无效且 GL 仍读不到，

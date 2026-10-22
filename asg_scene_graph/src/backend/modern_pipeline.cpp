@@ -431,6 +431,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     immutable_desc.AddressU = Diligent::TEXTURE_ADDRESS_WRAP;
     immutable_desc.AddressV = Diligent::TEXTURE_ADDRESS_WRAP;
     immutable_desc.AddressW = Diligent::TEXTURE_ADDRESS_WRAP;
+    // IBL 用**默认采样器（clamp）**，与三端的 `ibl_sampler_` 严格一致；材质那份是 WRAP。
+    const Diligent::SamplerDesc ibl_immutable_desc = default_sampler_desc();
     const Diligent::ImmutableSamplerDesc immutable_samplers[] = {
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_base_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_emissive_tex, immutable_desc},
@@ -438,9 +440,14 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex, immutable_desc},
         // IBL 三张也必须挂：GL 忽略运行期采样器 ⇒ 否则环境采样不受控（天空/反射异常）。
-        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance, immutable_desc},
-        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered, immutable_desc},
-        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf, immutable_desc},
+        // ⚠️ **寻址必须是 CLAMP**（不能用材质那份 WRAP）：三端的 IBL 采样器是
+        // `pipeline_->sampler(nullptr)` = `default_sampler_desc()` = **clamp**
+        // （`modern_path.cpp` 的 `ibl_sampler_`），老 GL 路径同样是 clamp。
+        // 用 WRAP 会让 LUT 的 `u = n_dot_v`、cube 的面边界在**掠射角**分叉 ——
+        // 正是"只在掠射视角出现、面积恰等于物体"的现象来源。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance, ibl_immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered, ibl_immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf, ibl_immutable_desc},
     };
     pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
     pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
