@@ -19,6 +19,10 @@ file(GLOB test_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*/*.cpp")
 
 add_executable(asg_tests ${test_sources})
 
+# v7 `V7.5`：单测要读真实 glTF 资产（动画/往返判据）⇒ 把资产根目录注入为编译期常量。
+# 只给测试目标，不进库；路径用 `CMAKE_SOURCE_DIR` 保证从任意构建目录跑都对。
+target_compile_definitions(asg_tests PRIVATE ASG_TEST_ASSET_DIR="${CMAKE_SOURCE_DIR}/asg_verification/assets")
+
 target_link_libraries(asg_tests PRIVATE
     asg::scenegraph
     Catch2::Catch2WithMain
