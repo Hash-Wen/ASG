@@ -329,6 +329,11 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         Diligent::LayoutElement{1, 0, 2, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{2, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
         Diligent::LayoutElement{3, 0, 3, Diligent::VT_FLOAT32, Diligent::False},
+        // v7 `V7.5` 蒙皮：`JOINTS_0`（UINT8×4，**非归一化** ⇒ HLSL `uint4`）+ `WEIGHTS_0`（UNORM8×4）。
+        // 语义编号**必须**是 8/9 —— 4~7 已被下面的逐实例元素占用。
+        // 「非归一化 UINT8 属性四端可用」由 `instancing_probe` 的 P8 实证（`gpu_instancing_*` 门禁）。
+        Diligent::LayoutElement{8, 0, 4, Diligent::VT_UINT8, Diligent::False},
+        Diligent::LayoutElement{9, 0, 4, Diligent::VT_UINT8, Diligent::True},
     };
     // 实例化（v6 `V6.5` 步 2）：**槽 1** 的逐实例率元素 —— T(ATTRIB4) / R(ATTRIB5，四元数) / S(ATTRIB6)
     // + **逐实例颜色(ATTRIB7)**（v6 `V6.5` 之后补）。stride 与 offset **显式给死**（52 / 0 / 12 / 28 / 40）
@@ -494,7 +499,9 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     // 实例化档：槽 0 的四个逐顶点元素 + 槽 1 的四个逐实例率元素（实例缓冲在录制期绑到槽 1）。
     // 合并表是**本函数栈上**的临时 ⇒ 只喂给下面这一次 `CreateGraphicsPipelineState` 即可
     //（DG 的 `InputLayoutDesc` 只存指针，不深拷贝 —— 不能把它存下来）。
-    Diligent::LayoutElement merged_elements[8] = {};
+    // v7 `V7.5`：顶点 6（含蒙皮的 ATTRIB8/9）+ 逐实例 4 = **10** ⇒ 原 `[8]` 会越界。
+    // 上限按"顶点 8 + 实例 4"留余量（后续 morph 还需 +1~2）。
+    Diligent::LayoutElement merged_elements[12] = {};
     const Diligent::LayoutElement* elements = layout_elements;
     Diligent::Uint32 num_elements = sizeof(layout_elements) / sizeof(layout_elements[0]);
     if (instanced)

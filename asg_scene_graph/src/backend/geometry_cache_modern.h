@@ -45,7 +45,10 @@ public:
     // 顶点缓存键：pos/uv/color/normal 四个数据指针。**不含**世界矩阵/材质/纹理 slice
     // —— 这些走 per-draw uniform 槽，故同几何多实例可共享顶点缓冲。
     // ⚠️ **公开**（`M3a` 起）：三段式的 `VertexJob` 要带着它跨「编排器 → worker → 编排器」流转。
-    using VertexBufferKey = std::tuple<const void*, const void*, const void*, const void*>;
+    // v7 `V7.5`：键里**必须**含 joints/weights 两个数组 —— 否则同 pos/uv/color/normal 但蒙皮数据不同的`r
+// 两个几何会**错命中同一顶点缓冲**（改了看不见的哑巴 bug）。
+using VertexBufferKey =
+    std::tuple<const void*, const void*, const void*, const void*, const void*, const void*>;
 
     // 顶点打包的**纯输入**（`M3a`）：值 + 只读观察指针，不含 device、不含缓存状态
     //（现代端不烘矩阵/材质，故字段比 GL 版少得多）。
@@ -59,6 +62,12 @@ public:
         std::uint64_t color_stride = 0;
         const std::uint8_t* normal = nullptr;
         std::uint64_t normal_stride = 0;
+        // v7 `V7.5` 蒙皮源数据（`Vec4Array` 的 float 视图）：nullptr ⇒ 打包成全 0
+        // （零权重 = 不受骨骼影响；非蒙皮几何走另一份 VS，读不到也无害）。
+        const std::uint8_t* joints = nullptr;
+        std::uint64_t joints_stride = 0;
+        const std::uint8_t* weights = nullptr;
+        std::uint64_t weights_stride = 0;
         std::size_t vertex_count = 0;
     };
 

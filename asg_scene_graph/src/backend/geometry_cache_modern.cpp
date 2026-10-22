@@ -117,6 +117,38 @@ std::vector<std::uint8_t> pack_vertices(const GeometryCacheModern::VertexPrepInp
             out_normal[1] = 1.0f;
             out_normal[2] = 0.0f;
         }
+
+        // v7 `V7.5` 蒙皮：`JOINTS_0`（UINT8×4，非归一化）+ `WEIGHTS_0`（UNORM8×4）。
+        // 源是 `Vec4Array`（float 承载）：关节索引 0~255 精确可表示；权重 clamp 到 [0,1] 再 ×255。
+        // 无蒙皮数据 ⇒ 全 0（关节 0 + 零权重；非蒙皮几何走另一份 VS，读不到也无害）。
+        std::uint8_t* out_joints = dst + asg::k_joints_offset;
+        std::uint8_t* out_weights = dst + asg::k_weights_offset;
+        if (in.joints != nullptr)
+        {
+            const auto* src = reinterpret_cast<const float*>(in.joints + i * in.joints_stride);
+            for (int c = 0; c < 4; ++c)
+            {
+                const float v = (src[c] > 0.0f) ? src[c] : 0.0f;
+                out_joints[c] = static_cast<std::uint8_t>(v > 255.0f ? 255.0f : v); // 截断 = 向零取整
+            }
+        }
+        else
+        {
+            std::memset(out_joints, 0, 4);
+        }
+        if (in.weights != nullptr)
+        {
+            const auto* src = reinterpret_cast<const float*>(in.weights + i * in.weights_stride);
+            for (int c = 0; c < 4; ++c)
+            {
+                const float v = (src[c] > 0.0f) ? (src[c] < 1.0f ? src[c] : 1.0f) : 0.0f;
+                out_weights[c] = static_cast<std::uint8_t>(v * 255.0f + 0.5f); // UNORM 编解码对称
+            }
+        }
+        else
+        {
+            std::memset(out_weights, 0, 4);
+        }
     }
     return packed;
 }
@@ -174,8 +206,10 @@ GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry
     Data* uv = geometry.tex_coord_array.get();
     Data* col = geometry.color_array.get();
     Data* nrm = geometry.normal_array.get();
+    Data* joints = geometry.joints_array.get();   // v7 `V7.5` 蒙皮（可空）
+    Data* weights = geometry.weights_array.get();
 
-    const VertexBufferKey key{pos, uv, col, nrm};
+    const VertexBufferKey key{pos, uv, col, nrm, joints, weights};
     auto& cached = vertex_buffers_[key];
     if (cached.buffer)
     {
@@ -207,6 +241,18 @@ GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry
     prep.color_stride = col_ptr ? col->value_size() : 0u; // 期望 12（vec3）
     prep.normal = nrm_ptr;
     prep.normal_stride = nrm_ptr ? nrm->value_size() : 0u; // 期望 12（vec3）
+
+    // v7 `V7.5` 蒙皮：`Vec4Array`（16 B/顶点）。
+    const auto* joints_ptr = (joints != nullptr && joints->data_available())
+        ? static_cast<const std::uint8_t*>(joints->data_pointer())
+        : nullptr;
+    const auto* weights_ptr = (weights != nullptr && weights->data_available())
+        ? static_cast<const std::uint8_t*>(weights->data_pointer())
+        : nullptr;
+    prep.joints = joints_ptr;
+    prep.joints_stride = joints_ptr ? joints->value_size() : 0u; // 期望 16（vec4）
+    prep.weights = weights_ptr;
+    prep.weights_stride = weights_ptr ? weights->value_size() : 0u; // 期望 16（vec4）
     return VertexStage::NeedPrep;
 }
 

@@ -76,7 +76,11 @@ inline constexpr std::uint32_t k_normal_map_offset = 112;
 // —— 顶点缓冲可跨实例共享（缓存键不含矩阵值），材质/变换变化不再触发顶点重打。
 // offset 与上面一致（0/12/20/32），仅无 slice 字段、stride 更小。
 // ---------------------------------------------------------------------------
-inline constexpr std::uint32_t k_modern_vertex_stride = 44;
+// v7 `V7.5` 蒙皮：+ `JOINTS_0`（UINT8×4，4 B，偏移 44）+ `WEIGHTS_0`（UNORM8×4，4 B，偏移 48）
+// ⇒ stride **44 → 52**。属性语义编号必须是 `ATTRIB8`/`ATTRIB9`（`ATTRIB4~7` 已被逐实例元素占用）。
+inline constexpr std::uint32_t k_modern_vertex_stride = 52;
+inline constexpr std::uint32_t k_joints_offset = 44;
+inline constexpr std::uint32_t k_weights_offset = 48;
 
 // 现代端**实例缓冲**（v6 `V6.5` 步 2，路线 A）：逐实例 T(vec3, 12) + R(vec4, 16) + S(vec3, 12)
 // + **颜色(vec3, 12)** = **52 字节**（颜色 v6 `V6.5` 之后补：`colors` 空时打包成 (1,1,1) ⇒ 乘 1
