@@ -9,6 +9,8 @@
 //   - 播放控制（`vsg::AnimationManager`）：第一刀用显式 `time` 驱动
 //   - 循环模式（`vsg::Animation::Mode` 的 REPEAT / FORWARD_AND_BACK）：先端点 clamp（等价 ONCE）
 
+#include <asg/core/inherit.h>
+#include <asg/core/object.h> // v7 `V7.5`：SkeletonData 是可引用对象
 #include <asg/export.h>
 #include <asg/maths/vec3.h>
 #include <asg/maths/vec4.h>
@@ -112,6 +114,14 @@ struct NodeRestPose
     bool from_trs = false;                 // 该节点用 TRS 形态声明（可被动画驱动）
 };
 
+// glTF `skins[i]` 的**可引用对象**（对应 `vsg::JointSampler` / three.js 的 `Skeleton`）。
+//
+// 归属（2026-10-22 定案，对齐主流）：骨架是**模型资产**，由**被蒙皮的节点**（`Group::set_skeleton`）
+// 引用 —— 不是 View/App 的配置。
+//   · VSG：`JointSampler` 在节点构建时按 `gltf_node->skin` 解析并挂到该网格的材质上；
+//   · OSG：`osgAnimation::Skeleton` 是节点，`RigGeometry::setSkeleton()` 引用它；
+//   · three.js：`SkinnedMesh.skeleton` 引用一个 `Skeleton` 数据对象。
+
 // glTF `skins[i]`：关节链 + 逆绑定矩阵（v7 `V7.5` 蒙皮阶段）。
 //
 // `inverse_bind` 保持 **glTF 原样**（每个关节 16 个 float、列主序）——不在解析期转 `mat4`：
@@ -124,6 +134,15 @@ struct Skeleton
     std::size_t joint_count() const noexcept { return joints.size(); }
 };
 
+class SkeletonData : public Inherit<Object, SkeletonData>
+{
+public:
+    Skeleton skeleton; // 关节链 + 逆绑定矩阵（`skin_matrices` 直接消费）
+
+    static ref_ptr<SkeletonData> create() { return ref_ptr<SkeletonData>(new SkeletonData); }
+
+    const char* class_name() const noexcept override { return "SkeletonData"; }
+};
 // `read_gltf` 的可选侧通道：动画 + 绑定信息（v7 `V7.5`）。
 struct AnimationSet
 {
@@ -133,7 +152,7 @@ struct AnimationSet
     std::vector<MatrixTransform*> nodes;
     std::vector<NodeRestPose> rest_poses; // 与 `nodes` 同长、同序
 
-    // glTF `skins[]`（蒙皮阶段；无蒙皮的资产为空）。
+    // glTF `skins[]`（蒙皮阶段；无蒙皮的资产为空）。每个元素同时被对应节点引用（`Group::set_skeleton`）。
     std::vector<Skeleton> skeletons;
 };
 

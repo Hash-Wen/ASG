@@ -189,7 +189,7 @@ const asg::Group* find_skinned_group(const asg::Node& node)
 {
     if (const auto* group = node.cast<const asg::Group>())
     {
-        if (group->has_skin())
+        if (group->has_skeleton())
         {
             return group;
         }
@@ -220,7 +220,9 @@ TEST_CASE("io/gltf 蒙皮：skin 关联挂到节点上", "[io][animation][skin]"
     // glTF 的 skin 是**节点级**：CesiumMan 里恰好一个节点引用 skins[0]。
     const asg::Group* skinned = find_skinned_group(*scene);
     REQUIRE(skinned != nullptr);
-    REQUIRE(skinned->skin() == 0);
+    REQUIRE(skinned->skeleton() != nullptr);
+    // 骨架引用直接带数据（不再是下标）⇒ 关节数可当场校验。
+    REQUIRE(skinned->skeleton()->skeleton.joint_count() == 19u);
 }
 TEST_CASE("animation 蒙皮矩阵：单位骨架 ⇒ 单位矩阵；平移关节 ⇒ 等价平移", "[animation][skin]")
 {

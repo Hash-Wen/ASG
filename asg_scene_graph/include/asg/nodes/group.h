@@ -1,6 +1,7 @@
 #pragma once
 
 #include <asg/core/copy_op.h>
+#include <asg/animation/animation.h> // v7 `V7.5`：SkeletonData（骨架引用，蒙皮）
 #include <asg/export.h>
 #include <asg/nodes/node.h>
 
@@ -92,9 +93,11 @@ public:
     // ---- 蒙皮（v7 `V7.5`）----
     // glTF 的 `skin` 是**节点级**（同一 mesh 可被不同 node 用不同 skin）⇒ 与 bin 同样挂在 Group、
     // 随遍历继承（子树生效，内层覆盖外层）。
-    void set_skin(std::int32_t skin) noexcept { skin_ = skin; }
-    bool has_skin() const noexcept { return skin_ >= 0; }
-    std::int32_t skin() const noexcept { return skin_; }
+    // 持有的是**引用**而非下标（对齐 `vsg::JointSampler`）：
+    // 直接消灭「skin 缺 joints 时下标前移」的错位隐患。
+    void set_skeleton(ref_ptr<SkeletonData> skeleton) noexcept { skeleton_ = std::move(skeleton); }
+    bool has_skeleton() const noexcept { return skeleton_ != nullptr; }
+    const SkeletonData* skeleton() const noexcept { return skeleton_.get(); }
 
 protected:
     // 析构设为 protected（与 Node 一致）：生命周期经 ref_ptr 管理。
@@ -107,8 +110,8 @@ private:
     Children children_;
     std::int32_t render_bin_ = k_no_render_bin;
     float render_bin_value_ = 0.0f;
-    // `-1` = 未设（不占额外标志位）。
-    std::int32_t skin_ = -1;
+    // 骨架引用（空 = 非蒙皮）。
+    ref_ptr<SkeletonData> skeleton_;
 };
 
 } // namespace asg

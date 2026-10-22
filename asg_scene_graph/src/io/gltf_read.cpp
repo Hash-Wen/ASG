@@ -469,6 +469,10 @@ private:
     // 用途：glTF 允许"有 mesh 但没有 TRS"的节点（`InterpolationTest` 的 node 0 就是），
     // 这种节点原本建出来是裸 `Geometry` ⇒ 动画无处可写，要补一个**单位** `MatrixTransform`。
     std::vector<char> anim_target_nodes_;
+    // v7 `V7.5`：节点 → glTF `skin` 下标（`-1` = 无）。
+    // `build()` 期间只记下标（关节节点可能后建）；`build_animation_set()` 里转成 `SkeletonData` 引用挂到节点上。
+    std::vector<std::int32_t> node_skin_;
+    // glTF `skin` 下标（按节点索引）—— uild() 期间记下，`build_animation_set()` 里转成引用。
 
     // v7 `V7.5`：节点索引 → 变换节点 + 静止姿态（由 `build_node` 填充，`build_animation_set` 消费）。
 
@@ -2933,9 +2937,11 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     // 收集期随子树继承，再随绘制项送进渲染路径。
     if (value.HasMember("skin") && value["skin"].IsUint() && node != nullptr)
     {
-        if (auto as_group = node.cast<Group>())
+        // 此时关节节点可能**还没建**（glTF 不保证 node 顺序）⇒ 这里只记下标，
+        // 等 `build_animation_set()`（在 `build()` 之后）把 `SkeletonData` 挂上去。
+        if (index < node_skin_.size())
         {
-            as_group->set_skin(static_cast<std::int32_t>(value["skin"].GetUint()));
+            node_skin_[index] = static_cast<std::int32_t>(value["skin"].GetUint());
         }
         else
         {
@@ -3018,6 +3024,7 @@ ref_ptr<Object> Reader::build()
 
     // v7 `V7.5`：先记下"哪些节点被动画指向" ⇒ `build_node` 据此决定是否补单位变换节点。
     anim_target_nodes_.assign(node_count, 0);
+    node_skin_.assign(node_count, -1);
     if (doc_.HasMember("animations") && doc_["animations"].IsArray())
     {
         for (const auto& animation : doc_["animations"].GetArray())
@@ -3252,9 +3259,14 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     // ⚠️ 顺序：**必须先 build()** 再取动画 —— 节点表（`anim_nodes_` / `anim_rest_`）是在
     // `build_node` 过程中填充的；先取会拿到空表（实测踩过）。
     ref_ptr<Object> root = reader.build();
+
+    // ⚠️ **无条件**执行：`build_animation_set()` 除了返回动画数据，还有一个**副作用** ——
+    // 把 `SkeletonData` 引用挂到声明了 `skin` 的节点上（骨架属于模型，见 `Group::set_skeleton`）。
+    // 若只在调用方要动画时才跑，不传侧通道的读取路径会**丢掉骨架**（实测踩过）。
+    AnimationSet set = reader.build_animation_set();
     if (out_animations != nullptr)
     {
-        *out_animations = reader.build_animation_set();
+        *out_animations = std::move(set);
     }
     return root;
 }
@@ -3346,6 +3358,23 @@ AnimationSet Reader::build_animation_set()
     out.nodes = anim_nodes_;       // 节点索引 → 变换节点（供运行时把通道落到场景图上）
     out.rest_poses = anim_rest_;   // 静止姿态（动画基准值）
 
+    // v7 `V7.5`：把骨架引用挂到**声明了 `skin` 的节点**上（对齐 `vsg::JointSampler` 的归属）。
+    // 放在这里是因为关节节点可能比声明节点后建（glTF 不保证 node 顺序）⇒ 必须等 `build()` 结束。
+    const auto attach_skeletons = [&out, this]() {
+        for (std::size_t node = 0; node < node_skin_.size(); ++node)
+        {
+            const std::int32_t skin = node_skin_[node];
+            if (skin < 0 || node >= anim_nodes_.size() || anim_nodes_[node] == nullptr
+                || static_cast<std::size_t>(skin) >= out.skeletons.size())
+            {
+                continue;
+            }
+            auto data = SkeletonData::create();
+            data->skeleton = out.skeletons[static_cast<std::size_t>(skin)];
+            anim_nodes_[node]->set_skeleton(std::move(data));
+        }
+    };
+
     // v7 `V7.5` 蒙皮阶段：解析 `skins[]`（关节链 + 逆绑定矩阵）。
     // 放在"有无 animations 的早退"**之前** ⇒ 没有动画但有蒙皮的资产也能拿到骨架。
     if (doc_.HasMember("skins") && doc_["skins"].IsArray())
@@ -3378,12 +3407,15 @@ AnimationSet Reader::build_animation_set()
                     warn("read_gltf: skin 的 `inverseBindMatrices` 读不出来 ⇒ 该骨架不参与蒙皮");
                 }
             }
-            if (!skeleton.joints.empty())
-            {
-                out.skeletons.push_back(std::move(skeleton));
-            }
+            // ⚠️ **无条件** push：`node_skin_` 存的是 glTF `skins[]` 的**原始下标**，
+            // 若跳过非法 skin 会让后续下标整体前移（评审指出的错位隐患）。
+            out.skeletons.push_back(std::move(skeleton));
         }
     }
+
+    // 骨架解析完 ⇒ 把引用挂到声明了 `skin` 的节点上（早退前也要执行，无动画的资产同样需要）。
+    attach_skeletons();
+
     if (!doc_.HasMember("animations") || !doc_["animations"].IsArray())
     {
         return out;

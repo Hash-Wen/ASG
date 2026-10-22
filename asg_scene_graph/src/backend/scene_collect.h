@@ -99,7 +99,7 @@ struct DrawGeometry
     float bin_value = 0.0f;
 
     // v7 `V7.5`：所属骨架索引（`-1` = 非蒙皮），同样从祖先 `Group::set_skin` 继承。
-    std::int32_t skin = -1;
+    const SkeletonData* skeleton = nullptr;
 };
 
 // 遍历期的分桶状态（按值在递归中传递 ⇒ 天然成对，不会"压栈未弹"）。
@@ -107,7 +107,7 @@ struct RenderBinState
 {
     std::int32_t bin = 0;
     float value = 0.0f;
-    std::int32_t skin = -1; // v7 `V7.5`：所属骨架（`-1` = 非蒙皮）
+    const SkeletonData* skeleton = nullptr; // v7 `V7.5`：所属骨架（`-1` = 非蒙皮）
 };
 
 // 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省属性 = 单位变换；`ROTATION` 非单位先归一、
@@ -202,7 +202,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
         {
             out[i].instancing = &node;
             // fail-closed：逐实例 TRS 无法表达进关节世界矩阵 ⇒ 蒙皮与实例化**互斥**。
-            out[i].skin = -1;
+            out[i].skeleton = nullptr;
         }
         return;
     }
@@ -217,7 +217,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
         {
             DrawGeometry expanded = item;
             expanded.world = item.world * local;
-            expanded.skin = -1; // fail-closed（同上：实例 TRS 不进关节世界矩阵）
+            expanded.skeleton = nullptr; // fail-closed（同上：实例 TRS 不进关节世界矩阵）
             out.push_back(expanded);
         }
     }
@@ -234,10 +234,10 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         state.bin = group.render_bin();
         state.value = group.render_bin_value();
     }
-    if (group.has_skin())
+    if (group.has_skeleton())
     {
         // v7 `V7.5`：蒙皮同样是**子树继承、内层覆盖外层**（glTF 的 `skin` 是节点级）。
-        state.skin = group.skin();
+        state.skeleton = group.skeleton();
     }
     for (const auto& child : group.children())
     {
@@ -271,7 +271,7 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
             if (geometry->vertex_array && geometry->vertex_array->data_available())
             {
                 out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value,
-                   state.skin});
+                   state.skeleton});
             }
         }
         // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。
