@@ -750,6 +750,26 @@ if(BUILD_TESTING)
     # 分桶场景的四端一致性（应当逐像素一致：排序在 CPU 侧、四端共用）。
     gpu_case(gpu_bins_diff --scene bins --out ${_scene_diff_out}/bins-diff)
 
+    # v7 `V7.5`：**动画确实在动**的判据（Khronos `InterpolationTest`，纯节点 TRS）。
+    # 两张图必须不同；若解析/求值/绑定任一环节坏掉（例如动画写进了另一份场景图），
+    # 两帧会逐字节相同 ⇒ 本用例失败。这就是它的牙齿。
+    set(_anim_asset "${CMAKE_SOURCE_DIR}/asg_verification/assets/InterpolationTest/glTF/InterpolationTest.gltf")
+    add_test(NAME gpu_anim_render_t0
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_anim_asset}
+                     --backends vk --views 1 --time 0 --out ${_scene_diff_out}/anim-t0)
+    add_test(NAME gpu_anim_render_t1
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_anim_asset}
+                     --backends vk --views 1 --time 1 --out ${_scene_diff_out}/anim-t1)
+    add_test(NAME gpu_anim_moves
+             COMMAND ${CMAKE_COMMAND} -E compare_files
+                     ${_scene_diff_out}/anim-t0/toycar_vk.png
+                     ${_scene_diff_out}/anim-t1/toycar_vk.png)
+    set_tests_properties(gpu_anim_render_t0 gpu_anim_render_t1 gpu_anim_moves
+                         PROPERTIES LABELS gpu TIMEOUT 120)
+    set_tests_properties(gpu_anim_moves PROPERTIES
+                         WILL_FAIL TRUE
+                         DEPENDS "gpu_anim_render_t0;gpu_anim_render_t1")
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)

@@ -69,6 +69,7 @@
 #define NOMINMAX
 #endif
 
+#include <asg/animation/animation_player.h> // v7 `V7.5`：动画求值（--time）
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/backend/render_engine.h>
@@ -217,6 +218,8 @@ struct Options
     float env_intensity = 0.2f;
     // v7：平行光强度覆盖（默认 1.1 = 原值）。对齐 DG GLTFViewer 的 3.0 用。
     float dir_intensity = 1.1f;
+    // v7 `V7.5`：动画时间（秒）。0 = 不驱动（既有行为逐位不变）。
+    float time = 0.0f;
 };
 
 // 选项读取已收口到库内 `config::CommandLine`（v6 `V6.16` `C3` 余项）：本文件不再自带
@@ -477,6 +480,15 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
         if (!(opts.env_intensity >= 0.0f))
         {
             asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", *value);
+            return false;
+        }
+    }
+    if (const auto value = command_line.value({"--time"}))
+    {
+        opts.time = static_cast<float>(std::strtod(value->c_str(), nullptr));
+        if (!(opts.time >= 0.0f))
+        {
+            asg::error("[scene_diff] --time must be >= 0 (got '{}')", *value);
             return false;
         }
     }
@@ -1135,6 +1147,9 @@ SceneSetup build_alpha_mask(float aspect, bool mask_panel, float cutoff)
     return setup;
 }
 
+// v7 `V7.5`：当前帧的动画时间（`build_scene_setup` 从选项写入，`build_toycar` 消费）。
+float g_animation_time = 0.0f;
+
 // 场景 ①：ToyCar（glTF，真实资产；emissive 贴图留待 F.2 消费，本步只用 base color）。
 bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 {
@@ -1150,13 +1165,24 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
     // v6「asg × glTF 强绑定」：**glTF 走原生读器**（`GltfReaderWriter`）⇒ 对拍场景与库内测试
     // **同一条读路径**。数据桥（assimp，非 glTF 格式）已整体摘除 ⇒ 本工具只吃 glTF。
     auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
-    auto result = asg::read(model_file, options);
-    if (!result.is_ok())
+    // v7 `V7.5`：`--time` 驱动节点 TRS 动画。
+    // ⚠️ **必须只读一次**：动画的节点指针属于这一份场景图；若先 `asg::read` 再为拿
+    // `AnimationSet` 二次读一遍，动画会写进**另一份**被丢弃的场景图 ⇒ 画面纹丝不动
+    //（实测踩过：t=0 与 t=1 两张图 MD5 完全相同）。
+    asg::AnimationSet animation_set;
+    asg::ref_ptr<asg::Object> object =
+        asg::read_gltf(model_file, {}, g_animation_time > 0.0f ? &animation_set : nullptr);
+    if (object == nullptr)
     {
-        asg::error("[scene_diff] failed to read '{}': {}", model_file.string(), result.status().to_string());
+        asg::error("[scene_diff] failed to read '{}'", model_file.string());
         return false;
     }
-    auto scene = result.value().cast<asg::Node>();
+    if (g_animation_time > 0.0f)
+    {
+        const std::size_t applied = asg::apply_animation(animation_set, g_animation_time);
+        asg::info("[scene_diff] 动画：time={} 秒 ⇒ 应用到 {} 条通道", g_animation_time, applied);
+    }
+    auto scene = object.cast<asg::Node>();
     if (!scene)
     {
         asg::error("[scene_diff] '{}' did not produce a scene node", model_path);
@@ -1666,6 +1692,7 @@ bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out
 
 bool build_scene_setup(const Options& opts, SceneSetup& out)
 {
+    g_animation_time = opts.time;
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "two_quad")
     {

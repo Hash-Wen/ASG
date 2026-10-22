@@ -1,0 +1,227 @@
+#pragma once
+
+// 动画求值器（v7 `V7.5` 步③b）。
+//
+// 对齐 VSG 的 `AnimationSampler::update(double time)`：把一条时间值送进来，
+// 采样所有通道、重组成节点矩阵、写回场景图。**纯 CPU、无渲染依赖** ⇒ 单测可覆盖。
+//
+// 支持三种插值（glTF 规范全集）：
+//   - STEP：取区间左端关键帧；
+//   - LINEAR：分量线性插值，**旋转走 slerp**（规范要求）；
+//   - CUBICSPLINE：Hermite（每关键帧三个槽：in-tangent / 值 / out-tangent）。
+//
+// ⚠️ 只写 **TRS 形态**的节点（`NodeRestPose::from_trs`）；`matrix` 形态无法拆分 T/R/S ⇒ 跳过。
+
+#include <asg/animation/animation.h>
+#include <asg/maths/quat.h>
+// 求值器要写 `MatrixTransform::matrix` ⇒ 需要完整类型（本头只被 .cpp 包含，不进 `io/gltf.h`）。
+#include <asg/nodes/matrix_transform.h>
+#include <asg/maths/transform.h>
+
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+namespace asg
+{
+
+namespace animation_detail
+{
+
+inline float lerp_scalar(float a, float b, float t) noexcept { return a + (b - a) * t; }
+
+// 三次 Hermite（glTF CUBICSPLINE 的标准式）。
+inline float hermite_scalar(float p0, float m0, float p1, float m1, float t) noexcept
+{
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    return (2.0f * t3 - 3.0f * t2 + 1.0f) * p0 + (t3 - 2.0f * t2 + t) * m0 +
+           (-2.0f * t3 + 3.0f * t2) * p1 + (t3 - t2) * m1;
+}
+
+// 四元数球面插值（分量版）。点积为负时翻转，避免绕远路（与 VSG/glTF 约定一致）。
+inline void slerp_quat(const float* a, const float* b, float t, float* out) noexcept
+{
+    float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    float bb[4] = {b[0], b[1], b[2], b[3]};
+    if (d < 0.0f)
+    {
+        d = -d;
+        bb[0] = -bb[0];
+        bb[1] = -bb[1];
+        bb[2] = -bb[2];
+        bb[3] = -bb[3];
+    }
+    if (d > 0.9995f)
+    {
+        // 几乎同向 ⇒ 退化成归一化线性插值（数值更稳）。
+        for (int i = 0; i < 4; ++i)
+        {
+            out[i] = a[i] + (bb[i] - a[i]) * t;
+        }
+    }
+    else
+    {
+        const float theta = std::acos(d);
+        const float sin_theta = std::sin(theta);
+        const float wa = std::sin((1.0f - t) * theta) / sin_theta;
+        const float wb = std::sin(t * theta) / sin_theta;
+        for (int i = 0; i < 4; ++i)
+        {
+            out[i] = a[i] * wa + bb[i] * wb;
+        }
+    }
+    const float len = std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]);
+    if (len > 1e-8f)
+    {
+        for (int i = 0; i < 4; ++i)
+        {
+            out[i] /= len;
+        }
+    }
+}
+
+} // namespace animation_detail
+
+// 把 `set` 里**所有**动画在 `time` 时刻的状态写进场景图。
+//
+// 返回被写入的通道数（0 = 没有任何节点被动过，便于上层判"这个模型到底有没有动画在生效"）。
+inline std::size_t apply_animation(const AnimationSet& set, float time)
+{
+    if (set.animations.empty())
+    {
+        return 0u;
+    }
+
+    // 每帧从**静止姿态**重新起算（不累积）⇒ 同一节点被多条通道（T/R/S）驱动时能正确合并。
+    std::vector<NodeRestPose> poses = set.rest_poses;
+    std::vector<char> touched(poses.size(), 0);
+    std::size_t applied = 0u;
+
+    for (const Animation& animation : set.animations)
+    {
+        for (const AnimationChannel& channel : animation.channels)
+        {
+            if (channel.node >= set.nodes.size() || set.nodes[channel.node] == nullptr)
+            {
+                continue;
+            }
+            if (channel.node >= poses.size() || !poses[channel.node].from_trs)
+            {
+                continue; // `matrix` 形态：没有 T/R/S 可改
+            }
+            if (channel.times.empty() || channel.values.empty())
+            {
+                continue;
+            }
+
+            const std::size_t components = (channel.path == AnimationPath::Rotation) ? 4u : 3u;
+            const std::size_t slots = channel.value_slots();
+            const std::size_t keys = channel.times.size();
+
+            // 端点 clamp（= VSG 的 `ONCE` 一次；循环模式留待后续）。
+            const float t_clamped = (time <= channel.times.front())
+                                        ? channel.times.front()
+                                        : (time >= channel.times.back() ? channel.times.back() : time);
+
+            // 找区间：`times[i] <= t < times[i+1]`；落在末帧时取 i = keys-2（t=1）。
+            std::size_t i = 0u;
+            while (i + 2u < keys && channel.times[i + 1u] <= t_clamped)
+            {
+                ++i;
+            }
+            const std::size_t i1 = (keys > 1u) ? (i + 1u) : i;
+            const float t0 = channel.times[i];
+            const float t1 = channel.times[i1];
+            const float u = (t1 > t0) ? (t_clamped - t0) / (t1 - t0) : 0.0f;
+
+            float value[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+            const auto key_ptr = [&](std::size_t key, std::size_t slot) -> const float* {
+                const std::size_t offset = (key * slots + slot) * components;
+                return channel.values.data() + offset;
+            };
+
+            if (channel.interpolation == AnimationInterpolation::Step)
+            {
+                const float* v = key_ptr(i, 0u);
+                for (std::size_t c = 0; c < components; ++c)
+                {
+                    value[c] = v[c];
+                }
+            }
+            else if (channel.interpolation == AnimationInterpolation::Linear)
+            {
+                const float* v0 = key_ptr(i, 0u);
+                const float* v1 = key_ptr(i1, 0u);
+                if (channel.path == AnimationPath::Rotation)
+                {
+                    animation_detail::slerp_quat(v0, v1, u, value);
+                }
+                else
+                {
+                    for (std::size_t c = 0; c < components; ++c)
+                    {
+                        value[c] = animation_detail::lerp_scalar(v0[c], v1[c], u);
+                    }
+                }
+            }
+            else // CUBICSPLINE：每关键帧三槽（in-tangent / 值 / out-tangent）
+            {
+                const float* p0 = key_ptr(i, 1u);
+                const float* p1 = key_ptr(i1, 1u);
+                const float* m0 = key_ptr(i, 2u); // 左关键帧的 out-tangent
+                const float* m1 = key_ptr(i1, 0u); // 右关键帧的 in-tangent
+                // 切线按区间时长缩放（glTF 规范：tangent 要乘 (t1 - t0)）。
+                const float dt = t1 - t0;
+                for (std::size_t c = 0; c < components; ++c)
+                {
+                    value[c] = animation_detail::hermite_scalar(p0[c], m0[c] * dt, p1[c], m1[c] * dt, u);
+                }
+                if (channel.path == AnimationPath::Rotation)
+                {
+                    const float len = std::sqrt(value[0] * value[0] + value[1] * value[1] +
+                                                value[2] * value[2] + value[3] * value[3]);
+                    if (len > 1e-8f)
+                    {
+                        for (int c = 0; c < 4; ++c)
+                        {
+                            value[c] /= len;
+                        }
+                    }
+                }
+            }
+
+            NodeRestPose& pose = poses[channel.node];
+            switch (channel.path)
+            {
+            case AnimationPath::Translation:
+                pose.translation = vec3{value[0], value[1], value[2]};
+                break;
+            case AnimationPath::Scale:
+                pose.scale = vec3{value[0], value[1], value[2]};
+                break;
+            case AnimationPath::Rotation:
+                pose.rotation = vec4{value[0], value[1], value[2], value[3]};
+                break;
+            }
+            touched[channel.node] = 1;
+            ++applied;
+        }
+    }
+
+    // 统一重组矩阵：`T · R · S`（glTF 的节点变换顺序）。
+    for (std::size_t node = 0; node < touched.size(); ++node)
+    {
+        if (touched[node] == 0 || set.nodes[node] == nullptr)
+        {
+            continue;
+        }
+        const NodeRestPose& pose = poses[node];
+        const quat rotation = normalize(quat{pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w});
+        set.nodes[node]->matrix = translate(pose.translation) * rotate(rotation) * scale(pose.scale);
+    }
+
+    return applied;
+}
+
+} // namespace asg
