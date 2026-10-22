@@ -12,7 +12,10 @@
 // ⚠️ 该资产**不含蒙皮**（纯节点 TRS）——正是第一刀的范围；蒙皮资产（CesiumMan）留到下一阶段。
 // ---------------------------------------------------------------------------
 
+#include <cmath>
 #include <asg/animation/animation.h>
+#include <asg/animation/animation_player.h>
+#include <asg/nodes/matrix_transform.h>
 #include <asg/animation/skinning.h>
 #include <asg/io/gltf.h>
 #include <asg/core/array.h>
@@ -298,4 +301,109 @@ TEST_CASE("animation 蒙皮矩阵：float4 行展开（矩阵自由 SSBO 布局�
     REQUIRE(out[1] == 2.0f);
     REQUIRE(out[2] == 3.0f);
     REQUIRE(out[3] == 1.0f);
+}
+// ---------------------------------------------------------------------------
+// v7 V7.5：**插值数值**正确性（门禁只能证明"在动 + 四端一致"，证明不了"算得对"）
+// ---------------------------------------------------------------------------
+namespace
+{
+// 造一个只驱动 node 0 的平移动画：两个关键帧（t=0 时 x=0，t=1 时 x=10）。
+asg::AnimationSet make_translation_set(asg::AnimationInterpolation interpolation,
+                                       asg::ref_ptr<asg::MatrixTransform> node)
+{
+    asg::AnimationChannel channel;
+    channel.node = 0;
+    channel.path = asg::AnimationPath::Translation;
+    channel.interpolation = interpolation;
+    channel.times = {0.0f, 1.0f};
+    if (interpolation == asg::AnimationInterpolation::CubicSpline)
+    {
+        // 每条关键帧 3 个值：进切线 / 值 / 出切线（切线取 0 ⇒ 中点仍应是 5）。
+        channel.values = {0, 0, 0, 0,  // t=0: m=0, v=0, m=0
+                          0, 10, 0, 0, // t=1: m=0, v=(10,0,0), m=0
+                          0, 0, 0, 0,
+                          0, 0, 0, 0};
+        channel.values.clear();
+        channel.values = {0.0f, 0.0f, 0.0f,  // t=0 进切线
+                          0.0f, 0.0f, 0.0f,  // t=0 值
+                          0.0f, 0.0f, 0.0f,  // t=0 出切线
+                          0.0f, 0.0f, 0.0f,  // t=1 进切线
+                          10.0f, 0.0f, 0.0f, // t=1 值
+                          0.0f, 0.0f, 0.0f}; // t=1 出切线
+    }
+    else
+    {
+        channel.values = {0.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f};
+    }
+
+    asg::Animation animation;
+    animation.name = "test";
+    animation.channels.push_back(std::move(channel));
+
+    asg::AnimationSet set;
+    set.animations.push_back(std::move(animation));
+    set.nodes = {node.get()};
+    set.rest_poses = {asg::NodeRestPose{}};
+    set.rest_poses[0].from_trs = true;
+    return set;
+}
+
+float translation_x(const asg::MatrixTransform& node)
+{
+    return node.matrix[3][0]; // 列主序：第 3 列的 x 分量
+}
+} // namespace
+
+TEST_CASE("animation 求值：LINEAR / STEP / CUBICSPLINE 的数值", "[animation][player]")
+{
+    SECTION("LINEAR：中点 = 5")
+    {
+        auto node = asg::MatrixTransform::create();
+        const asg::AnimationSet set =
+            make_translation_set(asg::AnimationInterpolation::Linear, node);
+        REQUIRE(asg::apply_animation(set, 0.5f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 5.0f) < 1e-4f);
+    }
+
+    SECTION("STEP：中点保持前一关键帧的值 0")
+    {
+        auto node = asg::MatrixTransform::create();
+        const asg::AnimationSet set = make_translation_set(asg::AnimationInterpolation::Step, node);
+        REQUIRE(asg::apply_animation(set, 0.5f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 0.0f) < 1e-4f);
+    }
+
+    SECTION("CUBICSPLINE（切线为 0）：中点 = 5")
+    {
+        auto node = asg::MatrixTransform::create();
+        const asg::AnimationSet set =
+            make_translation_set(asg::AnimationInterpolation::CubicSpline, node);
+        REQUIRE(asg::apply_animation(set, 0.5f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 5.0f) < 1e-4f);
+    }
+
+    SECTION("端点 clamp：t 超出范围不越界、也不外推")
+    {
+        auto node = asg::MatrixTransform::create();
+        const asg::AnimationSet set =
+            make_translation_set(asg::AnimationInterpolation::Linear, node);
+
+        REQUIRE(asg::apply_animation(set, -1.0f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 0.0f) < 1e-4f);
+
+        REQUIRE(asg::apply_animation(set, 2.0f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 10.0f) < 1e-4f);
+    }
+
+    SECTION("每帧从静止姿态重算：先 1.0 再 0.0 必须回到 0（不累积）")
+    {
+        auto node = asg::MatrixTransform::create();
+        const asg::AnimationSet set =
+            make_translation_set(asg::AnimationInterpolation::Linear, node);
+
+        REQUIRE(asg::apply_animation(set, 1.0f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 10.0f) < 1e-4f);
+        REQUIRE(asg::apply_animation(set, 0.0f) == 1u);
+        REQUIRE(std::fabs(translation_x(*node) - 0.0f) < 1e-4f); // 不是 20
+    }
 }
