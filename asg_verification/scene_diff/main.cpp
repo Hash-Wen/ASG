@@ -477,13 +477,18 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
     if (const auto value = command_line.value({"--env-intensity"}))
     {
         opts.env_intensity = static_cast<float>(std::strtod(value->c_str(), nullptr));
+        if (!(opts.env_intensity >= 0.0f))
+        {
+            asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", *value);
+            return false;
+        }
     }
     if (const auto value = command_line.value({"--dir-intensity"}))
     {
         opts.dir_intensity = static_cast<float>(std::strtod(value->c_str(), nullptr));
-        if (!(opts.env_intensity >= 0.0f))
+        if (!(opts.dir_intensity >= 0.0f))
         {
-            asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", *value);
+            asg::error("[scene_diff] --dir-intensity must be >= 0 (got '{}')", *value);
             return false;
         }
     }
