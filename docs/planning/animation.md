@@ -163,3 +163,21 @@
 - glTF：读 nimations（samplers / channels，LINEAR + STEP 两种插值）；
 - 门禁：**同一时间点的四端逐像素一致** + **时间推进后画面必须变化**（同 gpu_bins_bin_has_effect 的"有牙齿"写法）；
 - 写出（A6②）与动画同批做，保证 round-trip。
+---
+
+## 10. 主流对照：VSG 的动画体系（已读源码，2026-10-22）
+
+| VSG 类型 | 位置 | 职责 | 我们第一刀对应 |
+|---|---|---|---|
+| AnimationSampler（抽象 Visitor） | include/vsg/animation/Animation.h:23 | update(double time) / maxTime() —— 按时间采样并**写入场景图对象** | UpdateVisitor |
+| Animation | 同文件 :43 | 名字 + Mode（ONCE/REPEAT/FORWARD_AND_BACK）+ samplers + 时长 | Animation{name, duration, channels} |
+| AnimationGroup（节点） | AnimationGroup.h:23 | 挂一组动画 | 暂挂 Scene/View |
+| AnimationManager | AnimationManager.h:23 | 播放控制 | 暂用 --time <秒> |
+| FindAnimations | FindAnimations.h | 遍历收集 | 解析时直接建表 |
+
+**关键参照**：vsgXchange 的 glTF 加载器**真的读动画**并把它们装进 AnimationGroup
+（.deps/vsgXchange/source/src/gltf/Builder.cpp:2360-2363）⇒ glTF 动画在 VSG 侧是一等公民，
+我们的读写器补齐后与它对等。
+
+**第一刀的范围（有意砍掉的部分）**：播放管理器、循环模式（先端点 clamp，等价 ONCE 一次）。
+这两块都不影响**数据格式**与**采样正确性**，随时可补。
