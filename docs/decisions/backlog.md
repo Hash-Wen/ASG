@@ -7,6 +7,38 @@
 
 ---
 
+## 2026-10-22：**色调映射（Tone Mapping）缺失** —— 应作为独立功能排期
+
+**性质**：**管线缺失的一环**（正确性），不是"画面特效"。
+
+**现状**：`resources/shaders/` 里没有任何 tonemap / ACES / Reinhard / exposure 实现；
+光照结果（线性 HDR）**直接写进 8-bit sRGB 靶**。
+
+**后果**（实测可见）：高光硬裁剪（无滚降）、中间调压平、暗部发闷 —— ToyCar 的
+`Fabric` 资产是 `roughness=1` 的哑光红布，我们渲染出来接近**黑褐色**。
+
+**与 DG 官方 `GLTFViewer` 的差距主要来自这里**：对方开了 tone mapping
+（`Average log lum 0.300 / Middle gray 0.180 / White point 3.000`），并另配
+`light intensity 3.0` / `IBL scale 1.0`。⚠️ 但**不能指望"加上 tonemap 就与示例一致"** ——
+光照强度与 IBL scale 的语义也不同。
+
+**为什么单独排期（不混进 M7）**：
+1. M7 的目标是"GL 与三端一致"，与 tonemap 无关；
+2. tonemap 会改变**所有像素基准**，与 M7 的验收互相干扰；
+3. 它是四端共有的一步，做完反而让跨端对拍更稳（差异不被硬裁剪放大）。
+
+**实施要点**：主 Pass 之后、写最终靶之前加一步 —— 曝光 → tonemap（ACES 近似或 DG 的
+log-average 方案）→ sRGB 编码；参数（曝光 / 中间灰 / 白点）进 `RenderSettings`，
+供 `model_viewer` / `scene_diff` 调节。
+
+**判据**：无逐像素基准（观感项）⇒ 与参考实现在**同参数**下的直方图 + 肉眼对比。
+
+**它不会解释"GL 独有"的任何差异**：tonemap 是四端同一段代码，只改变整体观感。
+（当前 GL 独有残差 ≈ `toycar` 0.71% 面积、`max=47`，且 `--env-intensity 0` 时**归零** ⇒
+只在 IBL 参与时出现，与 tonemap 无关。）
+
+---
+
 ## 2026-10-19：**外部"基建成熟度清单"评审结论**（采纳 / 不采纳 —— 避免重复评估）
 
 **缘起**：外部 AI 给了一份"如何把 ASG 提升为优秀 / 稳定 / 基建级项目"的通用清单（DX / CI / 功能 / 运维）。
