@@ -91,6 +91,18 @@ struct DrawGeometry
     // 可见实例数由 GPU 决定（`instance_data_srv` / `visible_srv` / `args_buffer` 见 `gpu_cull.h`）。
     // 由 `ModernPath` 的预热段产出；GL 路径恒为空（走逐实例属性档）。
     const GpuCullData* gpu_cull = nullptr;
+
+    // v7 `V7.3` 渲染分桶：遍历期从祖先 `Group::set_render_bin` 继承（默认 `(0, 0)`）。
+    // 排序键次序 = **alpha 段 → bin → value → 自然序**（理由见 `nodes/group.h`）。
+    std::int32_t bin = 0;
+    float bin_value = 0.0f;
+};
+
+// 遍历期的分桶状态（按值在递归中传递 ⇒ 天然成对，不会"压栈未弹"）。
+struct RenderBinState
+{
+    std::int32_t bin = 0;
+    float value = 0.0f;
 };
 
 // 第 i 个实例的局部变换 `M_i = T_i · R_i · S_i`（缺省属性 = 单位变换；`ROTATION` 非单位先归一、
@@ -153,8 +165,11 @@ inline asg::vec3 sort_origin(const DrawGeometry& item)
 // `traversal_mask` = **已收窄**的可见性掩码（沿途累乘 `& child->mask()`，语义与
 // `core/inherit.h` 的掩码门同式）。手工递归未经 accept ⇒ 掩码门在此自行施加。
 // `expand_instancing`：实例节点的落法（见 `collect_instancing`）。
+// v7 `V7.3`：`state` = 从祖先 `Group::set_render_bin` 继承来的分桶状态（默认 `(0, 0)`）。
+// 默认参数**只在这里**给（定义处不再重复，否则重载解析会歧义 C2668）。
 inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
-                                  std::vector<DrawGeometry>& out, bool expand_instancing);
+                                  std::vector<DrawGeometry>& out, bool expand_instancing,
+                                  RenderBinState state = {});
 
 // 实例节点（`InstancingNode`）的两种落法 —— 由**消费者能力**决定，收集层不改语义：
 //   · `expand_instancing = false`（现代三端，步 2）：该子树的每个几何收成**一个**绘制项并带上
@@ -200,8 +215,16 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
 }
 
 inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
-                                  std::vector<DrawGeometry>& out, bool expand_instancing)
+                                  std::vector<DrawGeometry>& out, bool expand_instancing,
+                                  RenderBinState state)
 {
+    // v7 `V7.3`：本 Group 若声明了 bin ⇒ **整棵子树整体覆盖**（内层覆盖外层，同 VSG `Layer`）。
+    // 按值传递 ⇒ 不需要显式栈；`InstancingNode` 两次进入本函数也不会漏弹。
+    if (group.has_render_bin())
+    {
+        state.bin = group.render_bin();
+        state.value = group.render_bin_value();
+    }
     for (const auto& child : group.children())
     {
         if (!child)
@@ -216,7 +239,7 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         if (const auto* mt = child->cast<const MatrixTransform>())
         {
             const asg::mat4 child_world = parent_world * mt->matrix;
-            collect_draw_children(*mt, child_world, child_mask, out, expand_instancing);
+            collect_draw_children(*mt, child_world, child_mask, out, expand_instancing, state);
         }
         else if (const auto* instancing = child->cast<const InstancingNode>())
         {
@@ -226,13 +249,13 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         }
         else if (const auto* inner_group = child->cast<const Group>())
         {
-            collect_draw_children(*inner_group, parent_world, child_mask, out, expand_instancing);
+            collect_draw_children(*inner_group, parent_world, child_mask, out, expand_instancing, state);
         }
         else if (const auto* geometry = child->cast<const Geometry>())
         {
             if (geometry->vertex_array && geometry->vertex_array->data_available())
             {
-                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr});
+                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value});
             }
         }
         // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。

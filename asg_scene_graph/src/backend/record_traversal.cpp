@@ -7,6 +7,10 @@
 
 #include <asg/backend/record_traversal.h>
 
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
 #include <asg/maths/mat4.h>
@@ -46,6 +50,82 @@ using namespace Diligent;
 //
 // ⚠️ 排序键 = **视空间到相机的距离**（不是"世界 z"，也不是 ND C 深度）：反深度约定下 NDC 的
 //    大小关系与直觉相反，用距离最不容易搞反，且与投影参数无关。
+// v7 `V7.3` 顺序探针：`ASG_DUMP_DRAW_ORDER=1` 时打印**最终提交序**并自检三条不变量。
+//
+// 为什么用环境变量而不是 CLI：本函数在库内部，`scene_diff` 的选项到不了这里；
+// 环境变量对 `scene_diff` / `model_viewer` / `ctest` 一律有效（与 `ASG_BENCH` 同风格）。
+//
+// 断言（顺序错时**四端会一致地错**，像素对拍永远发现不了 ⇒ 只能靠序列断言）：
+//   ① 不透明项必须全部先于透明项；
+//   ② 同一段内 `bin` 单调不减；
+//   ③ 同一 (段, bin) 内：透明按距离**递减**（远→近）。
+void dump_draw_order(const View& view, const std::vector<backend::DrawGeometry>& items)
+{
+    if (std::getenv("ASG_DUMP_DRAW_ORDER") == nullptr)
+    {
+        return;
+    }
+
+    const std::size_t total = items.size();
+    int violations = 0;
+
+    const Camera* camera = view.camera().get();
+    const mat4 view_matrix = (camera != nullptr) ? camera->view_transform() : mat4{};
+    const auto distance_of = [&](const backend::DrawGeometry& item) {
+        const vec3 view_pos = view_matrix * backend::sort_origin(item);
+        return std::sqrt(view_pos.x * view_pos.x + view_pos.y * view_pos.y + view_pos.z * view_pos.z);
+    };
+
+    bool seen_transparent = false;
+    std::int32_t last_bin = std::numeric_limits<std::int32_t>::min();
+    float last_distance = std::numeric_limits<float>::max();
+    std::size_t opaque = 0;
+    std::size_t transparent = 0;
+
+    for (std::size_t i = 0; i < total; ++i)
+    {
+        const backend::DrawGeometry& item = items[i];
+        const bool blend = item.geometry != nullptr && backend::uses_alpha_blend(*item.geometry);
+        const float distance = blend ? distance_of(item) : 0.0f;
+
+        if (blend)
+        {
+            ++transparent;
+            seen_transparent = true;
+        }
+        else
+        {
+            ++opaque;
+            if (seen_transparent)
+            {
+                ++violations; // ① 不透明项出现在透明之后
+            }
+        }
+
+        if (item.bin < last_bin)
+        {
+            ++violations; // ② bin 回退
+        }
+        if (item.bin != last_bin)
+        {
+            last_distance = std::numeric_limits<float>::max(); // 换 bin ⇒ 距离链重置
+        }
+        if (blend && item.bin == last_bin && distance > last_distance + 1e-4f)
+        {
+            ++violations; // ③ 同 bin 内透明不是远→近
+        }
+        last_bin = item.bin;
+        last_distance = distance;
+
+        std::fprintf(stderr, "[draw-order] %zu bin=%d value=%.3f blend=%d dist=%.3f\n", i,
+                     static_cast<int>(item.bin), static_cast<double>(item.bin_value), blend ? 1 : 0,
+                     static_cast<double>(distance));
+    }
+
+    std::fprintf(stderr, "[draw-order] total=%zu opaque=%zu transparent=%zu violations=%d\n", total,
+                 opaque, transparent, violations);
+}
+
 void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometry>& items)
 {
     const auto is_blend = [](const backend::DrawGeometry& item)
@@ -55,6 +135,17 @@ void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometr
     const auto first_transparent =
         std::stable_partition(items.begin(), items.end(),
                               [&](const backend::DrawGeometry& item) { return !is_blend(item); });
+    // v7 `V7.3`：**不透明段**按 (bin, value) 稳定排序（bin/value 全 0 ⇒ 与既有顺序逐位一致）。
+    // 注意必须在下面那个"透明项不足则早退"之前执行，否则只含 0/1 个透明项的场景会漏排。
+    std::stable_sort(items.begin(), first_transparent,
+                     [](const backend::DrawGeometry& a, const backend::DrawGeometry& b) {
+                         if (a.bin != b.bin)
+                         {
+                             return a.bin < b.bin;
+                         }
+                         return a.bin_value < b.bin_value;
+                     });
+
     const auto count = static_cast<std::size_t>(items.end() - first_transparent);
     if (count < 2)
     {
@@ -63,8 +154,15 @@ void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometr
     const Camera* camera = view.camera().get();
     const mat4 view_matrix = (camera != nullptr) ? camera->view_transform() : mat4{};
 
-    // (距离, 下标) → 由远到近 → 按序重排透明段。
-    std::vector<std::pair<float, std::size_t>> keys;
+    // (bin, 距离, 下标) → **先 bin 升、同 bin 内由远到近** → 按序重排透明段。
+    // v7 `V7.3`：bin 只在**透明段内部**生效（不能跨 alpha 段，见 `nodes/group.h` 注释）。
+    struct TransparentKey
+    {
+        std::int32_t bin = 0;
+        float distance = 0.0f;
+        std::size_t index = 0;
+    };
+    std::vector<TransparentKey> keys;
     keys.reserve(count);
     for (std::size_t i = 0; i < count; ++i)
     {
@@ -73,18 +171,24 @@ void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometr
         // 实例化 = 逐实例平移的聚合中心（一个 draw 覆盖 N 个位置 ⇒ 给它一个原点）。
         const vec3 world_origin = backend::sort_origin(item);
         const vec3 view_pos = view_matrix * world_origin;
-        keys.emplace_back(std::sqrt(view_pos.x * view_pos.x + view_pos.y * view_pos.y +
-                                    view_pos.z * view_pos.z),
-                          i);
+        keys.push_back(TransparentKey{item.bin,
+                                      std::sqrt(view_pos.x * view_pos.x + view_pos.y * view_pos.y +
+                                                view_pos.z * view_pos.z),
+                                      i});
     }
-    std::stable_sort(keys.begin(), keys.end(),
-                     [](const auto& a, const auto& b) { return a.first > b.first; }); // 远 → 近
+    std::stable_sort(keys.begin(), keys.end(), [](const TransparentKey& a, const TransparentKey& b) {
+        if (a.bin != b.bin)
+        {
+            return a.bin < b.bin; // bin 升
+        }
+        return a.distance > b.distance; // 同 bin 内：远 → 近
+    });
 
     std::vector<backend::DrawGeometry> sorted;
     sorted.reserve(count);
     for (const auto& key : keys)
     {
-        sorted.push_back(*(first_transparent + static_cast<std::ptrdiff_t>(key.second)));
+        sorted.push_back(*(first_transparent + static_cast<std::ptrdiff_t>(key.index)));
     }
     std::move(sorted.begin(), sorted.end(), first_transparent);
 }
@@ -219,6 +323,7 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     backend::collect_draw_items(*view, draw_items, mask_all, !impl_->path->supports_instancing());
     // v6 批次 1 步骤 2：透明项排到末尾并按远→近排序（不透明项保持原序 ⇒ 既有场景逐位不变）。
     sort_transparent_to_back(*view, draw_items);
+    dump_draw_order(*view, draw_items); // v7 `V7.3` 顺序探针（`ASG_DUMP_DRAW_ORDER=1` 时生效）
     input.draw_items = &draw_items;
 
     return impl_->path->render_frame(*view, input);

@@ -5,6 +5,8 @@
 #include <asg/nodes/node.h>
 
 #include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace asg
@@ -63,12 +65,41 @@ public:
     // 内容比较（ref_ptr 解引用递归 compare），支撑树级 round-trip 验收。
     int compare(const Object& rhs) const override;
 
+    // ---- 渲染分桶（v7 `V7.3`，对齐 VSG `Layer` / OSG `setRenderBinDetails`）----
+    //
+    // **作用域**：设在本 Group 上 ⇒ 其**整棵子树**继承（遍历时按路径生效，与 `Node::mask`
+    // 同口径：节点被多个父引用时按路径各算一次）。
+    // **继承**：未设 ⇒ 用父级；根上未设 ⇒ `(0, 0)`（= 现有行为，画面逐位不变）。
+    // **覆盖**：内层**整体覆盖**外层（bin 与 value 一起，同 VSG `Layer`）。
+    //
+    // 排序键（**必须**是这个次序，见 `planning/layering.md` §4.5 与独立评审）：
+    //   先分「不透明 / 透明」两段（混合不可交换，且透明 PSO 关深度写），
+    //   段内再 `bin 升 → value 升 → 自然序`。
+    // ⚠️ **不能**让 bin 比 alpha 更粗：否则后一个 bin 的不透明物会把前一 bin 的半透明
+    //    颜色直接覆盖（透明档 `DepthWriteEnable=false`，见 `modern_pipeline.cpp`）。
+    //
+    // ⚠️ 已知边界（本版只做 Group）：裸 `Geometry` 直挂 root 时无法单独分桶 ——
+    //    需要时给它套一个 `Group`。将来若确有需求，再考虑提升到 `Geometry`（**不是** `Node`）。
+    void set_render_bin(std::int32_t bin, float value = 0.0f) noexcept
+    {
+        render_bin_ = bin;
+        render_bin_value_ = value;
+    }
+    bool has_render_bin() const noexcept { return render_bin_ != k_no_render_bin; }
+    std::int32_t render_bin() const noexcept { return render_bin_; }
+    float render_bin_value() const noexcept { return render_bin_value_; }
+
 protected:
     // 析构设为 protected（与 Node 一致）：生命周期经 ref_ptr 管理。
     ~Group() override;
 
 private:
+    // "未设"哨兵：避免额外的 `has_` 标志 ⇒ `int32 + float` 恰好 +8B/Group（无 padding）。
+    static constexpr std::int32_t k_no_render_bin = std::numeric_limits<std::int32_t>::min();
+
     Children children_;
+    std::int32_t render_bin_ = k_no_render_bin;
+    float render_bin_value_ = 0.0f;
 };
 
 } // namespace asg

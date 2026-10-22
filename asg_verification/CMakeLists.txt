@@ -713,7 +713,21 @@ if(BUILD_TESTING)
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
-    set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
+        # v7 `V7.3`：**绘制顺序门禁** —— 断言「不透明全在透明之前 / 段内 bin 单调 / 同 bin 透明远→近」。
+    # 为什么必须专门测：顺序错时**四端会一致地错**（同一份 CPU 排序），像素对拍永远发现不了
+    # （`CMakeLists.txt:524` 早已写明这个盲区）。
+    # 判定来源：`record_traversal.cpp::dump_draw_order` 的自检输出 `violations=N`
+    # （`ASG_DUMP_DRAW_ORDER=1` 时打印；环境变量是因为该函数在库内部，CLI 参数到不了）。
+    add_test(NAME gpu_draw_order
+             COMMAND ${CMAKE_COMMAND} -E env ASG_DUMP_DRAW_ORDER=1
+                     $<TARGET_FILE:scene_diff> --scene alphablend --backends vk --views 1
+                     --out ${_scene_diff_out}/draw-order)
+    set_tests_properties(gpu_draw_order PROPERTIES
+                         LABELS gpu
+                         TIMEOUT 120
+                         PASS_REGULAR_EXPRESSION "draw-order\\] total=[0-9]+ opaque=[0-9]+ transparent=[0-9]+ violations=0")
+
+set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
         list(APPEND _asg_will_fail gpu_blob_criterion)
