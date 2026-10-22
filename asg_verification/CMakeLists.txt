@@ -753,7 +753,9 @@ if(BUILD_TESTING)
     # v7 `V7.5`：**动画确实在动**的判据（Khronos `InterpolationTest`，纯节点 TRS）。
     # 两张图必须不同；若解析/求值/绑定任一环节坏掉（例如动画写进了另一份场景图），
     # 两帧会逐字节相同 ⇒ 本用例失败。这就是它的牙齿。
-    set(_anim_asset "${CMAKE_SOURCE_DIR}/asg_verification/assets/InterpolationTest/glTF/InterpolationTest.gltf")
+    # ⚠️ 用 `CMAKE_CURRENT_SOURCE_DIR`（= 本文件所在仓）：`CMAKE_SOURCE_DIR` 是伞仓根 ⇒ 触发 R1；
+    # `PROJECT_SOURCE_DIR` 在本子仓有自己的 `project()` 时也不对（会多一层目录）。
+    set(_anim_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/InterpolationTest/glTF/InterpolationTest.gltf")
     add_test(NAME gpu_anim_render_t0
              COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_anim_asset}
                      --backends vk --views 1 --time 0 --out ${_scene_diff_out}/anim-t0)
