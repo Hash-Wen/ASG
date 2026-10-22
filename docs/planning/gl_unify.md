@@ -1,6 +1,13 @@
 # GL 路径「去分叉」修复计划（`V7.4` 重定向）
 
-> **状态**：计划（2026-10-20）｜**动代码**｜前置已完成 = `dg_gl_replay_probe`（`C22`/`C23`）
+> **状态**：✅ **收官（2026-10-22，合并入 `main`）**｜原计划（2026-10-20）｜前置已完成 = `dg_gl_replay_probe`（`C22`/`C23`）
+>
+> **收官结果**：GL 恒走 `ModernPath`；`GlCompatPath` / `ScenePipeline` / `TextureBank` **已物理删除**；
+> 属性额度 16→13→6→**4**；全量门禁 **124/124**。
+> 过程中定位并修掉的关键 bug：**GL 忽略运行期采样器**（改 immutable）、
+> **GL 的 `ddy` 需取反**（`ASG_IS_GL` 宏）、**IBL 的 immutable 采样器必须 `CLAMP`**（曾误设 `WRAP`，
+> 这是掠射视角 14.5% 差异的真因）。详见 `docs/decisions/backlog.md` 2026-10-22 条与
+> `docs/troubleshooting/gl_backend.md`「卡住时：独立审查」。
 > **一句话**：旧结论「DG 的 GL 后端不重放 per-draw 状态」**已被实测推翻**，据此分出的
 > `GlCompatPath` / `ModernPath` 双实现**失去技术前提**。本页把"拆掉这条弯路"拆成三档。
 
