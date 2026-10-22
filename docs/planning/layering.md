@@ -180,3 +180,20 @@
 1. 先量化：`record` 占帧时间比例（`ASG_BENCH`）+ PSO/SRB 切换次数；
 2. `gpu_draw_order` 扩展"跨 bin 不交错"的机器断言；
 3. **按视图/命令图并行**（VSG 的做法），而不是按 bin；bin 只作排序单位。
+
+---
+
+## 11. HUD / 层间清深度 —— 决策：**不做，留给独立视图**
+
+**结论**：不给 bin 加"清深度 / 关光照 / 正交"之类的开关。
+
+**理由（主流对照）**：
+- OSG 的 HUD 配方是 **独立 osg::Camera 子图**：ABSOLUTE_RF + setClearMask(GL_DEPTH_BUFFER_BIT) +
+  POST_RENDER + ortho2D（examples/osgdeferred/osgdeferred.cpp 的 createHUDCamera）。
+  注意 OSG **没有** HUDCamera 类，那只是示例里的一个辅助函数。
+- VSG 同理：HUD 属于**独立 CommandGraph**（Viewer.cpp:759/761 的 primary/secondary 图），
+  与 bin 无关。
+- ⇒ **HUD 是"渲染趟 / 视图"层面的东西，不是"排序"层面的**。塞进 bin 会把两个概念耦合。
+
+**将来要做时**：按"多趟渲染"立项（第二视图 + 独立相机 + 独立清深度），
+本页的 bin 只负责**同一趟内的顺序**，不承担视图编排。
