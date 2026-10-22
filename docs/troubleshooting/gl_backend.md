@@ -868,6 +868,24 @@ world 坐标改**逐分量点积** `(dot(r0,p), dot(r1,p), dot(r2,p)) + t`；法
 **同一轮审查还挖出潜伏 bug**：`MaterialKey` 不含三张 IBL SRV ⇒ 换环境图后 SRB 不重绑
 （也解释了"替换 LUT 实验为何无效"）。见 `docs/decisions/backlog.md` 2026-10-22 条目。
 
+---
+
+## 给 `Node`/`Object` 加成员后必须**全量重建**（2026-10-22 实测）
+
+**症状**：编译链接都通过，运行时断言
+
+```
+Assertion failed: !"allocated slot found in freeList",
+file asg_scene_graph\src\core\intrusive_allocator.cpp, line 130
+```
+
+**原因**：`Object`/`Node` 系列走**侵入式分配器**（按类型固定槽尺寸）。给 `View`（继承 `Group`）加一个
+`std::vector<Skeleton>` 成员 ⇒ `sizeof(View)` 变了，但增量编译只重编了"看到新头文件"的部分 TU，
+其余 TU 仍按**旧尺寸**分配/释放 ⇒ 槽尺寸错位 ⇒ freeList 损坏。
+
+**处理**：`cmake --build .build --config Debug --clean-first`（约 90 秒）后恢复全绿。
+**预防**：凡是改 `Object`/`Node`/`Group`/`View` 的**数据成员**，直接全量重建，别信增量。
+
 **反模式**（都真实发生过，别再犯）：
 - 用"改了没变化"直接推出"该项不是原因" —— 先怀疑**实验装置**（SRB 缓存键、绑定时机、编译是否真的完成）；
 - 探针取样太少（"LUT 四端一致"只由 **2 个 texel** 支撑，整表实测差 6.49%）；
