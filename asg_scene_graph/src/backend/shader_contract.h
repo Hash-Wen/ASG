@@ -184,6 +184,8 @@ inline constexpr const char* k_compute_in = "g_in";   // StructuredBuffer（可�
 //   `g_instances` = 实例数据（每实例 3×vec4）· `g_visible` = cull 输出的可见索引。
 inline constexpr const char* k_instance_data = "g_instances";
 inline constexpr const char* k_visible_indices = "g_visible";
+// v7 `V7.5`：蒙皮 VS 的关节矩阵 SSBO（矩阵自由布局：每关节 4 个 float4 = 4 行）。
+inline constexpr const char* k_joint_matrices = "g_joints";
 
 enum class Stage
 {

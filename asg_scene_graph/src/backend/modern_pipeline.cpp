@@ -241,6 +241,51 @@ bool ModernPipeline::create()
         return false;
     }
 
+    // v7 `V7.5` 蒙皮档：单独的 VS（`record_vs_skinned.hlsl`，只提供 `#pragma vertex`）+ 关节矩阵 SSBO。
+    // ⚠️ 新 VS 的加载块**必须自己调** `apply_gl_macros`（GL 的 `ASG_IS_GL` 是逐加载点注入的）。
+    // ⚠️ PSO **建失败不致命**：`pso_skinned_` 为空 ⇒ 调用方回退非蒙皮档（蒙皮模型会显示为绑定姿态，但不会崩）。
+    {
+        const ShaderProgramResult skinned_program =
+            load_shader_program(asg::Path("record_vs_skinned.hlsl"), shader_contract::Platform::modern);
+        if (skinned_program.ok && skinned_program.has_vertex)
+        {
+            Diligent::ShaderCreateInfo skinned_vs_ci = vs_ci;
+            skinned_vs_ci.Desc.Name = "Modern Skinned VS";
+            skinned_vs_ci.Source = skinned_program.vertex_source.c_str();
+            apply_gl_macros(skinned_vs_ci, device_->GetDeviceInfo().IsGLDevice());
+            skinned_vs_ci.EntryPoint = skinned_program.vertex_entry.c_str();
+            Diligent::RefCntAutoPtr<Diligent::IShader> vs_skinned;
+            device_->CreateShader(skinned_vs_ci, &vs_skinned);
+            if (vs_skinned)
+            {
+                vs_skinned_shader_ = vs_skinned;
+                pso_skinned_[0][0] = create_pso(vs_skinned, ps, false, false,
+                                                "Modern PSO skinned (cull back)", false, false, true);
+                pso_skinned_[1][0] = create_pso(vs_skinned, ps, true, false,
+                                                "Modern PSO skinned (double sided)", false, false, true);
+                pso_skinned_[0][1] = create_pso(vs_skinned, ps, false, true,
+                                                "Modern PSO skinned (cull back, blend)", false, false, true);
+                pso_skinned_[1][1] = create_pso(vs_skinned, ps, true, true,
+                                                "Modern PSO skinned (double sided, blend)", false, false,
+                                                true);
+                if (!pso_skinned_[0][0] || !pso_skinned_[1][0] || !pso_skinned_[0][1]
+                    || !pso_skinned_[1][1])
+                {
+                    asg::warn("[modern] skinned PSO creation failed; falling back to non-skinned");
+                }
+            }
+            else
+            {
+                asg::warn("[modern] CreateShader(skinned VS) failed; skinning disabled");
+            }
+        }
+        else
+        {
+            asg::warn("[modern] load record_vs_skinned.hlsl failed: {}",
+                      skinned_program.ok ? "该源必须提供 `#pragma vertex`" : skinned_program.error);
+        }
+    }
+
     // MVP uniform（16 floats，每帧 Map DISCARD）。
     Diligent::BufferDesc mvp_bd;
     mvp_bd.Name = "ModernMVP";
@@ -319,7 +364,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
                                                                             bool double_sided,
                                                                             bool transparent,
                                                                             const char* name, bool instanced,
-                                                                            bool ssbo_instanced)
+                                                                            bool ssbo_instanced,
+                                                                            bool skinned)
 {
     // interleaved 输入布局：单 vertex buffer（BufferSlot=0）+ DG AUTO offset/stride。
     // 现代端只有 4 个属性（pos/uv/color/normal）→ AUTO 得 stride=44、offset=0/12/20/32，
@@ -412,13 +458,23 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     std::vector<Diligent::ShaderResourceVariableDesc> extended_variables;
     const Diligent::ShaderResourceVariableDesc* layout_variables = variables;
     Diligent::Uint32 num_layout_variables = sizeof(variables) / sizeof(variables[0]);
-    if (ssbo_instanced)
+    if (ssbo_instanced || skinned)
     {
         extended_variables.assign(variables, variables + num_layout_variables);
-        extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_instance_data,
-                                      Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
-        extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_visible_indices,
-                                      Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+        if (ssbo_instanced)
+        {
+            extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_instance_data,
+                                          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+            extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_visible_indices,
+                                          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+        }
+        if (skinned)
+        {
+            // v7 `V7.5`：关节矩阵 SSBO —— **只在蒙皮档追加**（基础表里多一个不存在的变量会让 DG 建 PSO 失败）。
+            // DYNAMIC ⇒ 每 draw 换缓冲，**不进 `MaterialKey`** ⇒ SRB 不会因每帧数据膨胀。
+            extended_variables.push_back({Diligent::SHADER_TYPE_VERTEX, shader_contract::k_joint_matrices,
+                                          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC});
+        }
         layout_variables = extended_variables.data();
         num_layout_variables = static_cast<Diligent::Uint32>(extended_variables.size());
     }

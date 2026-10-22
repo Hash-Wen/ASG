@@ -101,6 +101,12 @@ public:
         return pso_instanced_ssbo_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
     }
 
+    // v7 `V7.5`：蒙皮档 PSO（未建或建失败 ⇒ nullptr，调用方必须回退到非蒙皮档）。
+    Diligent::IPipelineState* pso_skinned(bool double_sided, bool transparent = false) const noexcept
+    {
+        return pso_skinned_[double_sided ? 1u : 0u][transparent ? 1u : 0u];
+    }
+
     // SSBO 驱动档的两个 SRB 变量（SHADER_TYPE_VERTEX，DYNAMIC ⇒ 每 draw 可换缓冲）。
     Diligent::IBuffer* mvp_buffer() const noexcept { return mvp_buffer_; }
     Diligent::IBuffer* light_buffer() const noexcept { return light_buffer_; }
@@ -211,7 +217,8 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> create_pso(Diligent::IShader* vs, Diligent::IShader* ps,
                                                                  bool double_sided, bool transparent,
                                                                  const char* name, bool instanced = false,
-                                                                 bool ssbo_instanced = false);
+                                                                 bool ssbo_instanced = false,
+                                                                 bool skinned = false);
 
     // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
     // 见本文件顶部三条约束）。失败返回空。
@@ -228,7 +235,11 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_instanced_[2][2];
     // v7 `V7.2`：**SSBO 驱动**实例化 PSO（无槽 1 元素；逐实例数据走 `g_instances`）。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_instanced_ssbo_[2][2];
+    // v7 `V7.5` 蒙皮（`record_vs_skinned.hlsl` + 关节矩阵 SSBO）。
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_skinned_[2][2];
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_instanced_ssbo_shader_;
+    // v7 `V7.5`：蒙皮 VS（`record_vs_skinned.hlsl`）；为空 = 该端不支持蒙皮 ⇒ 回退非蒙皮档。
+    Diligent::RefCntAutoPtr<Diligent::IShader> vs_skinned_shader_;
     // 内置 VS shader（用户 PS 复用它建 PSO；T2a：用户只写 PS，VS 由 asg 固定提供）。
     Diligent::RefCntAutoPtr<Diligent::IShader> vs_shader_;
     // 内置**实例化** VS（`record_instanced.hlsl` 的 VS 区；PS 与普通档共用同一编译产物）。
