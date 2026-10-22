@@ -237,6 +237,26 @@ void main(in float2 v_pos    : ATTRIB0,
 }
 )";
 
+// VS-E：**非归一化** `uint4` 逐实例属性 —— P8 用（v7 `V7.5` 蒙皮 `JOINTS_0` 的格式前置验证）。
+// ⚠️ 与 VS-A 的区别：属性在 HLSL 里声明成 `uint4`（D3D 侧是 `R8G8B8A8_UINT`、GL 侧需要
+// `glVertexAttribIPointer`/`uvec4`）。若 DG 的 GL 后端没把整型输入转译对，本档会**只 GL 失败**。
+const char* const k_vs_uint_attr = R"(
+struct VSOutput
+{
+    float4 pos   : SV_Position;
+    float4 color : COLOR0;
+};
+
+void main(in float2 v_pos   : ATTRIB0,
+          in float2 i_offset : ATTRIB1,
+          in uint4  i_joint  : ATTRIB2,
+          out VSOutput o)
+{
+    o.pos   = float4(v_pos + i_offset, 0.0, 1.0);
+    o.color = float4(i_joint) / 255.0;
+}
+)";
+
 // VS-B：**纯逐顶点**布局（只有 ATTRIB0），颜色写死 —— P4 用它证明"不含逐实例元素的
 //       另一种布局"能各自建 PSO 并共存。
 const char* const k_vs_plain = R"(
@@ -645,7 +665,10 @@ int run(Backend backend, const std::string& expect, Uint32 num_instances)
     RefCntAutoPtr<IShader> vs_matrix =
         create_shader(device, SHADER_TYPE_VERTEX, "instancing probe VS (matrix slots, 16 attrs)",
                       k_vs_matrix_slot);
-    if (!vs_instanced || !vs_plain || !ps_main || !vs_matrix)
+    // P8 专用 VS：非归一化 uint4 属性（蒙皮 JOINTS_0 的格式前置验证）。
+    RefCntAutoPtr<IShader> vs_uint_attr =
+        create_shader(device, SHADER_TYPE_VERTEX, "instancing probe VS (uint4 attr)", k_vs_uint_attr);
+    if (!vs_instanced || !vs_plain || !ps_main || !vs_matrix || !vs_uint_attr)
     {
         std::printf("[probe] shader creation failed\n");
         return 1;
@@ -672,6 +695,16 @@ int run(Backend backend, const std::string& expect, Uint32 num_instances)
         LayoutElement{1, 1, 2, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, 8,
                       INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
         LayoutElement{2, 2, 4, VT_UINT8, True, LAYOUT_ELEMENT_AUTO_OFFSET, 4,
+                      INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
+    };
+
+    // 布局 C2：与 C 完全相同，但**非归一化**（IsNormalized=false）—— P8 用。
+    const LayoutElement layout_c2[] = {
+        LayoutElement{0, 0, 2, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, 8,
+                      INPUT_ELEMENT_FREQUENCY_PER_VERTEX, 1},
+        LayoutElement{1, 1, 2, VT_FLOAT32, False, LAYOUT_ELEMENT_AUTO_OFFSET, 8,
+                      INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
+        LayoutElement{2, 2, 4, VT_UINT8, False, LAYOUT_ELEMENT_AUTO_OFFSET, 4,
                       INPUT_ELEMENT_FREQUENCY_PER_INSTANCE, 1},
     };
 
@@ -723,6 +756,10 @@ int run(Backend backend, const std::string& expect, Uint32 num_instances)
                             k_rt_format);
     auto pso_c = create_pso(device, "instancing probe PSO C (normalized instance color)", vs_instanced, ps_main,
                             layout_c, 3, k_rt_format);
+    // P8：非归一化整型属性的 PSO（若某端建失败，这条用例会记 false 而不是整体崩）。
+    auto pso_e = create_pso(device, "instancing probe PSO E (non-normalized uint8 attr)", vs_uint_attr, ps_main,
+                            layout_c2, 3, k_rt_format);
+
     // ⚠️ P7 的 PSO **允许建失败**（这正是本档要暴露的事实：GL 的属性上限就是 16，顶格可能被拒）——
     //    故不在此处 `return 1`，而是留到用例里记 `false` 并打印原因（判据"能主动报警"）。
     auto pso_d = create_pso(device, "instancing probe PSO D (16 elements, matrix slots)", vs_matrix, ps_main,
@@ -843,6 +880,25 @@ int run(Backend backend, const std::string& expect, Uint32 num_instances)
 
         measured.emplace_back("P5-normalized-instance-attr",
                               color_present(stat_color(px, 255, 0, 0), 32.0, "red@center (uint8 normalized)"));
+    }
+
+    // --- P8：**非归一化** uint4 逐实例属性（v7 `V7.5` 蒙皮 JOINTS_0 的格式前置验证）------
+    {
+        std::printf("[probe] P8 non-normalized uint4 per-instance attr\n");
+        if (pso_e == nullptr)
+        {
+            measured.emplace_back("P8-non-normalized-uint-attr", false);
+        }
+        else
+        {
+            begin_case(context, targets.rtv);
+            context->SetPipelineState(pso_e);
+            IBuffer* vbs[3] = {vb_quad, inst_p5_off, inst_p5_col};
+            bind_and_draw(context, vbs, 3, ib_quad, k_num_quad_indices, 1);
+            const Pixels px = end_case(context, targets);
+            measured.emplace_back("P8-non-normalized-uint-attr",
+                                  color_present(stat_color(px, 255, 0, 0), 32.0, "red@center (uint8 raw)"));
+        }
     }
 
     // --- P7：**16 个元素顶格** + 逐实例**矩阵整槽**（3 × float4）------------------

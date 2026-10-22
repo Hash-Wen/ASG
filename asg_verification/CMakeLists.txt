@@ -918,7 +918,9 @@ set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
     #   P7  16 个输入属性**顶格**（GL 上限）+ 逐实例**矩阵整槽**（3 × float4）建 PSO 并正确绘制
     #       —— v6 `V6.5` **步 3** 的硬前置：GL 无 per-draw uniform 通道、属性只剩 3 个余量 ⇒
     #       GL 端唯一可行形态 = "CPU 预乘 `parent·T·R·S` 后按 3 个 float4 整槽传下来"（§6 / §7 未测项）。
-    set(_instancing_expect "P1-instance-attrs=ok,P2-instance-rebind=ok,P3-instanced-pso-noninstanced=ok,P4-dual-layout-pso=ok,P5-normalized-instance-attr=ok,P7-matrix-slot-16-attrs=ok")
+    #   P8  **非归一化** `VT_UINT8`（HLSL `uint4`）逐实例属性四端正确 ⇒ v7 `V7.5` 蒙皮
+    #       `JOINTS_0` 的格式定案依据（此前唯一先例是 normalized 档，整型输入路径未验证）。
+    set(_instancing_expect "P1-instance-attrs=ok,P2-instance-rebind=ok,P3-instanced-pso-noninstanced=ok,P4-dual-layout-pso=ok,P5-normalized-instance-attr=ok,P7-matrix-slot-16-attrs=ok,P8-non-normalized-uint-attr=ok")
     foreach(_inst_backend d3d11 d3d12 gl vk)
         add_test(NAME gpu_instancing_${_inst_backend}
                  COMMAND $<TARGET_FILE:instancing_probe> -m ${_inst_backend} --expect ${_instancing_expect})
