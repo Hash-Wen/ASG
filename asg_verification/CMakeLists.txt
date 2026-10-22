@@ -727,6 +727,29 @@ if(BUILD_TESTING)
                          TIMEOUT 120
                          PASS_REGULAR_EXPRESSION "draw-order\\] total=[0-9]+ opaque=[0-9]+ transparent=[0-9]+ violations=0")
 
+    # v7 `V7.3`：**分桶有可见效果**的判据（半透明三盒：混合不可交换 ⇒ 改 bin 画面必变）。
+    #   `bins` = 远/中/近 bin 0/5/10；`bins_swap` = 只把**中间**那个改成 bin 20。
+    # `compare_files` 在两图**不同**时返回非 0 ⇒ 配 `WILL_FAIL` 即"必须不同"；
+    # 若哪天 bin 被静默忽略（两张图相同），本用例会**失败**——这就是它的牙齿。
+    add_test(NAME gpu_bins_render_a
+             COMMAND $<TARGET_FILE:scene_diff> --scene bins --backends vk --views 1
+                     --out ${_scene_diff_out}/bins-a)
+    add_test(NAME gpu_bins_render_b
+             COMMAND $<TARGET_FILE:scene_diff> --scene bins_swap --backends vk --views 1
+                     --out ${_scene_diff_out}/bins-b)
+    add_test(NAME gpu_bins_bin_has_effect
+             COMMAND ${CMAKE_COMMAND} -E compare_files
+                     ${_scene_diff_out}/bins-a/bins_vk.png
+                     ${_scene_diff_out}/bins-b/bins_swap_vk.png)
+    set_tests_properties(gpu_bins_render_a gpu_bins_render_b gpu_bins_bin_has_effect
+                         PROPERTIES LABELS gpu TIMEOUT 120)
+    set_tests_properties(gpu_bins_bin_has_effect PROPERTIES
+                         WILL_FAIL TRUE
+                         DEPENDS "gpu_bins_render_a;gpu_bins_render_b")
+
+    # 分桶场景的四端一致性（应当逐像素一致：排序在 CPU 侧、四端共用）。
+    gpu_case(gpu_bins_diff --scene bins --out ${_scene_diff_out}/bins-diff)
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)

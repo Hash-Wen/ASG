@@ -1247,6 +1247,48 @@ SceneSetup build_materials(float aspect)
     return setup;
 }
 
+// 场景：**渲染分桶的可见效果**（v7 `V7.3`）。
+//
+// 三个**半透明**盒子沿视线由远到近错开、屏幕空间互相重叠。混合不可交换 ⇒ 绘制顺序会改变
+// 最终颜色，所以这是"改 bin 必须看得见"的最小场景（不透明盒子的顺序对结果没有影响，测不出东西）。
+//
+// `swap_mid = true` 时把**中间**那个盒子的 bin 从 5 改成 20（其余完全不变）⇒ 两张图**必须不同**；
+// 若相同 ⇒ bin 没生效（判据见 `gpu_bins_bin_has_effect`）。
+SceneSetup build_bins(float aspect, bool swap_mid)
+{
+    struct BoxSpec
+    {
+        asg::vec3 position;
+        asg::vec4 color;
+        std::int32_t bin;
+    };
+    const BoxSpec boxes[] = {
+        {asg::vec3{-0.55f, 0.0f, -2.0f}, asg::vec4{1.0f, 0.30f, 0.30f, 0.5f}, 0},  // 远
+        {asg::vec3{0.00f, 0.0f, 0.0f}, asg::vec4{0.30f, 1.00f, 0.30f, 0.5f}, 5},   // 中
+        {asg::vec3{0.55f, 0.0f, 2.0f}, asg::vec4{0.30f, 0.50f, 1.00f, 0.5f}, 10},  // 近
+    };
+
+    auto root = asg::Group::create();
+    for (int i = 0; i < 3; ++i)
+    {
+        auto geometry = make_colored_box(boxes[i].color);
+        if (geometry->material != nullptr)
+        {
+            geometry->material->alpha_mode = asg::AlphaMode::Blend; // 半透明 ⇒ 混合不可交换
+        }
+        auto mt = asg::MatrixTransform::create(asg::translate(boxes[i].position));
+        mt->add_child(geometry);
+        // `MatrixTransform : Group` ⇒ 分桶直接挂在物体节点上（整棵子树继承）。
+        mt->set_render_bin((swap_mid && i == 1) ? 20 : boxes[i].bin);
+        root->add_child(mt);
+    }
+
+    SceneSetup setup;
+    setup.scene = root;
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.0f, 0.0f}, 6.0f, aspect, &setup);
+    return setup;
+}
+
 // 场景 ④/⑥：自定义着色程序（v4 F.4b-2 的 T2a / F.4b 的 T2b）——材质挂指定用户 shader 文件。
 // 分轨由**文件自身**决定：含 `#pragma vertex` = T2b（用户 VS + 用户 PS），否则 T2a（内置 VS + 用户 PS）。
 // ⚠️ GL 端**不支持**自定义 shader（会告警并回退内置）→ 该场景请在
@@ -1644,6 +1686,13 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     if (opts.scene == "materials")
     {
         out = build_materials(aspect);
+        return true;
+    }
+    if (opts.scene == "bins" || opts.scene == "bins_swap")
+    {
+        // v7 `V7.3`：半透明三盒 —— `bins` 与 `bins_swap` 只差**中间那个盒子的 bin**（5 vs 20），
+        // 两张图必须不同（`gpu_bins_bin_has_effect`）。用 `ASG_DUMP_DRAW_ORDER=1` 可看提交序。
+        out = build_bins(aspect, opts.scene == "bins_swap");
         return true;
     }
     if (opts.scene == "transform")
