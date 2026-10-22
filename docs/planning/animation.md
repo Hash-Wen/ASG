@@ -185,6 +185,87 @@
 
 ---
 
+## 9.6 蒙皮布局方案（**待审**，2026-10-22）
+
+### 现状事实（已核对）
+
+| 项 | 值 |
+|---|---|
+| 现代路径顶点布局 | **4 属性 AUTO offset，stride 44**（pos/uv/color/normal） |
+| GL 属性额度 | **4 / 16**（`M7` 后实例矩阵走 SSBO、颜色走 `DrawItem`） |
+| `DrawItem` 槽 | **256B 已满**（16×16B），仅剩 spare：`g_surface.zw`、`g_gl_slices.w` |
+| 关节数据 | `Skeleton{joints, inverse_bind}` 已解析（`CesiumMan` 19 关节） |
+| SSBO 先例 | 实例化：`StructuredBuffer` + `SHADER_RESOURCE_BUFFER` 绑定（四端可用，`V7.1` compute 亦证） |
+
+### 方案
+
+| # | 决策 | 选择 | 理由 |
+|---|---|---|---|
+| **S1** | `JOINTS_0` 格式 | **`UINT8×4`（非归一化）** | glTF 允许 `UNSIGNED_BYTE`；关节索引 ≤255 覆盖绝大多数角色；属性只占 **4 B** |
+| **S2** | `WEIGHTS_0` 格式 | **`UNORM8×4`** | glTF 规范允许 `normalized UNSIGNED_BYTE`；4 B；shader 里直接得到 0~1 |
+| **S3** | 顶点布局 | **6 属性，stride 44+8 = 52** | 与既有 4 属性同一套 AUTO offset 机制 |
+| **S4** | 关节矩阵传递 | **`StructuredBuffer<float4x4>`（SSBO）+ 每 draw 的 offset** | 无 64 上限；与实例化 SSBO 同构 |
+| **S5** | offset 放哪 | 复用 `DrawItem` 的 **spare**（`g_surface.zw` 存 `(offset, jointCount)`） | 槽已满；spare 是本仓既定做法 |
+| **S6** | 矩阵算法 | **LBS**：`Σ w_i · (jointWorld_i · inverseBind_i) · pos`，**在世界空间**做（VS 里再乘 `g_world` 的逆？） | 见下方"待定 P1" |
+| **S7** | shader | **新增 `record_vs_skinned.hlsl`**（+ 实例化变体稍后） | 不污染既有 VS；按 PSO 变体选择 |
+| **S8** | 关节矩阵计算位置 | **CPU，收集期一次算完**（动画已在 CPU 侧） | 与"求值在 CPU、四端同源"一致；避免 GPU 再算一遍层次结构 |
+
+### 待审的三个开放问题
+
+| # | 问题 | 候选 |
+|---|---|---|
+| **P1** | 蒙皮在**局部**还是**世界**空间做 | ⓐ VS 里先 `pos_local` → 用 `jointWorld·IBM` 得世界坐标，再交给既有 `g_world`（会重复乘 ⇒ 需改）｜ⓑ CPU 端预乘 `inverse(meshWorld)`，VS 里仍走 `g_world`（**改动最小**） |
+| **P2** | 每 draw 的关节矩阵**如何切片** | ⓐ 每个 skinned mesh 一个 SSBO（简单、绑定频繁）｜ⓑ 全局一个大 buffer + offset（绑定少、需管理生命周期） |
+| **P3** | 无蒙皮物体是否也要绑 | ⓐ 绑定同一张"恒等 1 矩阵"的兜底 buffer（PSO 变体少）｜ⓑ 分 PSO（skinned / non-skinned），避免无谓绑定 |
+
+### 判据（照项目惯例）
+
+| 判据 | 内容 |
+|---|---|
+| **四端一致** | `CesiumMan` 在固定 `--time` 下四端逐像素一致（同 `gpu_anim_diff`） |
+| **确实在蒙皮** | 改 `--time` ⇒ 画面变化（同 `gpu_anim_moves`） |
+| **姿态正确性** | 与"CPU 展开参考"比对：把蒙皮结果在 CPU 上算一遍顶点位置，断言与 GPU 输出在容差内一致（或先只做"顶点包围盒随动画变化"） |
+| **回归** | 无蒙皮资产（ToyCar）逐像素不变 |
+
+### 9.6.1 评审结论（独立 agent 对着代码审，2026-10-22）
+
+**总体**：方案可落地；`S3/S4/S5/S7/S8 + P1ⓑ` 与现有代码同构，可直接做。
+**唯一格式级未知**：`S1`（**非归一化** `UINT8` 顶点属性）**没有任何探针背书** ——
+现有唯一先例是 `instancing_probe` 的 **normalized** `VT_UINT8`（`instancing_probe/main.cpp:668-676`，结论见 `docs/verification/instancing.md:18`）。
+非归一化整型属性在 D3D 是 `R8G8B8A8_UINT`（HLSL `uint4`）、在 GL 要 `glVertexAttribIPointer`+`uvec4`，
+**DG 的 HLSL→GLSL 是否转译未验证** ⇒ 可能"只 GL 错、三端全绿"。**先补探针再落 S1**。
+
+**必须修改的四处（评审指出，我原方案漏了）**
+
+| # | 位置 | 问题 |
+|---|---|---|
+| 1 | `modern_pipeline.cpp:497` `LayoutElement merged_elements[8]` | 现在 4 顶点 + 4 实例 = 8 **正好顶格**；加 2 顶点 ⇒ 10 **越界**。必须扩到 `[12]` |
+| 2 | 属性语义编号 | 实例元素已占 **`ATTRIB4`~`ATTRIB7`** ⇒ 新顶点属性只能用 **`ATTRIB8`/`ATTRIB9`**（否则 shader 拿到错槽字节） |
+| 3 | `geometry_cache_modern.cpp:178` `VertexBufferKey` | 必须加 joints/weights 两个 `Data*`，否则跨网格**错命中缓存** ⇒ "改了没效果"式哑巴 bug |
+| 4 | `modern_pipeline.cpp:405-419` 资源变量追加 | `g_joints` 必须**只在 skinned 时**加入；无条件加会让非 skinned PSO 因"变量在 shader 中不存在"**建失败** |
+
+**同时确认/修正的点**
+
+- `P1ⓑ`（CPU 预乘 `inverse(meshWorld)`）✅ 推荐：`g_world`/`g_mvp`/`ps_output.world` 语义完全不变，PS 零改动。
+  限制要写死：`g_normal` 的逆转置只在 meshWorld 无剪切/非均匀缩放时严格（CesiumMan 近似单位，可接受）。
+- `P2`：**每 mesh 一个 buffer + DYNAMIC 变量**（与 `dg_gl_replay_probe` P6 同构）；"全局 buffer + byteOffset 视图"**无探针背书** ⇒ 不采用。
+  关节数据**不进 `MaterialKey`**（逐帧变），避免重演 IBL 那类"该不该入键"的坑。
+- **buffer 不能用 `USAGE_IMMUTABLE`**（`modern_path.cpp:643` 的实例缓冲是静态的）；关节每帧变 ⇒ `USAGE_DEFAULT + UpdateBuffer`，帧首统一上传。
+- `g_surface.zw` 可用（恒 0），**不要用 `g_gl_slices.w`**（GL 专用，现代三端读不到）。
+- 新 PSO 记得**预热 SRB**（`modern_path.cpp:361-372`），否则 draw 被静默跳过（表现为"模型没了"）。
+- 门禁可复用 `--scene toycar --model <gltf> --time`；CesiumMan 还需在 `asg_verification/assets` 放一份（R2 审计：资产随消费仓自带）。
+
+**据此调整的实施顺序**
+
+| 批 | 内容 | 判据 |
+|---|---|---|
+| **M1** | **探针**：`instancing_probe` 加 `VT_UINT8 IsNormalized=false`，shader 读 `uint4`，四端回读比对 | 四端一致 ⇒ S1 成立；否则回退 `FLOAT32×4`（stride 60） |
+| M2 | 顶点布局 +2 属性（`ATTRIB8/9`）+ 读侧 `JOINTS_0`/`WEIGHTS_0` + 缓存键 | `asg_io` 单测：属性读入正确（字节/反量化） |
+| M3 | CPU 骨架求值（LBS）+ `g_surface.zw` 传 offset/count + `pso_skinned_` + skinned VS | CesiumMan `--time` 变化 ⇒ 画面变化；四端一致 |
+| M4 | 参考比对（CPU LBS 展开 vs GPU） | 需新增 `--dump-vertices`（当前无载体） |
+
+---
+
 ## 10. 主流对照：VSG 的动画体系（已读源码，2026-10-22）
 
 | VSG 类型 | 位置 | 职责 | 我们第一刀对应 |
