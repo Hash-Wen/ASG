@@ -122,8 +122,32 @@ void dump_draw_order(const View& view, const std::vector<backend::DrawGeometry>&
                      static_cast<double>(distance));
     }
 
-    std::fprintf(stderr, "[draw-order] total=%zu opaque=%zu transparent=%zu violations=%d\n", total,
-                 opaque, transparent, violations);
+    // v7 `V7.3` 批 2 的**收益指标**：不透明段相邻项的「材质切换次数」。
+    // 排序把同材质的 draw 聚在一起 ⇒ 这个数应该接近「不同材质数」而不是「draw 数」。
+    // 用材质指针而非 PSO/SRB：收集层拿不到 PSO（见不透明排序的比较器注释），
+    // 但同材质 ⇒ 同 SRB，是同一意图的可用代理。
+    std::size_t material_switches = 0;
+    const void* previous_material = nullptr;
+    bool first_opaque = true;
+    for (std::size_t i = 0; i < total; ++i)
+    {
+        const backend::DrawGeometry& item = items[i];
+        if (item.geometry == nullptr || backend::uses_alpha_blend(*item.geometry))
+        {
+            continue; // 只看不透明段（透明段的键是距离，与材质无关）
+        }
+        const void* material = item.geometry->material.get();
+        if (!first_opaque && material != previous_material)
+        {
+            ++material_switches;
+        }
+        first_opaque = false;
+        previous_material = material;
+    }
+
+    std::fprintf(stderr,
+                 "[draw-order] total=%zu opaque=%zu transparent=%zu violations=%d material_switches=%zu\n",
+                 total, opaque, transparent, violations, material_switches);
 }
 
 void sort_transparent_to_back(const View& view, std::vector<backend::DrawGeometry>& items)
