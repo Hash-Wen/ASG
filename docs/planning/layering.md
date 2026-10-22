@@ -39,6 +39,10 @@
 1. **槽号 = 路径局部 draw 序号**：`draw_item()` 取 `items[first + k]` 与 `slot_data[first + k]`
    （`modern_path.cpp:517-527`）⇒ 任何重排必须让 **`DrawGeometry` 与 `DrawItemData` 同步置换**，
    否则"世界矩阵配错几何"（这类错**四端会一致地错**，对拍发现不了）。
+   **✅ 规避方式（照 DG）**：**不重排原容器**，只排一个 `order[]` 索引数组，绘制时统一用
+   `items[order[k]]` / `slot_data[order[k]]` ⇒ 结构上不可能错配。
+
+1b. **每桶自带排序方向**（照 VSG 的 `SortOrder`）：不透明桶按状态升序、透明桶按距离降序 —— 同一套代码。
 2. **并行按连续区间切块**（`modern_path.cpp:996-998`）⇒ 分桶后必须**按桶边界切**，否则透明顺序被破坏。
 3. **`DrawItem` 槽已满**：payload = 256B = 16×16B，最后一块顶到边界（`draw_item.h:92-110`）；
    仅剩 spare 分量 `g_surface.zw`、`g_gl_slices.w` 三个 float。
@@ -56,6 +60,32 @@
 ⇒ **本页只做 A/B/C 三档，全部限定在 CPU 侧**；送 shader 的需求单独立项。
 
 ---
+
+## 4.5 主流对照（**已读源码**，本页设计据此校正）
+
+### VSG（VulkanSceneGraph）
+
+| 机制 | 实现 |
+|---|---|
+| 分桶 | `vsg::Bin` 节点：`int32_t binNumber` + `SortOrder`（`ASCENDING`/`DESCENDING`），`include/vsg/nodes/Bin.h:33-37` |
+| 桶内排序键 | **单个 `float`**：`_binElements.emplace_back((float)value, index)`，`src/vsg/nodes/Bin.cpp:104` |
+| 排序时机 | 桶 `traverse` 时按 `sortOrder` 选升/降序 `std::sort`（`Bin.cpp:111-120`）⇒ **逐桶独立排序，天然可并行** |
+| 结论 | **"桶号（数据/场景图声明）+ 桶内 float 键 + 每桶排序方向"** —— 与"层标签 + 桶内排序"同构 |
+
+### DG（Hydrogent 渲染器，`HnRenderPass.cpp`）
+
+| 机制 | 实现 |
+|---|---|
+| 不透明排序 | **比较器链**：`pPSO → pMaterial->GetSRB() → pMaterial → entityID`，`HnRenderPass.cpp:1160-1185` |
+| 索引不重排 | 排的是 `m_RenderOrder`（索引数组），`m_DrawList` 原序不动（`:1153-1156`） |
+| 结论 | **"状态优先"的批处理排序** —— 正是本页 B 档要的东西 |
+
+### 对本页设计的校正
+
+1. **排序对象用"索引数组"，不重排原容器**（DG 做法）⇒ 直接消掉 §3.1 的
+   "`items` 与 `slot_data` 错配"风险：排 `order[]`，绘制时 `items[order[k]]`，两边取同一索引。
+2. **每个桶带自己的排序方向**（VSG 的 `SortOrder`）⇒ 不透明桶按状态升序、透明桶按距离**降序**，一个机制两用。
+3. **桶号由场景/视图声明**（VSG 是场景图里的 `Bin` 节点）⇒ 我们对应 **L1-a `Geometry::layer`**，属数据而非策略，符合主流。
 
 ## 5. 层标签从哪来（**待拍板 `L1`**）
 
