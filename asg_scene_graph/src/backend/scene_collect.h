@@ -184,7 +184,8 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
 // 子树的语义 = "这棵子树里**每个**几何都画 N 遍"（与 glTF "一个 mesh 多 primitive 全享同一份
 // 逐实例数据"一致）；嵌套 `InstancingNode` **不组合**（内层覆盖外层，同 VSG 的禁嵌套）。
 inline void collect_instancing(const InstancingNode& node, const asg::mat4& parent_world, Mask traversal_mask,
-                               std::vector<DrawGeometry>& out, bool expand_instancing)
+                               std::vector<DrawGeometry>& out, bool expand_instancing,
+                               RenderBinState state = {})
 {
     const std::uint32_t count = node.instance_count();
     if (count == 0u)
@@ -195,17 +196,19 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
     if (!expand_instancing)
     {
         const std::size_t begin = out.size();
-        collect_draw_children(node, parent_world, traversal_mask, out, false);
+        collect_draw_children(node, parent_world, traversal_mask, out, false, state);
         for (std::size_t i = begin; i < out.size(); ++i)
         {
             out[i].instancing = &node;
+            // fail-closed：逐实例 TRS 无法表达进关节世界矩阵 ⇒ 蒙皮与实例化**互斥**。
+            out[i].skin = -1;
         }
         return;
     }
 
     // 展开档：先按"父级世界矩阵"收一份，再按逐实例 TRS 复制 N 份（实例在**内层** ⇒ 右乘）。
     std::vector<DrawGeometry> inner;
-    collect_draw_children(node, parent_world, traversal_mask, inner, true);
+    collect_draw_children(node, parent_world, traversal_mask, inner, true, state);
     for (std::uint32_t instance = 0; instance < count; ++instance)
     {
         const asg::mat4 local = instance_matrix(node, instance);
@@ -213,6 +216,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
         {
             DrawGeometry expanded = item;
             expanded.world = item.world * local;
+            expanded.skin = -1; // fail-closed（同上：实例 TRS 不进关节世界矩阵）
             out.push_back(expanded);
         }
     }
@@ -254,7 +258,8 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         {
             // ⚠️ 顺序在 `Group` **之前**：`InstancingNode` 也是 `Group` 派生
             //（与 `MatrixTransform` 同为"先具体、后基类"的判定次序）。
-            collect_instancing(*instancing, parent_world, child_mask, out, expand_instancing);
+            // ⚠️ 必须转发 `state`：否则 `InstancingNode` 子树里的几何拿不到 `skin`（评审抓到的真 bug）。
+            collect_instancing(*instancing, parent_world, child_mask, out, expand_instancing, state);
         }
         else if (const auto* inner_group = child->cast<const Group>())
         {

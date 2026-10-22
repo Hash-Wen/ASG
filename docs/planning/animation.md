@@ -266,6 +266,51 @@
 
 ---
 
+## 9.7 M3-c 方案（蒙皮渲染，**待审**，2026-10-22）
+
+**已就位**：`Geometry::joints_array/weights_array`（M2a）、顶点 `ATTRIB8/9`（M2b）、
+`Group::set_skin` → `DrawGeometry::skin`（M3-a）、`skin_matrices()`（M3-b）。
+
+| # | 决策 | 方案 | 理由 |
+|---|---|---|---|
+| **T1** | 关节世界矩阵从哪来 | 每次收集时**顺带记录**遍历到的 `MatrixTransform* → world`（只记骨架里的关节，用指针集合过滤） | 节点无父指针；`collect_draw_children` 里天然有 `parent_world` |
+| **T2** | 关节矩阵怎么传 | **每个（几何, 骨架）一份 SSBO**，`USAGE_DEFAULT + UpdateBuffer`，每 draw `Set` **DYNAMIC 变量** | 与 `dg_gl_replay_probe` P6 同构；DYNAMIC ⇒ **不进 `MaterialKey`**，SRB 不会膨胀 |
+| **T3** | 是否需要 `g_surface.zw` | **不需要**（比原方案更简单）：每网格一份 buffer ⇒ 关节索引可直接索引，**offset 恒 0、count 由 buffer 决定** | 少一处 `DrawItem` 改动与契约变更 |
+| **T4** | PSO 变体 | `pso_skinned_[双面][透明]`（照 `pso_instanced_` 的写法）；`g_joints` **条件加入**变量表 | 无条件加会让非 skinned PSO 因"变量不存在"建失败 |
+| **T5** | shader | 新增 `record_vs_skinned.hlsl`（只换 VS，PS 复用）：`pos = Σ w_i · M_{joint_i} · pos`，之后照旧走 `g_world` | 契约零改动（P1ⓑ） |
+| **T6** | 权重归一 | 若 `Σw` 明显偏离 1（资产不严谨），**shader 内归一** | 避免"整体缩放"式错误 |
+
+### 9.7.1 评审结论（独立 agent 逐行核对，2026-10-22）
+
+**可以照做**；`T2/T3/T4/T5` 与现有 `g_instances`（SSBO + DYNAMIC）逐项同构。但**必须改四处**：
+
+| # | 必改 | 依据 |
+|---|---|---|
+| 1 | **`T1` 的钩子换成"独立一趟"** `collect_transform_worlds(root, map, mask_all)`（形状照 `collect_light_children`），**不要**塞进 `collect_draw_children` 递归 | 递归里的掩码剪枝会把"不可见但仍是关节"的 MT 跳过；且展开档在 `:215` 把实例 TRS 折进 `world`，关节世界矩阵不可能含它 |
+| 2 | **`state` 没转发给 `collect_instancing`**（真 bug，已修） | `InstancingNode` 子树里的几何 `skin` 恒为 `-1` ⇒ 蒙皮静默丢失 |
+| 3 | **上传必须落在"帧首 + 立即 context"段**（`modern_path.cpp:458-460` 之后新增阶段 1f）；`draw_item` 里只允许 `Set` | `draw_item` 在 worker/deferred context 上 |
+| 4 | **蒙皮 PSO 必须预热**（`modern_path.cpp:361-373`）+ `g_joints` 走**条件追加表** | 漏预热 ⇒ `material_srb` 返 nullptr ⇒ draw **静默跳过**（网格消失，不报错） |
+
+**另外三条发现**
+
+- `T3` 成立：`JOINTS_0` 原样读入（`gltf_read.cpp:2040-2042`），`Skeleton.joints` 严格按 `skin.joints` 顺序（`:3360-3367`）⇒ **不需要 offset**。
+  但两个边角：① 关节若无 TRS 且不是动画目标 ⇒ `nullptr`（要补单位 MT）；② skin 缺 `joints` 时 `skeletons` 下标会**前移**，`DrawGeometry::skin` 会指错骨架 ⇒ 需对齐。
+- `StructuredBuffer<float4x4>` 在 GL 上**无先例**（只有 `float4`/`uint`），而"拼矩阵"退路正撞已知 GL 转置坑 ⇒ **先做最小探针**。
+- **门禁有盲区**：四端共用同一份 CPU 求值与 HLSL，任何约定错误（漏乘 `inverse(mesh_world)`、IBM 顺序反、矩阵转置）都"四端一致地错" ⇒ `gpu_anim_diff` 恒绿。
+  ⇒ 必须加**绑定姿态恒等门**：`--skin off` 与蒙皮后的绑定姿态**逐像素相同**（1 个开关 + 1 条 `compare_files`，一击命中全部错法）。
+
+---
+
+**待审问题**
+
+1. `T1` 的钩子放哪最稳（`collect_draw_children` 里加参数 vs 单独一趟遍历）？实例化/嵌套变换下会不会漏？
+2. `T3` 的推断对不对：每网格一份 buffer 后，**真的**不需要 offset 吗？（glTF 的 `JOINTS_0` 是 skin 的 joint 列表索引）
+3. 新 shader 文件如何注册（`shader_loader` 的 ABI 表 / 资源拷贝）？`ASG_IS_GL` 宏是否需要注入 VS？
+4. PSO 预热路径（`modern_path.cpp` 的 prewarm）需要加什么？
+5. 门禁：CesiumMan 固定 `--time` 下四端一致 + 改 `--time` 画面变化；是否需要"CPU 展开参考"？
+
+---
+
 ## 10. 主流对照：VSG 的动画体系（已读源码，2026-10-22）
 
 | VSG 类型 | 位置 | 职责 | 我们第一刀对应 |
