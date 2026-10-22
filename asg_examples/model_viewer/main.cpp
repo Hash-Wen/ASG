@@ -23,6 +23,7 @@
 // 相对路径按「**先 exe 目录、再 CWD**」解析 ⇒ 在任意工作目录下启动都能读到默认资产
 // （同 asg_verification/scene_diff 的 build_toycar）。
 
+#include <asg/animation/animation_player.h> // v7 `V7.5`：动画求值
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
 #include <asg/app/trackball.h>
@@ -63,6 +64,16 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+namespace
+{
+// v7 `V7.5`：动画状态（`main` 读入、渲染循环消费）。
+// 用文件级变量是为了不把 `AnimationSet` 穿过既有的 `run` 签名。
+} // namespace (前向)
+
+asg::AnimationSet g_animation_set;
+float g_anim_duration = 0.0f;
+asg::time_point g_anim_start{};
 
 namespace
 {
@@ -176,7 +187,6 @@ bool collect_bounds(const asg::Node& node, asg::vec3& mn, asg::vec3& mx)
 }
 
 } // namespace
-
 namespace
 {
 
@@ -321,6 +331,16 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
             break;
         }
 
+        // v7 `V7.5`：有动画就按墙钟时间推进（循环播放），每帧重算节点矩阵。
+        if (g_anim_duration > 0.0f && g_anim_start.time_since_epoch().count() != 0)
+        {
+            const double elapsed =
+                std::chrono::duration_cast<std::chrono::duration<double>>(asg::clock::now() - g_anim_start)
+                    .count();
+            const float t = static_cast<float>(std::fmod(elapsed, static_cast<double>(g_anim_duration)));
+            asg::apply_animation(g_animation_set, t);
+        }
+
         // 渲染所有窗口，并按窗口各自统计 fps（每 0.5s 刷到对应标题栏）。
         for (auto& qw : windows)
         {
@@ -408,15 +428,28 @@ int main(int argc, char* argv[])
     }
     else
     {
-        auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
-        auto result = asg::read(model_file, options);
-        if (!result.is_ok())
+        // v7 `V7.5`：用 `read_gltf` 的侧通道一并取动画（**只读一次** —— 动画的节点指针属于
+        // 这一份场景图；二次读取会写到另一份被丢弃的图上，画面纹丝不动）。
+        g_animation_set = {};
+        asg::ref_ptr<asg::Object> loaded = asg::read_gltf(model_file, {}, &g_animation_set);
+        if (loaded == nullptr)
         {
-            asg::error("[model_viewer] failed to load '{}': {}", model_file.string(), result.status().to_string());
+            asg::error("[model_viewer] failed to load '{}'", model_file.string());
             return 1;
         }
-        // result.value() 是 ref_ptr<Object>，向下转型为 Node。
-        scene = result.value().cast<asg::Node>();
+        scene = loaded.cast<asg::Node>();
+
+        // 动画时长 = 各条动画的最大 `duration()`；>0 才开始播放。
+        for (const asg::Animation& animation : g_animation_set.animations)
+        {
+            g_anim_duration = std::max(g_anim_duration, animation.duration());
+        }
+        if (g_anim_duration > 0.0f)
+        {
+            g_anim_start = asg::clock::now();
+            asg::info("[model_viewer] 动画：{} 条，时长 {:.2f} 秒（循环播放）", g_animation_set.animations.size(),
+                      g_anim_duration);
+        }
         if (!scene)
         {
             asg::error("[model_viewer] '{}' did not produce a scene node", model_file.string());
