@@ -165,6 +165,26 @@
 - 写出（A6②）与动画同批做，保证 round-trip。
 ---
 
+## 9.5 **第一刀（TRS 动画）已落地（2026-10-22）**
+
+| 交付物 | 位置 |
+|---|---|
+| 数据层 | `include/asg/animation/animation.h`（`Animation` / `AnimationChannel` / 三种插值 / `AnimationSet` / `NodeRestPose`） |
+| 解析 | `io/gltf_read.cpp`：`Reader::build_animation_set()` + `read_float_accessor()`（时间轴是 FLOAT SCALAR，`build_accessor` 会拒绝 ⇒ 单独实现） |
+| 求值 | `include/asg/animation/animation_player.h`：`apply_animation(set, time)`（STEP / LINEAR / CUBICSPLINE；旋转 slerp） |
+| 绑定 | glTF 节点索引 → `MatrixTransform*` + 静止 T/R/S；**无 TRS 的节点自动补单位变换**（`InterpolationTest` 的 node 0） |
+| CLI | `scene_diff --time <秒>`；`model_viewer` 按墙钟**循环播放** |
+| 门禁 | `asg_io`（解析+绑定单测）、`gpu_anim_render_t0/_t1`、**`gpu_anim_moves`（两帧必须不同）**、**`gpu_anim_diff`（四端逐像素一致）** |
+
+**踩过的两个"哑巴 bug"**（都会表现为"改了没效果"）：
+1. **二次读取**：先 `asg::read` 拿场景、再为取动画读一遍 ⇒ 动画写进**被丢弃的那份场景图**（两帧图 MD5 相同）。
+   ⇒ 必须**只读一次**，用 `read_gltf(..., &AnimationSet)` 的侧通道。
+2. **漏改头文件签名**：`.cpp` 改成 `AnimationSet*`、`.h` 仍是 `std::vector<Animation>*` ⇒ 链接期"未解析的外部符号"。
+
+**下一刀（未做）**：skinning（`JOINTS_0`/`WEIGHTS_0` + 关节矩阵 SSBO + skinned VS），资产用 `CesiumMan`。
+
+---
+
 ## 10. 主流对照：VSG 的动画体系（已读源码，2026-10-22）
 
 | VSG 类型 | 位置 | 职责 | 我们第一刀对应 |
