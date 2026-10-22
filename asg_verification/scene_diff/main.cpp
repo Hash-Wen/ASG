@@ -141,8 +141,6 @@ struct Options
     // v7 `V7.2`：GPU 剔除（`RenderSettings::gpu_cull`）。GL 端不采纳（自动走属性档），
     // 因此本开关下"现代端 GPU 剔除 vs GL 属性档"的逐像素对拍**正是**该能力的判据。
     bool gpu_cull = false;
-    // v7 `M7` 诊断：`--gl-modern` ⇒ GL 也走现代路径（见 `RenderSettings::gl_modern_path`）。
-    bool gl_modern = false;
     // v7 `C27`：`--scene two_quad` 专用 —— 强制**单面**材质，用于验证"后端是否真的按 PSO 剔除背面"。
     // 判据：背面视角（`--views 2` 的第 2 个视角）与双面版本的 PNG 必须**不同**；相同 ⇒ 剔除没生效。
     bool single_sided = false;
@@ -330,7 +328,6 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
         std::max(command_line.value(static_cast<std::int64_t>(opts.sample_count), {"--msaa"}), std::int64_t{1}));
     // v7 `V7.2`：GPU 剔除开关（现代三端；GL 自动走属性档）。
     opts.gpu_cull = command_line.has({"--gpu-cull"});
-    opts.gl_modern = command_line.has({"--gl-modern"});
     // v7 `C27`：仅 `two_quad` 有意义（其它场景不受影响）。
     opts.single_sided = command_line.has({"--single-sided"});
     opts.modern_tol = static_cast<int>(
@@ -2503,7 +2500,7 @@ int main(int argc, char* argv[])
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
         // v6 V6.16（X6）：设置走配置链的 `"render"` 段（`Settings::set` = 整段替换该层）。
         auto render_settings = asg::Settings::create();
-        render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count, .gpu_cull = opts.gpu_cull, .gl_modern_path = opts.gl_modern});
+        render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count, .gpu_cull = opts.gpu_cull});
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
                                                  static_cast<uint32_t>(opts.worker_threads), render_settings))
         {

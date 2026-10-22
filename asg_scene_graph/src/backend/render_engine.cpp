@@ -249,8 +249,6 @@ struct RenderEngine::Impl
     // 下发时机同 `upload_budget_per_frame_`：`initialize*` 早于 `create_*` ⇒ 装配 DgContext 时读到生效值。
     bool gpu_cull_ = false;
 
-    // v7 `M7` 诊断开关（`RenderSettings::gl_modern_path`；默认 false）：GL 也走现代路径。
-    bool gl_modern_ = false;
 
     // v7 `C20`：**生效**的每帧 bench 统计开关（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。
     bool bench_ = false;
@@ -656,7 +654,6 @@ struct RenderEngine::Impl
         // ⚠️ 已知差异：天空/地平线（见 `docs/decisions/backlog.md` 2026-10-20 条），
         //    由用户在四端对比中定位后修复。
         dg_context.legacy_gl = false;
-        (void)gl_modern_; // 设置项保留兼容（GL 恒走现代路径后不再需要）
         // 固定靶：传**地址**（不拷贝）—— 靶结构由本 Impl 持有（`fixed_target_`），resize 时就地
         // 改写即可让 RecordTraversal 看到新靶，无需任何更新入口。
         dg_context.fixed_target = fixed_target;
@@ -793,7 +790,6 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
-        impl_->gl_modern_ = settings_block.gl_modern_path;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;
@@ -919,7 +915,6 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
-        impl_->gl_modern_ = settings_block.gl_modern_path;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;

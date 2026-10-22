@@ -77,11 +77,7 @@ struct ASG_API RenderSettings
     //    （`dg_gl_replay_probe` P1~P4 四端全 ok，见 `gl_backend.md` §8.3/§8.5 顶部）。
     bool gpu_cull = false;
 
-    // v7 `M7` **诊断开关（勿在生产使用）**：让 GL 也走现代路径（`ModernPath`），
-    // 用于验证「GL 能否跑现代实现」。默认 false = GL 走 `GlCompatPath`。
-    // ⚠️ M7 未完成，打开后 GL 画面与三端**尚不完全一致**，仅供排查。
-    //    用法：`scene_diff --gl-modern --scene two_quad --backends vk,gl`
-    bool gl_modern_path = false;
+    // v7 `M7`：`gl_modern_path` 已删除 —— GL 恒走 `ModernPath`，无需开关。
 
     // **每帧提交耗时统计**（原 `ASG_BENCH` 环境变量，v7 `C20` 收进配置块）：开启后渲染路径按
     // 帧统计"渲染提交主体"的 CPU 耗时（不含 vsync/Present）并打日志。默认 `false` = 零开销。
