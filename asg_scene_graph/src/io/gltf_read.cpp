@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 #include <asg/io/gltf.h>
+#include <asg/animation/animation.h>
 
 #include <asg/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
 #include <asg/core/array.h>
@@ -451,7 +452,16 @@ public:
 
     ref_ptr<Object> build();
 
+    // v7 `V7.5` 步②：解析 `animations[]`（节点 TRS 关键帧）。**与几何解耦**：
+    // 失败只影响动画（返回空表），绝不让整个文件读取失败。
+    std::vector<Animation> build_animations();
+
 private:
+    // 读一个 **FLOAT** accessor 并展平到 `out`（动画专用）。
+    // 为什么不复用 `build_accessor`：后者的 `SCALAR` 只服务**索引**，且显式拒绝 FLOAT SCALAR
+    //（见 `build_accessor` 里那条 warn）——动画的时间轴恰恰是 FLOAT SCALAR。
+    bool read_float_accessor(rapidjson::SizeType index, std::size_t components, std::vector<float>& out);
+
     // `keep_vec4`：逐实例 `ROTATION`（`EXT_mesh_gpu_instancing`）是 `VEC4` 且**四个分量全都要**
     // ⇒ 该通道显式放行（顶点色"只取前三分量"的口径不适用它）；默认 `false` ⇒ 既有行为逐位不变。
     ref_ptr<Data> build_accessor(rapidjson::SizeType index, bool keep_vec4 = false);
@@ -2973,7 +2983,8 @@ ref_ptr<Object> Reader::build()
 
 } // namespace
 
-ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options)
+ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
+                          std::vector<Animation>* out_animations)
 {
     std::string json_text;
     std::vector<std::uint8_t> bin_chunk;
@@ -3106,7 +3117,195 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options)
     }
 
     Reader reader(std::move(doc), std::move(buffers), file_path(filename), options);
+    if (out_animations != nullptr)
+    {
+        *out_animations = reader.build_animations(); // v7 `V7.5`：与几何同一遍读取
+    }
     return reader.build();
+}
+
+// ===== v7 `V7.5` 步②：动画解析（节点 TRS）=====
+
+bool Reader::read_float_accessor(rapidjson::SizeType index, std::size_t components, std::vector<float>& out)
+{
+    if (!doc_.HasMember("accessors") || index >= doc_["accessors"].Size())
+    {
+        warn("read_gltf: 动画 accessor {} 越界", index);
+        return false;
+    }
+    const rapidjson::Value& accessor = doc_["accessors"][index];
+    if (!accessor.IsObject() || !accessor.HasMember("componentType") || !accessor.HasMember("type") ||
+        !accessor.HasMember("count"))
+    {
+        warn("read_gltf: 动画 accessor {} 缺 `componentType` / `type` / `count`", index);
+        return false;
+    }
+    // 动画数据必须是 FLOAT（规范允许量化，但我们只支持最常见的 FLOAT，其余 warn + 跳过该通道）。
+    if (accessor["componentType"].GetInt() != 5126)
+    {
+        warn("read_gltf: 动画 accessor {} 不是 FLOAT（componentType={}）⇒ 跳过", index,
+             accessor["componentType"].GetInt());
+        return false;
+    }
+    const std::string type = accessor["type"].GetString();
+    const std::size_t comps = type == "SCALAR"   ? 1u
+                              : type == "VEC2"   ? 2u
+                              : type == "VEC3"   ? 3u
+                              : type == "VEC4"   ? 4u
+                                                 : 0u;
+    if (comps != components)
+    {
+        warn("read_gltf: 动画 accessor {} 的分量数 {} 与期望 {} 不符 ⇒ 跳过", index, comps, components);
+        return false;
+    }
+    const std::size_t count = accessor["count"].GetUint();
+    out.assign(count * comps, 0.0f);
+    if (count == 0u)
+    {
+        return true;
+    }
+    if (!accessor.HasMember("bufferView"))
+    {
+        // 无 `bufferView` 只合法于 `sparse`（我们未实现）⇒ 保持全零并 warn。
+        warn("read_gltf: 动画 accessor {} 无 `bufferView`（sparse 未实现）⇒ 视为全零", index);
+        return true;
+    }
+
+    const std::uint8_t* payload = nullptr;
+    std::size_t payload_size = 0;
+    if (!view_payload(accessor["bufferView"].GetUint(), "animation", payload, payload_size))
+    {
+        return false;
+    }
+
+    const std::size_t element = comps * sizeof(float);
+    // `byteStride` 在 glTF 里挂在 **bufferView** 上（紧凑则缺省）。
+    std::size_t stride = element;
+    const rapidjson::Value& views = doc_["bufferViews"];
+    const rapidjson::SizeType view_index = accessor["bufferView"].GetUint();
+    if (view_index < views.Size() && views[view_index].IsObject() && views[view_index].HasMember("byteStride"))
+    {
+        stride = views[view_index]["byteStride"].GetUint();
+    }
+    const std::size_t offset = accessor.HasMember("byteOffset") ? accessor["byteOffset"].GetUint() : 0u;
+    const std::size_t need = (count - 1u) * stride + element;
+    if (offset + need > payload_size)
+    {
+        warn("read_gltf: 动画 accessor {} 越界（需要 {} 字节，视图只有 {}）", index, offset + need,
+             payload_size);
+        return false;
+    }
+
+    const std::uint8_t* src = payload + offset;
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        std::memcpy(out.data() + i * comps, src + i * stride, element);
+    }
+    return true;
+}
+
+std::vector<Animation> Reader::build_animations()
+{
+    std::vector<Animation> out;
+    if (!doc_.HasMember("animations") || !doc_["animations"].IsArray())
+    {
+        return out;
+    }
+
+    for (const auto& node : doc_["animations"].GetArray())
+    {
+        if (!node.IsObject() || !node.HasMember("channels") || !node.HasMember("samplers"))
+        {
+            continue;
+        }
+        const rapidjson::Value& channels = node["channels"];
+        const rapidjson::Value& samplers = node["samplers"];
+        if (!channels.IsArray() || !samplers.IsArray())
+        {
+            continue;
+        }
+
+        Animation animation;
+        if (node.HasMember("name") && node["name"].IsString())
+        {
+            animation.name = node["name"].GetString();
+        }
+
+        for (const auto& channel : channels.GetArray())
+        {
+            if (!channel.IsObject() || !channel.HasMember("sampler") || !channel.HasMember("target"))
+            {
+                continue;
+            }
+            const rapidjson::Value& target = channel["target"];
+            if (!target.IsObject() || !target.HasMember("node") || !target.HasMember("path"))
+            {
+                continue; // `node` 缺省 = 作用于所有骨骼（蒙皮阶段再支持）⇒ 本刀跳过
+            }
+
+            AnimationChannel out_channel;
+            out_channel.node = target["node"].GetUint();
+            const std::string path = target["path"].GetString();
+            if (path == "translation")
+            {
+                out_channel.path = AnimationPath::Translation;
+            }
+            else if (path == "rotation")
+            {
+                out_channel.path = AnimationPath::Rotation;
+            }
+            else if (path == "scale")
+            {
+                out_channel.path = AnimationPath::Scale;
+            }
+            else
+            {
+                continue; // `weights`（morph）不在本刀范围
+            }
+
+            const rapidjson::SizeType sampler_index = channel["sampler"].GetUint();
+            if (sampler_index >= samplers.Size() || !samplers[sampler_index].IsObject())
+            {
+                continue;
+            }
+            const rapidjson::Value& sampler = samplers[sampler_index];
+            if (!sampler.HasMember("input") || !sampler.HasMember("output"))
+            {
+                continue;
+            }
+
+            if (sampler.HasMember("interpolation") && sampler["interpolation"].IsString())
+            {
+                const std::string interp = sampler["interpolation"].GetString();
+                out_channel.interpolation = interp == "STEP"           ? AnimationInterpolation::Step
+                                            : interp == "CUBICSPLINE" ? AnimationInterpolation::CubicSpline
+                                                                      : AnimationInterpolation::Linear;
+            }
+
+            // 输入 = 时间轴（SCALAR float）；输出 = 值（T/S 是 VEC3，R 是 VEC4）。
+            const std::size_t comps = (out_channel.path == AnimationPath::Rotation) ? 4u : 3u;
+            if (!read_float_accessor(sampler["input"].GetUint(), 1u, out_channel.times))
+            {
+                continue;
+            }
+            if (!read_float_accessor(sampler["output"].GetUint(), comps, out_channel.values))
+            {
+                continue;
+            }
+            animation.channels.push_back(std::move(out_channel));
+        }
+
+        if (!animation.channels.empty())
+        {
+            out.push_back(std::move(animation));
+        }
+    }
+
+    if (!out.empty())
+    {
+        info("read_gltf: 读了 {} 条动画", out.size());
+    }
+    return out;
 }
 
 } // namespace asg

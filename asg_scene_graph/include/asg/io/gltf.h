@@ -79,6 +79,7 @@
 
 #include <asg/core/object.h>
 #include <asg/core/ref_ptr.h>
+#include <asg/animation/animation.h>
 #include <asg/export.h>
 #include <asg/io/path.h>
 
@@ -226,6 +227,9 @@ ASG_API bool write_gltf(const ref_ptr<Object>& root,
 // ⚠️ 插件通道（`asg::read` ⇒ `GltfReaderWriter`）：`ReaderWriter::read` 只带 `asg::IoOptions`
 //    （io 运行配置），故读侧配置由**插件成员**携带（`GltfReaderWriter::set_read_options`）——
 //    与写侧的 `set_write_options` 同一口径（对抗审查 HIGH-002 的闭合方案）。
-ASG_API ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options = {});
+// `out_animations`（v7 `V7.5` 步②，**可选侧通道**）：非空时把 `animations[]` 一并解析出来。
+// 默认 nullptr ⇒ 既有调用方行为与二进制逐位不变（不会多解析任何东西）。
+ASG_API ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options = {},
+                                  std::vector<Animation>* out_animations = nullptr);
 
 } // namespace asg
