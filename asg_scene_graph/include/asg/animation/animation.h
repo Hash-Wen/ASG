@@ -13,12 +13,18 @@
 #include <asg/maths/vec3.h>
 #include <asg/maths/vec4.h>
 
+
 #include <cstddef>
 #include <string>
 #include <vector>
 
 namespace asg
 {
+
+// 前向声明：这里只需要指针 ⇒ **不要** include `nodes/matrix_transform.h`。
+// 原因：`io/gltf.h` 会 include 本头文件，而 `gltf_read.cpp` 已经很大；
+// 把整条节点头链拉进来会让它在 Debug 下编译卡死（实测 CPU 停住不动）。
+class MatrixTransform;
 
 // glTF `animations[].samplers[].interpolation`（规范只有这三种，缺省 = LINEAR）。
 enum class AnimationInterpolation
@@ -93,5 +99,27 @@ inline float Animation::duration() const noexcept
     }
     return max_time;
 }
+
+// 一个 glTF 节点的**静止姿态**（= 动画的基准值）。
+// 为什么需要它：动画只给"变化量"，每帧要 **基准 TRS ⊕ 采样值** 重新合成矩阵；
+// 若节点是 `matrix` 形态（glTF 允许二选一），我们没有 T/R/S 可改 ⇒ `from_trs=false`，
+// 对这类节点的动画通道**跳过并告警**（不静默出错）。
+struct NodeRestPose
+{
+    vec3 translation{0.0f, 0.0f, 0.0f};
+    vec4 rotation{0.0f, 0.0f, 0.0f, 1.0f}; // 四元数 xyzw
+    vec3 scale{1.0f, 1.0f, 1.0f};
+    bool from_trs = false;                 // 该节点用 TRS 形态声明（可被动画驱动）
+};
+
+// `read_gltf` 的可选侧通道：动画 + 绑定信息（v7 `V7.5`）。
+struct AnimationSet
+{
+    std::vector<Animation> animations;
+
+    // 下标 = **glTF 节点索引**；`nullptr` = 该索引不是变换节点（或不存在）。
+    std::vector<MatrixTransform*> nodes;
+    std::vector<NodeRestPose> rest_poses; // 与 `nodes` 同长、同序
+};
 
 } // namespace asg

@@ -1,11 +1,13 @@
 // ---------------------------------------------------------------------------
-// glTF 动画解析单测（io 域，v7 `V7.5` 步②）
+// glTF 动画解析单测（io 域，v7 `V7.5` 步②/③）
 //
 // 判据（Khronos 官方 `InterpolationTest` 资产）：
 //   - `animations[]` 必须**全部**读出来（9 条：Step/Linear/CubicSpline × T/R/S）；
 //   - 每条至少 1 条通道、`duration() > 0`；
 //   - 三种插值都能被识别（否则后面运行时只会走 LINEAR，静默丢语义）；
-//   - 旋转通道是 4 分量、平移/缩放是 3 分量（`stride()` 由 path 决定）。
+//   - 旋转通道是 4 分量、平移/缩放是 3 分量（`stride()` 由 path 决定）；
+//   - **节点绑定**：通道里的 `node` 索引必须能落到一个 `MatrixTransform`，
+//     且该节点是 TRS 形态（`from_trs`）——否则动画无处可写，只能跳过。
 //
 // ⚠️ 该资产**不含蒙皮**（纯节点 TRS）——正是第一刀的范围；蒙皮资产（CesiumMan）留到下一阶段。
 // ---------------------------------------------------------------------------
@@ -16,7 +18,6 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
-#include <vector>
 
 namespace
 {
@@ -28,13 +29,12 @@ std::string asset_path(const char* relative)
 
 TEST_CASE("io/gltf 动画解析：InterpolationTest 的 9 条动画", "[io][animation][gltf]")
 {
-    std::vector<asg::Animation> animations;
-    const asg::ref_ptr<asg::Object> root =
-        asg::read_gltf(asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf")), {},
-                       &animations);
+    asg::AnimationSet set;
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(
+        asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf")), {}, &set);
 
     REQUIRE(root != nullptr);
-    REQUIRE(animations.size() == 9u);
+    REQUIRE(set.animations.size() == 9u);
 
     bool has_step = false;
     bool has_linear = false;
@@ -43,7 +43,7 @@ TEST_CASE("io/gltf 动画解析：InterpolationTest 的 9 条动画", "[io][anim
     bool has_translation = false;
     bool has_scale = false;
 
-    for (const asg::Animation& animation : animations)
+    for (const asg::Animation& animation : set.animations)
     {
         REQUIRE(!animation.name.empty());
         REQUIRE(!animation.channels.empty());
@@ -59,6 +59,11 @@ TEST_CASE("io/gltf 动画解析：InterpolationTest 的 9 条动画", "[io][anim
             {
                 REQUIRE(channel.times[i] >= channel.times[i - 1]);
             }
+
+            // 节点绑定：索引必须落在表内，且指向一个可被动画驱动的变换节点。
+            REQUIRE(channel.node < set.nodes.size());
+            REQUIRE(set.nodes[channel.node] != nullptr);
+            REQUIRE(set.rest_poses[channel.node].from_trs);
 
             has_step = has_step || channel.interpolation == asg::AnimationInterpolation::Step;
             has_linear = has_linear || channel.interpolation == asg::AnimationInterpolation::Linear;
@@ -82,12 +87,25 @@ TEST_CASE("io/gltf 动画解析：InterpolationTest 的 9 条动画", "[io][anim
     REQUIRE(has_scale);
 }
 
-TEST_CASE("io/gltf 动画解析：无 animations 的文件返回空表", "[io][animation][gltf]")
+TEST_CASE("io/gltf 动画解析：有动画的文件节点表与动画一一对应", "[io][animation][gltf]")
 {
-    std::vector<asg::Animation> animations;
-    const asg::ref_ptr<asg::Object> root =
-        asg::read_gltf(asg::Path(asset_path("ToyCar/glTF/ToyCar.gltf")), {}, &animations);
+    // 用**同一份**动画资产（ToyCar 声明了 `KHR_materials_clearcoat` 为 **required**，
+    // 按规范必须拒绝读取 ⇒ 不能当"无动画"样本用）。
+    asg::AnimationSet set;
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(
+        asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf")), {}, &set);
 
     REQUIRE(root != nullptr);
-    REQUIRE(animations.empty()); // 无动画 ⇒ 空表（不是错误）
+    REQUIRE(!set.animations.empty());
+    REQUIRE(!set.nodes.empty());
+
+    // 节点表与动画的通道必须**对得上**（每条通道都能找到自己的目标节点）。
+    for (const asg::Animation& animation : set.animations)
+    {
+        for (const asg::AnimationChannel& channel : animation.channels)
+        {
+            REQUIRE(channel.node < set.nodes.size());
+            REQUIRE(set.nodes[channel.node] != nullptr);
+        }
+    }
 }

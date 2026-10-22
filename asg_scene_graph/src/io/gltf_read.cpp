@@ -454,13 +454,23 @@ public:
 
     // v7 `V7.5` 步②：解析 `animations[]`（节点 TRS 关键帧）。**与几何解耦**：
     // 失败只影响动画（返回空表），绝不让整个文件读取失败。
-    std::vector<Animation> build_animations();
+    AnimationSet build_animation_set();
 
 private:
     // 读一个 **FLOAT** accessor 并展平到 `out`（动画专用）。
     // 为什么不复用 `build_accessor`：后者的 `SCALAR` 只服务**索引**，且显式拒绝 FLOAT SCALAR
     //（见 `build_accessor` 里那条 warn）——动画的时间轴恰恰是 FLOAT SCALAR。
     bool read_float_accessor(rapidjson::SizeType index, std::size_t components, std::vector<float>& out);
+
+    // v7 `V7.5`：节点索引 → 变换节点 + 静止姿态（`build_node` 填充，`build_animation_set` 消费）。
+    std::vector<MatrixTransform*> anim_nodes_;
+    std::vector<NodeRestPose> anim_rest_;
+    // 被 animations 的 channel 指向的节点（`build()` 开头扫一遍）。
+    // 用途：glTF 允许"有 mesh 但没有 TRS"的节点（`InterpolationTest` 的 node 0 就是），
+    // 这种节点原本建出来是裸 `Geometry` ⇒ 动画无处可写，要补一个**单位** `MatrixTransform`。
+    std::vector<char> anim_target_nodes_;
+
+    // v7 `V7.5`：节点索引 → 变换节点 + 静止姿态（由 `build_node` 填充，`build_animation_set` 消费）。
 
     // `keep_vec4`：逐实例 `ROTATION`（`EXT_mesh_gpu_instancing`）是 `VEC4` 且**四个分量全都要**
     // ⇒ 该通道显式放行（顶点色"只取前三分量"的口径不适用它）；默认 `false` ⇒ 既有行为逐位不变。
@@ -2815,6 +2825,40 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         node = transform;
         group = transform;
 
+        // v7 `V7.5`：登记「glTF 节点索引 → 变换节点 + 静止姿态」，供动画运行时使用。
+        // `from_trs`：只有 TRS 形态的节点才能被动画改（`matrix` 形态没有 T/R/S 可改）。
+        if (anim_nodes_.size() != nodes_.size())
+        {
+            anim_nodes_.assign(nodes_.size(), nullptr);
+            anim_rest_.assign(nodes_.size(), NodeRestPose{});
+        }
+        anim_nodes_[index] = transform.get();
+        {
+            NodeRestPose& pose = anim_rest_[index];
+            pose.from_trs = !value.HasMember("matrix");
+            if (pose.from_trs)
+            {
+                if (value.HasMember("translation") && value["translation"].IsArray()
+                    && value["translation"].Size() == 3u)
+                {
+                    const auto& a = value["translation"];
+                    pose.translation = vec3{a[0].GetFloat(), a[1].GetFloat(), a[2].GetFloat()};
+                }
+                if (value.HasMember("rotation") && value["rotation"].IsArray()
+                    && value["rotation"].Size() == 4u)
+                {
+                    const auto& a = value["rotation"];
+                    pose.rotation =
+                        vec4{a[0].GetFloat(), a[1].GetFloat(), a[2].GetFloat(), a[3].GetFloat()};
+                }
+                if (value.HasMember("scale") && value["scale"].IsArray() && value["scale"].Size() == 3u)
+                {
+                    const auto& a = value["scale"];
+                    pose.scale = vec3{a[0].GetFloat(), a[1].GetFloat(), a[2].GetFloat()};
+                }
+            }
+        }
+
         if (value.HasMember("mesh"))
         {
             // 规范允许 node 同时有变换与 mesh（写出器自己不出这种形态）⇒ 几何挂到该变换之下
@@ -2844,6 +2888,23 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
                 node = instance_node;
                 group = instance_node.cast<Group>(); // 供下方 children 循环（此处无 children）
             }
+        }
+        else if (index < anim_target_nodes_.size() && anim_target_nodes_[index] != 0)
+        {
+            // v7 `V7.5`：该节点被动画驱动，但自身没有 TRS ⇒ 补一个**单位** `MatrixTransform`
+            // 作为可写落点（否则通道无处可写，画面永远静止）。
+            auto wrapper = MatrixTransform::create();
+            wrapper->add_child(geometry);
+            if (anim_nodes_.size() != nodes_.size())
+            {
+                anim_nodes_.assign(nodes_.size(), nullptr);
+                anim_rest_.assign(nodes_.size(), NodeRestPose{});
+            }
+            anim_nodes_[index] = wrapper.get();
+            anim_rest_[index] = NodeRestPose{};
+            anim_rest_[index].from_trs = true;
+            node = wrapper;
+            group = wrapper;
         }
         else
         {
@@ -2929,6 +2990,33 @@ ref_ptr<Object> Reader::build()
     build_cameras(); // 相机同理（投影参数共享，位姿属节点）
     nodes_.assign(node_count, nullptr);
     building_.assign(node_count, 0u);
+
+    // v7 `V7.5`：先记下"哪些节点被动画指向" ⇒ `build_node` 据此决定是否补单位变换节点。
+    anim_target_nodes_.assign(node_count, 0);
+    if (doc_.HasMember("animations") && doc_["animations"].IsArray())
+    {
+        for (const auto& animation : doc_["animations"].GetArray())
+        {
+            if (!animation.IsObject() || !animation.HasMember("channels")
+                || !animation["channels"].IsArray())
+            {
+                continue;
+            }
+            for (const auto& channel : animation["channels"].GetArray())
+            {
+                if (!channel.IsObject() || !channel.HasMember("target"))
+                {
+                    continue;
+                }
+                const rapidjson::Value& target = channel["target"];
+                if (target.IsObject() && target.HasMember("node") && target["node"].IsUint()
+                    && target["node"].GetUint() < anim_target_nodes_.size())
+                {
+                    anim_target_nodes_[target["node"].GetUint()] = 1;
+                }
+            }
+        }
+    }
     if (doc_.HasMember("meshes") && doc_["meshes"].IsArray())
     {
         meshes_.assign(doc_["meshes"].Size(), nullptr);
@@ -2984,7 +3072,7 @@ ref_ptr<Object> Reader::build()
 } // namespace
 
 ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
-                          std::vector<Animation>* out_animations)
+                          AnimationSet* out_animations)
 {
     std::string json_text;
     std::vector<std::uint8_t> bin_chunk;
@@ -3117,11 +3205,14 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     }
 
     Reader reader(std::move(doc), std::move(buffers), file_path(filename), options);
+    // ⚠️ 顺序：**必须先 build()** 再取动画 —— 节点表（`anim_nodes_` / `anim_rest_`）是在
+    // `build_node` 过程中填充的；先取会拿到空表（实测踩过）。
+    ref_ptr<Object> root = reader.build();
     if (out_animations != nullptr)
     {
-        *out_animations = reader.build_animations(); // v7 `V7.5`：与几何同一遍读取
+        *out_animations = reader.build_animation_set();
     }
-    return reader.build();
+    return root;
 }
 
 // ===== v7 `V7.5` 步②：动画解析（节点 TRS）=====
@@ -3204,9 +3295,11 @@ bool Reader::read_float_accessor(rapidjson::SizeType index, std::size_t componen
     return true;
 }
 
-std::vector<Animation> Reader::build_animations()
+AnimationSet Reader::build_animation_set()
 {
-    std::vector<Animation> out;
+    AnimationSet out;
+    out.nodes = anim_nodes_;       // 节点索引 → 变换节点（供运行时把通道落到场景图上）
+    out.rest_poses = anim_rest_;   // 静止姿态（动画基准值）
     if (!doc_.HasMember("animations") || !doc_["animations"].IsArray())
     {
         return out;
@@ -3297,13 +3390,13 @@ std::vector<Animation> Reader::build_animations()
 
         if (!animation.channels.empty())
         {
-            out.push_back(std::move(animation));
+            out.animations.push_back(std::move(animation));
         }
     }
 
-    if (!out.empty())
+    if (!out.animations.empty())
     {
-        info("read_gltf: 读了 {} 条动画", out.size());
+        info("read_gltf: 读了 {} 条动画", out.animations.size());
     }
     return out;
 }
