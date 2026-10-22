@@ -1,0 +1,97 @@
+#pragma once
+
+// 动画数据层（v7 `V7.5` 第一刀：**节点 TRS 动画**）。
+//
+// 设计参照 VSG（`vsg::Animation` / `vsg::AnimationSampler`），分层一一对应：
+//   - 本文件的 `Animation` ≈ `vsg::Animation`（名字 + 时长 + 一组通道）
+//   - 运行时求值 ≈ `vsg::AnimationSampler::update(double)`（见 `UpdateVisitor`）
+// 有意**不做**的部分（随时可补，不影响数据格式）：
+//   - 播放控制（`vsg::AnimationManager`）：第一刀用显式 `time` 驱动
+//   - 循环模式（`vsg::Animation::Mode` 的 REPEAT / FORWARD_AND_BACK）：先端点 clamp（等价 ONCE）
+
+#include <asg/export.h>
+#include <asg/maths/vec3.h>
+#include <asg/maths/vec4.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+namespace asg
+{
+
+// glTF `animations[].samplers[].interpolation`（规范只有这三种，缺省 = LINEAR）。
+enum class AnimationInterpolation
+{
+    Linear,
+    Step,
+    CubicSpline, // 每个关键帧有 3 个值：in-tangent / 值 / out-tangent（见 `values` 的步长）
+};
+
+// 动画作用的节点属性（glTF `channels[].target.path`）。
+// ⚠️ `weights`（morph）**不在**本刀范围：它作用在几何上，不是节点 TRS。
+enum class AnimationPath
+{
+    Translation,
+    Rotation,
+    Scale,
+};
+
+// 一条通道 = 「作用在哪个节点 + 哪个属性 + 用哪组关键帧」。
+//
+// `times` / `values` 已按 glTF 语义**展开为扁平数组**（不持有 accessor）：
+//   - `times.size() == key_count`
+//   - `values` 的步长由 `path` + `interpolation` 决定：
+//       TRANSLATION / SCALE → 每关键帧 3 分量（VEC3）
+//       ROTATION            → 每关键帧 4 分量（VEC4 四元数）
+//       CUBICSPLINE         → 每关键帧 **3 倍**（in-tangent, 值, out-tangent）
+struct AnimationChannel
+{
+    std::size_t node = 0; // glTF 节点索引（解析后由读取器映射为场景图节点）
+    AnimationPath path = AnimationPath::Translation;
+    AnimationInterpolation interpolation = AnimationInterpolation::Linear;
+
+    std::vector<float> times;  // 升序关键帧时间（秒）
+    std::vector<float> values; // 见上面的步长说明
+
+    std::size_t key_count() const noexcept { return times.size(); }
+    std::size_t stride() const noexcept;      // 每关键帧的 float 数
+    std::size_t value_slots() const noexcept; // CubicSpline ⇒ 3，否则 1
+};
+
+// 一个动画（对应 glTF `animations[i]`）。
+struct Animation
+{
+    std::string name;
+    std::vector<AnimationChannel> channels;
+
+    // 该动画覆盖的时间上界（= 所有通道 `times.back()` 的最大值；无通道 ⇒ 0）。
+    float duration() const noexcept;
+};
+
+// `AnimationChannel::stride()` / `value_slots()` 的定义（头文件内联，避免多一份 .cpp）。
+inline std::size_t AnimationChannel::stride() const noexcept
+{
+    const std::size_t components = (path == AnimationPath::Rotation) ? 4u : 3u;
+    return components * value_slots();
+}
+
+inline std::size_t AnimationChannel::value_slots() const noexcept
+{
+    return (interpolation == AnimationInterpolation::CubicSpline) ? 3u : 1u;
+}
+
+inline float Animation::duration() const noexcept
+{
+    float max_time = 0.0f;
+    for (const AnimationChannel& channel : channels)
+    {
+        if (!channel.times.empty() && channel.times.back() > max_time)
+        {
+            max_time = channel.times.back();
+        }
+    }
+    return max_time;
+}
+
+} // namespace asg
