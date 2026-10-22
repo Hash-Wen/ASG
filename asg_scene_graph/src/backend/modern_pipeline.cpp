@@ -406,6 +406,10 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex, immutable_desc},
+        // IBL 三张也必须挂：GL 忽略运行期采样器 ⇒ 否则环境采样不受控（天空/反射异常）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_prefiltered, immutable_desc},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_brdf, immutable_desc},
     };
     pso_ci.PSODesc.ResourceLayout.ImmutableSamplers = immutable_samplers;
     pso_ci.PSODesc.ResourceLayout.NumImmutableSamplers =
