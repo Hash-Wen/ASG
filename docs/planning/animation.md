@@ -80,7 +80,8 @@
 
 | 风险 | 说明 |
 |---|---|
-| **GL 的 16 属性上限** | 现代端现状：槽 0 用 4 个（pos/uv/color/normal）；GL 实例化用 3 个整槽存矩阵 ⇒ 已用 7。**蒙皮要 +2**（JOINTS/WEIGHTS），morph 要 +1~2 ⇒ 逼近 16。⚠️ 且 GL 端**没有 per-draw UBO**（`gl_backend.md` §8.5）⇒ 关节矩阵只能走 UBO/SSBO，额度要单独算 |
+| ~~**GL 的 16 属性上限**~~ | ✅ **已大幅缓解（2026-10-22，`M7` 收官后重估）**：GL 已走 `ModernPath`，属性额度 **4/16**（实例矩阵走 SSBO、逐实例色走 DrawItem、GL 专属 shader/`GlCompatPath`/`TextureBank` 已**物理删除**）。**蒙皮 +2（JOINTS/WEIGHTS）后 = 6/16**，morph +1~2 仍有余量。 |
+| ~~GL 没有 per-draw UBO~~ | ✅ **已被实测推翻**：`M6-b` 把逐几何常量搬进 `DrawItem` cbuffer 在 GL 上跑通；`dg_gl_replay_probe` P6/P7 证明 **SSBO 绑定与 cbuffer 偏移在 GL 上都按 draw 重放**。⇒ 关节矩阵走 SSBO 在 GL 上没有障碍。 |
 | **ABI 面** | 若关节矩阵走 cbuffer，会新增固定资源名 ⇒ 碰 `shader_contract` 的冻结面（同 `D82`）。走 SSBO 可避开（SSBO 名不算 T1 ABI） |
 | **"每帧更新"是新概念** | asg 至今**没有**"场景状态随时间变"的机制（`record` 是纯读）。引入 `A2` 等于给引擎加一条**写路径**，要定义：谁调、什么顺序（更新 → 收集 → 录制）、时间从哪来 |
 | **PSO 变体** | skinned vs static 是**输入布局维度** ⇒ 与实例化一样要单列一张表（不进 `[双面][透明]` 矩阵，理由同 `V6.5`） |
@@ -133,3 +134,32 @@
 `roadmap_v7.md`（`V7.5`，批次 4）· `decisions.md` **`D105`**（阴影延后到动画之后）·
 `backlog.md` 2026-10-19（阴影 + 位通道延后）· `planning/shadows.md`（回来时的 `S0` 探针）·
 `planning/compute.md`（SSBO 能力已就绪，`A3` 走 SSBO 的地基）
+
+---
+
+## 9. 2026-10-22 更新：M7 收官后重估（**结论：前置障碍已清零，可以开工**）
+
+| 原本的障碍 | 现在的事实 | 影响 |
+|---|---|---|
+| GL 属性额度紧（16 上限，已用 7） | **GL 已走 ModernPath，属性 4/16**；实例矩阵/颜色都不再占槽 | 蒙皮 +2 ⇒ 6/16，**不再是阻碍** |
+| GL 没有 per-draw UBO | M6-b 的 DrawItem cbuffer + dg_gl_replay_probe P6/P7 **已在 GL 上跑通** | 关节矩阵走 SSBO 无障碍 |
+| 双实现（GlCompatPath + ModernPath）导致每条支线要做两遍 | 老路径**已删除**，只剩一条 | 工作量**从"四端 × 两实现"降为"一条路径 × 四端" |
+
+**因此 A1~A6 的建议保持不变，但工作量估计下调**：
+
+| 支线 | 原估 | 重估（单路径后） |
+|---|---|---|
+| **C. animation（TRS）** | 3~5 天 | **2~3 天** |
+| B. skinning | 1~1.5 周 | **4~6 天** |
+| A. morph | ~1 周 | **3~4 天** |
+
+**建议的第一刀**：A1① = **只做 animation(TRS)**（2~3 天）。理由：
+1. 它给引擎补上**唯一缺失的基础设施**——"每帧可变的场景状态"（现在 ecord 是纯读）；
+2. 不碰顶点格式、不碰属性额度 ⇒ **风险最低**；
+3. skinning / morph 都建在它上面；做完再评估是否继续。
+
+**第一刀的具体交付（建议）**：
+- UpdateVisitor（A2①）：每帧 	ime → 求值 → 写节点 TRS，顺序固定为 **update → collect → record**；
+- glTF：读 nimations（samplers / channels，LINEAR + STEP 两种插值）；
+- 门禁：**同一时间点的四端逐像素一致** + **时间推进后画面必须变化**（同 gpu_bins_bin_has_effect 的"有牙齿"写法）；
+- 写出（A6②）与动画同批做，保证 round-trip。
