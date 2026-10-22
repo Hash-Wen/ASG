@@ -112,6 +112,18 @@ struct NodeRestPose
     bool from_trs = false;                 // 该节点用 TRS 形态声明（可被动画驱动）
 };
 
+// glTF `skins[i]`：关节链 + 逆绑定矩阵（v7 `V7.5` 蒙皮阶段）。
+//
+// `inverse_bind` 保持 **glTF 原样**（每个关节 16 个 float、列主序）——不在解析期转 `mat4`：
+// 转换放到渲染侧做，解析层只保证"数据与文件一致"（便于与校验器逐值比对）。
+struct Skeleton
+{
+    std::vector<MatrixTransform*> joints; // 与 glTF `joints[]` 同序；`nullptr` = 该节点不是变换节点
+    std::vector<float> inverse_bind;      // 同序，每人 16 个 float（列主序）
+
+    std::size_t joint_count() const noexcept { return joints.size(); }
+};
+
 // `read_gltf` 的可选侧通道：动画 + 绑定信息（v7 `V7.5`）。
 struct AnimationSet
 {
@@ -120,6 +132,9 @@ struct AnimationSet
     // 下标 = **glTF 节点索引**；`nullptr` = 该索引不是变换节点（或不存在）。
     std::vector<MatrixTransform*> nodes;
     std::vector<NodeRestPose> rest_poses; // 与 `nodes` 同长、同序
+
+    // glTF `skins[]`（蒙皮阶段；无蒙皮的资产为空）。
+    std::vector<Skeleton> skeletons;
 };
 
 } // namespace asg

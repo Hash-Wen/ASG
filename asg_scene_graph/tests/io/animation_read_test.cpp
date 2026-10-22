@@ -109,3 +109,25 @@ TEST_CASE("io/gltf 动画解析：有动画的文件节点表与动画一一对�
         }
     }
 }
+
+TEST_CASE("io/gltf 蒙皮：CesiumMan 的骨架解析", "[io][animation][skin]")
+{
+    asg::AnimationSet set;
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")), {}, &set);
+
+    REQUIRE(root != nullptr);
+    REQUIRE(set.skeletons.size() == 1u);
+
+    const asg::Skeleton& skeleton = set.skeletons[0];
+    REQUIRE(skeleton.joint_count() == 19u);
+    // 逆绑定矩阵：每个关节 16 个 float（列主序，原样保留）。
+    REQUIRE(skeleton.inverse_bind.size() == skeleton.joint_count() * 16u);
+    // 每个关节都必须落在一个可读矩阵的变换节点上（否则蒙皮无从取矩阵）。
+    for (const asg::MatrixTransform* joint : skeleton.joints)
+    {
+        REQUIRE(joint != nullptr);
+    }
+    // 该资产同时带 1 条骨骼动画。
+    REQUIRE(!set.animations.empty());
+}

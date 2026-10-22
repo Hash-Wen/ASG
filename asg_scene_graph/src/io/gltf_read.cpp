@@ -3017,6 +3017,25 @@ ref_ptr<Object> Reader::build()
             }
         }
     }
+
+    // 蒙皮的**关节**同样必须有变换节点（否则取不到关节矩阵）⇒ 一并纳入。
+    if (doc_.HasMember("skins") && doc_["skins"].IsArray())
+    {
+        for (const auto& skin : doc_["skins"].GetArray())
+        {
+            if (!skin.IsObject() || !skin.HasMember("joints") || !skin["joints"].IsArray())
+            {
+                continue;
+            }
+            for (const auto& joint : skin["joints"].GetArray())
+            {
+                if (joint.IsUint() && joint.GetUint() < anim_target_nodes_.size())
+                {
+                    anim_target_nodes_[joint.GetUint()] = 1;
+                }
+            }
+        }
+    }
     if (doc_.HasMember("meshes") && doc_["meshes"].IsArray())
     {
         meshes_.assign(doc_["meshes"].Size(), nullptr);
@@ -3243,6 +3262,7 @@ bool Reader::read_float_accessor(rapidjson::SizeType index, std::size_t componen
                               : type == "VEC2"   ? 2u
                               : type == "VEC3"   ? 3u
                               : type == "VEC4"   ? 4u
+                              : type == "MAT4"   ? 16u
                                                  : 0u;
     if (comps != components)
     {
@@ -3300,6 +3320,45 @@ AnimationSet Reader::build_animation_set()
     AnimationSet out;
     out.nodes = anim_nodes_;       // 节点索引 → 变换节点（供运行时把通道落到场景图上）
     out.rest_poses = anim_rest_;   // 静止姿态（动画基准值）
+
+    // v7 `V7.5` 蒙皮阶段：解析 `skins[]`（关节链 + 逆绑定矩阵）。
+    // 放在"有无 animations 的早退"**之前** ⇒ 没有动画但有蒙皮的资产也能拿到骨架。
+    if (doc_.HasMember("skins") && doc_["skins"].IsArray())
+    {
+        for (const auto& skin : doc_["skins"].GetArray())
+        {
+            if (!skin.IsObject() || !skin.HasMember("joints") || !skin["joints"].IsArray())
+            {
+                continue;
+            }
+            Skeleton skeleton;
+            for (const auto& joint : skin["joints"].GetArray())
+            {
+                if (!joint.IsUint())
+                {
+                    continue;
+                }
+                const rapidjson::SizeType index = joint.GetUint();
+                skeleton.joints.push_back(index < anim_nodes_.size() ? anim_nodes_[index] : nullptr);
+            }
+            if (skin.HasMember("inverseBindMatrices"))
+            {
+                std::vector<float> flat;
+                if (read_float_accessor(skin["inverseBindMatrices"].GetUint(), 16u, flat))
+                {
+                    skeleton.inverse_bind = std::move(flat);
+                }
+                else
+                {
+                    warn("read_gltf: skin 的 `inverseBindMatrices` 读不出来 ⇒ 该骨架不参与蒙皮");
+                }
+            }
+            if (!skeleton.joints.empty())
+            {
+                out.skeletons.push_back(std::move(skeleton));
+            }
+        }
+    }
     if (!doc_.HasMember("animations") || !doc_["animations"].IsArray())
     {
         return out;
