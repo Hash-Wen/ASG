@@ -217,6 +217,8 @@ struct Options
     // 默认 **0.2** 是**对拍场景的既定值**（保平行光为主光、四端可比）——**改默认会动既有验收的
     // 画面**，故新入口只作显式覆盖：看 HDR 效果 / 换不同亮度的资产时用 `--env-intensity 1`。
     float env_intensity = 0.2f;
+    // v7：平行光强度覆盖（默认 1.1 = 原值）。对齐 DG GLTFViewer 的 3.0 用。
+    float dir_intensity = 1.1f;
 };
 
 // 选项读取已收口到库内 `config::CommandLine`（v6 `V6.16` `C3` 余项）：本文件不再自带
@@ -475,6 +477,10 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
     if (const auto value = command_line.value({"--env-intensity"}))
     {
         opts.env_intensity = static_cast<float>(std::strtod(value->c_str(), nullptr));
+    }
+    if (const auto value = command_line.value({"--dir-intensity"}))
+    {
+        opts.dir_intensity = static_cast<float>(std::strtod(value->c_str(), nullptr));
         if (!(opts.env_intensity >= 0.0f))
         {
             asg::error("[scene_diff] --env-intensity must be >= 0 (got '{}')", *value);
@@ -1814,7 +1820,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
 // ⚠️ **两个 view（主 + 复刻基线）必须传同一个 `ref_ptr<Image>`**：`IblCache::bake_if_changed`
 //    按指针做变更检测，不同指针会让同一条渲染路径每帧重烘（~200ms/帧的灾难）。
 void attach_lights(asg::View& view, const asg::ref_ptr<asg::Image>& environment = {},
-                   float ambient_intensity = 0.2f)
+                   float ambient_intensity = 0.2f, float dir_intensity = 1.1f)
 {
     auto ambient = asg::AmbientLight::create();
     ambient->color = asg::vec3{1.0f, 1.0f, 1.0f};
@@ -1824,8 +1830,10 @@ void attach_lights(asg::View& view, const asg::ref_ptr<asg::Image>& environment 
     ambient->environment_image = environment;
 
     auto sun = asg::DirectionalLight::create();
+    // v7：`--dir-intensity` 覆盖（默认 1.1 与原值一致 ⇒ 不影响既有基准）。
+    // 用途：与 DG `GLTFViewer` 的默认光强（3.0）对齐，做"同曝光"下的观感对比。
     sun->color = asg::vec3{1.0f, 0.98f, 0.92f};
-    sun->intensity = 1.1f;
+    sun->intensity = dir_intensity;
     sun->direction = asg::normalize(asg::vec3{-0.4f, -1.0f, 0.3f});
 
     view.add_light(ambient);
@@ -2289,7 +2297,7 @@ int main(int argc, char* argv[])
 
     // 同一 View 供所有后端共享：场景 / 相机 / 光照一致是像素可比的前提。
     auto view = asg::View::create(setup.camera, setup.scene);
-    attach_lights(*view, environment, opts.env_intensity);
+    attach_lights(*view, environment, opts.env_intensity, opts.dir_intensity);
     // 场景自带的额外灯（`--scene lights`）：叠加在 attach_lights 之上。
     for (const auto& light : setup.extra_lights)
     {
@@ -2373,7 +2381,7 @@ int main(int argc, char* argv[])
         replica_base_radius = base_setup.orbit_radius;
         // ⚠️ 同一个 `environment`（共享 Image 指针）：光照必须与主 view 完全一致，否则
         // `--expect-replica match`（逐位一致）会因两边环境不同而必然失败。
-        attach_lights(*replica_base_view, environment, opts.env_intensity);
+        attach_lights(*replica_base_view, environment, opts.env_intensity, opts.dir_intensity);
     }
 
     // GL 后端需要 GL context：创建隐藏窗口提供 HWND（DG 自己建 GL context）；其余后端不需要窗口。
