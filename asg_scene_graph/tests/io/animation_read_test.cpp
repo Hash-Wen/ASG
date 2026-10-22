@@ -14,6 +14,9 @@
 
 #include <asg/animation/animation.h>
 #include <asg/io/gltf.h>
+#include <asg/core/array.h>
+#include <asg/nodes/geometry.h>
+#include <asg/nodes/group.h>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -130,4 +133,52 @@ TEST_CASE("io/gltf 蒙皮：CesiumMan 的骨架解析", "[io][animation][skin]")
     }
     // 该资产同时带 1 条骨骼动画。
     REQUIRE(!set.animations.empty());
+}
+namespace
+{
+const asg::Geometry* find_first_geometry(const asg::Node& node)
+{
+    if (const auto* geometry = node.cast<const asg::Geometry>())
+    {
+        return geometry;
+    }
+    if (const auto* group = node.cast<const asg::Group>())
+    {
+        for (const auto& child : group->children())
+        {
+            if (child != nullptr)
+            {
+                if (const auto* found = find_first_geometry(*child))
+                {
+                    return found;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("io/gltf 蒙皮：JOINTS_0 / WEIGHTS_0 顶点属性读入", "[io][animation][skin]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->joints_array != nullptr);
+    REQUIRE(geometry->weights_array != nullptr);
+    // 与顶点数一致（每个顶点 4 个关节索引 + 4 个权重）。
+    auto positions = geometry->vertex_array.cast<asg::Vec3Array>();
+    auto joints = geometry->joints_array.cast<asg::Vec4Array>();
+    auto weights = geometry->weights_array.cast<asg::Vec4Array>();
+    REQUIRE(positions != nullptr);
+    REQUIRE(joints != nullptr);
+    REQUIRE(weights != nullptr);
+    REQUIRE(joints->size() == positions->size());
+    REQUIRE(weights->size() == positions->size());
 }

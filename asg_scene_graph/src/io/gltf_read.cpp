@@ -2034,6 +2034,17 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
     {
         geometry->color_array = build_accessor(attributes["COLOR_0"].GetUint());
     }
+    // v7 `V7.5` 蒙皮：`JOINTS_0`（关节索引，UINT8/USHORT 的 VEC4）与 `WEIGHTS_0`（权重）都读成
+    // `Vec4Array`（float 承载）——关节索引 0~255 用 float 可精确表示，打包时再转回 `UINT8`。
+    // `keep_vec4 = true`：这两个属性必须保留第 4 分量（与 `COLOR_0` 的"只取前三分量"规则不同）。
+    if (attributes.HasMember("JOINTS_0") && attributes["JOINTS_0"].IsUint())
+    {
+        geometry->joints_array = build_accessor(attributes["JOINTS_0"].GetUint(), /*keep_vec4=*/true);
+    }
+    if (attributes.HasMember("WEIGHTS_0") && attributes["WEIGHTS_0"].IsUint())
+    {
+        geometry->weights_array = build_accessor(attributes["WEIGHTS_0"].GetUint(), /*keep_vec4=*/true);
+    }
     if (primitive.HasMember("indices"))
     {
         geometry->indices = build_accessor(primitive["indices"].GetUint());
@@ -3341,7 +3352,7 @@ AnimationSet Reader::build_animation_set()
                 const rapidjson::SizeType index = joint.GetUint();
                 skeleton.joints.push_back(index < anim_nodes_.size() ? anim_nodes_[index] : nullptr);
             }
-            if (skin.HasMember("inverseBindMatrices"))
+            if (skin.HasMember("inverseBindMatrices") && skin["inverseBindMatrices"].IsUint())
             {
                 std::vector<float> flat;
                 if (read_float_accessor(skin["inverseBindMatrices"].GetUint(), 16u, flat))

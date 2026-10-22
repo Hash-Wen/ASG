@@ -41,6 +41,15 @@ public:
     ref_ptr<Data> normal_array;
     ref_ptr<Data> indices;           // 索引数据（D4 DrawIndexed 起用）
 
+    // v7 `V7.5` 蒙皮（glTF `JOINTS_0` / `WEIGHTS_0`）：
+    //   - `joints_array`：**Vec4Array**，每元素 4 个关节索引（0~255，整数以 float 承载 ⇒
+    //     打包时再转回 `UINT8`；值域小，float 可精确表示）；
+    //   - `weights_array`：**Vec4Array**，4 个权重（0~1；glTF 允许 `normalized UNSIGNED_BYTE`，
+    //     读侧已按 `/255` 反量化）。
+    // 两者**必须同时存在**才走蒙皮路径（缺一视为无蒙皮，保持既有行为）。
+    ref_ptr<Data> joints_array;
+    ref_ptr<Data> weights_array;
+
     // C4 纹理挂载：纹理随几何走（asg 砍掉 StateGroup/DescriptorImage 体系后最贴近的
     // 等价物）。image 为空时 backend 兜底 1×1 白纹理（统一纹理管线）；sampler 为空时
     // 用默认线性采样。
