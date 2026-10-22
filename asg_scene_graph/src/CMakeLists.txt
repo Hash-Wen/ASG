@@ -107,14 +107,11 @@ add_library(asg SHARED
     backend/render_engine.cpp
     backend/record_traversal.cpp
     backend/render_path.cpp
-    backend/gl_compat_path.cpp
     backend/modern_path.cpp
-    backend/texture_array.cpp
     backend/texture_cache.cpp
     backend/ibl_cache.cpp
     backend/geometry_cache.cpp
     backend/geometry_cache_modern.cpp
-    backend/scene_pipeline.cpp
     backend/modern_pipeline.cpp
     backend/shader_loader.cpp
     backend/compute_pass.cpp
@@ -128,7 +125,6 @@ add_library(asg SHARED
     backend/sky_params.h
     backend/material_util.h
     backend/render_path.h
-    backend/gl_compat_path.h
     backend/modern_path.h
     backend/geometry_cache_modern.h
     backend/modern_pipeline.h
@@ -139,9 +135,7 @@ add_library(asg SHARED
     backend/ibl_cache.h
     backend/scene_collect.h
     backend/vertex_layout.h
-    backend/texture_array.h
     backend/geometry_cache.h
-    backend/scene_pipeline.h
 )
 
 add_library(asg::scenegraph ALIAS asg)
