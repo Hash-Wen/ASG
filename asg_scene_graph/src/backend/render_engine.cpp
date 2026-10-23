@@ -653,7 +653,6 @@ struct RenderEngine::Impl
         // GPU 剔除 / 属性额度（4/16）对齐现代端；`M7` 步①②③ 让现代 shader 可在 GL 上编译。
         // ⚠️ 已知差异：天空/地平线（见 `docs/decisions/backlog.md` 2026-10-20 条），
         //    由用户在四端对比中定位后修复。
-        dg_context.legacy_gl = false;
         // 固定靶：传**地址**（不拷贝）—— 靶结构由本 Impl 持有（`fixed_target_`），resize 时就地
         // 改写即可让 RecordTraversal 看到新靶，无需任何更新入口。
         dg_context.fixed_target = fixed_target;

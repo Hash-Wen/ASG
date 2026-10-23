@@ -99,12 +99,9 @@ struct DgContext
     //   （离屏不 Present；窗口 MSAA **仍要** Present 到交换链 —— 帧内先把多采样靶 resolve 过去）。
     const backend::RenderTarget* fixed_target = nullptr;
 
-    // 路径分叉键：true = GL（`GlCompatPath`，attribute 折入）· false = 现代三端（`ModernPath`，per-draw 槽）。
-    // ⚠️ 原始理由「GL 不按 draw 重放 per-draw 状态」**已被实测推翻**（`v7 C22`/`C23`），
-    //    分叉本身仍在（合并是 `gl_unify.md` 的 `M6`/`M7`），但**不再是技术必需**。
-    // true → attribute 折入路径（GlCompatPath）；false → 现代 per-draw uniform 槽（ModernPath）。
-    // 由 RenderEngine 在装配 DgContext 时设置（见 create_render_path，唯一分叉点）。
-    bool legacy_gl = false;
+    // （v7 `M7` 起已**没有**路径分叉：GL 与其余三端共用 `ModernPath`。
+    //   原来的 `legacy_gl` 字段恒为 false 且无人读 ⇒ 2026-10-23 清理删除；
+    //   旧 `GlCompatPath`（attribute 折入式布局，stride 120）随之作废。）
 
     // v6 V6.3 M3a：CPU 准备的并行派发件（**观察指针**，生命周期归 RenderEngine 的 Impl；
     // 构造期由 `create_traversal` 装配，此时该对象已存在且析构时先于 device 停线程）。

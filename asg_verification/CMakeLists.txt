@@ -1219,7 +1219,8 @@ set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                          --budget 1 --expect "clean=ok,budget=ok,deferred-at-least=100")
         set_tests_properties(gpu_upload_stress_budget_${_us_backend} PROPERTIES LABELS gpu TIMEOUT 300)
     endforeach()
-    # GL：额度必须被**显式忽略**（启动日志也有那条 `[gl_compat_path] upload budget N ignored ...`）。
+    # GL 与其余三端走同一条 `ModernPath`（v7 `M7`），额度对它**同样生效**。
+    # （旧注释说的「GL 显式忽略额度」随 `GlCompatPath` 一起作废，2026-10-23 清理。）
     add_test(NAME gpu_upload_stress_budget_gl
              COMMAND $<TARGET_FILE:upload_stress> -m gl --stream 4 --frames 40 --warmup 10
                      --budget 1 --expect "clean=ok,budget=ok")
@@ -1248,3 +1249,24 @@ set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                      --asset-tex 256 --budget 4 --budget-bench --expect "budget-speedup=100")
     set_tests_properties(gpu_upload_stress_budget_bench_meta PROPERTIES LABELS gpu TIMEOUT 300 WILL_FAIL TRUE)
 endif()
+
+# ---------------------------------------------------------------------------
+# v7 清理（2026-10-23）：**性能判据**类用例统一打 `perf` 标签 + 串行执行。
+#
+# 依据（实测，不是猜测）：全量 `ctest -j2` 时这 8 条会因 GPU/CPU 争用而红
+#（`prep-speedup=1.15` / `--speedup-floor` 这类比值判据对负载极敏感），
+# 串行复跑 **100% 通过**。把它们标出来有两个好处：
+#   ① 日常用 `ctest -LE perf` 可跳过，回归不再被假失败打扰；
+#   ② `RUN_SERIAL` 保证它们不会与别的用例抢 GPU。
+# ---------------------------------------------------------------------------
+set(_asg_perf_tests
+    gpu_upload_stress_prep_d3d11 gpu_upload_stress_prep_vk
+    gpu_upload_stress_prep_gl gpu_upload_stress_prep_meta
+    gpu_upload_stress_budget_bench_d3d11 gpu_upload_stress_budget_bench_vk
+    gpu_upload_stress_budget_bench_meta
+    gpu_upload_floor_meta)
+foreach(_t IN LISTS _asg_perf_tests)
+    if(TEST ${_t})
+        set_tests_properties(${_t} PROPERTIES LABELS "gpu;perf" RUN_SERIAL TRUE)
+    endif()
+endforeach()
