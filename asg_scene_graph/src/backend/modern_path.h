@@ -18,6 +18,12 @@
 #include <asg/backend/compute_pass.h>
 #include <asg/maths/mat4.h>
 
+// v7 `V7.5`：骨架（只用到指针 ⇒ 前向声明，避免把节点头链拉进本文件）。
+namespace asg
+{
+struct SkeletonData;
+}
+
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "dg_context.h"
 #include "draw_item.h"
@@ -91,6 +97,22 @@ private:
     struct GpuCullResources;
     void prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj);
     [[nodiscard]] const GpuCullData* gpu_cull_of(const InstancingNode* node) const;
+
+    // v7 `V7.5` 蒙皮：每帧**帧首**（立即 context）算好关节矩阵并上传 SSBO。
+    // 关节世界矩阵用**独立一趟**遍历收集（递归里的掩码剪枝会跳过"不可见但仍是关节"的节点）。
+    void prepare_skinning(const View& view, const std::vector<DrawGeometry>& items);
+    // 录制期只查（worker 线程安全：帧首已建好，之后只读）。
+    [[nodiscard]] Diligent::IBufferView* joint_srv_of(const SkeletonData* skeleton) const;
+
+    // 每骨架一份关节矩阵缓冲（矩阵自由布局：每关节 4 个 float4 = 4 行）。
+    struct JointBuffer
+    {
+        Diligent::RefCntAutoPtr<Diligent::IBuffer> buffer;
+        Diligent::RefCntAutoPtr<Diligent::IBufferView> srv;
+        std::size_t joints = 0;
+    };
+    std::map<const SkeletonData*, JointBuffer> joint_buffers_;
+    std::vector<float> joint_scratch_;
 
     Diligent::IRenderDevice* device_ = nullptr;
     RenderTargetDesc target_desc_{};

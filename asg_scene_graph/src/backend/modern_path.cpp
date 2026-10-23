@@ -2,15 +2,19 @@
 
 #include "modern_path.h"
 
+#include <asg/animation/animation.h> // v7 `V7.5`：Skeleton / SkeletonData
+#include <asg/animation/skinning.h> // `skin_matrices` / `append_joint_rows`
 #include <asg/app/view.h>
 #include <asg/io/logger.h>
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/matrix_transform.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <unordered_map>
 #include <set>
 #include <thread>
 #include <utility>
@@ -18,7 +22,8 @@
 #include "instance_data.h" // v7 V7.2：实例数据 GPU 打包（`build_instance_gpu_data`）
 #include "material_util.h"
 #include "prep_pool.h"
-#include "scene_collect.h" // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
+#include "scene_collect.h"
+#include "shader_contract.h" // v7 V7.5: k_joint_matrices // 灯/环境收集（v5 G3：环境图取自已收集的 AmbientLight）
 #include "upload_stats.h"
 #include "Graphics/GraphicsEngine/interface/CommandList.h"
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
@@ -358,6 +363,15 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
                 // 实例化项（v6 V6.5 步 2）：实例化 PSO 是**另一份 PSO** ⇒ 它的 SRB 也要单独预热
                 // （否则录制期 `material_srb(Pass::Record)` 未命中即拒绝该 draw）。逐实例属性只喂
                 // 内置 VS（`I3`）⇒ 带自定义 shader 的几何不在此列（`draw_item` 里同样 fail-closed）。
+                // v7 `V7.5`：蒙皮档也是**独立 PSO** ⇒ 它的 SRB 必须预热，
+                // 否则录制期 `material_srb(Pass::Record)` 未命中 ⇒ 该 draw 被**静默跳过**（网格消失）。
+                if (item.skeleton != nullptr && item.instancing == nullptr && shader_name(geometry).empty())
+                {
+                    if (auto* skinned_pso = pipeline_->pso_skinned(two_sided, transparent))
+                    {
+                        prewarm_material_srb(path, skinned_pso, geometry);
+                    }
+                }
                 if (item.instancing != nullptr && shader_name(geometry).empty())
                 {
                     prewarm_material_srb(path, pipeline_->pso_instanced(two_sided, transparent), geometry);
@@ -458,6 +472,9 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     // 阶段 1e（v7 `V7.2`）：**GPU 剔除** —— 建/复用实例 SSBO + 可见缓冲 + args，并在**立即 context**
     // 上 dispatch cull + args（形态 A：cull 与 draw 同 context ⇒ 无需跨 context 同步/无 fence 停顿）。
     prepare_gpu_cull(items, input.view_proj);
+
+    // v7 `V7.5` 阶段 1f：蒙皮 —— 收集关节世界矩阵 → 算蒙皮矩阵 → 上传 SSBO（立即 context）。
+    prepare_skinning(view, items);
 
     const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 
@@ -793,6 +810,116 @@ void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const 
     }
 }
 
+// ===== v7 `V7.5`：蒙皮（关节矩阵上传 + 查询）=====
+//
+// 为什么在**帧首**做（而不是 `draw_item` 里）：`draw_item` 跑在 worker/deferred context 上，
+// 在那里 `UpdateBuffer` 是数据竞争。评审明确要求上传落在"帧首 + 立即 context"。
+namespace
+{
+// v7 `V7.5` 诊断开关：`ASG_NO_SKIN=1` 完全关掉蒙皮（与 `video` 无关，只用于判据）。
+// 用途 = **绑定姿态恒等门**：绑定姿态下 `M_j = inv(mesh)·joint·IBM = I` ⇒ 开/关蒙皮必须逐像素相同；
+// 而动画时刻下必须不同（否则说明蒙皮根本没作用到顶点上）。
+[[nodiscard]] bool skin_disabled() noexcept
+{
+    return std::getenv("ASG_NO_SKIN") != nullptr;
+}
+} // namespace
+
+void ModernPath::prepare_skinning(const View& view, const std::vector<DrawGeometry>& items)
+{
+    if (skin_disabled())
+    {
+        return;
+    }
+    bool any_skinned = false;
+    for (const DrawGeometry& item : items)
+    {
+        if (item.skeleton != nullptr)
+        {
+            any_skinned = true;
+            break;
+        }
+    }
+    if (!any_skinned)
+    {
+        return;
+    }
+
+    // 关节世界矩阵：**独立一趟**收集（递归里的掩码剪枝会跳过"不可见但仍是关节"的节点，
+    // 实例化展开档也会把实例 TRS 折进 world，二者都不适合给关节用）。
+    std::unordered_map<const MatrixTransform*, asg::mat4> joint_worlds;
+    collect_transform_worlds(view, joint_worlds);
+
+    for (const DrawGeometry& item : items)
+    {
+        if (item.skeleton == nullptr || item.geometry == nullptr)
+        {
+            continue;
+        }
+        const Skeleton& skeleton = item.skeleton->skeleton;
+        if (skeleton.joint_count() == 0u)
+        {
+            continue;
+        }
+
+        std::vector<asg::mat4> joint_world;
+        joint_world.reserve(skeleton.joint_count());
+        for (const MatrixTransform* joint : skeleton.joints)
+        {
+            const auto found = joint_worlds.find(joint);
+            joint_world.push_back(found != joint_worlds.end() ? found->second : asg::mat4{});
+        }
+
+        // `M_j = inverse(mesh_world) · joint_world_j · IBM_j`（顶点留在网格局部空间 ⇒ shader 契约不变）。
+        const std::vector<asg::mat4> matrices = skin_matrices(skeleton, joint_world, item.world);
+        joint_scratch_.clear();
+        append_joint_rows(matrices, joint_scratch_);
+        const std::size_t bytes = joint_scratch_.size() * sizeof(float);
+        if (bytes == 0u)
+        {
+            continue;
+        }
+
+        JointBuffer& entry = joint_buffers_[item.skeleton];
+        if (entry.buffer == nullptr || entry.joints < matrices.size())
+        {
+            Diligent::BufferDesc desc;
+            desc.Name = "asg.skin.joints";
+            desc.Size = bytes;
+            // 每帧都变 ⇒ 必须 `USAGE_DEFAULT`（不能用实例缓冲那种 IMMUTABLE）。
+            desc.Usage = Diligent::USAGE_DEFAULT;
+            desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+            desc.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+            desc.ElementByteStride = static_cast<Diligent::Uint32>(sizeof(float) * 4u);
+            device_->CreateBuffer(desc, nullptr, &entry.buffer);
+            entry.srv.Release();
+            if (entry.buffer != nullptr)
+            {
+                Diligent::BufferViewDesc srv_desc;
+                srv_desc.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+                srv_desc.ByteWidth = static_cast<Diligent::Uint32>(bytes);
+                entry.buffer->CreateView(srv_desc, &entry.srv);
+            }
+            entry.joints = matrices.size();
+        }
+        if (entry.buffer != nullptr)
+        {
+            context_->UpdateBuffer(entry.buffer, 0, bytes, joint_scratch_.data(),
+                                   Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        }
+    }
+}
+
+Diligent::IBufferView* ModernPath::joint_srv_of(const SkeletonData* skeleton) const
+{
+    if (skeleton == nullptr)
+    {
+        return nullptr;
+    }
+    const auto found = joint_buffers_.find(skeleton);
+    return (found != joint_buffers_.end()) ? found->second.srv.RawPtr() : nullptr;
+}
+
 bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeometry& item, size_t block,
                            size_t slot, Diligent::IPipelineState*& current_pso)
 {
@@ -859,6 +986,16 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
             return false;
         }
     }
+    else if (item.skeleton != nullptr && !skin_disabled() && shader_name(geometry).empty())
+    {
+        // v7 `V7.5`：蒙皮档（`record_vs_skinned.hlsl`）。建失败 ⇒ 回退非蒙皮档：
+        // 表现为"停在绑定姿态"，而不是整块消失。
+        pso = pipeline_->pso_skinned(two_sided, transparent);
+        if (pso == nullptr)
+        {
+            pso = pipeline_->pso(two_sided, transparent);
+        }
+    }
     else
     {
         pso = pipeline_->pso_for(shader_name(geometry), two_sided, transparent, Pass::Record);
@@ -903,6 +1040,19 @@ bool ModernPath::draw_item(IDeviceContext* ctx, size_t path_index, const DrawGeo
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "g_visible"))
         {
             var->Set(gpu_cull->visible_srv);
+        }
+    }
+
+    // v7 `V7.5`：蒙皮档的关节矩阵（DYNAMIC 变量，必须在 `CommitShaderResources` **之前**设）。
+    if (item.skeleton != nullptr && !skin_disabled())
+    {
+        if (Diligent::IBufferView* joints = joint_srv_of(item.skeleton))
+        {
+            if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX,
+                                                   shader_contract::k_joint_matrices))
+            {
+                var->Set(joints);
+            }
         }
     }
 
