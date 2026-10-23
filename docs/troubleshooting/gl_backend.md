@@ -886,6 +886,17 @@ file asg_scene_graph\src\core\intrusive_allocator.cpp, line 130
 **处理**：`cmake --build .build --config Debug --clean-first`（约 90 秒）后恢复全绿。
 **预防**：凡是改 `Object`/`Node`/`Group`/`View` 的**数据成员**，直接全量重建，别信增量。
 
+**排查捷径**（2026-10-23 实测）：跑全量门禁时，若**某一族用例集体 SEGFAULT**（本次是 `gpu_upload_stress_*` 的 13 条），
+在怀疑逻辑之前先查**该 exe 是不是漏编**：
+
+```powershell
+cmake --build .build --config Debug            # 不带 --target ⇒ 全部目标，包括示例/探针
+```
+
+本次根因：给 `Geometry` 加 `ref_ptr<MorphData> morph`、给 `MorphData` 加 `std::vector<float>` 之后，
+只重编了 `asg / scene_diff / asg_tests / upload_probe`，**漏了 `upload_stress.exe`** ⇒ 它仍按旧尺寸
+分配 `Geometry` ⇒ 侵入式分配器错位 ⇒ 一族用例全崩。补编后 22/22 通过。
+
 **反模式**（都真实发生过，别再犯）：
 - 用"改了没变化"直接推出"该项不是原因" —— 先怀疑**实验装置**（SRB 缓存键、绑定时机、编译是否真的完成）；
 - 探针取样太少（"LUT 四端一致"只由 **2 个 texel** 支撑，整表实测差 6.49%）；
