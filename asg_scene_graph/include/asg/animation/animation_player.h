@@ -13,6 +13,7 @@
 // ⚠️ 只写 **TRS 形态**的节点（`NodeRestPose::from_trs`）；`matrix` 形态无法拆分 T/R/S ⇒ 跳过。
 
 #include <asg/animation/animation.h>
+#include <asg/animation/animation_group.h> // 场景图归属：`apply_animation(Node&, time)`
 #include <asg/maths/quat.h>
 // 求值器要写 `MatrixTransform::matrix` ⇒ 需要完整类型（本头只被 .cpp 包含，不进 `io/gltf.h`）。
 #include <asg/nodes/matrix_transform.h>
@@ -86,23 +87,25 @@ inline void slerp_quat(const float* a, const float* b, float t, float* out) noex
 // 把 `set` 里**所有**动画在 `time` 时刻的状态写进场景图。
 //
 // 返回被写入的通道数（0 = 没有任何节点被动过，便于上层判"这个模型到底有没有动画在生效"）。
-inline std::size_t apply_animation(const AnimationSet& set, float time)
+inline std::size_t apply_animation(const std::vector<Animation>& animations,
+                                       const std::vector<MatrixTransform*>& nodes,
+                                       const std::vector<NodeRestPose>& rest_poses, float time)
 {
-    if (set.animations.empty())
+    if (animations.empty())
     {
         return 0u;
     }
 
     // 每帧从**静止姿态**重新起算（不累积）⇒ 同一节点被多条通道（T/R/S）驱动时能正确合并。
-    std::vector<NodeRestPose> poses = set.rest_poses;
+    std::vector<NodeRestPose> poses = rest_poses;
     std::vector<char> touched(poses.size(), 0);
     std::size_t applied = 0u;
 
-    for (const Animation& animation : set.animations)
+    for (const Animation& animation : animations)
     {
         for (const AnimationChannel& channel : animation.channels)
         {
-            if (channel.node >= set.nodes.size() || set.nodes[channel.node] == nullptr)
+            if (channel.node >= nodes.size() || nodes[channel.node] == nullptr)
             {
                 continue;
             }
@@ -212,15 +215,55 @@ inline std::size_t apply_animation(const AnimationSet& set, float time)
     // 统一重组矩阵：`T · R · S`（glTF 的节点变换顺序）。
     for (std::size_t node = 0; node < touched.size(); ++node)
     {
-        if (touched[node] == 0 || set.nodes[node] == nullptr)
+        if (touched[node] == 0 || nodes[node] == nullptr)
         {
             continue;
         }
         const NodeRestPose& pose = poses[node];
         const quat rotation = normalize(quat{pose.rotation.x, pose.rotation.y, pose.rotation.z, pose.rotation.w});
-        set.nodes[node]->matrix = translate(pose.translation) * rotate(rotation) * scale(pose.scale);
+        nodes[node]->matrix = translate(pose.translation) * rotate(rotation) * scale(pose.scale);
     }
 
+    return applied;
+}
+
+// ---- 便捷重载 ----
+
+// 1) 直接给一份 `AnimationSet`（数据侧 / 单测用）。
+inline std::size_t apply_animation(const AnimationSet& set, float time)
+{
+    return apply_animation(set.animations, set.nodes, set.rest_poses, time);
+}
+
+// 2) 从**场景图**求值：递归找出所有 `AnimationGroup`，各自用自己的绑定表求值
+//（多个模型 / 多个动画组互不串）。这是"动画属于模型"的落地形态 —— 见 `animation_group.h`。
+inline void collect_animation_groups(const Node& node, std::vector<const AnimationGroup*>& out)
+{
+    if (const auto* group = node.cast<const AnimationGroup>())
+    {
+        out.push_back(group);
+    }
+    if (const auto* children = node.cast<const Group>())
+    {
+        for (const auto& child : children->children())
+        {
+            if (child != nullptr)
+            {
+                collect_animation_groups(*child, out);
+            }
+        }
+    }
+}
+
+inline std::size_t apply_animation(const Node& root, float time)
+{
+    std::vector<const AnimationGroup*> groups;
+    collect_animation_groups(root, groups);
+    std::size_t applied = 0u;
+    for (const AnimationGroup* group : groups)
+    {
+        applied += apply_animation(group->animations, group->nodes, group->rest_poses, time);
+    }
     return applied;
 }
 

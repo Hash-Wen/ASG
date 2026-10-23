@@ -14,6 +14,7 @@
 
 #include <cmath>
 #include <asg/animation/animation.h>
+#include <asg/animation/animation_group.h>
 #include <asg/animation/animation_player.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/animation/skinning.h>
@@ -406,4 +407,49 @@ TEST_CASE("animation 求值：LINEAR / STEP / CUBICSPLINE 的数值", "[animatio
         REQUIRE(asg::apply_animation(set, 0.0f) == 1u);
         REQUIRE(std::fabs(translation_x(*node) - 0.0f) < 1e-4f); // 不是 20
     }
+}
+namespace
+{
+const asg::AnimationGroup* find_animation_group(const asg::Node& node)
+{
+    if (const auto* group = node.cast<const asg::AnimationGroup>())
+    {
+        return group;
+    }
+    if (const auto* children = node.cast<const asg::Group>())
+    {
+        for (const auto& child : children->children())
+        {
+            if (child != nullptr)
+            {
+                if (const auto* found = find_animation_group(*child))
+                {
+                    return found;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+} // namespace
+
+TEST_CASE("io/gltf 动画：随模型挂进场景图（AnimationGroup 节点）", "[io][animation][gltf]")
+{
+    // v7 V7.5：动画是**模型资产**（对齐 vsg::AnimationGroup），不是 App 侧的侧通道。
+    // 这条断言保证：读完之后场景图里真的有一个 AnimationGroup 携带 9 条动画。
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf")));
+    REQUIRE(root != nullptr);
+
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::AnimationGroup* group = find_animation_group(*scene);
+    REQUIRE(group != nullptr);
+    REQUIRE(group->animations.size() == 9u);
+    REQUIRE(!group->nodes.empty()); // 绑定表：节点索引 -> 变换节点
+    REQUIRE(group->rest_poses.size() == group->nodes.size());
+
+    // 场景图求值入口能跑通（不依赖侧通道）。
+    REQUIRE(asg::apply_animation(*scene, 0.5f) > 0u);
 }

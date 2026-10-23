@@ -23,6 +23,7 @@
 
 #include <asg/io/gltf.h>
 #include <asg/animation/animation.h>
+#include <asg/animation/animation_group.h>
 
 #include <asg/app/camera.h> // 相机节点（glTF 核心 `cameras[]` + `node.camera`）
 #include <asg/core/array.h>
@@ -3264,6 +3265,26 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     // 把 `SkeletonData` 引用挂到声明了 `skin` 的节点上（骨架属于模型，见 `Group::set_skeleton`）。
     // 若只在调用方要动画时才跑，不传侧通道的读取路径会**丢掉骨架**（实测踩过）。
     AnimationSet set = reader.build_animation_set();
+
+    // v7 `V7.5`：动画**随模型走**（对齐 `vsg::AnimationGroup`）——
+    // 挂成一个节点，而不是只留在侧通道里。这样克隆/多模型/多视图都不需要 App 记账。
+    // 侧通道仍然填充（标为兼容保留），但**读侧不再依赖它**。
+    if (!set.animations.empty())
+    {
+        if (auto group_root = root.cast<Group>())
+        {
+            auto animation_group = AnimationGroup::create();
+            animation_group->animations = set.animations;
+            animation_group->nodes = set.nodes;
+            animation_group->rest_poses = set.rest_poses;
+            group_root->add_child(std::move(animation_group));
+        }
+        else
+        {
+            warn("read_gltf: 场景根不是 `Group` ⇒ 动画无法挂进场景图（只能通过侧通道取）");
+        }
+    }
+
     if (out_animations != nullptr)
     {
         *out_animations = std::move(set);

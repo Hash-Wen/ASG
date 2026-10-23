@@ -1166,27 +1166,25 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
     // **同一条读路径**。数据桥（assimp，非 glTF 格式）已整体摘除 ⇒ 本工具只吃 glTF。
     auto options = asg::IoOptions::create(asg::GltfReaderWriter::create());
     // v7 `V7.5`：`--time` 驱动节点 TRS 动画。
-    // ⚠️ **必须只读一次**：动画的节点指针属于这一份场景图；若先 `asg::read` 再为拿
-    // `AnimationSet` 二次读一遍，动画会写进**另一份**被丢弃的场景图 ⇒ 画面纹丝不动
-    //（实测踩过：t=0 与 t=1 两张图 MD5 完全相同）。
-    asg::AnimationSet animation_set;
-    asg::ref_ptr<asg::Object> object =
-        asg::read_gltf(model_file, {}, g_animation_time > 0.0f ? &animation_set : nullptr);
+    // 动画**随模型走**（读器把 `AnimationGroup` 节点挂进场景图，对齐 `vsg::AnimationGroup`）⇒
+    // 这里不再需要侧通道，也不存在"二次读取写进另一份场景图"的坑（那条坑曾让画面纹丝不动）。
+    asg::ref_ptr<asg::Object> object = asg::read_gltf(model_file, {});
     if (object == nullptr)
     {
         asg::error("[scene_diff] failed to read '{}'", model_file.string());
         return false;
-    }
-    if (g_animation_time > 0.0f)
-    {
-        const std::size_t applied = asg::apply_animation(animation_set, g_animation_time);
-        asg::info("[scene_diff] 动画：time={} 秒 ⇒ 应用到 {} 条通道", g_animation_time, applied);
     }
     auto scene = object.cast<asg::Node>();
     if (!scene)
     {
         asg::error("[scene_diff] '{}' did not produce a scene node", model_path);
         return false;
+    }
+    if (g_animation_time > 0.0f)
+    {
+        // 从场景图求值：递归找 `AnimationGroup`，各自用自己的绑定表（多模型互不串）。
+        const std::size_t applied = asg::apply_animation(*scene, g_animation_time);
+        asg::info("[scene_diff] 动画：time={} 秒 ⇒ 应用到 {} 条通道", g_animation_time, applied);
     }
 
     asg::vec3 mn{1e9f, 1e9f, 1e9f};
