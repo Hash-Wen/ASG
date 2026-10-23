@@ -443,6 +443,24 @@ bool create_staging(IRenderDevice* device, Staging& s)
 }
 
 // 返回：0 = 内容一致；1 = 不一致；2 = 读回链本身失败（Map 失败 / 资源不可拷贝）。
+// v7 `V7.5` P3b：只校验**缓冲**（P9 用 —— 它只关心 VB 的 UpdateBuffer，不涉及纹理）。
+bool verify_buffer_only(IDeviceContext* ctx, IBuffer* buffer, const Payload& p, const Staging& st)
+{
+    ctx->CopyBuffer(buffer, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION, st.buffer, 0, k_buffer_bytes,
+                    RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->WaitForIdle();
+
+    void* mapped = nullptr;
+    ctx->MapBuffer(st.buffer, MAP_READ, MAP_FLAG_NONE, mapped);
+    if (mapped == nullptr)
+    {
+        return false;
+    }
+    const bool ok = std::memcmp(mapped, p.vertices.data(), static_cast<size_t>(k_buffer_bytes)) == 0;
+    ctx->UnmapBuffer(st.buffer, MAP_READ);
+    return ok;
+}
+
 int verify_pair(IDeviceContext* ctx, IBuffer* buffer, ITexture* texture, const Payload& p, const Staging& st)
 {
     // ① 缓冲：资源 → staging → Map → 逐字节
@@ -794,6 +812,32 @@ int main(int argc, char* argv[])
     }
     measured.push_back({"P1-serial-baseline", baseline_ok});
     measured.push_back({"P2-serial-content", baseline_content_ok});
+
+    //======================================================================
+    // P9：**顶点缓冲的动态更新**（`UpdateBuffer` 写进 `USAGE_DEFAULT` 的 VB）。
+    //
+    // 为什么必须单独探：v7 `V7.5` 的 morph 动态权重（P3b）每帧要改顶点，
+    // 而现有几何缓冲是 `USAGE_IMMUTABLE`。要改成 DEFAULT 就必须先确认
+    // **四端**都能在"缓冲已经作为 VB 用过之后"再写进去并生效 ——
+    // `modern_pipeline.h:22` 记录的那条"D3D11 更新已绑定 buffer 不生效"
+    // 是 **CBV** 的实测结论，**顶点缓冲没有实证**。
+    //======================================================================
+    {
+        Payload before = payloads[0];
+        Payload after = payloads[0];
+        prepare_payload(after, 0xA5A5u); // 换一份内容（与 before 必然不同）
+
+        bool ok = false;
+        RefCntAutoPtr<IBuffer> vb = create_vertex_buffer(device, before, USAGE_DEFAULT);
+        if (vb)
+        {
+            immediate->UpdateBuffer(vb, 0, k_buffer_bytes, after.vertices.data(),
+                                    RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            ok = verify_buffer_only(immediate, vb, after, staging);
+        }
+        std::printf("[probe] P9 顶点缓冲 UpdateBuffer（USAGE_DEFAULT）：%s\n", ok ? "ok" : "fail");
+        measured.push_back({"P9-vb-updatebuffer", ok});
+    }
 
     //======================================================================
     // 路线 B 的准入 = 并发创建：N 线程各自 create（**唯一被共享的对象 = device**）

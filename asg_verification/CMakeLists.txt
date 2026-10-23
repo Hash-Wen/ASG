@@ -1071,14 +1071,14 @@ set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
     # 长期价值：DG 若在某端把资源创建改成依赖 context / 全局锁，或 GL 的 context 语义变化，
     # 这组用例会**主动报警**（而不是等 V6.3 落地后偶尔崩一次才发现）。
     set(_upload_expect
-        "P1-serial-baseline=ok,P2-serial-content=ok,P1-concurrent-create=ok,P2-content-intact=ok,P3-routeA-speedup=ok,P3-routeB-speedup=ok,P4-deferred-upload=ok")
+        "P1-serial-baseline=ok,P2-serial-content=ok,P1-concurrent-create=ok,P2-content-intact=ok,P3-routeA-speedup=ok,P3-routeB-speedup=ok,P4-deferred-upload=ok,P9-vb-updatebuffer=ok")
     foreach(_up_backend d3d11 d3d12 vk)
         add_test(NAME gpu_upload_${_up_backend}
                  COMMAND $<TARGET_FILE:upload_probe> -m ${_up_backend} --expect ${_upload_expect})
     endforeach()
     add_test(NAME gpu_upload_gl
              COMMAND $<TARGET_FILE:upload_probe> -m gl
-                     --expect "P1-serial-baseline=ok,P2-serial-content=ok,P3-routeA-speedup=ok")
+                     --expect "P1-serial-baseline=ok,P2-serial-content=ok,P3-routeA-speedup=ok,P9-vb-updatebuffer=ok")
     set_tests_properties(gpu_upload_d3d11 gpu_upload_d3d12 gpu_upload_vk gpu_upload_gl
                          PROPERTIES LABELS gpu TIMEOUT 300)
 
