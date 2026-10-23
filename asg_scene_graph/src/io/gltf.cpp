@@ -6,6 +6,7 @@
 #include <asg/io/extras.h>
 #include <asg/io/logger.h>
 #include <asg/maths/mat4.h>
+#include <asg/animation/animation_group.h> // v7 `V7.5`: AnimationGroup
 #include <asg/maths/quat.h> // 灯方向 ⇒ 节点旋转（`quat(本地 −Z, 方向)`，见 build_node）
 #include <asg/maths/transform.h> // `inverse(mat4)`：相机视图矩阵 → 相机世界矩阵
 #include <asg/nodes/compute_bounds.h> // 子树盒：组节点 boundingVolume 的并集来源
@@ -395,6 +396,18 @@ private:
     // 返回 nodes 索引；-1 = 本节点跳过（已 warn）。**先序**：先占位，再递归子节点。
     // ⚠️ 递归实现 ⇒ 深树受栈深限制（首期接受；将来可改显式栈）。
     int build_node(const Node& node);
+
+    // ---- v7 `V7.5`：动画写出 ----
+    // 通道的 `target.node` 必须用**新**节点索引（写出时会重新编排），所以要先记映射。
+    std::vector<std::pair<const MatrixTransform*, int>> node_indices_;
+
+    // 写一个 FLOAT accessor（动画专用：时间轴 SCALAR / 值 VEC3|VEC4）。
+    // `min`/`max` 对**时间轴是规范要求**（`animation.sampler.input` 必须带），故一并计算。
+    int build_float_accessor(const float* values, std::size_t count, std::size_t components,
+                             const char* type_name);
+
+    // 递归找 `AnimationGroup` 并写出 `animations[]`（对齐 glTF / vsgXchange 的结构）。
+    void write_animations(const Node& root);
     // 返回 meshes 索引；-1 = 无法导出（已 warn）。
     int build_mesh(const Geometry& geometry);
     // 返回 materials 索引（按 `Material*` 去重）。
@@ -1400,6 +1413,12 @@ int Builder::build_node(const Node& node)
     array("nodes").PushBack(rapidjson::Value(rapidjson::kObjectType), alloc());
     const std::size_t index = doc_["nodes"].Size() - 1;
 
+    // v7 `V7.5`：记下「asg 变换节点 → 写出的 glTF node 索引」，动画通道要用它填 `target.node`。
+    if (transform != nullptr)
+    {
+        node_indices_.emplace_back(transform, static_cast<int>(index));
+    }
+
     // 可见性（v5 C42/C43 的落盘面）：`(mask & mask_visible) == 0` ⇔ `visible: false`。
     // 位置放在**最前**（与类型判定相邻）⇒ 产物里成员顺序稳定、便于逐字节对拍。
     // ⚠️ 共享子树（DAG）已由写出器**复制**（`build_node` 无节点缓存 ⇒ 同一 asg 节点在
@@ -1721,6 +1740,9 @@ bool Builder::build(const ref_ptr<Object>& root)
         return false;
     }
 
+    // v7 `V7.5`：动画必须在**节点写出之后**（通道的 `target.node` 要用新索引）。
+    write_animations(*node);
+
     rapidjson::Value scene_nodes(rapidjson::kArrayType);
     scene_nodes.PushBack(rapidjson::Value(root_index), alloc());
     rapidjson::Value scene(rapidjson::kObjectType);
@@ -1900,6 +1922,195 @@ bool write_gltf(const ref_ptr<Object>& root, const Path& filename, const GltfWri
         return false;
     }
     return true;
+}
+
+// ===== v7 `V7.5`：动画写出 =====
+
+int Builder::build_float_accessor(const float* values, std::size_t count, std::size_t components,
+                                  const char* type_name)
+{
+    if (values == nullptr || count == 0u || components == 0u || components > 4u)
+    {
+        return -1;
+    }
+
+    const std::size_t bytes = count * components * sizeof(float);
+    const std::size_t offset = append_bytes(values, bytes);
+
+    // ⚠️ 动画数据的 `bufferView` **不能带 `target`**（规范只允许 ARRAY_BUFFER / ELEMENT_ARRAY_BUFFER，
+    // 动画数据两者都不是）。故这里单独构造，不复用 `add_buffer_view`（它无条件写 target）。
+    rapidjson::Value view(rapidjson::kObjectType);
+    view.AddMember("buffer", rapidjson::Value(0), alloc());
+    view.AddMember("byteOffset", rapidjson::Value(static_cast<std::uint64_t>(offset)), alloc());
+    view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bytes)), alloc());
+    array("bufferViews").PushBack(view, alloc());
+    const int view_index = static_cast<int>(doc_["bufferViews"].Size()) - 1;
+
+    // min/max：**时间轴是规范强制要求**（`sampler.input` 必须带），值轴一并给出便于校验。
+    float lo[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float hi[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (std::size_t c = 0; c < components; ++c)
+    {
+        lo[c] = values[c];
+        hi[c] = values[c];
+    }
+    for (std::size_t i = 1; i < count; ++i)
+    {
+        for (std::size_t c = 0; c < components; ++c)
+        {
+            const float v = values[i * components + c];
+            lo[c] = v < lo[c] ? v : lo[c];
+            hi[c] = v > hi[c] ? v : hi[c];
+        }
+    }
+
+    rapidjson::Value accessor(rapidjson::kObjectType);
+    accessor.AddMember("bufferView", rapidjson::Value(view_index), alloc());
+    accessor.AddMember("componentType", rapidjson::Value(kComponentFloat), alloc());
+    accessor.AddMember("count", rapidjson::Value(static_cast<std::uint64_t>(count)), alloc());
+    accessor.AddMember("type", rapidjson::Value(type_name, alloc()), alloc());
+    rapidjson::Value min_values(rapidjson::kArrayType);
+    rapidjson::Value max_values(rapidjson::kArrayType);
+    for (std::size_t c = 0; c < components; ++c)
+    {
+        min_values.PushBack(rapidjson::Value(lo[c]), alloc());
+        max_values.PushBack(rapidjson::Value(hi[c]), alloc());
+    }
+    accessor.AddMember("min", min_values, alloc());
+    accessor.AddMember("max", max_values, alloc());
+
+    array("accessors").PushBack(accessor, alloc());
+    return static_cast<int>(doc_["accessors"].Size()) - 1;
+}
+
+void Builder::write_animations(const Node& root)
+{
+    // 收集所有 `AnimationGroup`（对齐 `vsg::AnimationGroup`：动画是模型的一部分）。
+    std::vector<const AnimationGroup*> groups;
+    const auto collect = [&groups](const Node& node, const auto& self) -> void
+    {
+        if (const auto* group = dynamic_cast<const AnimationGroup*>(&node))
+        {
+            groups.push_back(group);
+        }
+        if (const auto* children = dynamic_cast<const Group*>(&node))
+        {
+            for (const auto& child : children->children())
+            {
+                if (child != nullptr)
+                {
+                    self(*child, self);
+                }
+            }
+        }
+    };
+    collect(root, collect);
+
+    if (groups.empty())
+    {
+        return;
+    }
+
+    const auto node_index_of = [this](const MatrixTransform* transform) -> int
+    {
+        for (const auto& entry : node_indices_)
+        {
+            if (entry.first == transform)
+            {
+                return entry.second;
+            }
+        }
+        return -1;
+    };
+
+    rapidjson::Value& animations = array("animations");
+    for (const AnimationGroup* group : groups)
+    {
+        for (const Animation& animation : group->animations)
+        {
+            rapidjson::Value out_animation(rapidjson::kObjectType);
+            if (!animation.name.empty())
+            {
+                out_animation.AddMember("name", rapidjson::Value(animation.name.c_str(), alloc()), alloc());
+            }
+
+            rapidjson::Value out_samplers(rapidjson::kArrayType);
+            rapidjson::Value out_channels(rapidjson::kArrayType);
+
+            for (const AnimationChannel& channel : animation.channels)
+            {
+                const MatrixTransform* target =
+                    (channel.node < group->nodes.size()) ? group->nodes[channel.node] : nullptr;
+                const int target_index = node_index_of(target);
+                if (target == nullptr || target_index < 0)
+                {
+                    // 关键帧可能指向本次没有写出的节点（被可见性剪枝 / 不是变换节点）⇒ 跳过该通道，
+                    // 但**保留其余通道**（不因一条失败丢整条动画）。
+                    warn("write_gltf: 动画 '{}' 的通道目标节点未写出，已跳过该通道", animation.name);
+                    continue;
+                }
+                if (channel.times.empty() || channel.values.empty())
+                {
+                    continue;
+                }
+
+                const std::size_t components = (channel.path == AnimationPath::Rotation) ? 4u : 3u;
+                const std::size_t slots = channel.value_slots();          // CUBICSPLINE ⇒ 3
+                const std::size_t keys = channel.times.size();
+                if (channel.values.size() != keys * slots * components)
+                {
+                    warn("write_gltf: 动画 '{}' 的通道数据长度与关键帧数不符，已跳过", animation.name);
+                    continue;
+                }
+
+                const int input_accessor =
+                    build_float_accessor(channel.times.data(), keys, 1u, "SCALAR");
+                const int output_accessor = build_float_accessor(channel.values.data(), keys * slots,
+                                                                 components,
+                                                                 components == 4u ? "VEC4" : "VEC3");
+                if (input_accessor < 0 || output_accessor < 0)
+                {
+                    continue;
+                }
+
+                rapidjson::Value sampler(rapidjson::kObjectType);
+                sampler.AddMember("input", rapidjson::Value(input_accessor), alloc());
+                sampler.AddMember("output", rapidjson::Value(output_accessor), alloc());
+                const char* interpolation =
+                    channel.interpolation == AnimationInterpolation::Step          ? "STEP"
+                    : channel.interpolation == AnimationInterpolation::CubicSpline ? "CUBICSPLINE"
+                                                                                   : "LINEAR";
+                sampler.AddMember("interpolation", rapidjson::Value(interpolation, alloc()), alloc());
+                const int sampler_index = static_cast<int>(out_samplers.Size());
+                out_samplers.PushBack(sampler, alloc());
+
+                rapidjson::Value target_object(rapidjson::kObjectType);
+                target_object.AddMember("node", rapidjson::Value(target_index), alloc());
+                const char* path = channel.path == AnimationPath::Rotation   ? "rotation"
+                                   : channel.path == AnimationPath::Scale    ? "scale"
+                                                                             : "translation";
+                target_object.AddMember("path", rapidjson::Value(path, alloc()), alloc());
+
+                rapidjson::Value out_channel(rapidjson::kObjectType);
+                out_channel.AddMember("sampler", rapidjson::Value(sampler_index), alloc());
+                out_channel.AddMember("target", target_object, alloc());
+                out_channels.PushBack(out_channel, alloc());
+            }
+
+            if (out_channels.Empty())
+            {
+                continue; // 整条动画的通道都不可写 ⇒ 不产出空动画
+            }
+            out_animation.AddMember("samplers", out_samplers, alloc());
+            out_animation.AddMember("channels", out_channels, alloc());
+            animations.PushBack(out_animation, alloc());
+        }
+    }
+
+    if (animations.Empty())
+    {
+        doc_.RemoveMember("animations");
+    }
 }
 
 } // namespace asg

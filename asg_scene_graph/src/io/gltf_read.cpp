@@ -2851,9 +2851,25 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         anim_nodes_[index] = transform.get();
         {
             NodeRestPose& pose = anim_rest_[index];
-            pose.from_trs = !value.HasMember("matrix");
-            if (pose.from_trs)
+            if (value.HasMember("matrix"))
             {
+                // glTF 允许 `matrix` 形态，但动画通道按 **T/R/S** 驱动 ⇒ 必须把矩阵**分解**成静止姿态；
+                // 否则这类节点的动画会被永远跳过（实测：读 → 写 → 再读 之后通道全失效，
+                // 因为我们的写出器把 `MatrixTransform` 写成 `matrix`）。
+                vec3 decomposed_t{};
+                quat decomposed_r{};
+                vec3 decomposed_s{};
+                if (decompose(transform->matrix, decomposed_t, decomposed_r, decomposed_s))
+                {
+                    pose.translation = decomposed_t;
+                    pose.rotation = vec4{decomposed_r[0], decomposed_r[1], decomposed_r[2], decomposed_r[3]};
+                    pose.scale = decomposed_s;
+                    pose.from_trs = true;
+                }
+            }
+            else
+            {
+                pose.from_trs = true;
                 if (value.HasMember("translation") && value["translation"].IsArray()
                     && value["translation"].Size() == 3u)
                 {
@@ -2926,6 +2942,22 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
         {
             node = geometry;
         }
+    }
+    else if (index < anim_target_nodes_.size() && anim_target_nodes_[index] != 0)
+    {
+        // v7 `V7.5`：节点既无 TRS 也无 mesh，但**被动画驱动**（典型：往返写出后
+        // `matrix` 被省略的单位变换节点）⇒ 用单位 `MatrixTransform` 兜底，保证通道有落点。
+        auto wrapper = MatrixTransform::create();
+        if (anim_nodes_.size() != nodes_.size())
+        {
+            anim_nodes_.assign(nodes_.size(), nullptr);
+            anim_rest_.assign(nodes_.size(), NodeRestPose{});
+        }
+        anim_nodes_[index] = wrapper.get();
+        anim_rest_[index] = NodeRestPose{};
+        anim_rest_[index].from_trs = true;
+        node = wrapper;
+        group = wrapper;
     }
     else
     {

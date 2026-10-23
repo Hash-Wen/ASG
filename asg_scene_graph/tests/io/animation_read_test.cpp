@@ -13,6 +13,7 @@
 // ---------------------------------------------------------------------------
 
 #include <cmath>
+#include <filesystem>
 #include <asg/animation/animation.h>
 #include <asg/animation/animation_group.h>
 #include <asg/animation/animation_player.h>
@@ -452,4 +453,62 @@ TEST_CASE("io/gltf 动画：随模型挂进场景图（AnimationGroup 节点）"
 
     // 场景图求值入口能跑通（不依赖侧通道）。
     REQUIRE(asg::apply_animation(*scene, 0.5f) > 0u);
+}
+// ---------------------------------------------------------------------------
+// v7 V7.5：动画**写出 + 往返**（兼容性判据：读-写-读之后动画信息不丢）
+// ---------------------------------------------------------------------------
+namespace
+{
+std::filesystem::path anim_temp_path(const char* name)
+{
+    return std::filesystem::temp_directory_path() / name;
+}
+} // namespace
+
+TEST_CASE("io/gltf 动画往返：读 -> 写 -> 再读，通道与插值不丢", "[io][animation][roundtrip]")
+{
+    const auto source = asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf"));
+
+    // 1) 读原始资产
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(source);
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+    const asg::AnimationGroup* before = find_animation_group(*scene);
+    REQUIRE(before != nullptr);
+    REQUIRE(before->animations.size() == 9u);
+
+    // 2) 写出到临时目录
+    const auto dst = anim_temp_path("asg_anim_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    // 3) 再读回来
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    const asg::AnimationGroup* after = find_animation_group(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->animations.size() == before->animations.size());
+
+    // 4) 逐条比对：名字、通道数、每条通道的路径/插值/关键帧数
+    for (std::size_t i = 0; i < before->animations.size(); ++i)
+    {
+        const asg::Animation& a = before->animations[i];
+        const asg::Animation& b = after->animations[i];
+        REQUIRE(a.name == b.name);
+        REQUIRE(a.channels.size() == b.channels.size());
+        for (std::size_t c = 0; c < a.channels.size(); ++c)
+        {
+            REQUIRE(a.channels[c].path == b.channels[c].path);
+            REQUIRE(a.channels[c].interpolation == b.channels[c].interpolation);
+            REQUIRE(a.channels[c].times.size() == b.channels[c].times.size());
+            REQUIRE(a.channels[c].values.size() == b.channels[c].values.size());
+        }
+    }
+
+    // 5) 往返之后的动画**仍然可求值**（绑定表跟着一起写出/读回）
+    REQUIRE(asg::apply_animation(*scene2, 1.0f) > 0u);
 }
