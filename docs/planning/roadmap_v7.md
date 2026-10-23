@@ -20,14 +20,14 @@
 |---|---|---|---|
 | **V7.1** | **compute shader 支持**（库本体） | ✅ **评估页（`planning/compute.md`）** · ✅ **`S0` 探针（`C4`）**：四端可用，GL 的"同 PSO 不重放"也覆盖 UAV 换绑 · ✅ **`S1` 契约/加载（`C5`）**：`Stage::compute` + `load_compute_shader` · ✅ **`S2`（`C6`）**：`ComputePass`（`bind_uav` + `dispatch`）+ `RenderEngine::create_compute_pass` · ✅ **帧内插入 + 计数器（`C7`）**：`set_compute_passes` / `last_compute_dispatches()`；⏳ `dispatch_indirect` + 端到端 GPU 判据（并入 `V7.2`） | DG 四端原生（GL 4.3+ / D3D11 CS5.0 / D3D12 / VK）；**是 V7.2 的前置能力层**；不依赖 bindless |
 | **V7.2** | **GPU 剔除 demo**（DG 直链，现代三端；库本体不做） | ✅ **已落地（2026-10-19，`C8`~`C19`）**：`RenderSettings::gpu_cull` 开关 · cull CS / args CS / SSBO 驱动 VS / `DrawIndexedIndirect` · 示例 `--gpu-cull` · 门禁 **`gpu_cull_diff`**（四端对拍）；✅ **GL 已采纳**（M3，2026-10-21；原「不重放 SRV/UAV 绑定」的结论已被推翻） | 依赖 V7.1；消费方 demo（仿 `instancing_probe`），不进库本体 |
-| **V7.3** | **分层 / 多 bin + 透明排序合并** | 只有单渲染队列 | `draw item` 打层标签 → collect 分桶 → 逐桶排序；**必须与透明排序（`audit/state` P1-2）合并设计** |
+| **V7.3** | **分层 / 多 bin + 透明排序合并** | ✅ **已收官（2026-10-22）**：`Group::set_render_bin`（子树继承）+ 排序键 `alpha → bin → value → 材质` + `ASG_DUMP_DRAW_ORDER` 探针 + `gpu_draw_order` / `gpu_bins_*` 门禁；**L4 分桶并行**与 **HUD/层间清深度** 经评估**明确不做**（`planning/layering.md` §10/§11） | `draw item` 打层标签 → collect 分桶 → 逐桶排序；**必须与透明排序（`audit/state` P1-2）合并设计** |
 | **V7.4**（条件） | **DG GL per-draw patch** | 暂不处理（`backlog.md` 2026-10-17/19） | **先 `S0` 探针坐实根因** → 本地 `gl-fix.patch` → 视补丁量选 patch/thin fork/PR |
 
 ### B.2 核心能力缺口
 
 | # | 项 | 现状 | 备注 |
 |---|---|---|---|
-| **V7.5** | **动画 / 蒙皮 / morph targets** | ✅ **评估页已出（2026-10-19 = `planning/animation.md`）**：现状 = **完全零支持**（`joint`/`skeleton`/glTF `skins`/`animations`/`targets` 全仓 0 命中）；三条支线 **C animation(TRS) → B skinning → A morph**，全做 ≈ **3~4 周**；**待拍板 `A1`~`A6`** | **唯一的真能力缺口**；且是阴影（`D105`）/ `V6.7` 位通道的**前置** |
+| **V7.5** | **动画 / 蒙皮 / morph targets** | ✅ **动画(TRS) 与 蒙皮 已收官（2026-10-22/23）**：解析（T/R/S × STEP/LINEAR/CUBICSPLINE）· 求值器 · **动画随模型进场景图**（AnimationGroup）· 写出+往返 · 播放控制（ONCE/REPEAT/往返）· 蒙皮（JOINTS_0/WEIGHTS_0、SkeletonData 挂节点、CPU LBS + 矩阵自由 SSBO、skinned PSO、绑定姿态恒等门）。⏳ **morph targets 未做**（读/写两侧都没有）。原评估：✅ **评估页已出（2026-10-19 = planning/animation.md）**：现状 = **完全零支持**（`joint`/`skeleton`/glTF `skins`/`animations`/`targets` 全仓 0 命中）；三条支线 **C animation(TRS) → B skinning → A morph**，全做 ≈ **3~4 周**；**待拍板 `A1`~`A6`** | **唯一的真能力缺口**；且是阴影（`D105`）/ `V6.7` 位通道的**前置** |
 
 ### B.3 质量基建（低成本、高价值）
 
@@ -69,3 +69,21 @@
 
 - **v6 → v7 的边界**：v6 剩余（阴影 / 位通道 / V6.10 / V6.14 等）全部"按需 / 暂缓 / 待触发"，不在 v7 强行拉入。
 - **v7 不做的**：托管 CI（`D99` 暂缓）、拆仓发布（`D98` 暂缓）、ABI 兼容承诺（`AGENTS.md` §1.1 明确不保证）。
+
+---
+
+## F. 2026-10-23 回写：V7 **剩余硬核项**（只列真缺口，不含低价值清单）
+
+| # | 项 | 性质 | 规模 | 是否被阻塞 |
+|---|---|---|---|---|
+| **1** | **morph targets**（primitive.targets + weights 通道） | **能力缺口**（读/写/渲染都没有） | 3~4 天 | 不阻塞（顶点布局已留余量 6/16） |
+| **2** | **阴影**（D105，v6 遗留） | 能力缺口 | 1~2 周 | **已解锁**（原前置 = 动画/蒙皮，现已完成） |
+| **3** | **glTF 往返**（planning/gltf_roundtrip.md，R1~R5） | 对称性债务 | R1~R4 ≈ 3~5 天 | 不阻塞 |
+| **4** | **色调映射**（acklog.md 2026-10-22） | 管线缺环（观感） | 1~2 天 | 不阻塞 |
+| **5** | **V7.8 profiler markers** | 质量基建尾项 | 半天 | 需 RenderDoc 验证 |
+| **6** | **V7.9 README quickstart** | 交付面 | 半天 | 不阻塞 |
+| **7** | **V7.6 UBSAN/TSAN** | 质量基建 | 1 天 | **被工具链阻塞**（需 clang） |
+
+**已明确不做 / 作废**：V7.4（DG GL patch，GL 统一后不需要）、V7.3 的 L4 与 HUD 清深度、AnimationManager 完整版（无消费者）、场景数据库（V8 候选）。
+
+**结论**：V7 的"渲染能力线 + 质量基建"实质已完成；**真正剩下的硬核 = morph、阴影、往返**（三者互不阻塞，但阴影依赖 morph 才有完整表现力）。
