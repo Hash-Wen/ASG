@@ -110,7 +110,6 @@ add_library(asg SHARED
     backend/modern_path.cpp
     backend/texture_cache.cpp
     backend/ibl_cache.cpp
-    backend/geometry_cache.cpp
     backend/geometry_cache_modern.cpp
     backend/modern_pipeline.cpp
     backend/shader_loader.cpp
@@ -135,7 +134,6 @@ add_library(asg SHARED
     backend/ibl_cache.h
     backend/scene_collect.h
     backend/vertex_layout.h
-    backend/geometry_cache.h
 )
 
 add_library(asg::scenegraph ALIAS asg)
