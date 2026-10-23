@@ -826,6 +826,53 @@ if(BUILD_TESTING)
                      --out ${_scene_diff_out}/skin-diff)
     set_tests_properties(gpu_skin_diff PROPERTIES LABELS gpu TIMEOUT 240)
 
+    # v7 `V7.5` P2：**morph（静态权重，CPU 展开）**的三条判据。
+    #   ① 恒等门：权重全 0 的资产（AnimatedMorphCube 缺省 0,0）⇒ 开/关 morph **必须逐位相同**
+    #      （实测 max=0，构造性零扰动 —— 因为全 0 时 `apply_morph` 直接返回 nullptr）。
+    #   ② 真生效门：SimpleMorph 缺省权重 0.5/0.5 ⇒ 开/关 morph **必须明显不同**。
+    #   ③ 四端一致：混合在 CPU 侧做 ⇒ 四端同源。
+    set(_morph_zero "${CMAKE_CURRENT_SOURCE_DIR}/assets/AnimatedMorphCube/glTF/AnimatedMorphCube.gltf")
+    set(_morph_active "${CMAKE_CURRENT_SOURCE_DIR}/assets/SimpleMorph/glTF/SimpleMorph.gltf")
+    add_test(NAME gpu_morph_render_zero_on
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_zero}
+                     --backends vk --views 1 --out ${_scene_diff_out}/morph-zero-on)
+    add_test(NAME gpu_morph_render_zero_off
+             COMMAND ${CMAKE_COMMAND} -E env ASG_NO_MORPH=1
+                     $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_zero}
+                     --backends vk --views 1 --out ${_scene_diff_out}/morph-zero-off)
+    add_test(NAME gpu_morph_identity
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/morph-zero-on/toycar_vk.png
+                     -B ${_scene_diff_out}/morph-zero-off/toycar_vk.png
+                     -MaxDiff 2)
+    add_test(NAME gpu_morph_render_on
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_active}
+                     --backends vk --views 1 --out ${_scene_diff_out}/morph-on)
+    add_test(NAME gpu_morph_render_off
+             COMMAND ${CMAKE_COMMAND} -E env ASG_NO_MORPH=1
+                     $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_active}
+                     --backends vk --views 1 --out ${_scene_diff_out}/morph-off)
+    add_test(NAME gpu_morph_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/morph-on/toycar_vk.png
+                     -B ${_scene_diff_out}/morph-off/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    add_test(NAME gpu_morph_diff
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_active}
+                     --backends vk,d3d12,d3d11,gl --views 1 --out ${_scene_diff_out}/morph-diff)
+    set_tests_properties(gpu_morph_render_zero_on gpu_morph_render_zero_off
+                         gpu_morph_render_on gpu_morph_render_off
+                         PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_morph_identity PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_morph_render_zero_on;gpu_morph_render_zero_off")
+    set_tests_properties(gpu_morph_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_morph_render_on;gpu_morph_render_off")
+    set_tests_properties(gpu_morph_diff PROPERTIES LABELS gpu TIMEOUT 240)
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)

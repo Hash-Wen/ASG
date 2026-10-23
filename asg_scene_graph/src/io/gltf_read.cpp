@@ -3410,8 +3410,8 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     const std::size_t morph_weights = reader.morph_weights_channels();
     if (morph_targets > 0u || morph_weights > 0u)
     {
-        warn("read_gltf: 该文件含 morph targets {} 个（**数据已读入**，但渲染侧尚未消费）/ `weights` 通道 {} 条（已忽略）——"
-             "当前按基础形状渲染，见 docs/planning/morph.md",
+        warn("read_gltf: 该文件含 morph targets {} 个（已按**静态权重**展开）/ `weights` 通道 {} 条"
+             "（**动态权重尚未支持**，这些通道被忽略 ⇒ 表情不会动）——见 docs/planning/morph.md",
              morph_targets, morph_weights);
     }
 

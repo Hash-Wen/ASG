@@ -17,7 +17,9 @@
 #include <tuple>
 #include <vector>
 
+#include <asg/core/array.h>
 #include <asg/core/ref_ptr.h>
+#include <asg/nodes/morph.h> // v7 V7.5 P2: apply_morph
 
 #include "Common/interface/RefCntAutoPtr.hpp"
 #include "Graphics/GraphicsEngine/interface/Buffer.h"
@@ -177,6 +179,13 @@ private:
     Diligent::IRenderDevice* device_ = nullptr;
 
     std::map<VertexBufferKey, CachedBuffer> vertex_buffers_;
+
+    // v7 `V7.5` P2：morph **静态权重**的派生顶点数组（按 `Geometry*` 缓存，只算一次）。
+    // 值是**新数组**（指针变 ⇒ `VertexBufferKey` 天然失配），因此不会与基础缓冲互相污染。
+    std::map<const Geometry*, ref_ptr<Vec3Array>> morph_positions_;
+
+    // 返回派生的顶点数组；`nullptr` = 该几何没有启用 morph（沿用基础数组，逐位不变）。
+    Data* morphed_positions(Geometry& geometry);
 
     // 按数据指针缓存各几何的索引缓冲（有索引时）。
     std::map<const void*, CachedBuffer> index_buffers_;

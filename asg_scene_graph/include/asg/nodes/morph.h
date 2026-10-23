@@ -44,4 +44,61 @@ public:
     const char* class_name() const noexcept override { return "MorphData"; }
 };
 
+// 静态权重下的 CPU 展开（v7 `V7.5` P2）：`p = base + Σ wᵢ·Δᵢ`，`wᵢ == 0` 的 target 直接跳过。
+//
+// 三条设计约束（都对上了 `planning/morph.md` §"CPU 展开"）：
+//   1. **返回新数组**，绝不原地改 `base` —— 顶点缓冲缓存以数据指针为键、
+//      且命中即"永久复用"（`geometry_cache_modern.cpp` 的 `begin_interleaved`），
+//      原地改 = 改了看不见。
+//   2. 全部权重为 0（或没有可用 target）⇒ 返回 **nullptr**：调用方据此沿用基础数组，
+//      这样"无 morph / 权重全 0"的路径**逐位不变**（构造性保证，不依赖浮点）。
+//   3. 增量长度与基础顶点数不一致的 target **跳过**（作者数据坏了，不越界）。
+inline ref_ptr<Vec3Array> apply_morph(const Vec3Array& base, const MorphData& morph,
+                                      const float* weights, std::size_t weight_count)
+{
+    const std::size_t vertex_count = base.size();
+    const std::size_t target_count = morph.position_deltas.size();
+    if (vertex_count == 0u || target_count == 0u || weights == nullptr)
+    {
+        return nullptr;
+    }
+
+    bool any_active = false;
+    for (std::size_t t = 0; t < target_count && t < weight_count; ++t)
+    {
+        const Vec3Array* delta = morph.position_deltas[t].get();
+        if (weights[t] != 0.0f && delta != nullptr && delta->size() == vertex_count)
+        {
+            any_active = true;
+            break;
+        }
+    }
+    if (!any_active)
+    {
+        return nullptr; // 全 0 ⇒ 沿用基础数组（逐位不变）
+    }
+
+    auto out = Vec3Array::create(static_cast<std::uint32_t>(vertex_count));
+    for (std::size_t v = 0; v < vertex_count; ++v)
+    {
+        out->set(v, base[v]);
+    }
+    for (std::size_t t = 0; t < target_count && t < weight_count; ++t)
+    {
+        const float w = weights[t];
+        const Vec3Array* delta = morph.position_deltas[t].get();
+        if (w == 0.0f || delta == nullptr || delta->size() != vertex_count)
+        {
+            continue;
+        }
+        for (std::size_t v = 0; v < vertex_count; ++v)
+        {
+            const vec3 d = (*delta)[v];
+            const vec3 p = out->operator[](v);
+            out->set(v, vec3{p.x + w * d.x, p.y + w * d.y, p.z + w * d.z});
+        }
+    }
+    return out;
+}
+
 } // namespace asg

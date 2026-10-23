@@ -192,6 +192,40 @@ std::vector<std::uint8_t> pack_instances(const asg::InstancingNode& node)
 }
 } // namespace
 
+// v7 `V7.5` P2：morph 静态权重的派生顶点数组（每几何只算一次）。
+//
+// 诊断开关 `ASG_NO_MORPH=1` 直接禁用 —— 供门禁做"恒等对照"
+//（权重全 0 时，开/关 morph 必须**逐位相同**；有权重时必须明显不同）。
+Data* GeometryCacheModern::morphed_positions(Geometry& geometry)
+{
+    if (geometry.morph == nullptr || geometry.vertex_array == nullptr)
+    {
+        return nullptr;
+    }
+    if (std::getenv("ASG_NO_MORPH") != nullptr)
+    {
+        return nullptr; // 诊断：完全按基础形状
+    }
+    const auto found = morph_positions_.find(&geometry);
+    if (found != morph_positions_.end())
+    {
+        return found->second.get(); // 已算过（nullptr 也缓存 ⇒ 不会反复尝试）
+    }
+
+    auto base = geometry.vertex_array.cast<Vec3Array>();
+    if (base == nullptr)
+    {
+        morph_positions_[&geometry] = nullptr;
+        return nullptr;
+    }
+    ref_ptr<Vec3Array> derived = apply_morph(
+        *base, *geometry.morph, geometry.morph->default_weights.data(),
+        geometry.morph->default_weights.size());
+    auto& slot = morph_positions_[&geometry];
+    slot = std::move(derived);
+    return slot.get();
+}
+
 GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry& geometry,
                                                                        VertexJob& out_job)
 {
@@ -201,6 +235,14 @@ GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry
     if (pos == nullptr || !pos->data_available())
     {
         return VertexStage::Invalid;
+    }
+
+    // v7 `V7.5` P2：morph（**静态权重**档）—— 在打包前换成**派生**的顶点数组。
+    // 为什么必须在打包前：`pack_vertices` 只认一个位置数组，且顶点缓冲缓存以数据指针为键。
+    // 派生数组是新对象（指针变）⇒ 键天然失配 ⇒ 不会命中基础几何的缓冲。
+    if (Data* morphed = morphed_positions(geometry); morphed != nullptr)
+    {
+        pos = morphed;
     }
 
     Data* uv = geometry.tex_coord_array.get();
