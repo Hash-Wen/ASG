@@ -77,6 +77,11 @@ add_library(asg SHARED
     io/json_input.cpp
     io/extras.cpp
     io/gltf.cpp
+    # v7 结构治理（2026-10-24）：写侧按职责分文件（原先单文件 1960 行背 7 个职责）。
+    io/gltf_builder_core.cpp
+    io/gltf_builder_assets.cpp
+    io/gltf_builder_scene.cpp
+    io/gltf_builder_anim.cpp
     io/gltf_read.cpp
     io/gltf_reader_writer.cpp
     config/settings.cpp

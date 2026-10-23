@@ -513,5 +513,24 @@ private:
     bool warned_normal_scale_ = false;       // v6 批次 3 步 2：法线强度 NaN（规范无下限）只提示一次
 };
 
+// v7 阶段 2：`write_file` 原先是被匿名命名空间包着的**自由函数**（不属于 `Builder`），
+// 拆分后入口与 `core` 都可能用到 ⇒ 提到头里并标 `inline`。
+inline bool write_file(const Path& path, const void* data, std::size_t size)
+{
+    std::ofstream out(std::filesystem::path(path.native()), std::ios::binary | std::ios::trunc);
+    if (!out)
+    {
+        warn("write_gltf: 无法写入文件 '{}'", path.string());
+        return false;
+    }
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+    if (!out)
+    {
+        warn("write_gltf: 写入文件 '{}' 时出错", path.string());
+        return false;
+    }
+    return true;
+}
+
 } // namespace io_detail
 } // namespace asg
