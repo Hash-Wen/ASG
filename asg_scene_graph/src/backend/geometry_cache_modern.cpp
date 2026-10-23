@@ -218,9 +218,10 @@ Data* GeometryCacheModern::morphed_positions(Geometry& geometry)
         morph_positions_[&geometry] = nullptr;
         return nullptr;
     }
+    // 权重取**当前生效值**：静态资产回落到 `mesh.weights`，被 `weights` 通道驱动时用 `current_weights`。
     ref_ptr<Vec3Array> derived = apply_morph(
-        *base, *geometry.morph, geometry.morph->default_weights.data(),
-        geometry.morph->default_weights.size());
+        *base, *geometry.morph, geometry.morph->effective_weights(),
+        geometry.morph->effective_weight_count());
     auto& slot = morph_positions_[&geometry];
     slot = std::move(derived);
     return slot.get();

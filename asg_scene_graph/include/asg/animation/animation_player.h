@@ -16,7 +16,9 @@
 #include <asg/animation/animation_group.h> // 场景图归属：`apply_animation(Node&, time)`
 #include <asg/maths/quat.h>
 // 求值器要写 `MatrixTransform::matrix` ⇒ 需要完整类型（本头只被 .cpp 包含，不进 `io/gltf.h`）。
+#include <asg/nodes/geometry.h> // v7 V7.5 P3b: 权重写回几何
 #include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/morph.h>
 #include <asg/maths/transform.h>
 
 #include <cmath>
@@ -89,6 +91,93 @@ inline void slerp_quat(const float* a, const float* b, float t, float* out) noex
 // 把 `set` 里**所有**动画在 `time` 时刻的状态写进场景图。
 //
 // 返回被写入的通道数（0 = 没有任何节点被动过，便于上层判"这个模型到底有没有动画在生效"）。
+// 采样一条 `weights` 通道 → N 个权重（v7 `V7.5` P3b）。
+//
+// layout：`values` 按 **关键帧 × slots × N** 平铺（`slots` 见 `value_slots()`：CUBICSPLINE ⇒ 3），
+// 与 T/R/S 的区别只在"每关键帧是 N 个标量"而不是 3/4 个分量。
+inline std::vector<float> sample_morph_weights(const AnimationChannel& channel, float time)
+{
+    const std::size_t count = channel.weights_count;
+    const std::size_t slots = channel.value_slots();
+    const std::size_t keys = channel.times.size();
+    if (count == 0u || keys == 0u || channel.values.size() != keys * slots * count)
+    {
+        return {};
+    }
+
+    const float t = (time <= channel.times.front())
+                        ? channel.times.front()
+                        : (time >= channel.times.back() ? channel.times.back() : time);
+    std::size_t k = 0;
+    while (k + 2u < keys && t >= channel.times[k + 1u])
+    {
+        ++k;
+    }
+    const std::size_t k1 = (k + 1u < keys) ? (k + 1u) : k;
+    const float t0 = channel.times[k];
+    const float t1 = channel.times[k1];
+    const float span = t1 - t0;
+    const float u = (span > 0.0f) ? ((t - t0) / span) : 0.0f;
+
+    const auto at = [&channel, slots, count](std::size_t key, std::size_t slot, std::size_t c) {
+        return channel.values[((key * slots + slot) * count) + c];
+    };
+
+    std::vector<float> out(count, 0.0f);
+    for (std::size_t c = 0; c < count; ++c)
+    {
+        switch (channel.interpolation)
+        {
+        case AnimationInterpolation::Step:
+            out[c] = at(k, 0u, c);
+            break;
+        case AnimationInterpolation::CubicSpline:
+        {
+            const float p0 = at(k, 1u, c);
+            const float m0 = at(k, 2u, c); // 出切线
+            const float p1 = at(k1, 1u, c);
+            const float m1 = at(k1, 0u, c); // 进切线
+            const float u2 = u * u;
+            const float u3 = u2 * u;
+            out[c] = (2.0f * u3 - 3.0f * u2 + 1.0f) * p0 + (u3 - 2.0f * u2 + u) * span * m0
+                   + (-2.0f * u3 + 3.0f * u2) * p1 + (u3 - u2) * span * m1;
+            break;
+        }
+        case AnimationInterpolation::Linear:
+        default:
+            out[c] = at(k, 0u, c) * (1.0f - u) + at(k1, 0u, c) * u;
+            break;
+        }
+    }
+    return out;
+}
+
+// 把权重写进**目标节点子树**里的所有 morph 几何（返回写入的几何数）。
+// 写进 `MorphData::current_weights`，**不碰节点 TRS** —— 那是 T/R/S 通道的地盘。
+inline std::size_t apply_morph_weights(Node& node, const std::vector<float>& weights)
+{
+    std::size_t written = 0u;
+    if (auto* geometry = node.cast<Geometry>())
+    {
+        if (geometry->morph != nullptr)
+        {
+            geometry->morph->current_weights = weights;
+            ++written;
+        }
+    }
+    if (auto* group = node.cast<Group>())
+    {
+        for (const auto& child : group->children())
+        {
+            if (child != nullptr)
+            {
+                written += apply_morph_weights(*child, weights);
+            }
+        }
+    }
+    return written;
+}
+
 inline std::size_t apply_animation(const std::vector<Animation>& animations,
                                        const std::vector<MatrixTransform*>& nodes,
                                        const std::vector<NodeRestPose>& rest_poses, float time)
@@ -111,20 +200,29 @@ inline std::size_t apply_animation(const std::vector<Animation>& animations,
             {
                 continue;
             }
-            if (channel.node >= poses.size() || !poses[channel.node].from_trs)
-            {
-                continue; // `matrix` 形态：没有 T/R/S 可改
-            }
             if (channel.times.empty() || channel.values.empty())
             {
                 continue;
             }
 
+            // v7 `V7.5` P3b：morph 权重**先于** `from_trs` 判定 —— 它作用在**几何**上，
+            // 与节点是不是 `matrix` 形态无关（放后面会被那条 `continue` 静默吞掉）。
             if (channel.path == AnimationPath::Weights)
             {
-                // v7 `V7.5` P3：`weights` 通道已**解析**但**尚未驱动**几何（动态 morph 需要每帧重传顶点，
-                // 见 planning/morph.md §9.5 的 P3b）—— 这里跳过，避免把权重写进节点 TRS。
+                if (channel.weights_count > 0u)
+                {
+                    const std::vector<float> sampled = sample_morph_weights(channel, time);
+                    if (!sampled.empty() && apply_morph_weights(*nodes[channel.node], sampled) > 0u)
+                    {
+                        ++applied;
+                    }
+                }
                 continue;
+            }
+
+            if (channel.node >= poses.size() || !poses[channel.node].from_trs)
+            {
+                continue; // `matrix` 形态：没有 T/R/S 可改
             }
 
             const std::size_t components = (channel.path == AnimationPath::Rotation) ? 4u : 3u;

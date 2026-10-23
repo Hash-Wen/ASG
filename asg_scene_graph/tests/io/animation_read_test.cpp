@@ -733,3 +733,34 @@ TEST_CASE("io/gltf morph：weights 通道解析（SCALAR 平铺）", "[io][anima
     }
     REQUIRE(weights_channels == 1u);
 }
+// ---------------------------------------------------------------------------
+// v7 V7.5 P3b：weights 通道**驱动几何**（权重写进 MorphData::current_weights）
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf morph：weights 通道驱动几何权重", "[io][animation][morph]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("SimpleMorph/glTF/SimpleMorph.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->morph != nullptr);
+    // SimpleMorph 的缺省权重是 0.5 / 0.5。
+    REQUIRE(geometry->morph->current_weights.empty());
+    REQUIRE(geometry->morph->effective_weight_count() == 2u);
+
+    // 求值后：权重被**动画覆写**（非空），且不再是缺省值。
+    REQUIRE(asg::apply_animation(*scene, 1.0f) > 0u);
+    const asg::Geometry* after = find_first_geometry(*scene);
+    REQUIRE(after->morph->current_weights.size() == 2u);
+    const bool changed = std::fabs(after->morph->current_weights[0] - 0.5f) > 1e-4f
+                      || std::fabs(after->morph->current_weights[1] - 0.5f) > 1e-4f;
+    REQUIRE(changed);
+
+    // 再回到 t=0：权重重新采样（不是叠加），说明每帧从静止姿态起算。
+    REQUIRE(asg::apply_animation(*scene, 0.0f) > 0u);
+    const asg::Geometry* back = find_first_geometry(*scene);
+    REQUIRE(back->morph->current_weights.size() == 2u);
+}

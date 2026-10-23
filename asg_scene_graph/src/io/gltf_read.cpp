@@ -3411,7 +3411,7 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     if (morph_targets > 0u || morph_weights > 0u)
     {
         warn("read_gltf: 该文件含 morph targets {} 个（已按**静态权重**展开）/ `weights` 通道 {} 条"
-             "（**动态驱动尚未接入** ⇒ 表情暂时不会动）——见 docs/planning/morph.md",
+             "（已驱动几何权重；**每帧顶点重传尚未接入** ⇒ 画面暂不随表情变化）——见 docs/planning/morph.md",
              morph_targets, morph_weights);
     }
 

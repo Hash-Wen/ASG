@@ -37,6 +37,20 @@ public:
     // 读侧失配时按本仓惯例 **warn + 安全兜底**（不硬拒）。
     std::vector<float> default_weights;
 
+    // v7 `V7.5` P3b：**动画权重**（`weights` 通道的当前值）。
+    // 空 ⇒ 用 `default_weights`（静态）；非空 ⇒ 每帧由求值器覆写。
+    std::vector<float> current_weights;
+
+    // 当前生效的权重（静态档回落到 `default_weights`）。
+    const float* effective_weights() const noexcept
+    {
+        return current_weights.empty() ? default_weights.data() : current_weights.data();
+    }
+    std::size_t effective_weight_count() const noexcept
+    {
+        return current_weights.empty() ? default_weights.size() : current_weights.size();
+    }
+
     std::size_t target_count() const noexcept { return position_deltas.size(); }
 
     static ref_ptr<MorphData> create() { return ref_ptr<MorphData>(new MorphData); }
