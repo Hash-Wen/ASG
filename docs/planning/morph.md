@@ -200,3 +200,39 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 
 **做**，并从 **W1（warn）+ P1（数据面）** 直接开始 —— 判据资产就在本机，P1 的单测当天能写、P2 的门禁当天能跑。
 "## 10 不做 GPU 路线"的理由也随之收窄为"**成本/收益**"而非"没有资产/没有消费者"。
+---
+
+## 9.4 GLB 实测统计（2026-10-23，脚本 `.asserts\_tools\glb_inspect.ps1`）
+
+.asserts 里 **GLB 也必须解析**（二进制，不能直接 ConvertFrom-Json）⇒ 写了个只读脚本读 GLB 的 JSON chunk。结果：
+
+| 资产 | 体积 | skin | anim | prim | **targets** | **weights 通道** | extensionsRequired |
+|---|---|---|---|---|---|---|---|
+| **facecap** | 325 KB | 1 | 4 | 4 | **52** | 1 | meshopt / quantization / basisu（**我们全支持**） |
+| Horse | 178 KB | 1 | 1 | 1 | 15 | 1 | - |
+| Flamingo | 76 KB | 1 | 1 | 1 | 14 | 1 | - |
+| Stork | 75 KB | 1 | 1 | 1 | 13 | 1 | - |
+| Parrot | 95 KB | 1 | 1 | 1 | 12 | 1 | - |
+| readyplayer.me | 1.8 MB | 1 | 1 | 10 | 10 | **0**（静态） | - |
+| **RobotExpressive** | 453 KB | **2** | **14** | 19 | 9 | **14** | - |
+| AnimatedMorphSphere | 5 KB | 1 | 1 | 1 | 2 | 1 | - |
+
+### 三条**决定性**结论
+
+1. **acecap 有 52 个 target** ⇒ 这就是 ARKit 那套面部 blendshape。**morph 的真实消费者存在**，
+   而且不是"玩具级"——是真实生产用量的面部资产。
+2. **52 个 target 彻底判死"顶点属性路线"**（额度只够 2 个），**也判死"GPU 固定上限 4"**。
+   ⇒ **CPU 展开（数量无关）是唯一能覆盖真实资产的路线**，P3 的"是否转 GPU"应改为"是否按**分块**转"。
+3. **RobotExpressive 是天然的组合门禁资产**：2 套骨架 + 19 个 primitive + 9 个 target + **14 条 weights 通道**
+   ⇒ 一条资产同时压 skin × morph × 动画 × 多 primitive，比我们自己拼场景强得多。
+
+### 9.5 据此调整实施重点
+
+| 原计划 | 调整 |
+|---|---|
+| P2 用 MorphPrimitivesTest（静态 0.5）做静态档 | **保留**（静态档仍要最小样本） |
+| P2 只考虑 2~8 个 target | **按 52 个 target 设计**（数量无上限、内存按需） |
+| P3 "超标才转 GPU（固定上限 4）" | 改为"**超标才考虑 GPU 分块**"——固定上限 4 连 facecap 都跑不了 |
+| 门禁只测小样本 | **加一条真实资产门禁**：acecap（52 target）在 --time 下四端一致 + 不崩 |
+
+**结论：morph 不只是"能打开更多资产"，而是"能否胜任真实面部表情"。优先级应上调。**
