@@ -3411,7 +3411,7 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     if (morph_targets > 0u || morph_weights > 0u)
     {
         warn("read_gltf: 该文件含 morph targets {} 个（已按**静态权重**展开）/ `weights` 通道 {} 条"
-             "（**动态权重尚未支持**，这些通道被忽略 ⇒ 表情不会动）——见 docs/planning/morph.md",
+             "（**动态驱动尚未接入** ⇒ 表情暂时不会动）——见 docs/planning/morph.md",
              morph_targets, morph_weights);
     }
 
@@ -3614,12 +3614,43 @@ AnimationSet Reader::build_animation_set()
             {
                 out_channel.path = AnimationPath::Scale;
             }
+            else if (path == "weights")
+            {
+                // v7 `V7.5` P3：morph 权重动画。output 是 **SCALAR、count = 关键帧数 × target 数**（平铺）。
+                // target 数由**该节点引用的 mesh** 决定（同一 node 的多个 primitive 取最大值）。
+                out_channel.path = AnimationPath::Weights;
+                const rapidjson::SizeType node_index = channel["target"]["node"].GetUint();
+                std::size_t targets = 0;
+                if (doc_.HasMember("nodes") && node_index < doc_["nodes"].Size()
+                    && doc_["nodes"][node_index].IsObject()
+                    && doc_["nodes"][node_index].HasMember("mesh")
+                    && doc_["nodes"][node_index]["mesh"].IsUint()
+                    && doc_.HasMember("meshes")
+                    && doc_["nodes"][node_index]["mesh"].GetUint() < doc_["meshes"].Size())
+                {
+                    const auto& mesh_value = doc_["meshes"][doc_["nodes"][node_index]["mesh"].GetUint()];
+                    if (mesh_value.IsObject() && mesh_value.HasMember("primitives")
+                        && mesh_value["primitives"].IsArray())
+                    {
+                        for (const auto& prim : mesh_value["primitives"].GetArray())
+                        {
+                            if (prim.IsObject() && prim.HasMember("targets") && prim["targets"].IsArray())
+                            {
+                                targets = std::max<std::size_t>(targets, prim["targets"].Size());
+                            }
+                        }
+                    }
+                }
+                if (targets == 0u)
+                {
+                    continue; // 找不到 target 数 ⇒ 该通道没有意义
+                }
+                out_channel.weights_count = targets;
+                ++morph_weights_channels_;
+            }
             else
             {
-                // v7 `V7.5`：`weights` 通道（morph 权重动画）尚未实现 ⇒ 计数并**告警一次**，
-                // 与 `targets` 的告警同源（否则这类动画会静默失效，画面停在基础形状）。
-                ++morph_weights_channels_;
-                continue;
+                continue; // 未知 path
             }
 
             const rapidjson::SizeType sampler_index = channel["sampler"].GetUint();
@@ -3642,7 +3673,10 @@ AnimationSet Reader::build_animation_set()
             }
 
             // 输入 = 时间轴（SCALAR float）；输出 = 值（T/S 是 VEC3，R 是 VEC4）。
-            const std::size_t comps = (out_channel.path == AnimationPath::Rotation) ? 4u : 3u;
+            // `weights` 的 output 是 **SCALAR**（每关键帧平铺 N 个权重）；T/R/S 才是 vec3/vec4。
+            const std::size_t comps = (out_channel.path == AnimationPath::Weights)
+                                          ? 1u
+                                          : (out_channel.path == AnimationPath::Rotation) ? 4u : 3u;
             if (!read_float_accessor(sampler["input"].GetUint(), 1u, out_channel.times))
             {
                 continue;

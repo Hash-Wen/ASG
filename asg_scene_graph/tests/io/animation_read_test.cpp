@@ -703,3 +703,33 @@ TEST_CASE("io/gltf morph：无 targets 的资产不产生 MorphData", "[io][anim
     walk(*scene, walk);
     REQUIRE(!any_morph);
 }
+// ---------------------------------------------------------------------------
+// v7 V7.5 P3：morph 权重动画（weights 通道）的**解析**
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf morph：weights 通道解析（SCALAR 平铺）", "[io][animation][morph]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("SimpleMorph/glTF/SimpleMorph.gltf")));
+    REQUIRE(root != nullptr);
+
+    asg::AnimationSet set;
+    (void)asg::read_gltf(asg::Path(asset_path("SimpleMorph/glTF/SimpleMorph.gltf")), {}, &set);
+    REQUIRE(set.animations.size() == 1u);
+
+    const asg::Animation& animation = set.animations[0];
+    std::size_t weights_channels = 0;
+    for (const asg::AnimationChannel& channel : animation.channels)
+    {
+        if (channel.path != asg::AnimationPath::Weights)
+        {
+            continue;
+        }
+        ++weights_channels;
+        // 该资产 2 个 target ⇒ 每个关键帧平铺 2 个权重。
+        REQUIRE(channel.weights_count == 2u);
+        REQUIRE(channel.stride() == 2u);
+        REQUIRE(!channel.times.empty());
+        REQUIRE(channel.values.size() == channel.times.size() * channel.weights_count);
+    }
+    REQUIRE(weights_channels == 1u);
+}

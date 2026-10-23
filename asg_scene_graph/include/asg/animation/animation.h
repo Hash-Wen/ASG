@@ -43,6 +43,9 @@ enum class AnimationPath
     Translation,
     Rotation,
     Scale,
+    // v7 `V7.5` P3：morph 权重动画。作用对象是**几何**（不是节点 TRS）⇒ 每个关键帧带
+    // `weights_count` 个 float（= 该 mesh 的 target 数），layout 见 `stride()`。
+    Weights,
 };
 
 // 一条通道 = 「作用在哪个节点 + 哪个属性 + 用哪组关键帧」。
@@ -62,6 +65,10 @@ struct AnimationChannel
     std::vector<float> times;  // 升序关键帧时间（秒）
     std::vector<float> values; // 见上面的步长说明
 
+    // 仅 `AnimationPath::Weights` 有效：该 mesh 的 morph target 数（= 每关键帧的权重个数）。
+    // 其它 path 恒为 0（分量数由 path 决定：Rotation=4、其余=3）。
+    std::size_t weights_count = 0;
+
     std::size_t key_count() const noexcept { return times.size(); }
     std::size_t stride() const noexcept;      // 每关键帧的 float 数
     std::size_t value_slots() const noexcept; // CubicSpline ⇒ 3，否则 1
@@ -80,6 +87,10 @@ struct Animation
 // `AnimationChannel::stride()` / `value_slots()` 的定义（头文件内联，避免多一份 .cpp）。
 inline std::size_t AnimationChannel::stride() const noexcept
 {
+    if (path == AnimationPath::Weights)
+    {
+        return weights_count * value_slots();
+    }
     const std::size_t components = (path == AnimationPath::Rotation) ? 4u : 3u;
     return components * value_slots();
 }

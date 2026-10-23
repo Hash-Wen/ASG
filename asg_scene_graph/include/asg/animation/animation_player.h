@@ -120,6 +120,13 @@ inline std::size_t apply_animation(const std::vector<Animation>& animations,
                 continue;
             }
 
+            if (channel.path == AnimationPath::Weights)
+            {
+                // v7 `V7.5` P3：`weights` 通道已**解析**但**尚未驱动**几何（动态 morph 需要每帧重传顶点，
+                // 见 planning/morph.md §9.5 的 P3b）—— 这里跳过，避免把权重写进节点 TRS。
+                continue;
+            }
+
             const std::size_t components = (channel.path == AnimationPath::Rotation) ? 4u : 3u;
             const std::size_t slots = channel.value_slots();
             const std::size_t keys = channel.times.size();
