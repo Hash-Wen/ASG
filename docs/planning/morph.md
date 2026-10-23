@@ -116,7 +116,7 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 | **只加 warn** | 低 | **0.5 天** | 无 |
 | **CPU 展开（静态权重）** | 中 | **3~4 天** | 解析 targets/weights/sparse 是大头；**不动 buffer usage、不动 PSO** |
 | **CPU 展开（每帧动态）** | 中偏高 | **再 +2~3 天** | 顶点缓冲现在是 `USAGE_IMMUTABLE`（`geometry_cache_modern.cpp:276`）⇒ 必须换 `DEFAULT + UpdateBuffer`，牵连 `commit/ensure/find_interleaved` + `CachedBuffer` + 上传记账；且 `modern_pipeline.h:22` 那条"D3D11 更新已绑定 buffer 不生效"是**CBV 的实测**，VB 需**新探针** |
-| **GPU（顶点属性）** | 高 | 3~5 天 | **额度判死**：现代 10/16、`merged_elements[12]` 只剩 2 格；**GL 已满 16**（`vertex_layout.h:92-98`）⇒ 连 1 个 target 都难塞 |
+| **GPU（顶点属性）** | 高 | 3~5 天 | **额度判死**：现代端语义已用 **10/16**（`modern_pipeline.cpp:373-397`：顶点 0/1/2/3/8/9 + 实例 4/5/6/7），`merged_elements[12]`（`:560`）只剩 **2 格** ⇒ 最多 2 个 target。⚠️ 本表早期写的"GL 已满 16（ATTRIB13/14/15）"是**过时结论**，见 §9.6 |
 | **GPU（SSBO + 固定上限）** | 高 | **≈2 周** | "VS 按 `SV_VertexID` 取增量"**全仓无先例**（`record_vs_skinned.hlsl` / `record_vs_ssbo_instanced.hlsl` 都走 `ATTRIB*`）；PSO 组合爆炸（4 × N）⇒ 只能"固定上限 4 + 未用权重置 0" |
 
 ### 8.5 两个必须提前知道的坑
@@ -236,3 +236,30 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 | 门禁只测小样本 | **加一条真实资产门禁**：acecap（52 target）在 --time 下四端一致 + 不崩 |
 
 **结论：morph 不只是"能打开更多资产"，而是"能否胜任真实面部表情"。优先级应上调。**
+---
+
+## 9.6 数字核验（2026-10-23，被质疑后逐条回代码查）
+
+| 之前给的说法 | 核验结果 | 证据 |
+|---|---|---|
+| 现代端语义 **10/16**（顶点  /1/2/3 + 8/9，实例 4..7） | ✅ **成立** | modern_pipeline.cpp:373-383（6 个顶点元素）+ :388-397（4 个实例元素） |
+| `merged_elements[12]` 只剩 **2 格** | ✅ **成立** | modern_pipeline.cpp:560，6 + 4 = 10 |
+| **GL 端 16/16 已满（ATTRIB13/14/15）** | ❌ **过时，不成立** | 全仓 `*.h/*.cpp/*hlsl` 里 ATTRIB1[0-5] **没有任何非注释使用**；旧 `GlCompatPath` 相关文件**已不存在**；GL 现在与其余三端走同一条 `ModernPath`（同一份布局） |
+| `facecap` **52 个 target** | ✅ **成立**（复测） | .asserts\_tools\glb_inspect.ps1；顺带确认其 `extensionsRequired` = meshopt / quantization / basisu，**我们全部支持** |
+
+### 9.6.1 为什么那条会过时（教训）
+
+ertex_layout.h 里仍留着**旧 GL 兼容路径**的常量（`k_vertex_stride = 120`、`k_alpha_offset` 等，注释写着 `ATTRIB10..15`、`stride 120`），
+而 **`geometry_cache.{h,cpp}`（旧 `GeometryCache` 类）仍在参与编译** —— 但**全仓没有任何地方实例化它**（`modern_path.cpp:76` 用的是 `GeometryCacheModern`）。
+
+⇒ 结论：那套"GL 用满 16 个属性"的布局是**死代码**，实际的活管线四端同布局。
+**真正的约束是 `merged_elements[12]`（只剩 2 格）**，不是"GL 满了"。
+
+### 9.6.2 由此产生的清理项（待排期，不影响 morph 决策）
+
+| 项 | 影响 |
+|---|---|
+| 删除 `geometry_cache.{h,cpp}`（旧 `GeometryCache`，120 字节布局） | 少一个编译单元；消除"看起来还在用"的误导 |
+| 清 `vertex_layout.h` 里 `k_vertex_stride` / `k_alpha_offset` 等旧常量 | 同理（这次就误导了我，也会误导后来人） |
+
+⚠️ 注意：删之前要确认真没有外部消费者（当前证据：仅 `geometry_cache.cpp` 自身在用）。
