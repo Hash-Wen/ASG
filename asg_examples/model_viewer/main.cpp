@@ -73,8 +73,8 @@ namespace
 
 // v7 `V7.5`：播放控制（简化版 AnimationManager）。动画本身**在场景图里**（`AnimationGroup`），
 // 这里只保存播放状态（模式 / 速度 / 已推进到的时刻）与上一帧时刻。
-asg::AnimationPlayback g_playback;
-const asg::Node* g_anim_root = nullptr;
+asg::AnimationManager g_anim_manager;
+bool g_anim_bound = false;
 asg::time_point g_anim_last{};
 
 namespace
@@ -335,13 +335,13 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
 
         // v7 `V7.5`：按墙钟推进播放状态（模式由 `g_playback.mode` 决定，默认 REPEAT）。
         // `tick_animation` = 推进时间 + 求值写回场景图（每帧从静止姿态重算，不累积）。
-        if (g_anim_root != nullptr && g_playback.duration > 0.0f)
+        if (g_anim_bound)
         {
             const auto now = asg::clock::now();
             const double dt_seconds =
                 std::chrono::duration_cast<std::chrono::duration<double>>(now - g_anim_last).count();
             g_anim_last = now;
-            asg::tick_animation(*g_anim_root, g_playback, static_cast<float>(dt_seconds));
+            g_anim_manager.tick(static_cast<float>(dt_seconds));
         }
 
         // 渲染所有窗口，并按窗口各自统计 fps（每 0.5s 刷到对应标题栏）。
@@ -444,14 +444,12 @@ int main(int argc, char* argv[])
         // 播放：从场景探测时长；默认 REPEAT（对齐 VSG 的 `Animation::Mode`）。
         if (scene != nullptr)
         {
-            g_anim_root = scene.get();
-            g_playback = asg::AnimationPlayback{};
-            g_playback.mode = asg::AnimationMode::Repeat;
-            g_playback.duration = asg::animation_duration(*scene);
-            if (g_playback.duration > 0.0f)
+            g_anim_manager.bind(*scene);
+            g_anim_bound = g_anim_manager.track_count() > 0u;
+            if (g_anim_bound)
             {
                 g_anim_last = asg::clock::now();
-                asg::info("[model_viewer] 动画：时长 {:.2f} 秒（REPEAT 循环播放）", g_playback.duration);
+                asg::info("[model_viewer] 动画：{} 条轨（每组一条，REPEAT 循环播放）", g_anim_manager.track_count());
             }
         }
         if (!scene)

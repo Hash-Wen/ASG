@@ -31,6 +31,9 @@ namespace asg
 class ASG_API AnimationGroup : public Inherit<Group, AnimationGroup>
 {
 public:
+    // 组名（便于多模型场景里定位/打日志）：读器默认取**模型文件名**（不含扩展名）。
+    std::string name;
+
     std::vector<Animation> animations;
 
     // 下标 = **glTF 节点索引**；`nullptr` = 该索引不是可驱动的变换节点。

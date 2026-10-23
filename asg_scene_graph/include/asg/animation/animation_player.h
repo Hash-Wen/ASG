@@ -20,6 +20,8 @@
 #include <asg/maths/transform.h>
 
 #include <cmath>
+#include <map>
+#include <string>
 #include <cstddef>
 #include <vector>
 
@@ -369,5 +371,129 @@ inline std::size_t tick_animation(const Node& root, AnimationPlayback& playback,
     playback.advance(dt);
     return apply_animation(root, playback.time);
 }
+
+// 3) 只求值**一个组**（可只用其中一条 clip）：多模型时"各播各的"靠它。
+//    `clip == nullptr` ⇒ 该组全部动画（等价于 `apply_animation(group)`）。
+inline std::size_t apply_animation(const AnimationGroup& group, float time, const char* clip)
+{
+    if (clip == nullptr || *clip == '\0')
+    {
+        return apply_animation(group.animations, group.nodes, group.rest_poses, time);
+    }
+    std::vector<Animation> filtered;
+    filtered.reserve(group.animations.size());
+    for (const Animation& animation : group.animations)
+    {
+        if (animation.name == clip)
+        {
+            filtered.push_back(animation);
+        }
+    }
+    return apply_animation(filtered, group.nodes, group.rest_poses, time);
+}
+
+// ---- 多模型播放管理（v7 `V7.5`，对齐 `vsg::AnimationManager`）----
+//
+// 分层（三层各一个名字，都能对上 VSG）：
+//   `AnimationGroup`    —— **节点**：某个模型带哪些动画（+ 绑定表）
+//   `AnimationPlayback` —— **单轨状态**：一条轨的 time / duration / mode / speed
+//   `AnimationManager`  —— **管理器**：把"组 → 轨"绑起来，play/stop/选择/推进
+//
+// 为什么需要 Manager：`apply_animation(root, time)` 是"**绝对时刻**全场景求值"，
+// 多模型时会让所有模型**同相位**播放、且时长取全局最大 ⇒ 短动画节奏错。
+// Manager 让**每组一条轨**，各自推进、各自时长、可单独选 clip。
+class AnimationManager
+{
+public:
+    // 扫描场景里的 `AnimationGroup` 并建轨（已有的轨**保留**其状态，不清零）。
+    void bind(const Node& root)
+    {
+        std::vector<const AnimationGroup*> groups;
+        collect_animation_groups(root, groups);
+        for (const AnimationGroup* group : groups)
+        {
+            Track& track = tracks_[group];
+            if (track.playback.duration <= 0.0f)
+            {
+                track.playback.duration = group->duration(); // 逐组时长（不是全局最大）
+            }
+        }
+    }
+
+    std::size_t track_count() const noexcept { return tracks_.size(); }
+
+    // 查询（测试/调试用）：没绑定的组返回 nullptr。
+    const AnimationPlayback* track_of(const AnimationGroup& group) const noexcept
+    {
+        const auto found = tracks_.find(&group);
+        return (found != tracks_.end()) ? &found->second.playback : nullptr;
+    }
+
+    // 播放某组：`clip == nullptr` ⇒ 该组**全部**动画一起播（InterpolationTest 那种"各打各的节点"要这个）；
+    // 给了名字 ⇒ 只播匹配的那一条（真实角色资产：走路/跑步互斥）。
+    void play(const AnimationGroup& group, const char* clip = nullptr)
+    {
+        Track& track = tracks_[&group];
+        track.playing = true;
+        track.clip = (clip != nullptr) ? clip : std::string{};
+        if (track.playback.duration <= 0.0f)
+        {
+            track.playback.duration = group.duration();
+        }
+    }
+
+    void stop(const AnimationGroup& group)
+    {
+        Track& track = tracks_[&group];
+        track.playing = false;
+    }
+
+    void set_mode(const AnimationGroup& group, AnimationMode mode) noexcept
+    {
+        tracks_[&group].playback.mode = mode;
+    }
+
+    void set_speed(const AnimationGroup& group, float speed) noexcept
+    {
+        tracks_[&group].playback.speed = speed;
+    }
+
+    // 推进所有轨（**各自**按自己的 dt、时长、模式），并把结果写回各自组的节点。
+    // 返回被写入的通道总数（0 = 没有任何轨在播）。
+    std::size_t tick(float dt)
+    {
+        std::size_t applied = 0u;
+        for (auto& entry : tracks_)
+        {
+            Track& track = entry.second;
+            if (!track.playing)
+            {
+                continue;
+            }
+            const AnimationGroup& group = *entry.first;
+            track.playback.advance(dt);
+            applied += apply_animation(group, track.playback.time,
+                                       track.clip.empty() ? nullptr : track.clip.c_str());
+        }
+        return applied;
+    }
+
+    // 便捷：bind + tick（单模型场景一行搞定）。
+    std::size_t tick(const Node& root, float dt)
+    {
+        bind(root);
+        return tick(dt);
+    }
+
+private:
+    struct Track
+    {
+        AnimationPlayback playback;
+        std::string clip; // 空 = 该组全部
+        bool playing = true;
+    };
+
+    std::map<const AnimationGroup*, Track> tracks_;
+};
 
 } // namespace asg

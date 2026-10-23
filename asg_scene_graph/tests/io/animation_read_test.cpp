@@ -577,3 +577,52 @@ TEST_CASE("animation 播放控制：从场景探测时长并推进一帧", "[ani
     REQUIRE(asg::tick_animation(*scene, playback, 2.0f) > 0u);
     REQUIRE(std::fabs(playback.time - 0.5f) < 1e-4f);
 }
+// ---------------------------------------------------------------------------
+// v7 V7.5：多模型播放管理（AnimationManager）
+// ---------------------------------------------------------------------------
+TEST_CASE("animation 管理器：多模型各播各的（时长/相位/选择独立）", "[animation][manager]")
+{
+    const asg::Path asset(asset_path("InterpolationTest/glTF/InterpolationTest.gltf"));
+
+    const asg::ref_ptr<asg::Object> root_a = asg::read_gltf(asset);
+    const asg::ref_ptr<asg::Object> root_b = asg::read_gltf(asset);
+    REQUIRE(root_a != nullptr);
+    REQUIRE(root_b != nullptr);
+    const asg::ref_ptr<asg::Node> scene_a = root_a.cast<asg::Node>();
+    const asg::ref_ptr<asg::Node> scene_b = root_b.cast<asg::Node>();
+    REQUIRE(scene_a != nullptr);
+    REQUIRE(scene_b != nullptr);
+
+    const asg::AnimationGroup* group_a = find_animation_group(*scene_a);
+    const asg::AnimationGroup* group_b = find_animation_group(*scene_b);
+    REQUIRE(group_a != nullptr);
+    REQUIRE(group_b != nullptr);
+    REQUIRE(group_a != group_b);           // 两个模型各自的组
+    REQUIRE(!group_a->name.empty());       // 组名（默认取模型文件名）
+
+    asg::AnimationManager manager;
+    manager.bind(*scene_a);
+    manager.bind(*scene_b);
+    REQUIRE(manager.track_count() == 2u);  // 两个模型 → 两条轨
+
+    // 时长逐组独立（这里两个都是 2.0，但取自各自的组）
+    REQUIRE(manager.track_of(*group_a) != nullptr);
+    REQUIRE(std::fabs(manager.track_of(*group_a)->duration - 2.0f) < 1e-4f);
+
+    // 速度独立：A 用 1x、B 用 2x ⇒ 同一帧推进后相位不同
+    manager.set_speed(*group_a, 1.0f);
+    manager.set_speed(*group_b, 2.0f);
+    REQUIRE(manager.tick(0.5f) > 0u);
+    REQUIRE(std::fabs(manager.track_of(*group_a)->time - 0.5f) < 1e-4f);
+    REQUIRE(std::fabs(manager.track_of(*group_b)->time - 1.0f) < 1e-4f);
+
+    // 选择：只播 A 的 "Step Scale"（该动画只有 1 条通道）⇒ 本帧只写 1 条
+    manager.stop(*group_b);
+    manager.play(*group_a, "Step Scale");
+    const std::size_t applied = manager.tick(0.1f);
+    REQUIRE(applied == 1u);
+
+    // 停止 A ⇒ 一条都不写
+    manager.stop(*group_a);
+    REQUIRE(manager.tick(0.1f) == 0u);
+}

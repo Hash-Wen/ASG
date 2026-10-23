@@ -3306,6 +3306,22 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
         if (auto group_root = root.cast<Group>())
         {
             auto animation_group = AnimationGroup::create();
+            // 组名 = 模型文件名（不含扩展名）：多模型场景里便于定位，零配置。
+            {
+                // `asg::Path` 没有 `filename()` ⇒ 直接从字符串取"不含目录、不含扩展名"的名字。
+                std::string stem = filename.string();
+                const std::size_t slash = stem.find_last_of("/\\");
+                if (slash != std::string::npos)
+                {
+                    stem.erase(0, slash + 1u);
+                }
+                const std::size_t dot = stem.find_last_of('.');
+                if (dot != std::string::npos)
+                {
+                    stem.erase(dot);
+                }
+                animation_group->name = std::move(stem);
+            }
             animation_group->animations = set.animations;
             animation_group->nodes = set.nodes;
             animation_group->rest_poses = set.rest_poses;
