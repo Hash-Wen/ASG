@@ -818,6 +818,14 @@ if(BUILD_TESTING)
                          LABELS gpu TIMEOUT 120
                          DEPENDS "gpu_skin_render_t1;gpu_skin_render_t0")
 
+    # ③ 四端一致性：蒙皮矩阵在 **CPU 侧**算（`skin_matrices`）⇒ 四端必须逐像素一致。
+    # 这条能防止"以后有人把矩阵计算挪进 shader"导致的跨端漂移。
+    add_test(NAME gpu_skin_diff
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_skin_asset}
+                     --backends vk,d3d12,d3d11,gl --views 1 --time 1
+                     --out ${_scene_diff_out}/skin-diff)
+    set_tests_properties(gpu_skin_diff PROPERTIES LABELS gpu TIMEOUT 240)
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
