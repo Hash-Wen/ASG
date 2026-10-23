@@ -152,6 +152,51 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 ---
 
 
+## 7. 不在本页范围
+
 - `TANGENT` delta（我方目前不使用切线，读了也没有消费者）；
 - `targetNames` 的 UI 呈现；
 - 与蒙皮的**同时**生效（morph 先于 skinning 施加，属实现细节，P4 再定）。
+
+---
+
+## 9. 本机资产盘点（2026-10-23）：**消费者是有的**
+
+全机扫 `*.gltf` / `*.glb`（`F:\03_WORKSPACE\Clion` 995+113、`F:\00_ENV` 184+28），
+含 morph 特征的 **15 个**，全部来自依赖的测试数据（assimp / draco / three.js），
+去重后 5 个独立资产 —— **都可直接入仓当判据**（均无 `extensionsRequired`、**均无 sparse**）：
+
+| 资产 | 体积 | primitive | target 数 | weights 通道 | 缺省权重 | 用途 |
+|---|---|---|---|---|---|---|
+| **SimpleMorph** | **4.9 KB** | 1 | 2 | **1** | 0.5, 0.5 | 恒等门 + 最小样本 |
+| **AnimatedMorphCube** | **10.7 KB** | 1 | 2 | **1** | 0, 0 | 动态权重（动画门） |
+| MorphPrimitivesTest | 58.9 KB | **2** | 2 | 0 | 0.5 | 多 primitive + **静态权重**（P2 正解） |
+| MorphStressTest | 583.4 KB | 2 | **16** | **3** | 8x0 | **规模判据**（见下） |
+| AnimatedMorphSphere | 218.6 KB | 1 | 2 | 1 | 0, 0 | 带贴图（可选，体积大后置） |
+
+来源：`.vcpkg\buildtrees\assimp\src\v6.0.4-*\test\models\glTF2\<name>`
+（另有一份在 `F:\00_ENV\00_VCPKG_LOCAL\buildtrees\assimp\...`、`three.js-r185\examples\models\gltf\`）。
+
+### 9.1 这直接改变了两条结论
+
+| 原结论 | 修正后 |
+|---|---|
+| "仓内 0 个 morph 资产 ⇒ 今天实现收益 0" | **本机有 5 个可直接入仓的判据资产**（最小 4.9 KB）⇒ **判据成本几乎为零**，"没资产所以不做"不再成立 |
+| "属性路线只能 2 个 target" | **MorphStressTest 有 16 个 target** ⇒ 属性路线**被真实资产证伪**；CPU 展开（数量无关）是唯一可扩展选择 |
+
+### 9.2 判据矩阵（用现成资产，不必外网下载）
+
+| 门禁 | 资产 | 断言 |
+|---|---|---|
+| `gpu_morph_bind_pose` | SimpleMorph（0.5/0.5） | 与 `ASG_NO_MORPH=1` 对照：像素差 <= 2（恒等门） |
+| `gpu_morph_static` | MorphPrimitivesTest（静态 0.5） | 与 `ASG_NO_MORPH=1` **必须不同**（MinBigPct >= 1%） |
+| `gpu_morph_animates` | AnimatedMorphCube `--time 0/1` | 两帧**必须不同**（证明 weights 通道驱动了顶点） |
+| `gpu_morph_diff` | AnimatedMorphCube `--time 1` | 四端逐像素一致（CPU 展开 ⇒ 同源） |
+| `gpu_morph_stress` | MorphStressTest（16 target） | 不崩、四端一致（数量无关判据） |
+
+入仓体积：前 4 个 ~ **75 KB**；MorphStressTest 583 KB 可选（建议入：它是唯一守住"数量无关"的资产）。
+
+### 9.3 修正后的建议
+
+**做**，并从 **W1（warn）+ P1（数据面）** 直接开始 —— 判据资产就在本机，P1 的单测当天能写、P2 的门禁当天能跑。
+"## 10 不做 GPU 路线"的理由也随之收窄为"**成本/收益**"而非"没有资产/没有消费者"。
