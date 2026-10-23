@@ -780,6 +780,44 @@ if(BUILD_TESTING)
                      --out ${_scene_diff_out}/anim-diff)
     set_tests_properties(gpu_anim_diff PROPERTIES LABELS gpu TIMEOUT 180)
 
+    # v7 `V7.5`：**蒙皮正确性**两条判据（CesiumMan，19 关节）。
+    #   ① 绑定姿态恒等：`--time 0` 下"开蒙皮"必须 ≈ "关蒙皮"（`ASG_NO_SKIN=1`）。
+    #      因为绑定姿态下 `M_j = inv(mesh)·joint·IBM = I` ⇒ 任何转置/顺序错都会在这里炸出来。
+    #      ⚠️ 判据是**像素差阈值**（实测 max=1），不是逐位相同 —— 所以用 `compare_png.ps1`。
+    #   ② 动画确实在变形：`--time 1` 与 `--time 0` 的差异面积必须 > 1%（证明蒙皮作用到了顶点，
+    #      而不是只有节点 TRS 在动）。
+    set(_skin_asset "${CMAKE_CURRENT_SOURCE_DIR}/assets/CesiumMan/glTF/CesiumMan.gltf")
+    add_test(NAME gpu_skin_render_t0
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_skin_asset}
+                     --backends vk --views 1 --time 0 --out ${_scene_diff_out}/skin-t0)
+    add_test(NAME gpu_skin_render_t0_noskin
+             COMMAND ${CMAKE_COMMAND} -E env ASG_NO_SKIN=1
+                     $<TARGET_FILE:scene_diff> --scene toycar --model ${_skin_asset}
+                     --backends vk --views 1 --time 0 --out ${_scene_diff_out}/skin-t0-off)
+    add_test(NAME gpu_skin_render_t1
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_skin_asset}
+                     --backends vk --views 1 --time 1 --out ${_scene_diff_out}/skin-t1)
+    add_test(NAME gpu_skin_bind_pose
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/skin-t0/toycar_vk.png
+                     -B ${_scene_diff_out}/skin-t0-off/toycar_vk.png
+                     -MaxDiff 2)
+    add_test(NAME gpu_skin_animates
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/skin-t1/toycar_vk.png
+                     -B ${_scene_diff_out}/skin-t0/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    set_tests_properties(gpu_skin_render_t0 gpu_skin_render_t0_noskin gpu_skin_render_t1
+                         PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_skin_bind_pose PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_skin_render_t0;gpu_skin_render_t0_noskin")
+    set_tests_properties(gpu_skin_animates PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_skin_render_t1;gpu_skin_render_t0")
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
