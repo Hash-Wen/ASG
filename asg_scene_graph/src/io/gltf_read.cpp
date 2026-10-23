@@ -457,6 +457,11 @@ public:
     // 失败只影响动画（返回空表），绝不让整个文件读取失败。
     AnimationSet build_animation_set();
 
+    // v7 `V7.5`：morph 尚未实现 —— 读完后由 `read_gltf` **汇总告警一次**。
+    // 统计必须是"逐个 primitive 累加"的**总数**，不能是首次出现时的累计（否则数字半对，同样误导）。
+    [[nodiscard]] std::size_t morph_targets_seen() const noexcept { return morph_targets_seen_; }
+    [[nodiscard]] std::size_t morph_weights_channels() const noexcept { return morph_weights_channels_; }
+
 private:
     // 读一个 **FLOAT** accessor 并展平到 `out`（动画专用）。
     // 为什么不复用 `build_accessor`：后者的 `SCALAR` 只服务**索引**，且显式拒绝 FLOAT SCALAR
@@ -473,6 +478,12 @@ private:
     // v7 `V7.5`：节点 → glTF `skin` 下标（`-1` = 无）。
     // `build()` 期间只记下标（关节节点可能后建）；`build_animation_set()` 里转成 `SkeletonData` 引用挂到节点上。
     std::vector<std::int32_t> node_skin_;
+    // v7 `V7.5`：morph 尚未实现 ⇒ 只**统计 + 告警一次**（不静默）。
+    // 分开计数是因为两类信号来自不同地方：`targets` 在 primitive 里，`weights` 通道在 animation 里。
+    std::size_t morph_targets_seen_ = 0;
+    std::size_t morph_weights_channels_ = 0;
+    bool warned_morph_ = false;
+    bool warned_morph_weights_ = false;
     // glTF `skin` 下标（按节点索引）—— uild() 期间记下，`build_animation_set()` 里转成引用。
 
     // v7 `V7.5`：节点索引 → 变换节点 + 静止姿态（由 `build_node` 填充，`build_animation_set` 消费）。
@@ -2050,6 +2061,16 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
     {
         geometry->weights_array = build_accessor(attributes["WEIGHTS_0"].GetUint(), /*keep_vec4=*/true);
     }
+
+    // v7 `V7.5`：**morph targets 尚未实现** —— 这里**明确告警**，而不是静默忽略。
+    //
+    // 为什么必须告警：morph 是 glTF **核心**特性（不是扩展）⇒ 既不进 `extensionsRequired`（不会被拒读），
+    // 也不会触发 `extensionsUsed` 的"不支持的扩展"提示。过去的做法是静默按**基础形状**渲染，
+    // 表现为"模型看起来不对、但没有任何错误信息"，是最难排查的一类（见 `planning/morph.md` §8.2）。
+    if (primitive.HasMember("targets") && primitive["targets"].IsArray() && !primitive["targets"].Empty())
+    {
+        morph_targets_seen_ += static_cast<std::size_t>(primitive["targets"].Size());
+    }
     if (primitive.HasMember("indices"))
     {
         geometry->indices = build_accessor(primitive["indices"].GetUint());
@@ -3337,6 +3358,19 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     {
         *out_animations = std::move(set);
     }
+
+    // v7 `V7.5`：morph 未实现 ⇒ **汇总告警一次**（不静默，也不逐个 primitive 刷屏）。
+    // morph 是核心特性（非扩展）⇒ 既不进 `extensionsRequired`、也不会触发 `extensionsUsed` 的提示，
+    // 没有这条告警就完全是"零信号"（见 `planning/morph.md` §8.2）。
+    const std::size_t morph_targets = reader.morph_targets_seen();
+    const std::size_t morph_weights = reader.morph_weights_channels();
+    if (morph_targets > 0u || morph_weights > 0u)
+    {
+        warn("read_gltf: 该文件含 morph targets {} 个 / `weights` 通道 {} 条 —— 本版本**不支持**，"
+             "已按基础形状渲染（面部/表情变形需等 morph 支线，见 docs/planning/morph.md）",
+             morph_targets, morph_weights);
+    }
+
     return root;
 }
 
@@ -3538,7 +3572,10 @@ AnimationSet Reader::build_animation_set()
             }
             else
             {
-                continue; // `weights`（morph）不在本刀范围
+                // v7 `V7.5`：`weights` 通道（morph 权重动画）尚未实现 ⇒ 计数并**告警一次**，
+                // 与 `targets` 的告警同源（否则这类动画会静默失效，画面停在基础形状）。
+                ++morph_weights_channels_;
+                continue;
             }
 
             const rapidjson::SizeType sampler_index = channel["sampler"].GetUint();
