@@ -71,9 +71,11 @@ namespace
 // 用文件级变量是为了不把 `AnimationSet` 穿过既有的 `run` 签名。
 } // namespace (前向)
 
-asg::AnimationSet g_animation_set;
-float g_anim_duration = 0.0f;
-asg::time_point g_anim_start{};
+// v7 `V7.5`：播放控制（简化版 AnimationManager）。动画本身**在场景图里**（`AnimationGroup`），
+// 这里只保存播放状态（模式 / 速度 / 已推进到的时刻）与上一帧时刻。
+asg::AnimationPlayback g_playback;
+const asg::Node* g_anim_root = nullptr;
+asg::time_point g_anim_last{};
 
 namespace
 {
@@ -331,14 +333,15 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
             break;
         }
 
-        // v7 `V7.5`：有动画就按墙钟时间推进（循环播放），每帧重算节点矩阵。
-        if (g_anim_duration > 0.0f && g_anim_start.time_since_epoch().count() != 0)
+        // v7 `V7.5`：按墙钟推进播放状态（模式由 `g_playback.mode` 决定，默认 REPEAT）。
+        // `tick_animation` = 推进时间 + 求值写回场景图（每帧从静止姿态重算，不累积）。
+        if (g_anim_root != nullptr && g_playback.duration > 0.0f)
         {
-            const double elapsed =
-                std::chrono::duration_cast<std::chrono::duration<double>>(asg::clock::now() - g_anim_start)
-                    .count();
-            const float t = static_cast<float>(std::fmod(elapsed, static_cast<double>(g_anim_duration)));
-            asg::apply_animation(g_animation_set, t);
+            const auto now = asg::clock::now();
+            const double dt_seconds =
+                std::chrono::duration_cast<std::chrono::duration<double>>(now - g_anim_last).count();
+            g_anim_last = now;
+            asg::tick_animation(*g_anim_root, g_playback, static_cast<float>(dt_seconds));
         }
 
         // 渲染所有窗口，并按窗口各自统计 fps（每 0.5s 刷到对应标题栏）。
@@ -428,10 +431,9 @@ int main(int argc, char* argv[])
     }
     else
     {
-        // v7 `V7.5`：用 `read_gltf` 的侧通道一并取动画（**只读一次** —— 动画的节点指针属于
-        // 这一份场景图；二次读取会写到另一份被丢弃的图上，画面纹丝不动）。
-        g_animation_set = {};
-        asg::ref_ptr<asg::Object> loaded = asg::read_gltf(model_file, {}, &g_animation_set);
+        // v7 `V7.5`：动画**随模型**（读器把 `AnimationGroup` 挂进场景图，对齐 vsg::AnimationGroup）
+        // ⇒ 这里不再需要侧通道，也不存在"二次读取写进另一份场景图"的坑。
+        asg::ref_ptr<asg::Object> loaded = asg::read_gltf(model_file, {});
         if (loaded == nullptr)
         {
             asg::error("[model_viewer] failed to load '{}'", model_file.string());
@@ -439,16 +441,18 @@ int main(int argc, char* argv[])
         }
         scene = loaded.cast<asg::Node>();
 
-        // 动画时长 = 各条动画的最大 `duration()`；>0 才开始播放。
-        for (const asg::Animation& animation : g_animation_set.animations)
+        // 播放：从场景探测时长；默认 REPEAT（对齐 VSG 的 `Animation::Mode`）。
+        if (scene != nullptr)
         {
-            g_anim_duration = std::max(g_anim_duration, animation.duration());
-        }
-        if (g_anim_duration > 0.0f)
-        {
-            g_anim_start = asg::clock::now();
-            asg::info("[model_viewer] 动画：{} 条，时长 {:.2f} 秒（循环播放）", g_animation_set.animations.size(),
-                      g_anim_duration);
+            g_anim_root = scene.get();
+            g_playback = asg::AnimationPlayback{};
+            g_playback.mode = asg::AnimationMode::Repeat;
+            g_playback.duration = asg::animation_duration(*scene);
+            if (g_playback.duration > 0.0f)
+            {
+                g_anim_last = asg::clock::now();
+                asg::info("[model_viewer] 动画：时长 {:.2f} 秒（REPEAT 循环播放）", g_playback.duration);
+            }
         }
         if (!scene)
         {

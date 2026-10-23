@@ -267,4 +267,107 @@ inline std::size_t apply_animation(const Node& root, float time)
     return applied;
 }
 
+// ---- 播放控制（v7 `V7.5`，简化版 `AnimationManager`）----
+//
+// 对齐 VSG 的 `vsg::Animation::Mode`（`include/vsg/animation/Animation.h`）：
+//   `ONCE` / `REPEAT` / `FORWARD_AND_BACK`。
+// 这里只做"时间怎么走"，**不含线程、不含队列**（VSG 的 Manager 还管多动画调度；
+// 我们没有那个需求，等有了再加）。
+enum class AnimationMode
+{
+    Once,          // 到末尾停住（= 端点 clamp）
+    Repeat,        // 取模循环
+    ForwardAndBack // 往返（乒乓）
+};
+
+// 播放状态：`time` 是**已推进到的时刻**，`duration` 由场景给出（0 = 无动画）。
+struct AnimationPlayback
+{
+    AnimationMode mode = AnimationMode::Repeat;
+    float speed = 1.0f;
+    float time = 0.0f;
+    float duration = 0.0f;
+
+    // 直接跳到某个时刻（按当前 mode 归一化到合法区间）。
+    void seek(float new_time) noexcept
+    {
+        time = new_time;
+        if (duration <= 0.0f)
+        {
+            time = 0.0f;
+            return;
+        }
+        time = wrap_time(time, duration, mode);
+    }
+
+    // 推进 `dt` 秒（`dt` 已乘速度由调用方决定，这里也支持 speed）。
+    void advance(float dt) noexcept
+    {
+        if (duration <= 0.0f)
+        {
+            time = 0.0f;
+            return;
+        }
+        time = wrap_time(time + dt * speed, duration, mode);
+    }
+
+    // 把任意时刻按 mode 折回 `[0, duration]`（纯函数，便于单测）。
+    static float wrap_time(float t, float duration, AnimationMode mode) noexcept
+    {
+        if (duration <= 0.0f)
+        {
+            return 0.0f;
+        }
+        switch (mode)
+        {
+        case AnimationMode::Once:
+            return t <= 0.0f ? 0.0f : (t >= duration ? duration : t);
+        case AnimationMode::Repeat:
+        {
+            const float wrapped = std::fmod(t, duration);
+            return wrapped < 0.0f ? wrapped + duration : wrapped;
+        }
+        case AnimationMode::ForwardAndBack:
+        default:
+        {
+            const float period = duration * 2.0f;
+            float phase = std::fmod(t, period);
+            if (phase < 0.0f)
+            {
+                phase += period;
+            }
+            return phase <= duration ? phase : (period - phase);
+        }
+        }
+    }
+};
+
+// 场景里所有 `AnimationGroup` 的最长时长（0 = 没有动画）。
+inline float animation_duration(const Node& root)
+{
+    std::vector<const AnimationGroup*> groups;
+    collect_animation_groups(root, groups);
+    float longest = 0.0f;
+    for (const AnimationGroup* group : groups)
+    {
+        const float group_duration = group->duration();
+        if (group_duration > longest)
+        {
+            longest = group_duration;
+        }
+    }
+    return longest;
+}
+
+// 一帧的完整动作：`dt` 秒后把场景更新到该时刻。返回被写入的通道数。
+inline std::size_t tick_animation(const Node& root, AnimationPlayback& playback, float dt)
+{
+    if (playback.duration <= 0.0f)
+    {
+        playback.duration = animation_duration(root); // 首次自动探测
+    }
+    playback.advance(dt);
+    return apply_animation(root, playback.time);
+}
+
 } // namespace asg

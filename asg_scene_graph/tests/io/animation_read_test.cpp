@@ -512,3 +512,68 @@ TEST_CASE("io/gltf 动画往返：读 -> 写 -> 再读，通道与插值不丢",
     // 5) 往返之后的动画**仍然可求值**（绑定表跟着一起写出/读回）
     REQUIRE(asg::apply_animation(*scene2, 1.0f) > 0u);
 }
+// ---------------------------------------------------------------------------
+// v7 V7.5：播放控制（简化版 AnimationManager：ONCE / REPEAT / FORWARD_AND_BACK）
+// ---------------------------------------------------------------------------
+TEST_CASE("animation 播放控制：三种模式的折返与推进", "[animation][playback]")
+{
+    using asg::AnimationMode;
+    const float d = 2.0f;
+
+    SECTION("ONCE：越过末尾就停在末尾，负值钳到 0")
+    {
+        REQUIRE(asg::AnimationPlayback::wrap_time(5.0f, d, AnimationMode::Once) == 2.0f);
+        REQUIRE(asg::AnimationPlayback::wrap_time(-1.0f, d, AnimationMode::Once) == 0.0f);
+        REQUIRE(asg::AnimationPlayback::wrap_time(0.7f, d, AnimationMode::Once) == 0.7f);
+    }
+
+    SECTION("REPEAT：取模循环")
+    {
+        REQUIRE(std::fabs(asg::AnimationPlayback::wrap_time(2.5f, d, AnimationMode::Repeat) - 0.5f) < 1e-5f);
+        REQUIRE(std::fabs(asg::AnimationPlayback::wrap_time(4.0f, d, AnimationMode::Repeat) - 0.0f) < 1e-5f);
+        REQUIRE(std::fabs(asg::AnimationPlayback::wrap_time(-0.5f, d, AnimationMode::Repeat) - 1.5f) < 1e-5f);
+    }
+
+    SECTION("FORWARD_AND_BACK：乒乓往返")
+    {
+        // 周期 = 2*d = 4：0→2 正向、2→4 反向。
+        REQUIRE(std::fabs(asg::AnimationPlayback::wrap_time(2.5f, d, AnimationMode::ForwardAndBack) - 1.5f) < 1e-5f);
+        REQUIRE(std::fabs(asg::AnimationPlayback::wrap_time(4.5f, d, AnimationMode::ForwardAndBack) - 0.5f) < 1e-5f);
+    }
+
+    SECTION("advance 会乘 speed；duration 为 0 时恒为 0")
+    {
+        asg::AnimationPlayback playback;
+        playback.duration = d;
+        playback.mode = AnimationMode::Repeat;
+        playback.speed = 2.0f;
+        playback.advance(0.5f); // 0.5 s × 2 = 1.0 s
+        REQUIRE(std::fabs(playback.time - 1.0f) < 1e-5f);
+
+        asg::AnimationPlayback empty;
+        empty.advance(10.0f);
+        REQUIRE(empty.time == 0.0f);
+    }
+}
+
+TEST_CASE("animation 播放控制：从场景探测时长并推进一帧", "[animation][playback]")
+{
+    // InterpolationTest 的 9 条动画时长都是 2 秒。
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    REQUIRE(std::fabs(asg::animation_duration(*scene) - 2.0f) < 1e-4f);
+
+    asg::AnimationPlayback playback;
+    playback.mode = asg::AnimationMode::Repeat;
+    REQUIRE(asg::tick_animation(*scene, playback, 0.5f) > 0u);   // 首帧顺带探测 duration
+    REQUIRE(std::fabs(playback.duration - 2.0f) < 1e-4f);
+    REQUIRE(std::fabs(playback.time - 0.5f) < 1e-4f);
+
+    // 再推进 2.0 s ⇒ REPEAT 折回 0.5 s（而不是 2.5）
+    REQUIRE(asg::tick_animation(*scene, playback, 2.0f) > 0u);
+    REQUIRE(std::fabs(playback.time - 0.5f) < 1e-4f);
+}

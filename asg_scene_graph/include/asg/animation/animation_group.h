@@ -39,6 +39,24 @@ public:
 
     static ref_ptr<AnimationGroup> create() { return ref_ptr<AnimationGroup>(new AnimationGroup); }
 
+    // 本组的最长时长（秒）= 所有通道的最后一个关键帧时间的最大值。
+    // 播放控制（`AnimationMode`）需要一个时长来做循环/往返，口径与 VSG 的 `Animation::maxTime()` 一致。
+    float duration() const noexcept
+    {
+        float longest = 0.0f;
+        for (const Animation& animation : animations)
+        {
+            for (const AnimationChannel& channel : animation.channels)
+            {
+                if (!channel.times.empty() && channel.times.back() > longest)
+                {
+                    longest = channel.times.back();
+                }
+            }
+        }
+        return longest;
+    }
+
     // ⚠️ 与 VSG 的一处**有意差异**：VSG 的加载器把模型 children **包进** AnimationGroup
     //（`children.swap`），我们改成把它作为一个**子节点**挂在根上。
     // 原因：`Group::children()` 目前是只读 getter（无 `take_children`/`remove_child`），
