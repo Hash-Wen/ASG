@@ -70,7 +70,87 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 | **Q2** | 动态权重先走 **CPU 展开**还是直接上 **GPU 缓冲**？ | **先 CPU 展开 + 测量**（P3），超标再转 B —— 与 OSG 同路，且不新增契约 |
 | **Q3** | 单目标数量上限 | P2 阶段**不设上限**（CPU 展开天然无上限）；只有转 B 时才需要定"每 PSO 的 target 数" |
 
-## 7. 不在本页范围
+## 8. 双 agent 评审结论（2026-10-23，均已对着代码/源码核实）
+
+### 8.1 规范侧：**核心特性，但不是硬性义务**
+
+| 问题 | 结论 | 证据 |
+|---|---|---|
+| 属于 core 还是扩展 | **core**（`primitive.targets` / `mesh.weights` / `node.weights` / `path="weights"`） | 我方 `kSupportedExtensions` 12 项里**没有** morph —— 因为无从登记；`docs/reference/gltf_support.md:82` 也把它列在"核心规范"表 |
+| 会被 `extensionsRequired` 拒读吗 | **不会**（morph 永不进 required） | `gltf_read.cpp:3188-3204` 的拒读逻辑只对 required 生效 |
+| 不实现算违约吗 | **不算**：规范不要求实现，也不要求"保留数据以便往返" | 规范口径（仓内无副本）；我方对 core 未实现项**连 warn 都没有** ⇒ 见 8.2 |
+| 一致性失配怎么处理 | 规范要求 `weights.count == targets.count`，失配按**本仓惯例**：warn 一次 + 安全兜底（不硬拒） | 先例：`gltf_read.cpp:778-806`（实例化三属性取 min）、`:2079-2082`（texture_transform 忽略） |
+
+**规范层面的硬约束（实现时必须照做）**：
+1. `targets[i]` 是**增量**，`count`/`type`/`componentType` 必须与基础属性一致；混合式 `base + Σ wᵢ·Δᵢ`；
+2. 权重优先级 **`node.weights` > `mesh.weights` > 全 0**，三者长度必须 = target 数；
+3. `weights` 动画通道 output 是 **SCALAR、count = 关键帧数 × target 数（平铺）** ——
+   而我们现在**直接拒绝 FLOAT SCALAR**（`gltf_read.cpp:1169-1174`）且 `AnimationPath` 无 `Weights`、
+   `stride()` 硬编码 3/4（`animation.h:83-85`）⇒ 动态档前必须先放开这两处；
+4. **morph 先于 skinning** 施加（顺序必须定死，否则蒙皮/表情互相打架）；
+5. sparse delta 读侧已支持，必须补"增量 + sparse"单测；写侧最小形态 = dense POSITION delta + `mesh.weights`。
+
+### 8.2 工程侧：**当前是"零信号"的静默错误**（这才是真正的风险）
+
+带 `targets` 的资产现在会**画出基础形状**，而且：
+- 不会触发 `extensionsUsed` warn（它不是扩展）；
+- 也不会触发任何 `read_gltf` 运行期 warn（`gltf_read.cpp:3541` 只是 `continue`）；
+- 只有 `gltf.h:223` 的一行注释提到"未读"。
+
+⇒ 比"打不开"更难排查。**低成本止血 = 加一条一次性 warn（0.5 天，零回归）**。
+
+### 8.3 主流对照：CPU 派与 GPU 派**都真实存在**
+
+| 引擎 | 路线 | 证据 |
+|---|---|---|
+| **OSG** | **CPU**：`osgAnimation::MorphGeometry` + `MorphTransformSoftware`，每帧逐顶点混合后回写顶点数组（`setUseVertexBufferObjects(true)`） | `include/osgAnimation/MorphGeometry:27,213-238`、`src/osgAnimation/MorphGeometry.cpp:23-32` |
+| **VSG / vsgXchange** | **完全不建几何**：`targets` 只当 JSON schema 读，`Builder.cpp` 里只有结构体声明与 `info` 打印计数，**无任何 `assignArray`** | `.deps/vsgXchange/source/src/gltf/Builder.cpp:799,859`（对比 `:1007-1009` 的 JOINTS/WEIGHTS 有 assignArray） |
+| **three.js / Filament** | **GPU**（属性 + uniform 权重 / `MorphTargetBuffer`） | 外部知识 |
+
+⇒ "我们做 morph"将**超出 VSG**；但也说明 CPU 路线不是落后方案（OSG 就是）。
+
+### 8.4 三条路线的**实际成本**（评审核实后修正）
+
+| 路线 | 难度 | 工作量 | 关键阻塞 |
+|---|---|---|---|
+| **只加 warn** | 低 | **0.5 天** | 无 |
+| **CPU 展开（静态权重）** | 中 | **3~4 天** | 解析 targets/weights/sparse 是大头；**不动 buffer usage、不动 PSO** |
+| **CPU 展开（每帧动态）** | 中偏高 | **再 +2~3 天** | 顶点缓冲现在是 `USAGE_IMMUTABLE`（`geometry_cache_modern.cpp:276`）⇒ 必须换 `DEFAULT + UpdateBuffer`，牵连 `commit/ensure/find_interleaved` + `CachedBuffer` + 上传记账；且 `modern_pipeline.h:22` 那条"D3D11 更新已绑定 buffer 不生效"是**CBV 的实测**，VB 需**新探针** |
+| **GPU（顶点属性）** | 高 | 3~5 天 | **额度判死**：现代 10/16、`merged_elements[12]` 只剩 2 格；**GL 已满 16**（`vertex_layout.h:92-98`）⇒ 连 1 个 target 都难塞 |
+| **GPU（SSBO + 固定上限）** | 高 | **≈2 周** | "VS 按 `SV_VertexID` 取增量"**全仓无先例**（`record_vs_skinned.hlsl` / `record_vs_ssbo_instanced.hlsl` 都走 `ATTRIB*`）；PSO 组合爆炸（4 × N）⇒ 只能"固定上限 4 + 未用权重置 0" |
+
+### 8.5 两个必须提前知道的坑
+
+1. **`VertexBufferKey` 不含脏计数**：它是 6 个裸指针，且 `begin_interleaved` 命中即"数据视为静态、永久复用"
+   （`geometry_cache_modern.cpp:214-219`）⇒ **原地改顶点数组 = 改了看不见**。
+   CPU 展开必须让结果落在**新数组对象**上（指针变，天然失配），或给缓存加脏版本。
+2. **PSO 组合**：若走 GPU，`每 target 数一套 VS` 会变成 4×N（N=2~8 ⇒ 8~32 个 PSO）；
+   只有"**固定上限 + 未用权重 0**"（4 个）可辩护，且"加 0 = 逐位不变"是构造性保证。
+
+### 8.6 收益（诚实版）
+
+| 项 | 结论 |
+|---|---|
+| 仓内当前资产 | **0 个带 `targets`**（全仓 5 个 `.gltf` 均无）⇒ **今天实现，画面收益 = 0** |
+| 真正的收益 | **能正确打开更多外部资产**（Khronos morph 样本、美术的面部/表情资产） |
+| 未来消费者 | 面部表情 / 布料褶皱；**阴影不依赖 morph** |
+| 与"只加 warn"相比 | 静态权重档有价值（多数造型资产权重是常量）；**动态档边际价值最低**（唯一消费者是表情动画，而我们没有可用资产做判据） |
+
+### 8.7 定案建议（待你点头）
+
+**分期：① 立刻加 warn 止损 → ② 读侧数据面 + 单测 → ③ 静态权重 CPU 展开 + 门禁；动态档与 GPU 档按测量再定。**
+
+| 批 | 内容 | 判据 |
+|---|---|---|
+| **W1** | 一条 warn（"检测到 N 个 morph target / W 条 weights 通道 ⇒ 已忽略，按基础形状渲染"） | 警告出现且只出现一次；既有门禁零变化 |
+| **P1** | `Geometry` 加 `morph_targets`（增量 `Vec3Array`×N）+ `default_weights`；解析 `targets`/`weights`/`node.weights`（含 sparse） | `SimpleMorph`（极小）/`AnimatedMorphCube`：target 数、权重数、增量值正确 |
+| **P2** | 静态权重：在 `begin_interleaved` **之前**生成派生顶点数组（指针变 ⇒ 天然绕开缓存复用），走既有 `pack_vertices` | ① `--time 0` 与 `ASG_NO_MORPH=1` 像素差 ≤2（恒等门）② 有权重时差异面积 >1%（真生效）③ 四端一致 |
+| **P3**（条件） | 动态权重（`weights` 通道）：先测 CPU 每帧展开成本 | 帧时间/上行字节进 `ASG_BENCH`；超标才考虑 GPU |
+
+**不建议现在做**：GPU 缓冲路线（无资产、无测量、无消费者，且 VL/属性额度已判死）。
+
+---
+
 
 - `TANGENT` delta（我方目前不使用切线，读了也没有消费者）；
 - `targetNames` 的 UI 呈现；
