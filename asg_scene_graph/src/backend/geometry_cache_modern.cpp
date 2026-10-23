@@ -206,25 +206,35 @@ Data* GeometryCacheModern::morphed_positions(Geometry& geometry)
     {
         return nullptr; // 诊断：完全按基础形状
     }
-    const auto found = morph_positions_.find(&geometry);
-    if (found != morph_positions_.end())
-    {
-        return found->second.get(); // 已算过（nullptr 也缓存 ⇒ 不会反复尝试）
-    }
-
     auto base = geometry.vertex_array.cast<Vec3Array>();
     if (base == nullptr)
     {
-        morph_positions_[&geometry] = nullptr;
         return nullptr;
     }
+
     // 权重取**当前生效值**：静态资产回落到 `mesh.weights`，被 `weights` 通道驱动时用 `current_weights`。
-    ref_ptr<Vec3Array> derived = apply_morph(
-        *base, *geometry.morph, geometry.morph->effective_weights(),
-        geometry.morph->effective_weight_count());
-    auto& slot = morph_positions_[&geometry];
-    slot = std::move(derived);
-    return slot.get();
+    const float* weights = geometry.morph->effective_weights();
+    const std::size_t weight_count = geometry.morph->effective_weight_count();
+
+    MorphState& state = morph_positions_[&geometry];
+    bool changed = !state.initialized || state.weights.size() != weight_count;
+    for (std::size_t i = 0; !changed && i < weight_count; ++i)
+    {
+        changed = state.weights[i] != weights[i];
+    }
+    if (!changed)
+    {
+        return state.positions.get(); // 权重没变 ⇒ 复用（nullptr 也复用 ⇒ 不会反复尝试）
+    }
+
+    // ⚠️ 复用**同一个** `positions` 对象（指针稳定 ⇒ 顶点缓冲键不变）——
+    // 若每次 new 一个新数组，键就变了，顶点缓冲会每帧新建（显存无上限增长）。
+    ref_ptr<Vec3Array> derived = apply_morph(*base, *geometry.morph, weights, weight_count);
+    state.positions = std::move(derived);
+    state.weights.assign(weights, weights + weight_count);
+    state.initialized = true;
+    ++state.revision;
+    return state.positions.get();
 }
 
 GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry& geometry,
@@ -256,9 +266,17 @@ GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry
     auto& cached = vertex_buffers_[key];
     if (cached.buffer)
     {
-        // 数据视为静态：首次创建后永久复用（材质/变换/纹理变化都不影响本缓冲内容）。
-        out_job.hit_buffer = cached.buffer.RawPtr();
-        return VertexStage::Ready;
+        // v7 `V7.5` P3b-2：morph 的权重会变 ⇒ 命中也必须核对**代次**。
+        // 代次相同 ⇒ 真的可以复用（绝大多数几何走这条，零额外开销）；
+        // 不同 ⇒ 落到下面的 prep 路径重新打包（`commit_interleaved` 会重建缓冲）。
+        const auto morph_state = morph_positions_.find(&geometry);
+        const std::uint32_t wanted =
+            (morph_state != morph_positions_.end()) ? morph_state->second.revision : 0u;
+        if (cached.modified == wanted)
+        {
+            out_job.hit_buffer = cached.buffer.RawPtr();
+            return VertexStage::Ready;
+        }
     }
 
     // 未命中：填键 + 打包输入（阶段 B 只依赖这些值 / 只读指针）。
@@ -309,6 +327,16 @@ void GeometryCacheModern::prepare_interleaved(VertexJob& job) const
 Diligent::IBuffer* GeometryCacheModern::commit_interleaved(VertexJob& job)
 {
     auto& cached = vertex_buffers_[job.key];
+
+    // v7 `V7.5` P3b-2：被 `weights` 通道驱动的 morph 几何 —— 权重变了就作废旧缓冲重建。
+    // （`USAGE_IMMUTABLE` 不能就地更新；P9 已实证 `DEFAULT + UpdateBuffer` 四端可行，
+    //   后续优化成就地更新可省掉这里的每帧重建。）
+    if (cached.buffer && job.geometry != nullptr && job.geometry->morph != nullptr)
+    {
+        cached.buffer.Release();
+        cached.capacity = 0;
+    }
+
     if (!cached.buffer)
     {
         // v6 V6.3 M1：本段 = 顶点缓冲的 GPU 创建（上行耗时口径之一）。**只允许渲染线程**。
@@ -336,6 +364,13 @@ Diligent::IBuffer* GeometryCacheModern::commit_interleaved(VertexJob& job)
     if (cached.keep_alive.empty() && job.geometry != nullptr)
     {
         cached.keep_alive.emplace_back(job.geometry);
+    }
+
+    // 记下"这条缓冲对应哪个 morph 代次"（否则 `begin_interleaved` 会每帧都判为"变了"⇒ 每帧重建）。
+    if (job.geometry != nullptr)
+    {
+        const auto state = morph_positions_.find(job.geometry);
+        cached.modified = (state != morph_positions_.end()) ? state->second.revision : 0u;
     }
     return cached.buffer.RawPtr();
 }

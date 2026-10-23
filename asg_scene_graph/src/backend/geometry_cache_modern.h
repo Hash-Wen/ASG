@@ -182,7 +182,15 @@ private:
 
     // v7 `V7.5` P2：morph **静态权重**的派生顶点数组（按 `Geometry*` 缓存，只算一次）。
     // 值是**新数组**（指针变 ⇒ `VertexBufferKey` 天然失配），因此不会与基础缓冲互相污染。
-    std::map<const Geometry*, ref_ptr<Vec3Array>> morph_positions_;
+    // v7 `V7.5` P3b-2：morph 的**代次**状态 —— 权重变了就 +1 ⇒ 顶点缓冲需要重新上传。
+    struct MorphState
+    {
+        std::vector<float> weights;   // 上次求值用的权重（判"变没变"）
+        ref_ptr<Vec3Array> positions; // 派生位置数组（**复用同一对象** ⇒ 顶点缓冲键稳定）
+        std::uint32_t revision = 0;   // 每变一次 +1
+        bool initialized = false;     // 权重全 0 时 positions 为空，需此标记避免反复重算
+    };
+    std::map<const Geometry*, MorphState> morph_positions_;
 
     // 返回派生的顶点数组；`nullptr` = 该几何没有启用 morph（沿用基础数组，逐位不变）。
     Data* morphed_positions(Geometry& geometry);

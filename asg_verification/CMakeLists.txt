@@ -873,6 +873,27 @@ if(BUILD_TESTING)
                          DEPENDS "gpu_morph_render_on;gpu_morph_render_off")
     set_tests_properties(gpu_morph_diff PROPERTIES LABELS gpu TIMEOUT 240)
 
+    # v7 `V7.5` P3b-2：**动态权重**（`weights` 通道）必须真的改变顶点 ——
+    # AnimatedMorphCube 的缺省权重是 0/0，只有 `--time` 非 0 时才有非零权重 ⇒
+    # 两帧**必须不同**；若"权重写回了但顶点没重传"，两帧会一模一样。
+    add_test(NAME gpu_morph_anim_t0
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_zero}
+                     --backends vk --views 1 --time 0 --out ${_scene_diff_out}/morph-anim-t0)
+    add_test(NAME gpu_morph_anim_t1
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --model ${_morph_zero}
+                     --backends vk --views 1 --time 1 --out ${_scene_diff_out}/morph-anim-t1)
+    add_test(NAME gpu_morph_animates
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/morph-anim-t0/toycar_vk.png
+                     -B ${_scene_diff_out}/morph-anim-t1/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    set_tests_properties(gpu_morph_anim_t0 gpu_morph_anim_t1
+                         PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_morph_animates PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_morph_anim_t0;gpu_morph_anim_t1")
+
 set(_asg_will_fail gpu_t1_params_identity gpu_msaa_resolve_floor_meta
                        gpu_backface_identity gpu_instancing_diff_meta)
     if(_have_toycar)
