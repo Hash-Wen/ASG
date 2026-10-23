@@ -22,6 +22,7 @@
 #include <asg/io/gltf.h>
 #include <asg/core/array.h>
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/morph.h>
 #include <asg/nodes/group.h>
 
 #include <catch2/catch_test_macros.hpp>
@@ -625,4 +626,80 @@ TEST_CASE("animation 管理器：多模型各播各的（时长/相位/选择独
     // 停止 A ⇒ 一条都不写
     manager.stop(*group_a);
     REQUIRE(manager.tick(0.1f) == 0u);
+}
+// ---------------------------------------------------------------------------
+// v7 V7.5 P1：morph 数据面（解析 targets / mesh.weights）
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf morph：targets 与缺省权重读入", "[io][animation][morph]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("SimpleMorph/glTF/SimpleMorph.gltf")));
+    REQUIRE(root != nullptr);
+
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    // 该资产 2 个 primitive、各 8 个 target ⇒ 合计 16（与 glb_inspect 的统计一致）。
+    std::size_t total_targets = 0;
+    std::size_t primitives_with_morph = 0;
+    const auto walk = [&](const asg::Node& node, const auto& self) -> void
+    {
+        if (const auto* geometry = node.cast<const asg::Geometry>())
+        {
+            if (geometry->morph != nullptr)
+            {
+                ++primitives_with_morph;
+                total_targets += geometry->morph->target_count();
+                // 缺省权重长度必须与 target 数一致（失配时读侧会兜底成全 0）。
+                REQUIRE(geometry->morph->default_weights.size() == geometry->morph->target_count());
+            }
+        }
+        if (const auto* group = node.cast<const asg::Group>())
+        {
+            for (const auto& child : group->children())
+            {
+                if (child != nullptr)
+                {
+                    self(*child, self);
+                }
+            }
+        }
+    };
+    walk(*scene, walk);
+
+    REQUIRE(primitives_with_morph == 1u);
+    REQUIRE(total_targets == 2u);   // SimpleMorph = 1 个 primitive / 2 个 target
+}
+
+TEST_CASE("io/gltf morph：无 targets 的资产不产生 MorphData", "[io][animation][morph]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    bool any_morph = false;
+    const auto walk = [&](const asg::Node& node, const auto& self) -> void
+    {
+        if (const auto* geometry = node.cast<const asg::Geometry>())
+        {
+            if (geometry->morph != nullptr)
+            {
+                any_morph = true;
+            }
+        }
+        if (const auto* group = node.cast<asg::Group>())
+        {
+            for (const auto& child : group->children())
+            {
+                if (child != nullptr)
+                {
+                    self(*child, self);
+                }
+            }
+        }
+    };
+    walk(*scene, walk);
+    REQUIRE(!any_morph);
 }

@@ -2,6 +2,7 @@
 
 #include <asg/core/copy_op.h>
 #include <asg/core/data.h>
+#include <asg/nodes/morph.h>
 #include <asg/nodes/node.h>
 #include <asg/state/image.h>
 #include <asg/state/material.h>
@@ -49,6 +50,10 @@ public:
     // 两者**必须同时存在**才走蒙皮路径（缺一视为无蒙皮，保持既有行为）。
     ref_ptr<Data> joints_array;
     ref_ptr<Data> weights_array;
+
+    // v7 `V7.5` P1：morph targets（每个 target 一个 POSITION 增量 + 缺省权重）。
+    // 空 = 非 morph ⇒ 既有路径逐位不变。见 `asg/nodes/morph.h`。
+    ref_ptr<MorphData> morph;
 
     // C4 纹理挂载：纹理随几何走（asg 砍掉 StateGroup/DescriptorImage 体系后最贴近的
     // 等价物）。image 为空时 backend 兜底 1×1 白纹理（统一纹理管线）；sampler 为空时

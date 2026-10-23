@@ -35,6 +35,7 @@
 #include "geometry_codec.h" // Draco / meshopt 几何解压（库内部；第三方头隔离在那里）
 #include "image_codec.h"   // 图片字节 → `Image`（与写侧同一份实现）
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/morph.h> // v7 V7.5 P1: MorphData
 #include <asg/nodes/group.h>
 #include <asg/maths/quat.h>       // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）；节点 TRS 的旋转
 #include <asg/maths/transform.h>  // 节点 TRS ⇒ 局部矩阵（`translate` / `rotate` / `scale`）
@@ -2069,7 +2070,50 @@ ref_ptr<Geometry> Reader::build_primitive(const rapidjson::Value& mesh, rapidjso
     // 表现为"模型看起来不对、但没有任何错误信息"，是最难排查的一类（见 `planning/morph.md` §8.2）。
     if (primitive.HasMember("targets") && primitive["targets"].IsArray() && !primitive["targets"].Empty())
     {
-        morph_targets_seen_ += static_cast<std::size_t>(primitive["targets"].Size());
+        auto morph = MorphData::create();
+        for (const auto& target : primitive["targets"].GetArray())
+        {
+            if (!target.IsObject() || !target.HasMember("POSITION") || !target["POSITION"].IsUint())
+            {
+                continue; // 规范要求每 target 必须有 POSITION；缺了就是作者数据坏了
+            }
+            auto delta = build_accessor(target["POSITION"].GetUint()).cast<Vec3Array>();
+            if (delta == nullptr)
+            {
+                warn("read_gltf: morph target 的 POSITION 增量读不出来 ⇒ 该 target 跳过");
+                continue;
+            }
+            morph->position_deltas.push_back(std::move(delta));
+        }
+
+        const std::size_t targets = morph->target_count();
+        if (targets > 0u)
+        {
+            // 缺省权重：`mesh.weights`（长度必须 == target 数；失配按本仓惯例 warn + 兜底）。
+            if (mesh.HasMember("weights") && mesh["weights"].IsArray())
+            {
+                const auto& weights = mesh["weights"];
+                if (weights.Size() == targets)
+                {
+                    morph->default_weights.reserve(targets);
+                    for (const auto& w : weights.GetArray())
+                    {
+                        morph->default_weights.push_back(w.IsNumber() ? w.GetFloat() : 0.0f);
+                    }
+                }
+                else
+                {
+                    warn("read_gltf: `mesh.weights` 有 {} 个而 target 有 {} 个（规范要求相等）⇒ 按全 0 处理",
+                         weights.Size(), targets);
+                }
+            }
+            if (morph->default_weights.size() != targets)
+            {
+                morph->default_weights.assign(targets, 0.0f); // 缺省 = 全 0 ⇒ 基础形状
+            }
+            morph_targets_seen_ += targets;
+            geometry->morph = std::move(morph);
+        }
     }
     if (primitive.HasMember("indices"))
     {
@@ -3366,8 +3410,8 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     const std::size_t morph_weights = reader.morph_weights_channels();
     if (morph_targets > 0u || morph_weights > 0u)
     {
-        warn("read_gltf: 该文件含 morph targets {} 个 / `weights` 通道 {} 条 —— 本版本**不支持**，"
-             "已按基础形状渲染（面部/表情变形需等 morph 支线，见 docs/planning/morph.md）",
+        warn("read_gltf: 该文件含 morph targets {} 个（**数据已读入**，但渲染侧尚未消费）/ `weights` 通道 {} 条（已忽略）——"
+             "当前按基础形状渲染，见 docs/planning/morph.md",
              morph_targets, morph_weights);
     }
 
