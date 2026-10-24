@@ -391,18 +391,34 @@ int Builder::build_material(const Material& material)
             strength.AddMember("emissiveStrength",
                                rapidjson::Value(static_cast<double>(material.emissive_strength)),
                                alloc());
-            rapidjson::Value extensions(rapidjson::kObjectType);
-            extensions.AddMember(rapidjson::Value(kEmissiveStrengthExtension, alloc()), strength,
-                                 alloc());
-            value.AddMember("extensions", extensions, alloc());
+            material_extensions(value).AddMember(rapidjson::Value(kEmissiveStrengthExtension, alloc()),
+                                                 strength, alloc());
             emissive_strength_used_ = true;
         }
+    }
+
+    // v7 往返 R4：`KHR_materials_unlit` —— **空对象 `{}` 即生效**（规范形态），
+    // 语义 = 只输出主色、不算光照 / IBL。默认（非 unlit）**不写该键**。
+    if (material.unlit)
+    {
+        material_extensions(value).AddMember(rapidjson::Value(kUnlitExtension, alloc()),
+                                             rapidjson::Value(rapidjson::kObjectType), alloc());
+        unlit_used_ = true;
     }
     add_extras(value, material);
 
     array("materials").PushBack(value, alloc());
     materials_.push_back(&material);
     return static_cast<int>(doc_["materials"].Size()) - 1;
+}
+
+rapidjson::Value& Builder::material_extensions(rapidjson::Value& material)
+{
+    if (!material.HasMember("extensions"))
+    {
+        material.AddMember("extensions", rapidjson::Value(rapidjson::kObjectType), alloc());
+    }
+    return material["extensions"];
 }
 
 } // namespace io_detail

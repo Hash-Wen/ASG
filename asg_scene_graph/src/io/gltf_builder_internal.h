@@ -96,6 +96,8 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 // **默认值不写**（与 `doubleSided` / `alphaMode` 同款纪律）⇒ 产物里出现该扩展 = 强度真不是 1。
 // 与灯 / 可见性同款：进 `extensionsUsed`、**不进** `extensionsRequired`。
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
+// `KHR_materials_unlit`（v7 往返 R4）：**空对象 `{}` 即生效**（规范形态），语义 = 只输出主色、不算光照。
+constexpr const char* kUnlitExtension = "KHR_materials_unlit";
 
 // --- `EXT_texture_webp`（图片容器扩展；归属见 `decisions.md` **D102**，2026-10-16 修订）-----------
 // 形态：`texture.extensions.EXT_texture_webp.source` = **第二源**（`images[]` 索引），核心
@@ -524,6 +526,12 @@ private:
     bool warned_shader_ = false;
     bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
+    bool unlit_used_ = false;             // 有材质写了 `KHR_materials_unlit` ⇒ 同上
+
+    // 材质级扩展的**合并入口**（v7 往返 R4）：材质上可能同时有多个扩展
+    // （emissive_strength + unlit）⇒ 必须复用同一个 `extensions` 对象，
+    // 否则第二次 `AddMember("extensions", ...)` 会触发 rapidjson 的重复成员断言。
+    rapidjson::Value& material_extensions(rapidjson::Value& material);
     // 有纹理写了第二源（`EXT_texture_webp` / `KHR_texture_basisu`，两者互斥）⇒ 同上（`D102`）
     bool second_source_used_ = false;
     bool instancing_used_ = false; // 有节点写了 `EXT_mesh_gpu_instancing` ⇒ 根级须声明 extensionsUsed

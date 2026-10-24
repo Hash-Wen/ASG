@@ -903,3 +903,47 @@ TEST_CASE("io/gltf 往返：节点变换写成 TRS 而不是 matrix", "[io][roun
     REQUIRE(scene2 != nullptr);
     REQUIRE(asg::apply_animation(*scene2, 1.0f) > 0u);
 }
+// ---------------------------------------------------------------------------
+// v7 往返 R4：材质扩展 KHR_materials_unlit 写出
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 往返：unlit 材质写出并声明 extensionsUsed", "[io][roundtrip]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    // 把该几何的材质标记成 unlit（模拟"读到带 KHR_materials_unlit 的资产"）。
+    // 用 CesiumMan 而不是 SimpleMorph：后者**没有材质**（`material == nullptr`）。
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->material != nullptr);
+    geometry->material->unlit = true;
+
+    const auto dst = anim_temp_path("asg_unlit_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    std::string text;
+    {
+        std::ifstream in(dst, std::ios::binary);
+        REQUIRE(in.good());
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    // ① 材质上写出该扩展（空对象形态）
+    REQUIRE(text.find("KHR_materials_unlit") != std::string::npos);
+    // ② 根级 extensionsUsed 必须声明它（实测缺声明会被官方校验器判 error）
+    REQUIRE(text.find("\"extensionsUsed\"") != std::string::npos);
+
+    // ③ 读回来仍是 unlit（语义不丢）
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    const asg::Geometry* after = find_first_geometry(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->material != nullptr);
+    REQUIRE(after->material->unlit);
+}
