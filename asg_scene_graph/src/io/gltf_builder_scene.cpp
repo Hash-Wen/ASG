@@ -168,7 +168,12 @@ int Builder::build_node(const Node& node)
             translation.PushBack(rapidjson::Value(static_cast<double>(position->x)), alloc());
             translation.PushBack(rapidjson::Value(static_cast<double>(position->y)), alloc());
             translation.PushBack(rapidjson::Value(static_cast<double>(position->z)), alloc());
-            node_at(index).AddMember("translation", translation, alloc());
+            // ⚠️ 变换块可能已经写过 `translation`（R3 起优先写 TRS）⇒ 必须守卫：
+            // rapidjson 在 debug 下对**重复成员名**直接 `RAPIDJSON_ASSERT(false)`（实测踩到）。
+            if (!node_at(index).HasMember("translation"))
+            {
+                node_at(index).AddMember("translation", translation, alloc());
+            }
         }
         if (direction != nullptr)
         {
@@ -188,7 +193,11 @@ int Builder::build_node(const Node& node)
             {
                 value.PushBack(rapidjson::Value(static_cast<double>(rotation[c])), alloc());
             }
-            node_at(index).AddMember("rotation", value, alloc());
+            // 同上：变换块可能已写 `rotation`（R3 优先 TRS）⇒ 守卫防重复成员。
+            if (!node_at(index).HasMember("rotation"))
+            {
+                node_at(index).AddMember("rotation", value, alloc());
+            }
         }
 
         rapidjson::Value reference(rapidjson::kObjectType);

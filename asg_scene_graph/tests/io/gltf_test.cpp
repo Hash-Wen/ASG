@@ -172,11 +172,14 @@ TEST_CASE("io/gltf.h {Compat,External}：结构 / extras / 几何 / 确定性", 
 
     // nodes：MatrixTransform → Group → Geometry（三个）
     REQUIRE(doc["nodes"].Size() == 3u);
-    // 根节点：列主序 16 个数，平移在 [12]
-    const auto& root_matrix = doc["nodes"][0]["matrix"];
-    REQUIRE(root_matrix.IsArray());
-    REQUIRE(root_matrix.Size() == 16u);
-    REQUIRE(root_matrix[12].GetDouble() == 4.0);
+    // 根节点（v7 往返 R3 起）：矩阵能无损分解 ⇒ 写 **TRS**（可动画），不再写 `matrix`
+    //（glTF：被动画通道引用的节点**不许**带 matrix；写出侧统一按 TRS 走）。
+    REQUIRE(doc["nodes"][0].HasMember("translation"));
+    REQUIRE_FALSE(doc["nodes"][0].HasMember("matrix"));
+    const auto& root_translation = doc["nodes"][0]["translation"];
+    REQUIRE(root_translation.IsArray());
+    REQUIRE(root_translation.Size() == 3u);
+    REQUIRE(root_translation[0].GetDouble() == 4.0);
     // Group 节点：children = [2]（Geometry 节点）
     REQUIRE(doc["nodes"][1]["children"][0].GetInt() == 2);
     // Geometry 节点：mesh = 0
