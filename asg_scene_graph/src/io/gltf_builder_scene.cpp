@@ -55,16 +55,76 @@ int Builder::build_node(const Node& node)
         node_extensions(index).AddMember(rapidjson::Value(kNodeVisibilityExtension, alloc()), visible, alloc());
     }
 
-    // 局部变换：**列主序 16 个 float 原样落**（`MatrixTransform` 是 `Group` 派生，先判它）。
+    // 局部变换（v7 往返 R3）：**优先写 TRS**，只有分解不可信时才退回 `matrix`。
+    //
+    // 为什么必须这样（glTF 规范的硬规则）：
+    //   ① 节点**要么** `matrix` **要么** TRS，不能同时写；
+    //   ② **只要节点被动画通道引用，就必须写 TRS —— `matrix` 必须不存在**（`target.path` 里没有 `matrix`）。
+    // 我们的运行时是**矩阵真源**（`MatrixTransform` 只有 `mat4`）⇒ 导出时天然要 `decompose`。
+    // 但分解会丢信息（shear / 负缩放 / 非常规缩放+旋转组合）⇒ **写完再 compose 回来比对**，
+    // 超容差就保留 `matrix`（宁可这个节点不可动画，也不能把几何写歪）。
     if (transform != nullptr && !is_identity(transform->matrix))
     {
-        rapidjson::Value matrix(rapidjson::kArrayType);
-        const auto* v = reinterpret_cast<const float*>(&transform->matrix);
-        for (int i = 0; i < 16; ++i)
+        const mat4& m = transform->matrix;
+        vec3 translation{};
+        quat rotation{};
+        vec3 scaling{};
+        bool as_trs = decompose(m, translation, rotation, scaling);
+        if (as_trs)
         {
-            matrix.PushBack(rapidjson::Value(static_cast<double>(v[i])), alloc());
+            const mat4 recomposed = translate(translation) * rotate(rotation) * scale(scaling);
+            const auto* a = reinterpret_cast<const float*>(&m);
+            const auto* b = reinterpret_cast<const float*>(&recomposed);
+            for (int i = 0; i < 16; ++i)
+            {
+                const float tolerance = 1e-5f * std::max(1.0f, std::fabs(a[i]));
+                if (std::fabs(a[i] - b[i]) > tolerance)
+                {
+                    as_trs = false; // 分解有损（shear 等）⇒ 退回矩阵
+                    break;
+                }
+            }
         }
-        node_at(index).AddMember("matrix", matrix, alloc());
+
+        if (as_trs)
+        {
+            // 只写**非默认项**（TRS 默认值：t=(0,0,0)、r=(0,0,0,1)、s=(1,1,1)）。
+            if (translation.x != 0.0f || translation.y != 0.0f || translation.z != 0.0f)
+            {
+                rapidjson::Value value(rapidjson::kArrayType);
+                value.PushBack(rapidjson::Value(static_cast<double>(translation.x)), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(translation.y)), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(translation.z)), alloc());
+                node_at(index).AddMember("translation", value, alloc());
+            }
+            if (rotation[3] != 1.0f || rotation[0] != 0.0f || rotation[1] != 0.0f || rotation[2] != 0.0f)
+            {
+                rapidjson::Value value(rapidjson::kArrayType);
+                value.PushBack(rapidjson::Value(static_cast<double>(rotation[0])), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(rotation[1])), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(rotation[2])), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(rotation[3])), alloc());
+                node_at(index).AddMember("rotation", value, alloc());
+            }
+            if (scaling.x != 1.0f || scaling.y != 1.0f || scaling.z != 1.0f)
+            {
+                rapidjson::Value value(rapidjson::kArrayType);
+                value.PushBack(rapidjson::Value(static_cast<double>(scaling.x)), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(scaling.y)), alloc());
+                value.PushBack(rapidjson::Value(static_cast<double>(scaling.z)), alloc());
+                node_at(index).AddMember("scale", value, alloc());
+            }
+        }
+        else
+        {
+            rapidjson::Value matrix(rapidjson::kArrayType);
+            const auto* v = reinterpret_cast<const float*>(&m);
+            for (int i = 0; i < 16; ++i)
+            {
+                matrix.PushBack(rapidjson::Value(static_cast<double>(v[i])), alloc());
+            }
+            node_at(index).AddMember("matrix", matrix, alloc());
+        }
     }
 
     // 光源叶子 ⇒ 节点级扩展 `KHR_lights_punctual.light`（资源索引）＋ 由灯参数反解**节点 TRS**：

@@ -14,6 +14,8 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <asg/animation/animation.h>
 #include <asg/animation/animation_group.h>
 #include <asg/animation/animation_player.h>
@@ -862,4 +864,42 @@ TEST_CASE("io/gltf morph 往返：targets、缺省权重与 weights 通道不丢
         }
     }
     REQUIRE(weights_channels == 1u);
+}
+// ---------------------------------------------------------------------------
+// v7 往返 R3：变换**优先写 TRS**（可动画），只有分解有损时才写 matrix
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 往返：节点变换写成 TRS 而不是 matrix", "[io][roundtrip]")
+{
+    const auto source = asg::Path(asset_path("InterpolationTest/glTF/InterpolationTest.gltf"));
+
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(source);
+    REQUIRE(root != nullptr);
+
+    const auto dst = anim_temp_path("asg_trs_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    // ① 产出的 JSON 里**不应出现** "matrix"：这些节点的变换都能无损分解成 TRS，
+    //    而写 matrix 会让节点在别的引擎里**无法被动画驱动**（glTF：被动画的节点不许带 matrix）。
+    std::string text;
+    {
+        std::ifstream in(dst, std::ios::binary);
+        REQUIRE(in.good());
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    REQUIRE(text.find("\"matrix\"") == std::string::npos);
+
+    // ② 至少要写出 TRS 中的某些分量（否则说明变换整体丢了）
+    const bool has_trs = text.find("\"translation\"") != std::string::npos
+                      || text.find("\"rotation\"") != std::string::npos
+                      || text.find("\"scale\"") != std::string::npos;
+    REQUIRE(has_trs);
+
+    // ③ 读回来仍能被动画驱动（节点是 TRS 形态 ⇒ rom_trs 为真，不再依赖 decompose 兜底）
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    REQUIRE(asg::apply_animation(*scene2, 1.0f) > 0u);
 }
