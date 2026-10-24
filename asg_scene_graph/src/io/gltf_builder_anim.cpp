@@ -8,6 +8,103 @@ namespace asg
 namespace io_detail
 {
 
+int Builder::node_index_of(const MatrixTransform* transform) const
+{
+    if (transform == nullptr)
+    {
+        return -1;
+    }
+    for (const auto& entry : node_indices_)
+    {
+        if (entry.first == transform)
+        {
+            return entry.second;
+        }
+    }
+    return -1;
+}
+
+// ---- v7 往返 R1：蒙皮写出 ----
+
+int Builder::build_skin(const SkeletonData& data)
+{
+    // 去重：同一个 `SkeletonData` 被多个节点引用时只写一个 `skins[]` 条目。
+    for (const auto& entry : skin_indices_)
+    {
+        if (entry.first == &data)
+        {
+            return entry.second;
+        }
+    }
+
+    const Skeleton& skeleton = data.skeleton;
+    if (skeleton.joints.empty())
+    {
+        return -1;
+    }
+
+    // ⚠️ **fail-closed**：`skin.joints[i]` 与 `inverseBindMatrices[i]` 是**一一对应**的。
+    // 只要有一个关节没被写出（例如它不在本场景的可见子树里），跳过会使两者错位 ⇒ 整条 skin 不写。
+    rapidjson::Value joints(rapidjson::kArrayType);
+    for (const MatrixTransform* joint : skeleton.joints)
+    {
+        const int index = node_index_of(joint);
+        if (index < 0)
+        {
+            warn("write_gltf: 骨架的关节节点未被写出 ⇒ 该 skin 整条跳过（避免 joints 与 IBM 错位）");
+            return -1;
+        }
+        joints.PushBack(rapidjson::Value(index), alloc());
+    }
+
+    rapidjson::Value skin(rapidjson::kObjectType);
+    skin.AddMember("joints", joints, alloc());
+
+    // 逆绑定矩阵：**原样**写出（读侧按列主序原样保存 ⇒ 往返逐值一致）。
+    if (skeleton.inverse_bind.size() == skeleton.joints.size() * 16u)
+    {
+        const int ibm = build_mat4_accessor(skeleton.inverse_bind.data(), skeleton.joints.size());
+        if (ibm >= 0)
+        {
+            skin.AddMember("inverseBindMatrices", rapidjson::Value(ibm), alloc());
+        }
+    }
+    else
+    {
+        warn("write_gltf: 骨架的逆绑定矩阵数量与关节数不符 ⇒ 不写 inverseBindMatrices（读侧会退化为单位）");
+    }
+
+    array("skins").PushBack(skin, alloc());
+    const int index = static_cast<int>(doc_["skins"].Size()) - 1;
+    skin_indices_.emplace_back(&data, index);
+    return index;
+}
+
+void Builder::write_skins()
+{
+    if (pending_skins_.empty())
+    {
+        return;
+    }
+    for (const auto& pending : pending_skins_)
+    {
+        const std::size_t node_index = pending.first;
+        const SkeletonData* skeleton = pending.second;
+        if (skeleton == nullptr || node_index >= doc_["nodes"].Size())
+        {
+            continue;
+        }
+        const int skin = build_skin(*skeleton);
+        if (skin < 0)
+        {
+            continue;
+        }
+        // 回填到该节点的 JSON 对象上（`node.skin` = skins 的下标）。
+        doc_["nodes"][static_cast<rapidjson::SizeType>(node_index)].AddMember(
+            "skin", rapidjson::Value(skin), alloc());
+    }
+}
+
 void Builder::write_animations(const Node& root)
 {
     // 收集所有 `AnimationGroup`（对齐 `vsg::AnimationGroup`：动画是模型的一部分）。
@@ -35,18 +132,6 @@ void Builder::write_animations(const Node& root)
     {
         return;
     }
-
-    const auto node_index_of = [this](const MatrixTransform* transform) -> int
-    {
-        for (const auto& entry : node_indices_)
-        {
-            if (entry.first == transform)
-            {
-                return entry.second;
-            }
-        }
-        return -1;
-    };
 
     rapidjson::Value& animations = array("animations");
     for (const AnimationGroup* group : groups)

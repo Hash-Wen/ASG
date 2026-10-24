@@ -34,6 +34,13 @@ int Builder::build_node(const Node& node)
         node_indices_.emplace_back(transform, static_cast<int>(index));
     }
 
+    // v7 往返 R1：本节点声明了 `skin` ⇒ 先**登记**，等全部节点写出后再产 `skins[]`。
+    // 为什么不能当场写：`skin.joints[]` 存的是**节点索引**，而关节节点可能还没写出（先序 + 自由编排）。
+    if (const auto* as_group = node.cast<const Group>(); as_group != nullptr && as_group->has_skeleton())
+    {
+        pending_skins_.emplace_back(index, as_group->skeleton());
+    }
+
     // 可见性（v5 C42/C43 的落盘面）：`(mask & mask_visible) == 0` ⇔ `visible: false`。
     // 位置放在**最前**（与类型判定相邻）⇒ 产物里成员顺序稳定、便于逐字节对拍。
     // ⚠️ 共享子树（DAG）已由写出器**复制**（`build_node` 无节点缓存 ⇒ 同一 asg 节点在
@@ -471,6 +478,29 @@ int Builder::build_mesh(const Geometry& geometry)
         if (index >= 0)
         {
             attributes.AddMember("COLOR_0", rapidjson::Value(index), alloc());
+        }
+    }
+
+    // v7 往返 R1：蒙皮属性。
+    //   `JOINTS_0`：规范**只允许** `UNSIGNED_BYTE`/`UNSIGNED_SHORT` ⇒ 走专用 accessor（通用版本会写 FLOAT，非法）；
+    //   `WEIGHTS_0`：`FLOAT` VEC4 是合法且**逐值精确**的（写 normalized ubyte 会丢精度，往返不等）。
+    if (const Data* joints = geometry.joints_array.get();
+        joints != nullptr && joints->value_size() == 16 && joints->data_available())
+    {
+        const auto* values = static_cast<const float*>(joints->data_pointer());
+        const int index = build_ubyte4_accessor(values, static_cast<std::size_t>(joints->value_count()));
+        if (index >= 0)
+        {
+            attributes.AddMember("JOINTS_0", rapidjson::Value(index), alloc());
+        }
+    }
+    if (const Data* weights = geometry.weights_array.get();
+        weights != nullptr && weights->value_size() == 16 && weights->data_available())
+    {
+        const int index = build_accessor(*weights, false);
+        if (index >= 0)
+        {
+            attributes.AddMember("WEIGHTS_0", rapidjson::Value(index), alloc());
         }
     }
 

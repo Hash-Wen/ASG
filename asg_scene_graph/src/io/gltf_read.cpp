@@ -3511,14 +3511,23 @@ AnimationSet Reader::build_animation_set()
         for (std::size_t node = 0; node < node_skin_.size(); ++node)
         {
             const std::int32_t skin = node_skin_[node];
-            if (skin < 0 || node >= anim_nodes_.size() || anim_nodes_[node] == nullptr
+            // ⚠️ 用 `nodes_`（**建出来的任何节点**）而不是 `anim_nodes_`（只含变换节点）：
+            // 带子节点的蒙皮节点会被建成普通 `Group`（不是 `MatrixTransform`）⇒
+            // 用 `anim_nodes_` 会**静默漏挂**骨架（往返 R1 实测踩到：写出带了 `skin`，读回却无骨架）。
+            if (skin < 0 || node >= nodes_.size() || nodes_[node] == nullptr
                 || static_cast<std::size_t>(skin) >= out.skeletons.size())
             {
                 continue;
             }
+            auto target = nodes_[node].cast<Group>();
+            if (target == nullptr)
+            {
+                warn("read_gltf: node {} 声明了 `skin` 但建出来的节点不是 Group ⇒ 蒙皮信息丢失", node);
+                continue;
+            }
             auto data = SkeletonData::create();
             data->skeleton = out.skeletons[static_cast<std::size_t>(skin)];
-            anim_nodes_[node]->set_skeleton(std::move(data));
+            target->set_skeleton(std::move(data));
         }
     };
 

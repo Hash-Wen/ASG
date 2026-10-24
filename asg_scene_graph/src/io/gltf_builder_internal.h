@@ -414,6 +414,22 @@ private:
     // 通道的 `target.node` 必须用**新**节点索引（写出时会重新编排），所以要先记映射。
     std::vector<std::pair<const MatrixTransform*, int>> node_indices_;
 
+    // ---- v7 往返 R1：蒙皮写出（`skins[]` + `JOINTS_0`/`WEIGHTS_0`）----
+    //
+    // 归属与读侧一致：`Group::skeleton()`（`SkeletonData`）—— glTF 的 `skin` 是**节点级**。
+    // 写出分两步：① `build_node` 期间只**登记**（此时关节节点可能还没写出、拿不到索引）；
+    //             ② 全部节点写完后 `write_skins()` 统一产出 `skins[]` 并回填 `node.skin`。
+    [[nodiscard]] int node_index_of(const MatrixTransform* transform) const;
+    int build_skin(const SkeletonData& data);
+    void write_skins();
+    // `JOINTS_0`：规范只允许 UNSIGNED_BYTE / UNSIGNED_SHORT ⇒ 不能走通用 `build_accessor`（那会写 FLOAT）。
+    int build_ubyte4_accessor(const float* values, std::size_t count);
+    // `MAT4` 的 FLOAT accessor（逆绑定矩阵；16 分量 ⇒ 通用版本上限 4 不够用）。
+    int build_mat4_accessor(const float* values, std::size_t count);
+
+    std::vector<std::pair<const SkeletonData*, int>> skin_indices_;   // 去重：同一骨架只写一次
+    std::vector<std::pair<std::size_t, const SkeletonData*>> pending_skins_; // (node 索引, 骨架)
+
     // 写一个 FLOAT accessor（动画专用：时间轴 SCALAR / 值 VEC3|VEC4）。
     // `min`/`max` 对**时间轴是规范要求**（`animation.sampler.input` 必须带），故一并计算。
     int build_float_accessor(const float* values, std::size_t count, std::size_t components,

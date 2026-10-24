@@ -61,6 +61,8 @@ bool Builder::build(const ref_ptr<Object>& root)
     }
 
     // v7 `V7.5`：动画必须在**节点写出之后**（通道的 `target.node` 要用新索引）。
+    // v7 往返 R1：蒙皮必须在**节点全部写出之后**（`skins[].joints` 要用节点索引）。
+    write_skins();
     write_animations(*node);
 
     rapidjson::Value scene_nodes(rapidjson::kArrayType);
@@ -289,6 +291,66 @@ int Builder::build_float_accessor(const float* values, std::size_t count, std::s
     }
     accessor.AddMember("min", min_values, alloc());
     accessor.AddMember("max", max_values, alloc());
+
+    array("accessors").PushBack(accessor, alloc());
+    return static_cast<int>(doc_["accessors"].Size()) - 1;
+}
+
+int Builder::build_mat4_accessor(const float* values, std::size_t count)
+{
+    // 逆绑定矩阵：`count` 个 `mat4`（每个 16 个 float，**列主序**，与读侧原样一致）。
+    if (values == nullptr || count == 0u)
+    {
+        return -1;
+    }
+    const std::size_t bytes = count * 16u * sizeof(float);
+    const std::size_t offset = append_bytes(values, bytes);
+
+    rapidjson::Value view(rapidjson::kObjectType);
+    view.AddMember("buffer", rapidjson::Value(0), alloc());
+    view.AddMember("byteOffset", rapidjson::Value(static_cast<std::uint64_t>(offset)), alloc());
+    view.AddMember("byteLength", rapidjson::Value(static_cast<std::uint64_t>(bytes)), alloc());
+    array("bufferViews").PushBack(view, alloc());
+    const int view_index = static_cast<int>(doc_["bufferViews"].Size()) - 1;
+
+    rapidjson::Value accessor(rapidjson::kObjectType);
+    accessor.AddMember("bufferView", rapidjson::Value(view_index), alloc());
+    accessor.AddMember("componentType", rapidjson::Value(kComponentFloat), alloc());
+    accessor.AddMember("count", rapidjson::Value(static_cast<std::uint64_t>(count)), alloc());
+    accessor.AddMember("type", rapidjson::Value("MAT4", alloc()), alloc());
+    // `min`/`max` 对 MAT4 **不是**规范要求（只对 `sampler.input` 与 POSITION 强制）⇒ 不写，避免噪声。
+
+    array("accessors").PushBack(accessor, alloc());
+    return static_cast<int>(doc_["accessors"].Size()) - 1;
+}
+
+int Builder::build_ubyte4_accessor(const float* values, std::size_t count)
+{
+    // `JOINTS_0`：规范只允许 `UNSIGNED_BYTE` / `UNSIGNED_SHORT`
+    // ⇒ 不能走 `build_accessor`（它按源数组类型写 FLOAT，那是**非法**的）。
+    // 源是 `Vec4Array`（float 承载的整数索引）⇒ 这里按 `[0,255]` 截断成 ubyte。
+    if (values == nullptr || count == 0u)
+    {
+        return -1;
+    }
+    std::vector<std::uint8_t> packed(count * 4u, 0u);
+    for (std::size_t i = 0; i < count * 4u; ++i)
+    {
+        const float v = values[i];
+        packed[i] = static_cast<std::uint8_t>(v <= 0.0f ? 0.0f : (v >= 255.0f ? 255.0f : v));
+    }
+
+    const std::size_t bytes = packed.size();
+    const std::size_t offset = append_bytes(packed.data(), bytes);
+
+    // 顶点属性 ⇒ `bufferView.target` 必须是 ARRAY_BUFFER（`add_buffer_view` 已按此写）。
+    const int view_index = add_buffer_view(offset, bytes, kTargetArrayBuffer);
+
+    rapidjson::Value accessor(rapidjson::kObjectType);
+    accessor.AddMember("bufferView", rapidjson::Value(view_index), alloc());
+    accessor.AddMember("componentType", rapidjson::Value(5121), alloc()); // UNSIGNED_BYTE
+    accessor.AddMember("count", rapidjson::Value(static_cast<std::uint64_t>(count)), alloc());
+    accessor.AddMember("type", rapidjson::Value("VEC4", alloc()), alloc());
 
     array("accessors").PushBack(accessor, alloc());
     return static_cast<int>(doc_["accessors"].Size()) - 1;

@@ -764,3 +764,51 @@ TEST_CASE("io/gltf morph：weights 通道驱动几何权重", "[io][animation][m
     const asg::Geometry* back = find_first_geometry(*scene);
     REQUIRE(back->morph->current_weights.size() == 2u);
 }
+// ---------------------------------------------------------------------------
+// v7 往返 R1：蒙皮（skins[] + JOINTS_0/WEIGHTS_0）读 -> 写 -> 再读
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 蒙皮往返：骨架与蒙皮顶点属性不丢", "[io][animation][skin][roundtrip]")
+{
+    const auto source = asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf"));
+
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(source);
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::Group* skinned_before = find_skinned_group(*scene);
+    REQUIRE(skinned_before != nullptr);
+    REQUIRE(skinned_before->skeleton()->skeleton.joint_count() == 19u);
+
+    const auto dst = anim_temp_path("asg_skin_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+
+    // ① 骨架回来了：关节数、逆绑定矩阵数量都一致。
+    const asg::Group* skinned_after = find_skinned_group(*scene2);
+    REQUIRE(skinned_after != nullptr);
+    const asg::Skeleton& skeleton = skinned_after->skeleton()->skeleton;
+    REQUIRE(skeleton.joint_count() == 19u);
+    REQUIRE(skeleton.inverse_bind.size() == 19u * 16u);
+    for (const asg::MatrixTransform* joint : skeleton.joints)
+    {
+        REQUIRE(joint != nullptr);
+    }
+
+    // ② 蒙皮顶点属性回来了：几何仍带 JOINTS_0/WEIGHTS_0，且与顶点数一致。
+    const asg::Geometry* geometry = find_first_geometry(*scene2);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->joints_array != nullptr);
+    REQUIRE(geometry->weights_array != nullptr);
+    auto positions = geometry->vertex_array.cast<asg::Vec3Array>();
+    auto joints = geometry->joints_array.cast<asg::Vec4Array>();
+    REQUIRE(positions != nullptr);
+    REQUIRE(joints != nullptr);
+    REQUIRE(joints->size() == positions->size());
+}
