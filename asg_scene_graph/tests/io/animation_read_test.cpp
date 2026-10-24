@@ -812,3 +812,54 @@ TEST_CASE("io/gltf 蒙皮往返：骨架与蒙皮顶点属性不丢", "[io][anim
     REQUIRE(joints != nullptr);
     REQUIRE(joints->size() == positions->size());
 }
+// ---------------------------------------------------------------------------
+// v7 往返 R2：morph（targets / mesh.weights / weights 通道）
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf morph 往返：targets、缺省权重与 weights 通道不丢", "[io][morph][roundtrip]")
+{
+    const auto source = asg::Path(asset_path("SimpleMorph/glTF/SimpleMorph.gltf"));
+
+    const asg::ref_ptr<asg::Object> root = asg::read_gltf(source);
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::Geometry* before = find_first_geometry(*scene);
+    REQUIRE(before != nullptr);
+    REQUIRE(before->morph != nullptr);
+    REQUIRE(before->morph->target_count() == 2u);
+
+    const auto dst = anim_temp_path("asg_morph_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+
+    const asg::Geometry* after = find_first_geometry(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->morph != nullptr);
+    REQUIRE(after->morph->target_count() == 2u);
+    REQUIRE(after->morph->default_weights.size() == 2u);
+    REQUIRE(std::fabs(after->morph->default_weights[0] - 0.5f) < 1e-6f);
+    REQUIRE(std::fabs(after->morph->default_weights[1] - 0.5f) < 1e-6f);
+
+    const asg::AnimationGroup* group = find_animation_group(*scene2);
+    REQUIRE(group != nullptr);
+    std::size_t weights_channels = 0;
+    for (const asg::Animation& animation : group->animations)
+    {
+        for (const asg::AnimationChannel& channel : animation.channels)
+        {
+            if (channel.path == asg::AnimationPath::Weights)
+            {
+                ++weights_channels;
+                REQUIRE(channel.weights_count == 2u);
+            }
+        }
+    }
+    REQUIRE(weights_channels == 1u);
+}

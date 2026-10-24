@@ -3411,7 +3411,7 @@ ref_ptr<Object> read_gltf(const Path& filename, const GltfReadOptions& options,
     if (morph_targets > 0u || morph_weights > 0u)
     {
         warn("read_gltf: 该文件含 morph targets {} 个（已按**静态权重**展开）/ `weights` 通道 {} 条"
-             "（已驱动几何权重；**每帧顶点重传尚未接入** ⇒ 画面暂不随表情变化）——见 docs/planning/morph.md",
+             "——见 docs/planning/morph.md",
              morph_targets, morph_weights);
     }
 
@@ -3629,23 +3629,47 @@ AnimationSet Reader::build_animation_set()
                 // target 数由**该节点引用的 mesh** 决定（同一 node 的多个 primitive 取最大值）。
                 out_channel.path = AnimationPath::Weights;
                 const rapidjson::SizeType node_index = channel["target"]["node"].GetUint();
+                // ⚠️ 通道可能指向**没有 mesh 的父节点**（典型：我们的写出器给"只有 mesh 的叶子"
+                // 套了一层 `MatrixTransform`，通道仍指原节点）⇒ 必须**向下找**第一个带 targets 的 mesh。
+                // 只在自身找会导致：写出的文件读回来 **weights 通道全丢**（往返 R2 实测踩到）。
                 std::size_t targets = 0;
-                if (doc_.HasMember("nodes") && node_index < doc_["nodes"].Size()
-                    && doc_["nodes"][node_index].IsObject()
-                    && doc_["nodes"][node_index].HasMember("mesh")
-                    && doc_["nodes"][node_index]["mesh"].IsUint()
-                    && doc_.HasMember("meshes")
-                    && doc_["nodes"][node_index]["mesh"].GetUint() < doc_["meshes"].Size())
+                std::vector<rapidjson::SizeType> pending{node_index};
+                while (!pending.empty() && targets == 0u)
                 {
-                    const auto& mesh_value = doc_["meshes"][doc_["nodes"][node_index]["mesh"].GetUint()];
-                    if (mesh_value.IsObject() && mesh_value.HasMember("primitives")
-                        && mesh_value["primitives"].IsArray())
+                    const rapidjson::SizeType current = pending.back();
+                    pending.pop_back();
+                    if (!doc_.HasMember("nodes") || current >= doc_["nodes"].Size())
                     {
-                        for (const auto& prim : mesh_value["primitives"].GetArray())
+                        continue;
+                    }
+                    const auto& node_value = doc_["nodes"][current];
+                    if (!node_value.IsObject())
+                    {
+                        continue;
+                    }
+                    if (node_value.HasMember("mesh") && node_value["mesh"].IsUint()
+                        && doc_.HasMember("meshes") && node_value["mesh"].GetUint() < doc_["meshes"].Size())
+                    {
+                        const auto& mesh_value = doc_["meshes"][node_value["mesh"].GetUint()];
+                        if (mesh_value.IsObject() && mesh_value.HasMember("primitives")
+                            && mesh_value["primitives"].IsArray())
                         {
-                            if (prim.IsObject() && prim.HasMember("targets") && prim["targets"].IsArray())
+                            for (const auto& prim : mesh_value["primitives"].GetArray())
                             {
-                                targets = std::max<std::size_t>(targets, prim["targets"].Size());
+                                if (prim.IsObject() && prim.HasMember("targets") && prim["targets"].IsArray())
+                                {
+                                    targets = std::max<std::size_t>(targets, prim["targets"].Size());
+                                }
+                            }
+                        }
+                    }
+                    if (node_value.HasMember("children") && node_value["children"].IsArray())
+                    {
+                        for (const auto& child : node_value["children"].GetArray())
+                        {
+                            if (child.IsUint())
+                            {
+                                pending.push_back(child.GetUint());
                             }
                         }
                     }
