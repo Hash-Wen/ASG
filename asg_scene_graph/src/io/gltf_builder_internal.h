@@ -247,11 +247,14 @@ struct MeshKey
     const void* color = nullptr;
     const void* indices = nullptr;
     const void* material = nullptr;
+    // v7 往返 R2：morph 数据不同 ⇒ 不能共用同一个 mesh（否则 targets/weights 会串）。
+    const void* morph = nullptr;
 
     bool operator==(const MeshKey& rhs) const noexcept
     {
         return position == rhs.position && normal == rhs.normal && tex_coord == rhs.tex_coord
-               && color == rhs.color && indices == rhs.indices && material == rhs.material;
+               && color == rhs.color && indices == rhs.indices && material == rhs.material
+               && morph == rhs.morph;
     }
 };
 

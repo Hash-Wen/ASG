@@ -439,7 +439,8 @@ int Builder::build_mesh(const Geometry& geometry)
                       geometry.tex_coord_array.get(),
                       geometry.color_array.get(),
                       geometry.indices.get(),
-                      geometry.material.get()};
+                      geometry.material.get(),
+                      geometry.morph.get()};
     for (std::size_t i = 0; i < meshes_.size(); ++i)
     {
         if (meshes_[i] == key)
@@ -523,10 +524,48 @@ int Builder::build_mesh(const Geometry& geometry)
         }
     }
 
+    // v7 往返 R2：morph —— `primitive.targets[i].POSITION` 是**增量** accessor（与基础顶点同长）。
+    const MorphData* morph = geometry.morph.get();
+    if (morph != nullptr && !morph->position_deltas.empty())
+    {
+        rapidjson::Value targets(rapidjson::kArrayType);
+        for (const auto& delta : morph->position_deltas)
+        {
+            if (delta == nullptr || delta->value_size() != 12 || !delta->data_available())
+            {
+                continue;
+            }
+            const int accessor = build_accessor(*delta, false);
+            if (accessor < 0)
+            {
+                continue;
+            }
+            rapidjson::Value target(rapidjson::kObjectType);
+            target.AddMember("POSITION", rapidjson::Value(accessor), alloc());
+            targets.PushBack(target, alloc());
+        }
+        if (!targets.Empty())
+        {
+            primitive.AddMember("targets", targets, alloc());
+        }
+    }
+
     rapidjson::Value primitives(rapidjson::kArrayType);
     primitives.PushBack(primitive, alloc());
     rapidjson::Value mesh(rapidjson::kObjectType);
     mesh.AddMember("primitives", primitives, alloc());
+
+    // `mesh.weights`：缺省权重（长度必须 == target 数，否则读侧会按全 0 兜底并告警）。
+    if (morph != nullptr && !morph->position_deltas.empty()
+        && morph->default_weights.size() == morph->position_deltas.size())
+    {
+        rapidjson::Value weights(rapidjson::kArrayType);
+        for (const float weight : morph->default_weights)
+        {
+            weights.PushBack(rapidjson::Value(static_cast<double>(weight)), alloc());
+        }
+        mesh.AddMember("weights", weights, alloc());
+    }
     add_extras(mesh, geometry);
 
     array("meshes").PushBack(mesh, alloc());

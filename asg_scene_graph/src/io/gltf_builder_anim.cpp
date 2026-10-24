@@ -164,10 +164,20 @@ void Builder::write_animations(const Node& root)
                     continue;
                 }
 
-                const std::size_t components = (channel.path == AnimationPath::Rotation) ? 4u : 3u;
+                // v7 往返 R2：`weights` 通道的 output 是 **SCALAR**、count = 关键帧数 × slots × target 数
+                //（每个关键帧平铺 N 个权重），与 T/R/S 的 VEC3/VEC4 完全不同。
+                const bool is_weights = (channel.path == AnimationPath::Weights);
+                const std::size_t components =
+                    is_weights ? 1u : ((channel.path == AnimationPath::Rotation) ? 4u : 3u);
                 const std::size_t slots = channel.value_slots();          // CUBICSPLINE ⇒ 3
                 const std::size_t keys = channel.times.size();
-                if (channel.values.size() != keys * slots * components)
+                const std::size_t expected =
+                    is_weights ? (keys * slots * channel.weights_count) : (keys * slots * components);
+                if (channel.weights_count == 0u && is_weights)
+                {
+                    continue; // 没有 target 数就写不出合法的 weights 通道
+                }
+                if (channel.values.size() != expected)
                 {
                     warn("write_gltf: 动画 '{}' 的通道数据长度与关键帧数不符，已跳过", animation.name);
                     continue;
@@ -175,9 +185,12 @@ void Builder::write_animations(const Node& root)
 
                 const int input_accessor =
                     build_float_accessor(channel.times.data(), keys, 1u, "SCALAR");
-                const int output_accessor = build_float_accessor(channel.values.data(), keys * slots,
-                                                                 components,
-                                                                 components == 4u ? "VEC4" : "VEC3");
+                const int output_accessor =
+                    is_weights
+                        ? build_float_accessor(channel.values.data(), keys * slots * channel.weights_count,
+                                               1u, "SCALAR")
+                        : build_float_accessor(channel.values.data(), keys * slots, components,
+                                               components == 4u ? "VEC4" : "VEC3");
                 if (input_accessor < 0 || output_accessor < 0)
                 {
                     continue;
@@ -196,9 +209,10 @@ void Builder::write_animations(const Node& root)
 
                 rapidjson::Value target_object(rapidjson::kObjectType);
                 target_object.AddMember("node", rapidjson::Value(target_index), alloc());
-                const char* path = channel.path == AnimationPath::Rotation   ? "rotation"
-                                   : channel.path == AnimationPath::Scale    ? "scale"
-                                                                             : "translation";
+                const char* path = is_weights                                  ? "weights"
+                                   : channel.path == AnimationPath::Rotation   ? "rotation"
+                                   : channel.path == AnimationPath::Scale      ? "scale"
+                                                                               : "translation";
                 target_object.AddMember("path", rapidjson::Value(path, alloc()), alloc());
 
                 rapidjson::Value out_channel(rapidjson::kObjectType);
