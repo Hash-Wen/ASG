@@ -68,7 +68,7 @@ void main() {}
 // 采样 pass：把比较结果画成绿/红（绿 = 比较通过）。
 const char* k_sample_ps = R"(
 Texture2D<float> g_shadow;
-SamplerComparisonState g_cmp;
+SamplerComparisonState g_shadow_sampler;
 cbuffer ProbeParams
 {
     float2 g_size;
@@ -77,7 +77,7 @@ cbuffer ProbeParams
 float4 main(in float4 pos : SV_Position) : SV_Target
 {
     float2 uv = pos.xy / g_size;
-    float lit = g_shadow.SampleCmpLevelZero(g_cmp, uv, g_ref);
+    float lit = g_shadow.SampleCmpLevelZero(g_shadow_sampler, uv, g_ref);
     return float4(lit, 1.0 - lit, 0.0, 1.0);
 }
 )";
@@ -92,6 +92,10 @@ struct ProbeParams
 RefCntAutoPtr<IShader> make_shader(IRenderDevice* device, const char* source, SHADER_TYPE type, const char* entry)
 {
     ShaderCreateInfo ci;
+    // ⚠️ 必须显式声明 HLSL：DG 默认按 GLSL 解析 ⇒ 报 `0:14 syntax error`（实测踩到）。
+    ci.SourceLanguage = SHADER_SOURCE_LANGUAGE_HLSL;
+    // GL 后端强制 combined sampler（与引擎 `modern_pipeline.cpp:125` 同口径）。
+    ci.Desc.UseCombinedTextureSamplers = device->GetDeviceInfo().IsGLDevice() ? True : False;
     ci.Source = source;
     ci.EntryPoint = entry;
     ci.Desc.ShaderType = type;
@@ -190,7 +194,8 @@ int main(int argc, char* argv[])
         std::printf("[probe] glfwInit failed\n");
         return 1;
     }
-    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    // GL 后端需要**真实窗口上下文**（隐藏窗口建不出 GL context，实测踩到）。
+    glfwWindowHint(GLFW_VISIBLE, (backend == "gl") ? GLFW_TRUE : GLFW_FALSE);
     GLFWwindow* window = glfwCreateWindow(64, 64, "shadow_probe", nullptr, nullptr);
     if (window == nullptr)
     {
@@ -205,6 +210,9 @@ int main(int argc, char* argv[])
         std::printf("[probe][%s] device creation failed\n", backend.c_str());
         return 1;
     }
+
+    std::printf("[probe] device ready\n");
+    std::fflush(stdout);
 
     // ---- 深度靶：同时作 DSV 与 SRV（P1 的核心）----
     TextureDesc depth_desc;
@@ -225,6 +233,8 @@ int main(int argc, char* argv[])
     }
 
     // ---- depth-only PSO（无颜色靶）----
+    std::printf("[probe] depth texture ready\n");
+    std::fflush(stdout);
     auto depth_vs = make_shader(device, k_depth_vs, SHADER_TYPE_VERTEX, "main");
     auto depth_ps = make_shader(device, k_depth_ps, SHADER_TYPE_PIXEL, "main");
     GraphicsPipelineStateCreateInfo depth_ci;
@@ -319,7 +329,7 @@ int main(int argc, char* argv[])
         sample_pso->CreateShaderResourceBinding(&srb, true);
         srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_shadow")
             ->Set(depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
-        srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_cmp")->Set(cmp_sampler);
+        srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_shadow_sampler")->Set(cmp_sampler);
         srb->GetVariableByName(SHADER_TYPE_PIXEL, "ProbeParams")->Set(cb);
     }
 
