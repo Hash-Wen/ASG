@@ -47,22 +47,22 @@ constexpr Uint32 k_rt_size = 4;
 
 // 全屏三角形，深度固定写 0.5（`SV_Position.z` 落在 [0,1] 的中间）。
 const char* k_depth_vs = R"(
-struct VSOut
-{
-    float4 pos : SV_Position;
-};
-VSOut main(in uint vid : SV_VertexID)
+// ⚠️ 刻意用**最简形态**（无输入结构体、无 `in` 修饰、直接返回 SV_Position）：
+// 探针要测的是"深度靶 / 比较采样 / 状态转换"，不是 HLSL 语法糖；
+// 越简越不容易在 glslang 上踩编译路径的坑。
+float4 main(uint vid : SV_VertexID) : SV_Position
 {
     float2 p = float2((vid == 2) ? 3.0 : -1.0, (vid == 1) ? 3.0 : -1.0);
-    VSOut o;
-    o.pos = float4(p, 0.5, 1.0); // z = 0.5 ⇒ 便于用参考值 0.4 / 0.6 判比较方向
-    return o;
+    return float4(p, 0.5, 1.0); // z = 0.5 ⇒ 便于用参考值 0.4 / 0.6 判比较方向
 }
 )";
 
 // depth-only：没有颜色靶，PS 什么都不写。
 const char* k_depth_ps = R"(
-void main() {}
+float4 main() : SV_Target
+{
+    return float4(0.0, 0.0, 0.0, 0.0); // 无颜色靶 ⇒ 输出被丢弃（只为满足 DG 的 PS 必需性）
+}
 )";
 
 // 采样 pass：把比较结果画成绿/红（绿 = 比较通过）。
@@ -101,7 +101,11 @@ RefCntAutoPtr<IShader> make_shader(IRenderDevice* device, const char* source, SH
     ci.Desc.ShaderType = type;
     ci.Desc.Name = (type == SHADER_TYPE_VERTEX) ? "probe VS" : "probe PS";
     RefCntAutoPtr<IShader> shader;
+    std::printf("[probe] CreateShader type=%d entry='%s' len=%zu\n", static_cast<int>(type), entry ? entry : "(null)", std::strlen(source));
+    std::fflush(stdout);
     device->CreateShader(ci, &shader);
+    std::printf("[probe] CreateShader returned %p\n", static_cast<void*>(shader.RawPtr()));
+    std::fflush(stdout);
     return shader;
 }
 
@@ -196,11 +200,26 @@ int main(int argc, char* argv[])
     }
     // GL 后端需要**真实窗口上下文**（隐藏窗口建不出 GL context，实测踩到）。
     glfwWindowHint(GLFW_VISIBLE, (backend == "gl") ? GLFW_TRUE : GLFW_FALSE);
+    // GL 需要 4.5 上下文：**hint 必须在 CreateWindow 之前**设（创建后再设无效，实测踩到）。
+    if (backend == "gl")
+    {
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 5);
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    }
     GLFWwindow* window = glfwCreateWindow(64, 64, "shadow_probe", nullptr, nullptr);
     if (window == nullptr)
     {
         std::printf("[probe] glfwCreateWindow failed\n");
         return 1;
+    }
+
+    if (backend == "gl")
+    {
+        // GL 后端依赖**当前 GL 上下文**（DG 会在传入的 native window 上建/复用上下文，
+        // 但 Windows 上必须先让 GLFW 把 context 建出来并 make current —— 否则
+        // `CreateDeviceAndSwapChainGL` 直接返回空，实测踩到）。
+        glfwMakeContextCurrent(window);
     }
 
     RefCntAutoPtr<IRenderDevice> device;
@@ -312,7 +331,10 @@ int main(int argc, char* argv[])
     auto sample_ps = make_shader(device, k_sample_ps, SHADER_TYPE_PIXEL, "main");
     GraphicsPipelineStateCreateInfo sample_ci;
     sample_ci.PSODesc.Name = "probe compare sample PSO";
-    sample_ci.pVS = make_shader(device, k_depth_vs, SHADER_TYPE_VERTEX, "main");
+    // ⚠️ 必须**先存成具名变量**：`pVS = make_shader(...)` 会让临时 `RefCntAutoPtr` 在语句结束时析构，
+    // PSO 拿到的是**悬垂指针** ⇒ CreateGraphicsPipelineState 直接 AV（探针实测踩到）。
+    auto sample_vs = make_shader(device, k_depth_vs, SHADER_TYPE_VERTEX, "main");
+    sample_ci.pVS = sample_vs;
     sample_ci.pPS = sample_ps;
     sample_ci.GraphicsPipeline.NumRenderTargets = 1;
     sample_ci.GraphicsPipeline.RTVFormats[0] = TEX_FORMAT_RGBA8_UNORM;
@@ -320,6 +342,22 @@ int main(int argc, char* argv[])
     sample_ci.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
     sample_ci.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
     sample_ci.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
+
+    // ⚠️ DG 会把"没在 layout 里声明"的资源判成**静态资源**，静态资源**不在 SRB 里**
+    // （`GetVariableByName` 返回 null —— 探针实测踩到）。显式声明成 MUTABLE 才能逐帧绑定。
+    // 采样器更省的做法是 **immutable**（烘焙进 PSO）：连绑定都省了，且与"阴影图 sampler 帧级固定"
+    // 的设计一致（评估页 §5-2：GL 端 comparison sampler 本来就不受材质控制）。
+    ShaderResourceVariableDesc sample_vars[] = {
+        {SHADER_TYPE_PIXEL, "ProbeParams", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {SHADER_TYPE_PIXEL, "g_shadow", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+    };
+    ImmutableSamplerDesc sample_samplers[] = {
+        {SHADER_TYPE_PIXEL, "g_shadow_sampler", cmp_desc},
+    };
+    sample_ci.PSODesc.ResourceLayout.Variables = sample_vars;
+    sample_ci.PSODesc.ResourceLayout.NumVariables = _countof(sample_vars);
+    sample_ci.PSODesc.ResourceLayout.ImmutableSamplers = sample_samplers;
+    sample_ci.PSODesc.ResourceLayout.NumImmutableSamplers = _countof(sample_samplers);
     RefCntAutoPtr<IPipelineState> sample_pso;
     device->CreateGraphicsPipelineState(sample_ci, &sample_pso);
 
@@ -327,10 +365,24 @@ int main(int argc, char* argv[])
     if (sample_pso)
     {
         sample_pso->CreateShaderResourceBinding(&srb, true);
-        srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_shadow")
-            ->Set(depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE));
-        srb->GetVariableByName(SHADER_TYPE_PIXEL, "g_shadow_sampler")->Set(cmp_sampler);
-        srb->GetVariableByName(SHADER_TYPE_PIXEL, "ProbeParams")->Set(cb);
+        // 逐项判空：DG 里变量名写错/被优化掉时 `GetVariableByName` 返回 null，
+        // 直接 `->Set` 就是 AV（探针自己先炸，测不到要测的东西）。
+        const auto set_var = [&](const char* name, IDeviceObject* object) -> bool {
+            auto* var = srb->GetVariableByName(SHADER_TYPE_PIXEL, name);
+            if (var == nullptr || object == nullptr)
+            {
+                std::printf("[probe] !! 绑定失败：%s（var=%p, obj=%p）\n", name,
+                            static_cast<void*>(var), static_cast<void*>(object));
+                return false;
+            }
+            var->Set(object);
+            return true;
+        };
+        if (!set_var("g_shadow", depth->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE))
+            || !set_var("ProbeParams", cb))
+        {
+            sample_ci.PSODesc.Name = "probe compare sample PSO (SRB 绑定不完整)";
+        }
     }
 
     const auto render_with_ref = [&](float ref) -> int {

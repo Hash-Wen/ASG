@@ -399,6 +399,14 @@ target_link_libraries(shadow_probe PRIVATE ${_gl_minimal_dg_libs})
 if(WIN32)
     target_compile_definitions(shadow_probe PRIVATE PLATFORM_WIN32=1)
 endif()
+
+# v7 阴影 `S0` 门禁：三条探针必须全 ok（P1 深度靶无颜色靶 / P2 比较采样 / P3 DSV↔SRV 复用）。
+# ⚠️ GL 端暂未纳入：探针脚手架在 Windows 上要"先建 GL 上下文再交给 DG"，
+#    这是**探针自身**的窗口时序问题（与阴影机制无关），后续单独修（见 planning/shadows.md §10）。
+foreach(_b vk d3d11 d3d12)
+    add_test(NAME shadow_probe_${_b} COMMAND shadow_probe -m ${_b})
+    set_tests_properties(shadow_probe_${_b} PROPERTIES LABELS "gpu;shadow" TIMEOUT 120)
+endforeach()
 target_link_libraries(upload_probe PRIVATE glfw)
 target_include_directories(upload_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(upload_probe PRIVATE ${_gl_minimal_dg_libs})
