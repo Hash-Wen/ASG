@@ -179,3 +179,113 @@ TEST_CASE("io/资产冒烟：tests/assets 下每个 glTF 都必须能读入", "[
     REQUIRE(total.morph_geometries > 0u);    // SimpleMorph
     REQUIRE(total.animations > 0u);          // InterpolationTest
 }
+
+// ---------------------------------------------------------------------------
+// 往返冒烟（v7 R5）：tests/assets 下**每个**资产 读 → 写 → 再读，结构计数不变
+//
+// 为什么这条比"逐条 warn 归零"更实用：warning 是**症状**，而这里断言的是**结果** ——
+// 几何数 / 材质数 / 动画数 / 骨架数 / morph target 数，任何一处被静默丢弃都会红。
+// ---------------------------------------------------------------------------
+namespace
+{
+struct SceneFingerprint
+{
+    std::size_t geometries = 0;
+    std::size_t materials = 0;
+    std::size_t animations = 0;
+    std::size_t skeletons = 0;
+    std::size_t morph_targets = 0;
+    std::size_t morph_weights = 0;
+
+    bool operator==(const SceneFingerprint& rhs) const noexcept
+    {
+        return geometries == rhs.geometries && materials == rhs.materials
+               && animations == rhs.animations && skeletons == rhs.skeletons
+               && morph_targets == rhs.morph_targets && morph_weights == rhs.morph_weights;
+    }
+};
+
+void fingerprint(const asg::Node& node, SceneFingerprint& out)
+{
+    if (const auto* geometry = node.cast<const asg::Geometry>())
+    {
+        ++out.geometries;
+        if (geometry->material != nullptr)
+        {
+            ++out.materials;
+        }
+        if (geometry->morph != nullptr)
+        {
+            out.morph_targets += geometry->morph->target_count();
+            out.morph_weights += geometry->morph->default_weights.size();
+        }
+    }
+    if (const auto* group = node.cast<const asg::Group>())
+    {
+        if (group->has_skeleton())
+        {
+            ++out.skeletons;
+        }
+    }
+    if (const auto* animation_group = node.cast<const asg::AnimationGroup>())
+    {
+        out.animations += animation_group->animations.size();
+    }
+    if (const auto* children = node.cast<const asg::Group>())
+    {
+        for (const auto& child : children->children())
+        {
+            if (child != nullptr)
+            {
+                fingerprint(*child, out);
+            }
+        }
+    }
+}
+} // namespace
+
+TEST_CASE("io/往返冒烟：每个资产读-写-读后结构计数不变", "[io][smoke][roundtrip]")
+{
+    const std::filesystem::path root{ASG_TEST_ASSET_DIR};
+    const std::vector<std::filesystem::path> models = list_models(root);
+    REQUIRE(!models.empty());
+
+    std::size_t checked = 0;
+    for (const std::filesystem::path& model : models)
+    {
+        const asg::ref_ptr<asg::Object> first = asg::read_gltf(asg::Path(model.string()));
+        if (first == nullptr)
+        {
+            continue; // 已知拒读的资产由上面那条用例负责
+        }
+        const asg::ref_ptr<asg::Node> scene_a = first.cast<asg::Node>();
+        REQUIRE(scene_a != nullptr);
+
+        SceneFingerprint before;
+        fingerprint(*scene_a, before);
+
+        const std::filesystem::path out =
+            std::filesystem::temp_directory_path() / ("asg_rt_" + model.stem().string() + ".gltf");
+        std::filesystem::remove(out);
+        std::filesystem::remove(out.string() + ".bin");
+        INFO("资产: " << model.filename().string());
+        REQUIRE(asg::write_gltf(first, out.string()));
+
+        const asg::ref_ptr<asg::Object> second = asg::read_gltf(asg::Path(out.string()));
+        REQUIRE(second != nullptr);
+        const asg::ref_ptr<asg::Node> scene_b = second.cast<asg::Node>();
+        REQUIRE(scene_b != nullptr);
+
+        SceneFingerprint after;
+        fingerprint(*scene_b, after);
+
+        INFO("几何 " << before.geometries << "→" << after.geometries
+                     << " 材质 " << before.materials << "→" << after.materials
+                     << " 动画 " << before.animations << "→" << after.animations
+                     << " 骨架 " << before.skeletons << "→" << after.skeletons
+                     << " targets " << before.morph_targets << "→" << after.morph_targets);
+        REQUIRE(before == after);
+        ++checked;
+    }
+    REQUIRE(checked >= 3u);
+}
