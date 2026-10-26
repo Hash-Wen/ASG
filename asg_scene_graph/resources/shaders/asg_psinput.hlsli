@@ -48,4 +48,8 @@ struct AsgPSInput
     //   逐位不变**（构造性）；有贴图 ⇒ 取 `Material::normal_scale`（**负值合法**，翻转扰动方向）。
     // ⚠️ 由 asg 的 VS 填充（T1 用户只写 PS，不产本结构体）；自定义 VS（T2 轨）须一并填充。
     nointerpolation float normal_params : TEXCOORD8;
+    // v7 M3（材质着色）：`unlit` 开关（1 = `KHR_materials_unlit`，只输出主色）。
+    // ⚠️ PS **不读** `cbuffer DrawItem`（per-draw 常量一律由 VS 折进本结构再插值过来）
+    //    ⇒ 新增 per-draw 常量必须①在本结构加字段 ②在**每个** VS 尾部赋值（4 个变体）。
+    nointerpolation float unlit : TEXCOORD9;
 };

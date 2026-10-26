@@ -45,6 +45,8 @@ cbuffer DrawItem
     float4   g_surface;    // 表面参数尾块（复用 spare：payload / 槽尺寸零增长，见 draw_item.h）：
                            //   x = 遮蔽强度（v6 批次 3 步 1，glTF `occlusionTexture.strength`）
                            //   y = **有效**法线强度（v6 批次 3 步 2，无贴图 ⇒ 0）；zw 备用
+    float4   g_material_flags; // v7 M3（材质着色）：x = **unlit**（1 ⇒ 只输出主色，不算直光/IBL/emissive）；
+                               //   yzw 备用（sheen 等后续扩展）。占用槽内最后 16B（payload 256B）。
 };
 
 struct VSInput
@@ -80,6 +82,7 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.occlusion = g_surface.x;
     // v6 批次 3 步 2：**有效**法线强度（per-draw 常量；无贴图 ⇒ 0）随接口传给 PS（同 走甲 惯例）。
     ps_output.normal_params = g_surface.y;
+    ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
     return ps_output;
 }
 
@@ -275,5 +278,11 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float out_alpha = (ps_input.alpha_params.z > 0.5)
                                 ? base_sample.a * ps_input.alpha_params.y
                                 : 1.0;
+    // v7 M3：KHR_materials_unlit —— 只输出主色（顶点色/贴图/主色系数已在 lbedo 里），
+    // 不算直光、不算 IBL、不加 emissive（规范：unlit 语义 = 自发光式着色）。
+    if (ps_input.unlit > 0.5)
+    {
+        return float4(albedo, out_alpha);
+    }
     return float4(shaded + emissive, out_alpha);
 }

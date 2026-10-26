@@ -11,6 +11,7 @@
 // 矩阵语义：列主序 mat4，顶点列向量 p_world = world * p（与 scene_collect 一致）。
 
 #include <cstdint>
+#include <cstdlib>
 #include <cstring> // v7 M6-b：`pack_draw_item` 的 memcpy
 
 #include <asg/maths/mat3.h>
@@ -76,6 +77,8 @@ struct DrawItemData
     float mr_slice = 0.0f;
     float occlusion_slice = 0.0f;
     float normal_slice = 0.0f;
+    // v7 M3（材质着色）：1 = KHR_materials_unlit（只输出主色，不算光照/IBL）。
+    float unlit = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -102,10 +105,11 @@ inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g
 inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
 inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
 inline constexpr std::uint32_t k_draw_item_surface_offset = 56;    // float4   g_surface（x=遮蔽强度, y=法线强度；zw 备用）
-// v7 `M6-b`：GL 专用 slice 组（现代端不读，保持 0）。占用槽里最后一格 16B。
-inline constexpr std::uint32_t k_draw_item_gl_slices_offset = 60;  // float4   g_gl_slices（x=mr, y=occlusion, z=normal）
+// v7 M3（材质着色）：这一格原本是 GL 专用 slice 组（`GlCompatPath` 退役后现代端不读）
+// ⇒ 改作**材质标志位**（`x = unlit`，`yzw` 留给 sheen 等）。占用槽里最后一格 16B。
+inline constexpr std::uint32_t k_draw_item_material_offset = 60;    // float4   g_material_flags（x = unlit）
 
-static_assert(k_draw_item_gl_slices_offset + 4 == k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_material_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
 
@@ -133,9 +137,7 @@ inline void pack_draw_item(const DrawItemData& data,
     payload[k_draw_item_alpha_offset + 2] = data.blend_alpha;
     payload[k_draw_item_surface_offset] = data.occlusion_strength;
     payload[k_draw_item_surface_offset + 1] = data.normal_scale;
-    payload[k_draw_item_gl_slices_offset] = data.mr_slice;
-    payload[k_draw_item_gl_slices_offset + 1] = data.occlusion_slice;
-    payload[k_draw_item_gl_slices_offset + 2] = data.normal_slice;
+    payload[k_draw_item_material_offset] = data.unlit;
 }
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
@@ -155,6 +157,8 @@ inline constexpr std::uint32_t k_draw_item_slot_capacity =
 // （GL：TextureBank::resolve_slice；现代端：F.2a 同样来自 TextureBank）。
 inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
 {
+    // 诊断开关（同 ASG_NO_SKIN / ASG_NO_MORPH 的套路）：强制所有材质走 unlit，供 A/B 判据用。
+    static const bool unlit_all = std::getenv("ASG_UNLIT_ALL") != nullptr;
     out.world = item.world;
     // 法线矩阵与 GL 侧 geometry_cache 同式（mat3 逆转置）→ 两轨数值一致，避免对拍出现
     // 与实现无关的精度差。存进 mat4 的前 3 列（第 4 列留 0），shader 取 (float3x3) 使用。
@@ -183,6 +187,12 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         // v6 批次 3 步 2：**有效**法线强度（glTF `normalTexture.scale`；**无贴图 ⇒ 0**，
         // 见 material_util.h::effective_normal_scale 的"零扰动支点"注释）。
         out.normal_scale = effective_normal_scale(*item.geometry);
+        // v7 M3：KHR_materials_unlit 接进着色（数据层自 R4a 起读写已通）。
+        out.unlit = (item.geometry->material != nullptr && item.geometry->material->unlit) ? 1.0f : 0.0f;
+        if (unlit_all)
+        {
+            out.unlit = 1.0f;
+        }
     }
     else
     {

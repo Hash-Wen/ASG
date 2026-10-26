@@ -826,6 +826,27 @@ if(BUILD_TESTING)
                      --out ${_scene_diff_out}/skin-diff)
     set_tests_properties(gpu_skin_diff PROPERTIES LABELS gpu TIMEOUT 240)
 
+    # v7 M3：**材质着色**（`KHR_materials_unlit`）的生效性判据。
+    #   `ASG_UNLIT_ALL=1` 强制所有材质走 unlit（与 `ASG_NO_SKIN` / `ASG_NO_MORPH` 同款诊断开关）
+    #   ⇒ 两帧**必须明显不同**；若把标志接错（PS 读不到），两帧会一模一样。
+    add_test(NAME gpu_unlit_off
+             COMMAND $<TARGET_FILE:scene_diff> --scene materials --backends vk --views 1
+                     --out ${_scene_diff_out}/unlit-off)
+    add_test(NAME gpu_unlit_on
+             COMMAND ${CMAKE_COMMAND} -E env ASG_UNLIT_ALL=1
+                     $<TARGET_FILE:scene_diff> --scene materials --backends vk --views 1
+                     --out ${_scene_diff_out}/unlit-on)
+    add_test(NAME gpu_unlit_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/unlit-off/materials_vk.png
+                     -B ${_scene_diff_out}/unlit-on/materials_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    set_tests_properties(gpu_unlit_off gpu_unlit_on PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_unlit_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_unlit_off;gpu_unlit_on")
+
     # v7 `V7.5` P2：**morph（静态权重，CPU 展开）**的三条判据。
     #   ① 恒等门：权重全 0 的资产（AnimatedMorphCube 缺省 0,0）⇒ 开/关 morph **必须逐位相同**
     #      （实测 max=0，构造性零扰动 —— 因为全 0 时 `apply_morph` 直接返回 nullptr）。

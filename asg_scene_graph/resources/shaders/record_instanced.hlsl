@@ -54,6 +54,7 @@ cbuffer DrawItem
     float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
                            //   y = 主色系数 alpha，z = BLEND 开关（1 ⇒ 输出真 alpha，w 保留）
     float4   g_surface;    // 表面参数尾块（复用 spare：payload / 槽尺寸零增长，见 draw_item.h）：
+    float4   g_material_flags; // v7 M3：x = unlit（PS 经 AsgPSInput.unlit 读；本块只由 VS 使用）
                            //   x = 遮蔽强度（v6 批次 3 步 1，glTF `occlusionTexture.strength`）
                            //   y = **有效**法线强度（v6 批次 3 步 2，无贴图 ⇒ 0）；zw 备用
 };
@@ -119,6 +120,7 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.occlusion = g_surface.x;
     // v6 批次 3 步 2：**有效**法线强度（per-draw 常量；无贴图 ⇒ 0）随接口传给 PS（同 走甲 惯例）。
     ps_output.normal_params = g_surface.y;
+    ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
     return ps_output;
 }
 

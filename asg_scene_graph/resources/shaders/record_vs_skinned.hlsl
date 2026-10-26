@@ -33,6 +33,7 @@ cbuffer DrawItem
     float4   g_pbr;        // PBR：x = metallic，y = roughness
     float4   g_alpha;      // 半透明：x = cutoff，y = 主色系数 alpha，z = BLEND 开关
     float4   g_surface;    // 表面参数：x = 遮蔽强度，y = 法线强度，zw 备用
+    float4   g_material_flags; // v7 M3：x = unlit（PS 经 AsgPSInput.unlit 读；本块只由 VS 使用）
 };
 
 // 关节矩阵（矩阵自由：每关节 4 个 float4 = 4 行）。每网格一份缓冲 ⇒ 关节索引直接索引，无需 offset。
@@ -98,6 +99,7 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.alpha_params = g_alpha.xyz;
     ps_output.occlusion = g_surface.x;
     ps_output.normal_params = g_surface.y;
+    ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
     return ps_output;
 }
 
