@@ -206,6 +206,7 @@ struct Options
     //   true（`--expect-replica differ`）→ 副本必须与内置**不同**——用于断言自定义参数
     //   真的送达了 shader（参数静默失效时，二者会平凡相同）。
     bool expect_replica_differ = false;
+    bool expect_replica_enabled = false; // 只要给了 `--expect-replica`（match 或 differ）就为 true
     // `--scene toycar` / `--scene t1mr` 用的模型路径（默认 = CMake 拷到运行目录的 ToyCar；
     // `--model <path>` 可换成任意 **glTF** 资产：`.gltf` / `.glb`）。
     std::string model_path = "ToyCar/glTF/ToyCar.gltf";
@@ -503,6 +504,7 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
     }
     if (const auto value = command_line.value({"--expect-replica"}))
     {
+        opts.expect_replica_enabled = true;
         const std::string text{*value};
         if (text == "match")
         {
@@ -1151,6 +1153,14 @@ SceneSetup build_alpha_mask(float aspect, bool mask_panel, float cutoff)
 float g_animation_time = 0.0f;
 
 // 场景 ①：ToyCar（glTF，真实资产；emissive 贴图留待 F.2 消费，本步只用 base color）。
+// v7 M4：`--expect-replica` 时把**材质扩展因子**（sheen / unlit）归零后再渲染。
+//
+// 为什么必须这样：replica 对拍的另一侧是**冻结 ABI** 的 `asg_pbr()`（`decisions.md D82`），
+// 它的签名里**没有**扩展参数 ⇒ 内置材质一旦给扩展着色，两边必然不同（实测 ToyCar 资产自带
+// `KHR_materials_sheen = (1,0,0)/0.5` ⇒ 2.94% 像素差异、max=144、成片）。
+// 这是**契约差异**，不是渲染 bug；扩展本身由 `gpu_sheen_changes` / `gpu_unlit_changes` 单独守。
+static bool g_zero_material_extensions = false;
+
 bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
 {
     // 资产随 exe 部署（CMake POST_BUILD copy_directory）：优先按可执行文件目录解析，
@@ -1179,6 +1189,35 @@ bool build_toycar(const std::string& model_path, float aspect, SceneSetup& out)
     {
         asg::error("[scene_diff] '{}' did not produce a scene node", model_path);
         return false;
+    }
+
+    // v7 M4：replica 对拍（内置 vs 冻结 ABI 的 `asg_pbr()`）之前，把**材质扩展因子**归零 ——
+    // ABI 表达不了扩展，留着它们会让对拍必然失败（ToyCar 自带 sheen (1,0,0)/0.5）。
+    if (g_zero_material_extensions)
+    {
+        const auto zero_extensions = [](const asg::Node& node, const auto& self) -> void
+        {
+            if (const auto* geometry = node.cast<const asg::Geometry>())
+            {
+                if (geometry->material != nullptr)
+                {
+                    geometry->material->sheen_color_factor = asg::vec3{0.0f, 0.0f, 0.0f};
+                    geometry->material->sheen_roughness_factor = 0.0f;
+                    geometry->material->unlit = false;
+                }
+            }
+            if (const auto* group = node.cast<const asg::Group>())
+            {
+                for (const auto& child : group->children())
+                {
+                    if (child != nullptr)
+                    {
+                        self(*child, self);
+                    }
+                }
+            }
+        };
+        zero_extensions(*scene, zero_extensions);
     }
     if (g_animation_time > 0.0f)
     {
@@ -1690,6 +1729,10 @@ bool build_two_quad(const std::string& model_path, float aspect, SceneSetup& out
 
 bool build_scene_setup(const Options& opts, SceneSetup& out)
 {
+    // ⚠️ `t1` / `t1mr` 这两个场景**内置** replica 对拍（不需要命令行给 `--expect-replica`），
+    // 所以必须按**场景名**判断，不能只看命令行开关（第一次就错在这里：开关永不触发）。
+    g_zero_material_extensions = opts.expect_replica_enabled || opts.scene == "t1" || opts.scene == "t1mr";
+
     g_animation_time = opts.time;
     const float aspect = static_cast<float>(opts.width) / static_cast<float>(opts.height);
     if (opts.scene == "two_quad")

@@ -243,7 +243,7 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_dir_color[i].rgb;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_dir_color[i].rgb;
     }
     // 点光：衰减 1/max(d², radius²)（约定见 light_array.h）。
     for (int i = 0; i < 8; ++i)
@@ -262,7 +262,7 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_point_color[i].rgb / dist2;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_point_color[i].rgb / dist2;
     }
     // 聚光：点光衰减 × 锥形衰减（cosθ 在 cos(outer)→cos(inner) 间线性过渡后平方）。
     for (int i = 0; i < 4; ++i)
@@ -285,7 +285,7 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
     // v6 批次 1 步骤 2（BLEND 档）：**仅** `alphaMode = BLEND`（z = 1）时输出真 alpha

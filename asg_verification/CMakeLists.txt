@@ -847,6 +847,26 @@ if(BUILD_TESTING)
                          LABELS gpu TIMEOUT 120
                          DEPENDS "gpu_unlit_off;gpu_unlit_on")
 
+    # v7 M4：**sheen 因子着色**的生效性判据（`ASG_SHEEN_ALL=1` 强制全材质带光泽层）。
+    # 判据同 unlit：两帧**必须明显不同**（若 sheen 没接进 shader，两帧一模一样）。
+    add_test(NAME gpu_sheen_off
+             COMMAND $<TARGET_FILE:scene_diff> --scene materials --backends vk --views 1
+                     --out ${_scene_diff_out}/sheen-off)
+    add_test(NAME gpu_sheen_on
+             COMMAND ${CMAKE_COMMAND} -E env ASG_SHEEN_ALL=1
+                     $<TARGET_FILE:scene_diff> --scene materials --backends vk --views 1
+                     --out ${_scene_diff_out}/sheen-on)
+    add_test(NAME gpu_sheen_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/sheen-off/materials_vk.png
+                     -B ${_scene_diff_out}/sheen-on/materials_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    set_tests_properties(gpu_sheen_off gpu_sheen_on PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_sheen_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_sheen_off;gpu_sheen_on")
+
     # v7 `V7.5` P2：**morph（静态权重，CPU 展开）**的三条判据。
     #   ① 恒等门：权重全 0 的资产（AnimatedMorphCube 缺省 0,0）⇒ 开/关 morph **必须逐位相同**
     #      （实测 max=0，构造性零扰动 —— 因为全 0 时 `apply_morph` 直接返回 nullptr）。
