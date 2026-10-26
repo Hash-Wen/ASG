@@ -115,7 +115,9 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     // `GetVariableByName` 直接返回 null）；`DrawItem` 还要逐 draw 改偏移，更不能静态。
     ShaderResourceVariableDesc vars[] = {
         {SHADER_TYPE_VERTEX, "ShadowParams", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-        {SHADER_TYPE_VERTEX, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // `DrawItem` 必须是 **DYNAMIC**：逐 draw 只用 `SetBufferOffset` 改偏移（不重绑缓冲），
+        // 而 DG 对该调用有硬性要求（MUTABLE 会触发 `VerifyDynamicBufferOffset()` 断言）。
+        {SHADER_TYPE_VERTEX, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
     };
     ci.PSODesc.ResourceLayout.Variables = vars;
     ci.PSODesc.ResourceLayout.NumVariables = _countof(vars);

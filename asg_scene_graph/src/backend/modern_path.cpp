@@ -197,6 +197,13 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
         return;
     }
 
+    // 每帧重绑一次 `ShadowParams`：它按帧 `Map(DISCARD)` 更新，DG 要求"动态缓冲的绑定必须
+    // 指向本帧分配"（否则报 out-of-date）。放在逐 draw 循环之前，只绑一次。
+    if (auto* params_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ShadowParams"))
+    {
+        params_var->Set(shadow_map_->params());
+    }
+
     ctx->SetRenderTargets(0, nullptr, dsv, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ctx->ClearDepthStencil(dsv, Diligent::CLEAR_DEPTH_FLAG, 1.0f, 0,
                            Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

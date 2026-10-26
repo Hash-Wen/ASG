@@ -1198,6 +1198,10 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
         // DrawItem 是 DYNAMIC 变量 → 允许逐 draw 改绑定，不需重建 SRB（下一次 Commit 生效）。
         Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];
         draw_var->Set(block);
+        // ⚠️ range **必须**是单个 payload（256B）：DG 的 `VerifyDynamicBufferOffset()` 要求
+        // `offset + range ≤ buffer size`。若这里绑整块（64KB），任何 `offset > 0` 都会越界
+        //（实测：offset 256 + range 65536 = 65792 > 65536 ⇒ 断言）。
+        // 逐 draw 只改 offset，range 恒定 256B ⇒ 与"块内偏移"的设计一致。
         draw_var->SetBufferRange(block, 0, k_draw_item_payload_size);
     }
     // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
