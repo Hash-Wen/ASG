@@ -79,6 +79,9 @@ struct DrawItemData
     float normal_slice = 0.0f;
     // v7 M3（材质着色）：1 = KHR_materials_unlit（只输出主色，不算光照/IBL）。
     float unlit = 0.0f;
+    // v7 M4（材质着色）：KHR_materials_sheen 的因子档（贴图通道未接入）。
+    asg::vec3 sheen_color{0.0f, 0.0f, 0.0f};
+    float sheen_roughness = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -107,7 +110,9 @@ inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g
 inline constexpr std::uint32_t k_draw_item_surface_offset = 56;    // float4   g_surface（x=遮蔽强度, y=法线强度；zw 备用）
 // v7 M3（材质着色）：这一格原本是 GL 专用 slice 组（`GlCompatPath` 退役后现代端不读）
 // ⇒ 改作**材质标志位**（`x = unlit`，`yzw` 留给 sheen 等）。占用槽里最后一格 16B。
-inline constexpr std::uint32_t k_draw_item_material_offset = 60;    // float4   g_material_flags（x = unlit）
+inline constexpr std::uint32_t k_draw_item_material_offset = 60;    // float4   g_material_flags（x = unlit，yzw = sheenColor）
+// v7 M4：sheen 粗糙度借 `g_surface.z`（那也是 spare）—— 槽位仍是 256B，零增长。
+inline constexpr std::uint32_t k_draw_item_sheen_roughness_offset = 58; // float g_surface.z（sheen 粗糙度）
 
 static_assert(k_draw_item_material_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
@@ -138,6 +143,10 @@ inline void pack_draw_item(const DrawItemData& data,
     payload[k_draw_item_surface_offset] = data.occlusion_strength;
     payload[k_draw_item_surface_offset + 1] = data.normal_scale;
     payload[k_draw_item_material_offset] = data.unlit;
+    payload[k_draw_item_material_offset + 1] = data.sheen_color.x;
+    payload[k_draw_item_material_offset + 2] = data.sheen_color.y;
+    payload[k_draw_item_material_offset + 3] = data.sheen_color.z;
+    payload[k_draw_item_sheen_roughness_offset] = data.sheen_roughness;
 }
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
@@ -159,6 +168,24 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
 {
     // 诊断开关（同 ASG_NO_SKIN / ASG_NO_MORPH 的套路）：强制所有材质走 unlit，供 A/B 判据用。
     static const bool unlit_all = std::getenv("ASG_UNLIT_ALL") != nullptr;
+    static const bool sheen_all = std::getenv("ASG_SHEEN_ALL") != nullptr;
+    // ⚠️ 材质相关的尾字段必须**在两条分支之前复位**：`DrawItemData` 实例会在多次 draw 之间复用，
+    // 只在"有材质"分支里赋值 ⇒ 没有材质的几何会**串用上一个 draw 的值**（实测：`t1mr` 出现
+    // 2.9% 的局部亮斑，max=144 —— sheen 颜色被上一帧的垃圾值带过来了）。
+    out.unlit = 0.0f;
+    out.sheen_color = asg::vec3{0.0f, 0.0f, 0.0f};
+    out.sheen_roughness = 0.0f;
+    static const bool dump_sheen = std::getenv("ASG_DUMP_SHEEN") != nullptr;
+    if (dump_sheen && item.geometry != nullptr && item.geometry->material != nullptr)
+    {
+        const asg::Material& m = *item.geometry->material;
+        std::fprintf(stderr, "[sheen] color=(%.3f,%.3f,%.3f) rough=%.3f unlit=%d\n",
+                     static_cast<double>(m.sheen_color_factor.x),
+                     static_cast<double>(m.sheen_color_factor.y),
+                     static_cast<double>(m.sheen_color_factor.z),
+                     static_cast<double>(m.sheen_roughness_factor),
+                     m.unlit ? 1 : 0);
+    }
     out.world = item.world;
     // 法线矩阵与 GL 侧 geometry_cache 同式（mat3 逆转置）→ 两轨数值一致，避免对拍出现
     // 与实现无关的精度差。存进 mat4 的前 3 列（第 4 列留 0），shader 取 (float3x3) 使用。
@@ -187,6 +214,17 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         // v6 批次 3 步 2：**有效**法线强度（glTF `normalTexture.scale`；**无贴图 ⇒ 0**，
         // 见 material_util.h::effective_normal_scale 的"零扰动支点"注释）。
         out.normal_scale = effective_normal_scale(*item.geometry);
+        // v7 M4：sheen 因子（规范默认 (0,0,0)/0 = 无光泽层 ⇒ 全 0 时着色不变）。
+        if (item.geometry->material != nullptr)
+        {
+            out.sheen_color = item.geometry->material->sheen_color_factor;
+            out.sheen_roughness = item.geometry->material->sheen_roughness_factor;
+        }
+        if (sheen_all)
+        {
+            out.sheen_color = asg::vec3{1.0f, 0.8f, 0.6f};
+            out.sheen_roughness = 0.3f;
+        }
         // v7 M3：KHR_materials_unlit 接进着色（数据层自 R4a 起读写已通）。
         out.unlit = (item.geometry->material != nullptr && item.geometry->material->unlit) ? 1.0f : 0.0f;
         if (unlit_all)

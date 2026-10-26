@@ -52,4 +52,7 @@ struct AsgPSInput
     // ⚠️ PS **不读** `cbuffer DrawItem`（per-draw 常量一律由 VS 折进本结构再插值过来）
     //    ⇒ 新增 per-draw 常量必须①在本结构加字段 ②在**每个** VS 尾部赋值（4 个变体）。
     nointerpolation float unlit : TEXCOORD9;
+    // v7 M4：KHR_materials_sheen 的因子档（g_material_flags.yzw + g_surface.z，都来自 spare 槽位）。
+    nointerpolation float3 sheen_color : TEXCOORD10;
+    nointerpolation float sheen_roughness : TEXCOORD11;
 };

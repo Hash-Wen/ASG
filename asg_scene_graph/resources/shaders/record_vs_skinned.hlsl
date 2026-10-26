@@ -100,6 +100,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.occlusion = g_surface.x;
     ps_output.normal_params = g_surface.y;
     ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
+    ps_output.sheen_color = g_material_flags.yzw;  // v7 M4: sheen 颜色
+    ps_output.sheen_roughness = g_surface.z;      // v7 M4: sheen 粗糙度（借 spare）
     return ps_output;
 }
 

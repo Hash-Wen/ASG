@@ -64,6 +64,11 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.normal = mul((float3x3)g_normal, vs_input.normal);
     ps_output.world  = world_pos2.xyz;
     ps_output.emissive = g_emissive.rgb;
+    // v7 M3/M4：`AsgPSInput` 新增的材质插值字段**必须由每个 VS 填**（自定义 VS 也不例外），
+    // 否则 PS 读到的是未初始化值（实测：`t1` 的 builtin-vs-ABI 逐位对拍立刻红）。
+    ps_output.unlit = 0.0;                        // 自定义着色器不参与 unlit 语义
+    ps_output.sheen_color = float3(0.0, 0.0, 0.0); // 同理：不参与 sheen
+    ps_output.sheen_roughness = 0.0;
     return ps_output;
 }
 

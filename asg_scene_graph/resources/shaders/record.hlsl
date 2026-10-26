@@ -83,6 +83,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     // v6 批次 3 步 2：**有效**法线强度（per-draw 常量；无贴图 ⇒ 0）随接口传给 PS（同 走甲 惯例）。
     ps_output.normal_params = g_surface.y;
     ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
+    ps_output.sheen_color = g_material_flags.yzw;  // v7 M4: sheen 颜色
+    ps_output.sheen_roughness = g_surface.z;      // v7 M4: sheen 粗糙度（借 spare）
     return ps_output;
 }
 
@@ -188,6 +190,20 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
     const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
     const float3 diffuse_color = albedo * (1.0 - metallic);
+
+    // v7 M4：`KHR_materials_sheen`（**因子档**；两张 sheen 贴图通道尚未接入）。
+    // 近似取值：掠射角 Fresnel 权重的光泽项 `sheenColor · (1−NdotV)^5 · (1−roughness)` ——
+    // 规范里 sheen 就是"掠射角处的丝绒光泽"，方向性由 Fresnel 主导，这一项足以体现。
+    // ⚠️ 规范默认 `sheenColorFactor = (0,0,0)` ⇒ 表达式恒 0 ⇒ **既有场景逐位不变**（构造性）。
+    // ⚠️ 必须**先判定再相乘**：若某个 VS 没填 `sheen_color`（未初始化 ⇒ 可能是 NaN），
+    // `NaN * 0` 仍是 NaN，会污染整条着色链（实测：`t1mr` 与基线出现 1.8% 差异）。
+    // 用比较做闸门 ⇒ NaN 走 false 分支 ⇒ 严格 0（构造性零扰动，不依赖调用方填值）。
+    const float sheen_amount = ps_input.sheen_color.r + ps_input.sheen_color.g
+                             + ps_input.sheen_color.b;
+    const float3 sheen_term = (sheen_amount > 0.0)
+                                  ? ps_input.sheen_color * pow(saturate(1.0 - n_dot_v), 5.0)
+                                        * (1.0 - saturate(ps_input.sheen_roughness))
+                                  : float3(0.0, 0.0, 0.0);
     const float alpha = roughness * roughness;
     const float alpha2 = alpha * alpha;
     const float k = alpha * 0.5;

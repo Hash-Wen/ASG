@@ -121,6 +121,8 @@ AsgPSInput vs_main(in VSInput vs_input)
     // v6 批次 3 步 2：**有效**法线强度（per-draw 常量；无贴图 ⇒ 0）随接口传给 PS（同 走甲 惯例）。
     ps_output.normal_params = g_surface.y;
     ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
+    ps_output.sheen_color = g_material_flags.yzw;  // v7 M4: sheen 颜色
+    ps_output.sheen_roughness = g_surface.z;      // v7 M4: sheen 粗糙度（借 spare）
     return ps_output;
 }
 
