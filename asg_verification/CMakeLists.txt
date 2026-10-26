@@ -388,6 +388,17 @@ endif()
 add_executable(upload_probe
     upload_probe/main.cpp
 )
+
+# v7 阴影 `S0` 探针（`docs/planning/shadows.md` §10）：可采样深度靶 / 比较采样器 / DSV↔SRV 复用。
+add_executable(shadow_probe
+    shadow_probe/main.cpp
+)
+target_link_libraries(shadow_probe PRIVATE glfw)
+target_include_directories(shadow_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
+target_link_libraries(shadow_probe PRIVATE ${_gl_minimal_dg_libs})
+if(WIN32)
+    target_compile_definitions(shadow_probe PRIVATE PLATFORM_WIN32=1)
+endif()
 target_link_libraries(upload_probe PRIVATE glfw)
 target_include_directories(upload_probe PRIVATE ${DILIGENT_INSTALL_DIR}/include/DiligentCore)
 target_link_libraries(upload_probe PRIVATE ${_gl_minimal_dg_libs})
