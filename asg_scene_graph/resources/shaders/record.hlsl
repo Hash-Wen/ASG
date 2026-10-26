@@ -143,6 +143,10 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     const float3 biased_pos = world_pos + normal * (g_shadow_params.y * 4.0);
     const float4 light_clip = mul(g_light_view_proj, float4(biased_pos, 1.0));
     const float3 ndc = light_clip.xyz / light_clip.w;
+    // ⚠️ V 轴翻转：我们自己造的正交投影**没有**做 API 适配（DG 的 `MatrixOrthoOffCenter*` 会在
+    // Vulkan 上翻转 `proj[1][1]`）。阴影图渲染与采样虽然用同一个矩阵，但纹理的 V 轴方向由 API 决定，
+    // 两个方向不一致时表现为"整片都在阴影里"（实测：车体全黑）。
+    // ⚠️ V 轴翻转试过：**结果与不翻转完全相同**（车体一样全黑）⇒ 不是坐标系问题，已回退。
     const float2 uv = ndc.xy * 0.5 + 0.5;
     if (ndc.z <= 0.0 || ndc.z >= 1.0
         || uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0)
