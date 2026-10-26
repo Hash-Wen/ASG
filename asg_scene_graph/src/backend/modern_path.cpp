@@ -114,12 +114,18 @@ bool ModernPath::create()
     // v7 阴影 `S2b`：按档位建**可采样深度靶 + depth-only PSO**（`ShadowMap`）。
     // `shadow_map_size_ == 0`（默认）⇒ 不建任何资源 ⇒ 既有场景零扰动（构造性）。
     // 这三件的可用性已由 `asg_verification/shadow_probe` 在三端实测（P1/P2/P3）。
-    if (shadow_map_size_ > 0)
     {
+        // ⚠️ **关闭档也要建 8×8 占位图**：shader（PS）里声明了 `g_shadow_map` / `g_shadow_sampler` /
+        // `ShadowFrame`，DG 在 `CommitShaderResources` 时要求这些变量**有绑定**（未绑直接断言）。
+        // 占位图 + `enabled=0` ⇒ PS 里 `asg_shadow_factor()` 立即返回 1.0 ⇒ 画面**逐位不变**。
+        const std::uint32_t map_size = shadow_map_size_ > 0 ? shadow_map_size_ : 8u;
         auto map = std::make_unique<ShadowMap>();
-        if (map->initialize(device_, shadow_map_size_))
+        if (map->initialize(device_, map_size))
         {
             shadow_map_ = std::move(map);
+            // 把帧级资源交给管线：之后新建的材质 SRB 会自动绑上（必须在任何 SRB 之前）。
+            pipeline_->set_shadow_resources(shadow_map_->srv(), shadow_map_->comparison_sampler(),
+                                           shadow_map_->frame_params());
             asg::info("[shadow][{}] map {} created", bench_label_, shadow_map_size_);
         }
         else
@@ -263,6 +269,8 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     ShadowExtent extent;
     extent.radius = radius;
     const asg::mat4 vp = shadow_view_proj(direction, center, extent);
+    // 同一份光视图投影也上传给**主 pass**（PS 用它把世界坐标投到阴影图 UV）。
+    shadow_map_->update_frame_params(input.context, reinterpret_cast<const float*>(&vp));
 
     // 逐物体 MVP = light_view_proj × world（列主序 ⇒ shader 里一次 `mul` 即可）。
     // 用 MVP 列表而**不复用** `DrawItem` 槽：两套 SRB 对同一块缓冲的 range 策略会互相干扰
@@ -773,6 +781,13 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
 
         // 外层先设一次内置 PSO：保证**每个录制单元**都有有效 PSO 状态。
         // （实测：并行路径下 written==0 的 worker 若完全不设 PSO，其空 command list 提交会崩。）
+        // v7 阴影 S3：`ShadowFrame` 必须在**主 pass 录制之前**上传（DYNAMIC 缓冲未 Map 就引用
+        // 会触发 `DvpVerifyDynamicAllocation` 断言）。
+        if (shadow_map_ && input.draw_items != nullptr)
+        {
+            prepare_shadow_params(*input.draw_items, input);
+        }
+
         input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
         Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
         // 逐块：**先写该块**（必须早于引用它的任何 Commit，D3D11 deferred 约束 ③），再录该块的 draw。
@@ -816,11 +831,10 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     //   ③ 或让 `set_draw_item_offset()` 接受外部 SRB 并确保先 `SetBuffer` 再 `SetBufferRange`。
     // 在修好之前**不调用**：宁可没有阴影，也不能"一开档就崩"。
     static constexpr bool k_shadow_pass_enabled = true;
-    if (k_shadow_pass_enabled && shadow_map_ && shadow_map_->valid())
+    if (k_shadow_pass_enabled && shadow_map_size_ > 0 && shadow_map_ && shadow_map_->valid())
     {
         if (const auto* draw_items = input.draw_items; draw_items != nullptr && !draw_items->empty())
         {
-            prepare_shadow_params(*draw_items, input);
             record_shadow_pass(input.context, *draw_items);
 
             // 调试：`ASG_SHADOW_DUMP=<path.bmp>` 导出阴影图（近=白）。只影响调试，不影响产物。

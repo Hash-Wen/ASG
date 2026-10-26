@@ -100,6 +100,34 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         return false;
     }
 
+    // 主 pass 采样用的帧级参数：`float4x4 light_vp` + `float4 (texel, bias, enabled, 0)` = 80B。
+    BufferDesc frame_bd;
+    frame_bd.Name = "asg.shadow.frame";
+    frame_bd.Size = 80u;
+    frame_bd.Usage = USAGE_DYNAMIC;
+    frame_bd.BindFlags = BIND_UNIFORM_BUFFER;
+    frame_bd.CPUAccessFlags = CPU_ACCESS_WRITE;
+    device->CreateBuffer(frame_bd, nullptr, &frame_buffer_);
+    if (frame_buffer_ == nullptr)
+    {
+        return false;
+    }
+
+    // 比较采样器：硬件比较 + 线性过滤 + clamp（PCF 靠硬件比较 + 3×3 采样）。
+    SamplerDesc cmp_desc;
+    cmp_desc.MinFilter = FILTER_TYPE_COMPARISON_LINEAR;
+    cmp_desc.MagFilter = FILTER_TYPE_COMPARISON_LINEAR;
+    cmp_desc.MipFilter = FILTER_TYPE_COMPARISON_LINEAR;
+    cmp_desc.AddressU = TEXTURE_ADDRESS_CLAMP;
+    cmp_desc.AddressV = TEXTURE_ADDRESS_CLAMP;
+    cmp_desc.AddressW = TEXTURE_ADDRESS_CLAMP;
+    cmp_desc.ComparisonFunc = COMPARISON_FUNC_LESS_EQUAL;
+    device->CreateSampler(cmp_desc, &cmp_sampler_);
+    if (!cmp_sampler_)
+    {
+        return false;
+    }
+
     auto vs = make_shader(device, k_shadow_vs, SHADER_TYPE_VERTEX);
     auto ps = make_shader(device, k_shadow_ps, SHADER_TYPE_PIXEL);
     if (vs == nullptr || ps == nullptr)
@@ -157,6 +185,30 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         }
     }
     return valid();
+}
+
+void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_view_proj)
+{
+    if (context == nullptr || frame_buffer_ == nullptr || light_view_proj == nullptr)
+    {
+        return;
+    }
+    float values[20] = {};
+    std::memcpy(values, light_view_proj, 16u * sizeof(float));
+    const float size_f = static_cast<float>(size_ > 0u ? size_ : 1u);
+    values[16] = 1.0f / size_f;                     // texel 尺寸（UV 空间）
+    values[17] = 1.5f / size_f;                     // 深度偏移（随分辨率缩放；S3 后续做敏感性扫描）
+    // 占位图（8×8，关闭档）⇒ enabled=0：PS 里立即返回 1.0，画面逐位不变。
+    values[18] = (size_ > 8u) ? 1.0f : 0.0f;          // enabled
+    values[19] = 0.0f;
+    void* mapped = nullptr;
+    context->MapBuffer(frame_buffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
+    if (mapped == nullptr)
+    {
+        return;
+    }
+    std::memcpy(mapped, values, sizeof(values));
+    context->UnmapBuffer(frame_buffer_, MAP_WRITE);
 }
 
 bool ShadowMap::read_depth(IDeviceContext* context, std::vector<float>& out)

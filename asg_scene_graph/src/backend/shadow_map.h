@@ -59,6 +59,11 @@ public:
     // 走 staging 纹理 + `CopyTexture`，会 `WaitForIdle` ⇒ **仅调试路径调用**。
     bool read_depth(Diligent::IDeviceContext* context, std::vector<float>& out);
 
+    // 主 pass 采样用的帧级资源（v7 S3）：光视图投影 + 阴影参数 + 比较采样器。
+    [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return frame_buffer_.RawPtr(); }
+    [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
+    void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj);
+
     // 上传本帧的逐物体 MVP（`count` 个 `mat4`，列主序）。容量不足时自动扩容。
     void update_object_mvp(Diligent::IDeviceContext* context, const float* mvps,
                            std::uint32_t count);
@@ -71,6 +76,8 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> frame_buffer_;
+    Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;
     Diligent::IRenderDevice* mvp_buffer_device_ = nullptr; // 扩容时重建用（非所有权）
     std::uint32_t capacity_ = 0;
 };

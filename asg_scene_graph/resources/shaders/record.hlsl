@@ -119,6 +119,50 @@ SamplerState g_normal_sampler;
 
 // 整帧灯参（每帧每录制 ctx Map，cbuffer 20 floats，与 backend/light_params.h 对齐）。
 // ⚠️ **ABI 冻结面**：asg_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
+// v7 阴影 `S3`：帧级参数（**PS 读**，与 `LightArray` 同款：不进 `DrawItem` 槽）。
+// `g_shadow_params.x` = 1/阴影图边长，`.y` = 深度偏移，`.z` = 开关（0 ⇒ 整段 no-op）。
+cbuffer ShadowFrame
+{
+    float4x4 g_light_view_proj;
+    float4   g_shadow_params;
+};
+
+Texture2D              g_shadow_map;
+SamplerComparisonState g_shadow_sampler;
+
+// 3x3 PCF：返回该点的受光系数（0 = 完全在阴影里，1 = 全亮）。
+// ⚠️ `g_shadow_params.z == 0` 时**必须**直接返回 1 —— 保证"关阴影"路径与加入本函数之前
+//    逐位一致（构造性零扰动，不依赖浮点）。
+float asg_shadow_factor(float3 world_pos, float3 normal)
+{
+    if (g_shadow_params.z < 0.5)
+    {
+        return 1.0;
+    }
+    // 法线方向偏移：沿法线推一点，压掉自阴影（acne）—— 比纯深度 bias 稳。
+    const float3 biased_pos = world_pos + normal * (g_shadow_params.y * 4.0);
+    const float4 light_clip = mul(g_light_view_proj, float4(biased_pos, 1.0));
+    const float3 ndc = light_clip.xyz / light_clip.w;
+    const float2 uv = ndc.xy * 0.5 + 0.5;
+    if (ndc.z <= 0.0 || ndc.z >= 1.0
+        || uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0)
+    {
+        return 1.0; // 视锥外 ⇒ 视为受光（否则边缘会出现一圈假阴影）
+    }
+    const float depth = ndc.z - g_shadow_params.y;
+    const float texel = g_shadow_params.x;
+    float sum = 0.0;
+    [unroll] for (int dy = -1; dy <= 1; ++dy)
+    {
+        [unroll] for (int dx = -1; dx <= 1; ++dx)
+        {
+            const float2 offset = float2(dx, dy) * texel;
+            sum += g_shadow_map.SampleCmpLevelZero(g_shadow_sampler, uv + offset, depth);
+        }
+    }
+    return sum / 9.0;
+}
+
 cbuffer LightParams
 {
     float4 g_ambient;
@@ -300,5 +344,9 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     {
         return float4(albedo, out_alpha);
     }
+    // v7 阴影 `S3`：直射项按阴影系数衰减（**已知近似**：IBL 环境项也会被一起乘暗；
+    // 要精确只衰减直射项，需要把环境项与直射项分开累加，留作后续优化）。
+    shaded *= asg_shadow_factor(ps_input.world, nrm);
+
     return float4(shaded + emissive, out_alpha);
 }

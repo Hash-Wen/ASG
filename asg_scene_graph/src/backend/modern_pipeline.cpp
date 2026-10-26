@@ -404,6 +404,12 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
     const Diligent::ShaderResourceVariableDesc variables[] = {
         {Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        // v7 阴影 `S3`：这三个必须显式声明，否则 DG 判为 **static** ⇒ 要求 PSO 级
+        // `BindStaticResources`，而我们在材质 SRB 上绑（报 "No resource is assigned to
+        // static shader variable ..."）。
+        {Diligent::SHADER_TYPE_PIXEL, "ShadowFrame", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_sampler", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         // v5 G2 收尾：多光源数组（帧粒度，同 LightParams）。**容忍缺失**（用户 PS 可以不声明它）。
@@ -937,7 +943,24 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
             return nullptr;
         }
         auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
-        auto* light_var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
+        // v7 阴影 `S3`：帧级资源（同一张图 + 同一个比较采样器，与材质无关 ⇒ 无需进 MaterialKey）。
+    if (shadow_srv_ != nullptr)
+    {
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_map"))
+        {
+            var->Set(shadow_srv_);
+        }
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_sampler"))
+        {
+            var->Set(shadow_sampler_);
+        }
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "ShadowFrame"))
+        {
+            var->Set(shadow_frame_);
+        }
+    }
+
+    auto* light_var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
         auto* light_array_var =
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_array);
         auto* draw_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_draw_item);
@@ -1206,6 +1229,16 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
     }
     // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
     draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));
+}
+
+void ModernPipeline::set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,
+                                          Diligent::IBuffer* frame)
+{
+    // 只记录指针：真正绑定发生在**之后新建的**材质 SRB 上（见 `material_srb`）。
+    // ⇒ 必须在建任何 SRB 之前调用（`ModernPath::create()` 时机即可）。
+    shadow_srv_ = srv;
+    shadow_sampler_ = sampler;
+    shadow_frame_ = frame;
 }
 
 } // namespace backend
