@@ -105,9 +105,13 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     BufferDesc frame_bd;
     frame_bd.Name = "asg.shadow.frame";
     frame_bd.Size = 80u;
-    frame_bd.Usage = USAGE_DYNAMIC;
+    // 用 DEFAULT + UpdateBuffer，而不是 DYNAMIC + Map(DISCARD)：
+    // DYNAMIC 缓冲每帧 Map(DISCARD) 会换新分配，而 SRB 里的变量绑定仍指向**旧分配**
+    // ⇒ PS 读到的是垃圾（表现为"阴影系数恒 0"）。DEFAULT + UpdateBuffer 不换分配，
+    // 绑定始终有效（四端可用性由 upload_probe 的 P9 实证）。
+    frame_bd.Usage = USAGE_DEFAULT;
     frame_bd.BindFlags = BIND_UNIFORM_BUFFER;
-    frame_bd.CPUAccessFlags = CPU_ACCESS_WRITE;
+    // DEFAULT 用法**不允许** CPU 访问标志（DG 校验：static/default buffers can't have CPU access flags）。
     device->CreateBuffer(frame_bd, nullptr, &frame_buffer_);
     if (frame_buffer_ == nullptr)
     {
@@ -202,14 +206,8 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     // 占位图（8×8，关闭档）⇒ enabled=0：PS 里立即返回 1.0，画面逐位不变。
     values[18] = (size_ > 8u) ? 1.0f : 0.0f;          // enabled
     values[19] = (std::getenv("ASG_SHADOW_DEBUG") != nullptr) ? 1.0f : 0.0f; // w = 调试可视化开关
-    void* mapped = nullptr;
-    context->MapBuffer(frame_buffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-    if (mapped == nullptr)
-    {
-        return;
-    }
-    std::memcpy(mapped, values, sizeof(values));
-    context->UnmapBuffer(frame_buffer_, MAP_WRITE);
+    context->UpdateBuffer(frame_buffer_, 0, sizeof(values), values,
+                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 }
 
 bool ShadowMap::read_depth(IDeviceContext* context, std::vector<float>& out)
