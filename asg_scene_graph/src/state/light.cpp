@@ -61,7 +61,7 @@ int compare_light_object(const ref_ptr<Object>& lhs, const ref_ptr<Object>& rhs)
 // --- Light（基类） -----------------------------------------------------------
 
 Light::Light(const Light& rhs, const CopyOp& copyop)
-    : Inherit<Node, Light>(rhs, copyop), color(rhs.color), intensity(rhs.intensity)
+    : Inherit<Node, Light>(rhs, copyop), color(rhs.color), intensity(rhs.intensity), cast_shadow(rhs.cast_shadow)
 {
 }
 
@@ -84,6 +84,7 @@ void Light::read(Input& input)
     Node::read(input);
     read_vec3(input, "color", color);
     input.read_value<float>("intensity", intensity);
+    input.read_value<bool>("cast_shadow", cast_shadow);
 }
 
 void Light::write(Output& output) const
@@ -91,6 +92,7 @@ void Light::write(Output& output) const
     Node::write(output);
     write_vec3(output, "color", color);
     output.write_value<float>("intensity", intensity);
+    output.write_value<bool>("cast_shadow", cast_shadow);
 }
 
 int Light::compare(const Object& rhs) const

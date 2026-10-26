@@ -14,6 +14,7 @@ void RenderSettings::read(Input& input)
     //    ⇒ 用"当前成员值"作入参即可天然实现"缺失 = 保持块内默认值"（值约定 §4.2 第 3 条）。
     //    同 `app/trackball_settings.cpp` 的既有手法。
     input.read("sample_count", sample_count);
+    input.read("shadow_map_size", shadow_map_size);
     input.read("prep_workers", prep_workers);
     input.read("upload_budget_per_frame", upload_budget_per_frame);
     // ⚠️ 配置层**没有 bool**（同 `app/trackball_settings.cpp` 的 `supports_throw`）：统一用 `int8_t`
@@ -37,6 +38,7 @@ void RenderSettings::write(Output& output) const
 {
     // 键序由后端负责（`JsonOutput` 用 `std::map` 收集 ⇒ 字典序，**不依赖**此处的书写顺序）。
     output.write("sample_count", sample_count);
+    output.write("shadow_map_size", shadow_map_size);
     output.write("prep_workers", prep_workers);
     output.write("upload_budget_per_frame", upload_budget_per_frame);
     output.write_value<std::int8_t>("gpu_cull", gpu_cull ? 1 : 0);

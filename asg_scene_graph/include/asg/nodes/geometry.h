@@ -55,6 +55,11 @@ public:
     // 空 = 非 morph ⇒ 既有路径逐位不变。见 `asg/nodes/morph.h`。
     ref_ptr<MorphData> morph;
 
+    // 是否接收阴影（v7 阴影 `S1`）：**默认 true**（符合直觉：有阴影就落在所有表面上）。
+    // 关闭阴影档（`RenderSettings::shadow_map_size == 0`，默认）时该字段**完全不被消费**
+    // ⇒ 既有场景零扰动。消费点在 PS 的阴影采样分支（`S3`）。
+    bool receive_shadow = true;
+
     // C4 纹理挂载：纹理随几何走（asg 砍掉 StateGroup/DescriptorImage 体系后最贴近的
     // 等价物）。image 为空时 backend 兜底 1×1 白纹理（统一纹理管线）；sampler 为空时
     // 用默认线性采样。

@@ -44,6 +44,9 @@ public:
     vec3 color{1.0f, 1.0f, 1.0f};
     // 光强度（无单位乘子，与 color 相乘得最终贡献）。
     float intensity = 1.0f;
+    // 是否投射阴影（v7 阴影 `S1`）：**默认 false** ⇒ 既有场景零扰动是构造性的。
+    // 只有 `DirectionalLight` 会被消费（单级正交阴影图，见 planning/shadows.md §4）。
+    bool cast_shadow = false;
 
     Light() = default;
 
