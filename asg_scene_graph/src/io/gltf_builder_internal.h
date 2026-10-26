@@ -98,6 +98,10 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
 // `KHR_materials_unlit`（v7 往返 R4）：**空对象 `{}` 即生效**（规范形态），语义 = 只输出主色、不算光照。
 constexpr const char* kUnlitExtension = "KHR_materials_unlit";
+// `KHR_materials_sheen`（v7 往返 R4c）：光泽层。默认 `sheenColorFactor=(0,0,0)` ⇒ **无光泽层**，
+// 故"默认不写"（与 `unlit` / `emissive_strength` 同款纪律）。⚠️ 本批只做**数据层**（读/写/往返保真），
+// 着色层尚未接入（着色层要动 4 份 PS 与 `MaterialKey`，单独立批）。
+constexpr const char* kSheenExtension = "KHR_materials_sheen";
 // `KHR_texture_transform`（v7 往返 R4b）：挂在 **textureInfo** 上（不是材质级），逐通道一份。
 constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
 
@@ -530,6 +534,7 @@ private:
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
     bool unlit_used_ = false;             // 有材质写了 `KHR_materials_unlit` ⇒ 同上
     bool texture_transform_used_ = false; // 有 textureInfo 写了 `KHR_texture_transform` ⇒ 同上
+    bool sheen_used_ = false;             // 有材质写了 `KHR_materials_sheen` ⇒ 同上
 
     // 写一个 textureInfo：`index` + 非恒等时附 `KHR_texture_transform`（v7 往返 R4b）。
     // 抽出来是因为**五处**（baseColor / metallicRoughness / emissive / occlusion / normal）写法相同。

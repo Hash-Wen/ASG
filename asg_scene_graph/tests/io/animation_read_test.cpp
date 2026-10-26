@@ -994,3 +994,58 @@ TEST_CASE("io/gltf 往返：texture_transform 写出并声明 extensionsUsed", "
     REQUIRE(std::fabs(after->material->base_color_transform.offset.y - 0.5f) < 1e-6f);
     REQUIRE(std::fabs(after->material->base_color_transform.scale.x - 2.0f) < 1e-6f);
 }
+// ---------------------------------------------------------------------------
+// v7 往返 R4c：KHR_materials_sheen（数据层）
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 往返：sheen 因子写出、默认不写、读回一致", "[io][roundtrip]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->material != nullptr);
+
+    // ① 默认值（全 0）⇒ **不写**该扩展。
+    const auto default_dst = anim_temp_path("asg_sheen_default.gltf");
+    std::filesystem::remove(default_dst);
+    std::filesystem::remove(default_dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, default_dst.string()));
+    {
+        std::ifstream in(default_dst, std::ios::binary);
+        REQUIRE(in.good());
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        REQUIRE(text.find("KHR_materials_sheen") == std::string::npos);
+    }
+
+    // ② 设非默认光泽层 ⇒ 写出扩展 + 声明 extensionsUsed + 读回数值一致。
+    geometry->material->sheen_color_factor = asg::vec3{0.3f, 0.2f, 0.1f};
+    geometry->material->sheen_roughness_factor = 0.4f;
+    const auto dst = anim_temp_path("asg_sheen_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+    {
+        std::ifstream in(dst, std::ios::binary);
+        REQUIRE(in.good());
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        REQUIRE(text.find("KHR_materials_sheen") != std::string::npos);
+        REQUIRE(text.find("sheenColorFactor") != std::string::npos);
+        REQUIRE(text.find("sheenRoughnessFactor") != std::string::npos);
+        REQUIRE(text.find("\"extensionsUsed\"") != std::string::npos);
+    }
+
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    const asg::Geometry* after = find_first_geometry(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->material != nullptr);
+    REQUIRE(std::fabs(after->material->sheen_color_factor.x - 0.3f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->sheen_color_factor.y - 0.2f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->sheen_color_factor.z - 0.1f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->sheen_roughness_factor - 0.4f) < 1e-6f);
+}

@@ -243,6 +243,9 @@ int Builder::build_material(const Material& material)
     const int emissive_texture = texture_of(material.emissive_image, true);
     const int occlusion_texture = texture_of(material.occlusion_image, false); // v6 批次 3 步 1
     const int normal_texture = texture_of(material.normal_image, false);       // v6 批次 3 步 2
+    // v7 往返 R4c：`KHR_materials_sheen` 的两张可选贴图（数据层，着色层未接入）。
+    const int sheen_color_texture = texture_of(material.sheen_color_image, true);
+    const int sheen_roughness_texture = texture_of(material.sheen_roughness_image, false);
     if (!warned_shader_ && !material.shader.empty())
     {
         warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
@@ -404,6 +407,49 @@ int Builder::build_material(const Material& material)
         material_extensions(value).AddMember(rapidjson::Value(kUnlitExtension, alloc()),
                                              rapidjson::Value(rapidjson::kObjectType), alloc());
         unlit_used_ = true;
+    }
+    // v7 往返 R4c：`KHR_materials_sheen`（**数据层**：因子 + 两张可选贴图 + 各自 UV 变换）。
+    // 规范默认 `sheenColorFactor=(0,0,0)` = 无光泽层 ⇒ **全默认时不写该扩展**。
+    {
+        const bool has_factor = material.sheen_color_factor.x != 0.0f
+                                || material.sheen_color_factor.y != 0.0f
+                                || material.sheen_color_factor.z != 0.0f
+                                || material.sheen_roughness_factor != 0.0f;
+        if (has_factor || sheen_color_texture >= 0 || sheen_roughness_texture >= 0)
+        {
+            rapidjson::Value sheen(rapidjson::kObjectType);
+            if (material.sheen_color_factor.x != 0.0f || material.sheen_color_factor.y != 0.0f
+                || material.sheen_color_factor.z != 0.0f)
+            {
+                rapidjson::Value color(rapidjson::kArrayType);
+                color.PushBack(rapidjson::Value(static_cast<double>(material.sheen_color_factor.x)), alloc());
+                color.PushBack(rapidjson::Value(static_cast<double>(material.sheen_color_factor.y)), alloc());
+                color.PushBack(rapidjson::Value(static_cast<double>(material.sheen_color_factor.z)), alloc());
+                sheen.AddMember("sheenColorFactor", color, alloc());
+            }
+            if (material.sheen_roughness_factor != 0.0f)
+            {
+                sheen.AddMember("sheenRoughnessFactor",
+                                rapidjson::Value(static_cast<double>(material.sheen_roughness_factor)),
+                                alloc());
+            }
+            if (sheen_color_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, sheen_color_texture, material.sheen_color_transform);
+                sheen.AddMember("sheenColorTexture", info, alloc());
+            }
+            if (sheen_roughness_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, sheen_roughness_texture,
+                                        material.sheen_roughness_transform);
+                sheen.AddMember("sheenRoughnessTexture", info, alloc());
+            }
+            material_extensions(value).AddMember(rapidjson::Value(kSheenExtension, alloc()), sheen,
+                                                 alloc());
+            sheen_used_ = true;
+        }
     }
     add_extras(value, material);
 
