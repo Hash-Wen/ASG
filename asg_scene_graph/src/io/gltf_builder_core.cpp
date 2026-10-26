@@ -82,7 +82,8 @@ bool Builder::build(const ref_ptr<Object>& root)
     // 顺序固定（**字母序**：`EXT_` < `KHR_`，同前缀内按字母）⇒ 同一场景两次导出逐字节一致。
     // 两个第二源扩展**互斥**（`image_codec` 是单值枚举）⇒ `KHR_texture_basisu` 落在 KHR 段末尾
     //（`KHR_node_visibility` < `KHR_texture_basisu`），任一档都不会破坏字母序。
-    if (!lights_.empty() || emissive_strength_used_ || unlit_used_ || visibility_used_ || second_source_used_
+    if (!lights_.empty() || emissive_strength_used_ || unlit_used_ || texture_transform_used_
+        || visibility_used_ || second_source_used_
         || instancing_used_)
     {
         rapidjson::Value used(rapidjson::kArrayType);
@@ -109,6 +110,10 @@ bool Builder::build(const ref_ptr<Object>& root)
         if (visibility_used_)
         {
             used.PushBack(rapidjson::Value(kNodeVisibilityExtension, alloc()), alloc());
+        }
+        if (texture_transform_used_)
+        {
+            used.PushBack(rapidjson::Value(kTextureTransformExtension, alloc()), alloc()); // KHR_texture_basisu < KHR_texture_transform
         }
         if (second_source_used_ && options_.image_codec == GltfImageCodec::Ktx2)
         {

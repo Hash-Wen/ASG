@@ -266,13 +266,13 @@ int Builder::build_material(const Material& material)
     if (base_color_texture >= 0)
     {
         rapidjson::Value info(rapidjson::kObjectType);
-        info.AddMember("index", rapidjson::Value(base_color_texture), alloc());
+        apply_texture_transform(info, base_color_texture, material.base_color_transform);
         pbr.AddMember("baseColorTexture", info, alloc());
     }
     if (mr_texture >= 0)
     {
         rapidjson::Value info(rapidjson::kObjectType);
-        info.AddMember("index", rapidjson::Value(mr_texture), alloc());
+        apply_texture_transform(info, mr_texture, material.metallic_roughness_transform);
         pbr.AddMember("metallicRoughnessTexture", info, alloc());
     }
 
@@ -288,7 +288,7 @@ int Builder::build_material(const Material& material)
     if (emissive_texture >= 0)
     {
         rapidjson::Value info(rapidjson::kObjectType);
-        info.AddMember("index", rapidjson::Value(emissive_texture), alloc());
+        apply_texture_transform(info, emissive_texture, material.emissive_transform);
         value.AddMember("emissiveTexture", info, alloc());
     }
     // v6 批次 3 步 1：遮蔽贴图（glTF `occlusionTexture`，**核心键**）。`strength`（规范 `minimum: 0`）
@@ -298,7 +298,7 @@ int Builder::build_material(const Material& material)
     if (occlusion_texture >= 0)
     {
         rapidjson::Value info(rapidjson::kObjectType);
-        info.AddMember("index", rapidjson::Value(occlusion_texture), alloc());
+        apply_texture_transform(info, occlusion_texture, material.occlusion_transform);
         if (material.occlusion_strength != 1.0f)
         {
             if (!(material.occlusion_strength >= 0.0f)) // 反向判断同时拦住 NaN
@@ -327,7 +327,7 @@ int Builder::build_material(const Material& material)
     if (normal_texture >= 0)
     {
         rapidjson::Value info(rapidjson::kObjectType);
-        info.AddMember("index", rapidjson::Value(normal_texture), alloc());
+        apply_texture_transform(info, normal_texture, material.normal_transform);
         if (material.normal_scale != 1.0f)
         {
             // 仅拦 NaN：`NaN` 是唯一既不 `>= 0` 也不 `<= 0` 的值（反向判断，避免对 float 用 ==/!=）。
@@ -410,6 +410,44 @@ int Builder::build_material(const Material& material)
     array("materials").PushBack(value, alloc());
     materials_.push_back(&material);
     return static_cast<int>(doc_["materials"].Size()) - 1;
+}
+
+void Builder::apply_texture_transform(rapidjson::Value& info, int index,
+                                      const TextureTransform& transform)
+{
+    info.AddMember("index", rapidjson::Value(index), alloc());
+    if (transform.is_identity())
+    {
+        return; // 规范默认全恒等 ⇒ 不写扩展（"产物里出现该扩展 = 变换真不是默认"）
+    }
+    rapidjson::Value value(rapidjson::kObjectType);
+    if (transform.offset.x != 0.0f || transform.offset.y != 0.0f)
+    {
+        rapidjson::Value offset(rapidjson::kArrayType);
+        offset.PushBack(rapidjson::Value(static_cast<double>(transform.offset.x)), alloc());
+        offset.PushBack(rapidjson::Value(static_cast<double>(transform.offset.y)), alloc());
+        value.AddMember("offset", offset, alloc());
+    }
+    if (transform.rotation != 0.0f)
+    {
+        value.AddMember("rotation", rapidjson::Value(static_cast<double>(transform.rotation)), alloc());
+    }
+    if (transform.scale.x != 1.0f || transform.scale.y != 1.0f)
+    {
+        rapidjson::Value scale(rapidjson::kArrayType);
+        scale.PushBack(rapidjson::Value(static_cast<double>(transform.scale.x)), alloc());
+        scale.PushBack(rapidjson::Value(static_cast<double>(transform.scale.y)), alloc());
+        value.AddMember("scale", scale, alloc());
+    }
+    if (transform.tex_coord != 0u)
+    {
+        value.AddMember("texCoord", rapidjson::Value(transform.tex_coord), alloc());
+    }
+
+    rapidjson::Value extensions(rapidjson::kObjectType);
+    extensions.AddMember(rapidjson::Value(kTextureTransformExtension, alloc()), value, alloc());
+    info.AddMember("extensions", extensions, alloc());
+    texture_transform_used_ = true;
 }
 
 rapidjson::Value& Builder::material_extensions(rapidjson::Value& material)

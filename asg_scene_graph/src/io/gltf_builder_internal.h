@@ -98,6 +98,8 @@ constexpr const char* kNodeVisibilityExtension = "KHR_node_visibility";
 constexpr const char* kEmissiveStrengthExtension = "KHR_materials_emissive_strength";
 // `KHR_materials_unlit`（v7 往返 R4）：**空对象 `{}` 即生效**（规范形态），语义 = 只输出主色、不算光照。
 constexpr const char* kUnlitExtension = "KHR_materials_unlit";
+// `KHR_texture_transform`（v7 往返 R4b）：挂在 **textureInfo** 上（不是材质级），逐通道一份。
+constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
 
 // --- `EXT_texture_webp`（图片容器扩展；归属见 `decisions.md` **D102**，2026-10-16 修订）-----------
 // 形态：`texture.extensions.EXT_texture_webp.source` = **第二源**（`images[]` 索引），核心
@@ -527,6 +529,11 @@ private:
     bool visibility_used_ = false; // 有节点写了 `KHR_node_visibility` ⇒ 根级须声明 extensionsUsed
     bool emissive_strength_used_ = false; // 有材质写了 `KHR_materials_emissive_strength` ⇒ 同上
     bool unlit_used_ = false;             // 有材质写了 `KHR_materials_unlit` ⇒ 同上
+    bool texture_transform_used_ = false; // 有 textureInfo 写了 `KHR_texture_transform` ⇒ 同上
+
+    // 写一个 textureInfo：`index` + 非恒等时附 `KHR_texture_transform`（v7 往返 R4b）。
+    // 抽出来是因为**五处**（baseColor / metallicRoughness / emissive / occlusion / normal）写法相同。
+    void apply_texture_transform(rapidjson::Value& info, int index, const TextureTransform& transform);
 
     // 材质级扩展的**合并入口**（v7 往返 R4）：材质上可能同时有多个扩展
     // （emissive_strength + unlit）⇒ 必须复用同一个 `extensions` 对象，

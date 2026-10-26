@@ -947,3 +947,50 @@ TEST_CASE("io/gltf 往返：unlit 材质写出并声明 extensionsUsed", "[io][r
     REQUIRE(after->material != nullptr);
     REQUIRE(after->material->unlit);
 }
+// ---------------------------------------------------------------------------
+// v7 往返 R4b：KHR_texture_transform 写出（挂在 textureInfo 上，逐通道）
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 往返：texture_transform 写出并声明 extensionsUsed", "[io][roundtrip]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->material != nullptr);
+    // 构造一个非恒等变换（模拟读到带该扩展的资产）。
+    asg::TextureTransform transform;
+    transform.offset = asg::vec2{0.25f, 0.5f};
+    transform.scale = asg::vec2{2.0f, 2.0f};
+    geometry->material->base_color_transform = transform;
+
+    const auto dst = anim_temp_path("asg_uv_transform_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+
+    std::string text;
+    {
+        std::ifstream in(dst, std::ios::binary);
+        REQUIRE(in.good());
+        text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    REQUIRE(text.find("KHR_texture_transform") != std::string::npos);
+    REQUIRE(text.find("\"offset\"") != std::string::npos);
+    REQUIRE(text.find("\"extensionsUsed\"") != std::string::npos);
+
+    // 读回来变换仍在（语义不丢）
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    const asg::Geometry* after = find_first_geometry(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->material != nullptr);
+    REQUIRE(std::fabs(after->material->base_color_transform.offset.x - 0.25f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->base_color_transform.offset.y - 0.5f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->base_color_transform.scale.x - 2.0f) < 1e-6f);
+}
