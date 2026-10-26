@@ -3,6 +3,7 @@
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/Shader.h"
 
+#include <cstdlib>
 #include <cstring>
 
 namespace asg
@@ -200,7 +201,7 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     values[17] = 1.5f / size_f;                     // 深度偏移（随分辨率缩放；S3 后续做敏感性扫描）
     // 占位图（8×8，关闭档）⇒ enabled=0：PS 里立即返回 1.0，画面逐位不变。
     values[18] = (size_ > 8u) ? 1.0f : 0.0f;          // enabled
-    values[19] = 0.0f;
+    values[19] = (std::getenv("ASG_SHADOW_DEBUG") != nullptr) ? 1.0f : 0.0f; // w = 调试可视化开关
     void* mapped = nullptr;
     context->MapBuffer(frame_buffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
     if (mapped == nullptr)

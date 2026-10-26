@@ -350,7 +350,14 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     }
     // v7 阴影 `S3`：直射项按阴影系数衰减（**已知近似**：IBL 环境项也会被一起乘暗；
     // 要精确只衰减直射项，需要把环境项与直射项分开累加，留作后续优化）。
-    shaded *= asg_shadow_factor(ps_input.world, nrm);
+    const float shadow_factor = asg_shadow_factor(ps_input.world, nrm);
+    // 调试可视化（`ASG_SHADOW_DEBUG=1`）：直接输出阴影系数 —— 黑=全遮、白=全亮，
+    // 用来区分"系数恒 0"与"图案错位"这两类完全不同的故障。
+    if (g_shadow_params.w > 0.5)
+    {
+        return float4(shadow_factor, shadow_factor, shadow_factor, 1.0);
+    }
+    shaded *= shadow_factor;
 
     return float4(shaded + emissive, out_alpha);
 }
