@@ -51,6 +51,9 @@ public:
     [[nodiscard]] Diligent::ITextureView* srv() const noexcept { return srv_; }
     [[nodiscard]] Diligent::IPipelineState* pso() const noexcept { return pso_.RawPtr(); }
     [[nodiscard]] Diligent::IBuffer* params() const noexcept { return params_.RawPtr(); }
+    // 逐 draw 录制用：SRB 上已绑好 `ShadowParams`；调用方再用主路径的
+    // `set_draw_item_offset(srb, path, block, slot)` 把 `DrawItem` 指到该项的槽。
+    [[nodiscard]] Diligent::IShaderResourceBinding* srb() const noexcept { return srb_.RawPtr(); }
 
     // 每帧上传光视图矩阵（`S2b` 调用；本步只提供入口）。
     void update_params(Diligent::IDeviceContext* context, const ShadowParams& params);

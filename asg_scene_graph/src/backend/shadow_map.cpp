@@ -31,9 +31,17 @@ cbuffer ShadowParams
     float    g_normal_bias;
     float2   g_pad;
 };
+// 顶点是**物体空间**，必须先乘 `g_world`（来自逐 draw 的 `DrawItem` 槽），再乘光视图投影。
+// 漏掉 `g_world` 的表现：所有物体都挤在光源原点附近 ⇒ 阴影图"看起来有东西"但投影全错，
+// 且**不报任何错**。
+cbuffer DrawItem
+{
+    float4x4 g_world; // 只用得到第 0 个槽位（与主路径共用同一块槽缓冲）
+};
+
 float4 main(float3 pos : ATTRIB0) : SV_Position
 {
-    return mul(g_light_vp, float4(pos, 1.0));
+    return mul(g_light_vp, mul(g_world, float4(pos, 1.0)));
 }
 )";
 
@@ -103,6 +111,14 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
 
     GraphicsPipelineStateCreateInfo ci;
     ci.PSODesc.Name = "asg.shadow.depth-only PSO";
+    // 两块 cbuffer 都必须显式声明 MUTABLE：DG 会把未声明的资源判成**静态**（静态不进 SRB，
+    // `GetVariableByName` 直接返回 null）；`DrawItem` 还要逐 draw 改偏移，更不能静态。
+    ShaderResourceVariableDesc vars[] = {
+        {SHADER_TYPE_VERTEX, "ShadowParams", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {SHADER_TYPE_VERTEX, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+    };
+    ci.PSODesc.ResourceLayout.Variables = vars;
+    ci.PSODesc.ResourceLayout.NumVariables = _countof(vars);
     ci.PSODesc.ResourceLayout.DefaultVariableType = SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE;
     ci.pVS = vs;
     ci.pPS = ps;
