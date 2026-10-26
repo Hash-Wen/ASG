@@ -1,6 +1,5 @@
 #include "shadow_map.h"
 
-// 不用 MapHelper：直接 `context->MapBuffer`（少一个头依赖）。
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/Shader.h"
 
@@ -19,29 +18,21 @@ using namespace Diligent;
 // 顶点步长与属性位置必须与主路径一致（`vertex_layout.h`：位置在 ATTRIB0、stride 52）。
 constexpr Uint32 k_vertex_stride = 52;
 
-// ⚠️ 三条经验（都是 `shadow_probe` 里实测踩出来的）：
+// ⚠️ 三条 DG 经验（都在阴影视图上实测踩过）：
 //   1. `SourceLanguage` 必须显式 HLSL（否则 DG 按 GLSL 解析 ⇒ `syntax error`）；
-//   2. HLSL 保持一致的最简形态（无输入结构体、直接返回 `SV_Position`）；
-//   3. depth-only ⇒ `NumRenderTargets = 0`，PS 输出被丢弃但仍需存在。
+//   2. `pVS = make_shader(...)` 会让临时 `RefCntAutoPtr` 析构 ⇒ PSO 拿悬垂指针（AV）；
+//   3. 逐 draw 改偏移的变量必须 DYNAMIC，且 **range 全程一致**（这里恒定 64B = 一个 mat4）。
+//
+// v7 阴影「成熟路线」：阴影趟**不复用**主路径的 `DrawItem` 槽（两套 SRB 的 range 策略会互相
+// 干扰），改用**逐物体 MVP 列表**：CPU 端预算 `light_vp × world`，VS 只需一次 `mul`。
 const char* k_shadow_vs = R"(
-cbuffer ShadowParams
+cbuffer ObjectMvp
 {
-    float4x4 g_light_vp;
-    float    g_depth_bias;
-    float    g_normal_bias;
-    float2   g_pad;
+    float4x4 g_light_mvp; // = light_view_proj × world（CPU 预乘）
 };
-// 顶点是**物体空间**，必须先乘 `g_world`（来自逐 draw 的 `DrawItem` 槽），再乘光视图投影。
-// 漏掉 `g_world` 的表现：所有物体都挤在光源原点附近 ⇒ 阴影图"看起来有东西"但投影全错，
-// 且**不报任何错**。
-cbuffer DrawItem
-{
-    float4x4 g_world; // 只用得到第 0 个槽位（与主路径共用同一块槽缓冲）
-};
-
 float4 main(float3 pos : ATTRIB0) : SV_Position
 {
-    return mul(g_light_vp, mul(g_world, float4(pos, 1.0)));
+    return mul(g_light_mvp, float4(pos, 1.0));
 }
 )";
 
@@ -75,6 +66,7 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         return false; // 关闭档：不建任何资源（零扰动）
     }
     size_ = size;
+    mvp_buffer_device_ = device; // 非所有权：扩容时用它重建缓冲
 
     TextureDesc td;
     td.Name = "asg.shadow.map";
@@ -94,30 +86,32 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     dsv_ = texture_->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
     srv_ = texture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
 
+    // 逐物体 MVP 列表：每项一个 `mat4`（64B）。动态缓冲，按需增长到 `capacity_`。
+    capacity_ = 256; // 起步 256 个物体（16KB），不够再扩
     BufferDesc bd;
-    bd.Name = "asg.shadow.params";
-    bd.Size = sizeof(ShadowParams);
+    bd.Name = "asg.shadow.object_mvp";
+    bd.Size = static_cast<Uint64>(capacity_) * k_shadow_mvp_bytes;
     bd.Usage = USAGE_DYNAMIC;
     bd.BindFlags = BIND_UNIFORM_BUFFER;
     bd.CPUAccessFlags = CPU_ACCESS_WRITE;
-    device->CreateBuffer(bd, nullptr, &params_);
+    device->CreateBuffer(bd, nullptr, &mvp_buffer_);
+    if (mvp_buffer_ == nullptr)
+    {
+        return false;
+    }
 
     auto vs = make_shader(device, k_shadow_vs, SHADER_TYPE_VERTEX);
     auto ps = make_shader(device, k_shadow_ps, SHADER_TYPE_PIXEL);
-    if (vs == nullptr || ps == nullptr || params_ == nullptr)
+    if (vs == nullptr || ps == nullptr)
     {
         return false;
     }
 
     GraphicsPipelineStateCreateInfo ci;
     ci.PSODesc.Name = "asg.shadow.depth-only PSO";
-    // 两块 cbuffer 都必须显式声明 MUTABLE：DG 会把未声明的资源判成**静态**（静态不进 SRB，
-    // `GetVariableByName` 直接返回 null）；`DrawItem` 还要逐 draw 改偏移，更不能静态。
+    // 逐物体 MVP 必须 DYNAMIC（逐 draw 只改 offset，不重绑缓冲）。
     ShaderResourceVariableDesc vars[] = {
-        {SHADER_TYPE_VERTEX, "ShadowParams", SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-        // `DrawItem` 必须是 **DYNAMIC**：逐 draw 只用 `SetBufferOffset` 改偏移（不重绑缓冲），
-        // 而 DG 对该调用有硬性要求（MUTABLE 会触发 `VerifyDynamicBufferOffset()` 断言）。
-        {SHADER_TYPE_VERTEX, "DrawItem", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        {SHADER_TYPE_VERTEX, "ObjectMvp", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
     };
     ci.PSODesc.ResourceLayout.Variables = vars;
     ci.PSODesc.ResourceLayout.NumVariables = _countof(vars);
@@ -144,27 +138,59 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     pso_->CreateShaderResourceBinding(&srb_, true);
     if (srb_ != nullptr)
     {
-        if (auto* var = srb_->GetVariableByName(SHADER_TYPE_VERTEX, "ShadowParams"))
+        if (auto* var = srb_->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
         {
-            var->Set(params_);
+            // range 恒定一个 mat4 ⇒ 之后逐 draw 只改 offset（满足 DG 的
+            // "offset + range ≤ buffer size" 与 "range 全程一致" 两条约束）。
+            var->SetBufferRange(mvp_buffer_, 0, k_shadow_mvp_bytes);
         }
     }
     return valid();
 }
 
-void ShadowMap::update_params(IDeviceContext* context, const ShadowParams& params)
+void ShadowMap::update_object_mvp(IDeviceContext* context, const float* mvps, std::uint32_t count)
 {
-    if (context == nullptr || params_ == nullptr)
+    if (context == nullptr || mvp_buffer_ == nullptr || mvps == nullptr || count == 0u)
     {
         return;
     }
-    void* mapped = nullptr;
-    context->MapBuffer(params_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-    if (mapped != nullptr)
+    // 容量不足就重建（数量多于上一帧）。
+    if (count > capacity_)
     {
-        std::memcpy(mapped, &params, sizeof(params));
-        context->UnmapBuffer(params_, MAP_WRITE);
+        capacity_ = count * 2;
+        mvp_buffer_.Release();
+        BufferDesc bd;
+        bd.Name = "asg.shadow.object_mvp";
+        bd.Size = static_cast<Uint64>(capacity_) * k_shadow_mvp_bytes;
+        bd.Usage = USAGE_DYNAMIC;
+        bd.BindFlags = BIND_UNIFORM_BUFFER;
+        bd.CPUAccessFlags = CPU_ACCESS_WRITE;
+        auto* device = mvp_buffer_device_;
+        if (device == nullptr)
+        {
+            capacity_ = 0;
+            return;
+        }
+        device->CreateBuffer(bd, nullptr, &mvp_buffer_);
+        if (mvp_buffer_ == nullptr)
+        {
+            capacity_ = 0;
+            return;
+        }
+        if (auto* var = srb_->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
+        {
+            var->SetBufferRange(mvp_buffer_, 0, k_shadow_mvp_bytes);
+        }
     }
+
+    void* mapped = nullptr;
+    context->MapBuffer(mvp_buffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
+    if (mapped == nullptr)
+    {
+        return;
+    }
+    std::memcpy(mapped, mvps, static_cast<std::size_t>(count) * k_shadow_mvp_bytes);
+    context->UnmapBuffer(mvp_buffer_, MAP_WRITE);
 }
 
 } // namespace backend

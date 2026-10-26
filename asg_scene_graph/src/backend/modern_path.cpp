@@ -178,9 +178,19 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     extent.radius = radius;
     const asg::mat4 vp = shadow_view_proj(direction, center, extent);
 
-    ShadowParams params;
-    std::memcpy(params.light_view_proj, &vp, sizeof(params.light_view_proj));
-    shadow_map_->update_params(input.context, params);
+    // 逐物体 MVP = light_view_proj × world（列主序 ⇒ shader 里一次 `mul` 即可）。
+    // 用 MVP 列表而**不复用** `DrawItem` 槽：两套 SRB 对同一块缓冲的 range 策略会互相干扰
+    //（实测触发 DG 的 `VerifyConstantBufferBinding` / `VerifyDynamicBufferOffset` 断言）。
+    std::vector<float> mvps;
+    mvps.reserve(items.size() * 16u);
+    for (const DrawGeometry& item : items)
+    {
+        const asg::mat4 mvp = vp * item.world;
+        const auto* values = reinterpret_cast<const float*>(&mvp);
+        mvps.insert(mvps.end(), values, values + 16);
+    }
+    shadow_map_->update_object_mvp(input.context, mvps.data(),
+                                   static_cast<std::uint32_t>(items.size()));
 }
 
 void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
@@ -197,11 +207,11 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
         return;
     }
 
-    // 每帧重绑一次 `ShadowParams`：它按帧 `Map(DISCARD)` 更新，DG 要求"动态缓冲的绑定必须
-    // 指向本帧分配"（否则报 out-of-date）。放在逐 draw 循环之前，只绑一次。
-    if (auto* params_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ShadowParams"))
+    // 每帧重绑一次逐物体 MVP 列表：它按帧 `Map(DISCARD)` 更新，DG 要求"动态缓冲的绑定必须指向
+    // 本帧分配"。range 恒定一个 `mat4`（64B），之后逐 draw 只改 offset。
+    if (auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ObjectMvp"))
     {
-        params_var->Set(shadow_map_->params());
+        mvp_var->SetBufferRange(shadow_map_->object_mvp_buffer(), 0, k_shadow_mvp_bytes);
     }
 
     ctx->SetRenderTargets(0, nullptr, dsv, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -232,10 +242,11 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                               Diligent::SET_VERTEX_BUFFERS_FLAG_NONE);
 
-        // 复用主路径的槽偏移：世界矩阵与主 pass **同源**，不会出现"阴影和几何错位"。
-        const std::size_t block = i / k_draw_item_slots_per_block;
-        const std::size_t slot = i % k_draw_item_slots_per_block;
-        pipeline_->set_draw_item_offset(srb, 0, block, slot);
+        // 指向第 i 个物体的 MVP（`prepare_shadow_params` 已按同一顺序上传 ⇒ 索引对齐）。
+        if (auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ObjectMvp"))
+        {
+            mvp_var->SetBufferOffset(ShadowMap::object_mvp_offset(static_cast<std::uint32_t>(i)));
+        }
         ctx->CommitShaderResources(srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         if (item.geometry->indices != nullptr && item.geometry->indices->data_available())
@@ -718,7 +729,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     //   ① `ModernPipeline` 暴露槽缓冲访问口；② `ShadowMap::initialize()` 时用它把 `DrawItem` 绑上；
     //   ③ 或让 `set_draw_item_offset()` 接受外部 SRB 并确保先 `SetBuffer` 再 `SetBufferRange`。
     // 在修好之前**不调用**：宁可没有阴影，也不能"一开档就崩"。
-    static constexpr bool k_shadow_pass_enabled = false;
+    static constexpr bool k_shadow_pass_enabled = true;
     if (k_shadow_pass_enabled && shadow_map_ && shadow_map_->valid())
     {
         if (const auto* draw_items = input.draw_items; draw_items != nullptr && !draw_items->empty())
