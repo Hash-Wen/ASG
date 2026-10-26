@@ -5,6 +5,7 @@
 #include <asg/animation/animation.h> // v7 `V7.5`：Skeleton / SkeletonData
 #include <asg/animation/skinning.h> // `skin_matrices` / `append_joint_rows`
 #include <asg/app/view.h>
+#include <asg/backend/shadow_math.h> // v7 阴影 `S2b-2`：`shadow_view_proj()`
 #include <asg/io/logger.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/matrix_transform.h>
@@ -133,6 +134,129 @@ bool ModernPath::create()
     // 注意：IBL 烘焙**不在这里**做 —— 环境图挂在 `AmbientLight` 上，只有 `render_frame` 拿得到
     // view（见那里的 `bake_if_changed` 调用）。
     return true;
+}
+
+void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
+                                       const FrameInput& input)
+{
+    if (!shadow_map_ || !shadow_map_->valid() || input.context == nullptr)
+    {
+        return;
+    }
+
+    // 光**传播方向** = -(表面→光源)。`light_params[8..11]` = 表面→光源（见 light_params.h）。
+    asg::vec3 to_light{input.light_params[8], input.light_params[9], input.light_params[10]};
+    if (asg::length(to_light) < 1e-6f)
+    {
+        return; // 本帧没有有向光 ⇒ 不做阴影（留空，主 pass 也不会采样）
+    }
+    const asg::vec3 direction = asg::normalize(to_light) * -1.0f;
+
+    // 场景中心/半径：用各 draw item 的世界平移做近似（单级阴影图要覆盖整个可见场景）。
+    asg::vec3 center{0.0f, 0.0f, 0.0f};
+    std::size_t counted = 0;
+    for (const DrawGeometry& item : items)
+    {
+        center = center + asg::vec3{item.world.value[3][0], item.world.value[3][1], item.world.value[3][2]};
+        ++counted;
+    }
+    if (counted == 0)
+    {
+        return;
+    }
+    center = center * (1.0f / static_cast<float>(counted));
+
+    float radius = 1.0f;
+    for (const DrawGeometry& item : items)
+    {
+        const asg::vec3 offset{item.world.value[3][0] - center.x, item.world.value[3][1] - center.y,
+                               item.world.value[3][2] - center.z};
+        radius = std::max(radius, asg::length(offset) * 1.5f);
+    }
+
+    ShadowExtent extent;
+    extent.radius = radius;
+    const asg::mat4 vp = shadow_view_proj(direction, center, extent);
+
+    ShadowParams params;
+    std::memcpy(params.light_view_proj, &vp, sizeof(params.light_view_proj));
+    shadow_map_->update_params(input.context, params);
+}
+
+void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
+                                    const std::vector<DrawGeometry>& items)
+{
+    if (!shadow_map_ || !shadow_map_->valid() || ctx == nullptr)
+    {
+        return;
+    }
+    Diligent::IShaderResourceBinding* srb = shadow_map_->srb();
+    Diligent::ITextureView* dsv = shadow_map_->dsv();
+    if (srb == nullptr || dsv == nullptr)
+    {
+        return;
+    }
+
+    ctx->SetRenderTargets(0, nullptr, dsv, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->ClearDepthStencil(dsv, Diligent::CLEAR_DEPTH_FLAG, 1.0f, 0,
+                           Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    ctx->SetPipelineState(shadow_map_->pso());
+
+    const float size = static_cast<float>(shadow_map_->size());
+    Diligent::Viewport viewport{0.0f, 0.0f, size, size, 0.0f, 1.0f};
+    ctx->SetViewports(1, &viewport, 0, 0);
+    // 不设 scissor：本 DG 版本的 `IDeviceContext` 没有 `SetScissors`（主路径同样只设视口），
+    // 默认裁减矩形即整个靶。
+
+    for (std::size_t i = 0; i < items.size(); ++i)
+    {
+        const DrawGeometry& item = items[i];
+        if (item.geometry == nullptr || item.geometry->vertex_array == nullptr)
+        {
+            continue;
+        }
+        Diligent::IBuffer* vb = geometry_cache_->find_interleaved(*item.geometry);
+        if (vb == nullptr)
+        {
+            continue; // 本帧未准备（分帧额度挡住）⇒ 与主 pass 一致地跳过
+        }
+        const Diligent::Uint64 vb_offset = 0;
+        ctx->SetVertexBuffers(0, 1, &vb, &vb_offset,
+                              Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                              Diligent::SET_VERTEX_BUFFERS_FLAG_NONE);
+
+        // 复用主路径的槽偏移：世界矩阵与主 pass **同源**，不会出现"阴影和几何错位"。
+        const std::size_t block = i / k_draw_item_slots_per_block;
+        const std::size_t slot = i % k_draw_item_slots_per_block;
+        pipeline_->set_draw_item_offset(srb, 0, block, slot);
+        ctx->CommitShaderResources(srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+        if (item.geometry->indices != nullptr && item.geometry->indices->data_available())
+        {
+            Diligent::IBuffer* index_buffer = geometry_cache_->ensure_index(item.geometry->indices.get());
+            if (index_buffer == nullptr)
+            {
+                continue;
+            }
+            ctx->SetIndexBuffer(index_buffer, 0, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            Diligent::DrawIndexedAttribs attribs;
+            attribs.IndexType = item.geometry->indices->value_size() == sizeof(std::uint16_t)
+                                    ? Diligent::VT_UINT16
+                                    : Diligent::VT_UINT32;
+            attribs.NumIndices = static_cast<Diligent::Uint32>(item.geometry->indices->value_count());
+            ctx->DrawIndexed(attribs);
+        }
+        else
+        {
+            Diligent::DrawAttribs attribs;
+            attribs.NumVertices =
+                static_cast<Diligent::Uint32>(item.geometry->vertex_array->value_count());
+            ctx->Draw(attribs);
+        }
+    }
+
+    // 交还给主 pass：下一帧主 pass 自己会 SetRenderTargets，这里只需解绑深度靶。
+    ctx->SetRenderTargets(0, nullptr, nullptr, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 }
 
 void ModernPath::prepare_slot_data(const std::vector<DrawGeometry>& items, std::vector<DrawItemData>& out)
@@ -575,6 +699,25 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             {
                 break; // 写块失败（已报错）：停止后续块，避免引用未写入的槽
             }
+        }
+    }
+
+    // v7 阴影 `S2b-2`：第二趟（depth-only）把所有 draw item 画进阴影图。
+    // ⚠️ 目前放在主 pass **之后**（阴影图本帧不消费，下一帧才用）；`S3` 接入采样时会移到主 pass 之前。
+    // 判据锚点：默认档（`shadow_map_size == 0`）时 `shadow_map_` 为空 ⇒ 这里整段跳过 ⇒ 零扰动。
+    // ⚠️ 暂时**关闭**（`S2b-2` 未收口）：开启后 DG 在 `VerifyConstantBufferBinding()` 断言 ——
+    // 阴影 PSO 的 `DrawItem` 变量在本路径上没被正确绑定（`pipeline_->set_draw_item_offset()`
+    // 走的是管线自己的槽缓冲，而 `ShadowMap` 的 SRB 是独立创建的）。修法见 TODO：
+    //   ① `ModernPipeline` 暴露槽缓冲访问口；② `ShadowMap::initialize()` 时用它把 `DrawItem` 绑上；
+    //   ③ 或让 `set_draw_item_offset()` 接受外部 SRB 并确保先 `SetBuffer` 再 `SetBufferRange`。
+    // 在修好之前**不调用**：宁可没有阴影，也不能"一开档就崩"。
+    static constexpr bool k_shadow_pass_enabled = false;
+    if (k_shadow_pass_enabled && shadow_map_ && shadow_map_->valid())
+    {
+        if (const auto* draw_items = input.draw_items; draw_items != nullptr && !draw_items->empty())
+        {
+            prepare_shadow_params(*draw_items, input);
+            record_shadow_pass(input.context, *draw_items);
         }
     }
 

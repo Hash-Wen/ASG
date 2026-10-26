@@ -99,6 +99,11 @@ private:
     void prepare_gpu_cull(const std::vector<DrawGeometry>& items, const asg::mat4& view_proj);
     [[nodiscard]] const GpuCullData* gpu_cull_of(const InstancingNode* node) const;
 
+    // v7 阴影 `S2b-2`：算本帧的光视图投影并上传（帧级，一次）。
+    void prepare_shadow_params(const std::vector<DrawGeometry>& items, const FrameInput& input);
+    // 第二趟：把所有 draw item 画进阴影图（depth-only）。复用主路径的槽偏移 ⇒ 世界矩阵同源。
+    void record_shadow_pass(Diligent::IDeviceContext* ctx, const std::vector<DrawGeometry>& items);
+
     // v7 `V7.5` 蒙皮：每帧**帧首**（立即 context）算好关节矩阵并上传 SSBO。
     // 关节世界矩阵用**独立一趟**遍历收集（递归里的掩码剪枝会跳过"不可见但仍是关节"的节点）。
     void prepare_skinning(const View& view, const std::vector<DrawGeometry>& items);
