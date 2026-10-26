@@ -126,7 +126,18 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     ci.GraphicsPipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_LESS;
     ci.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_BACK;
 
-    LayoutElement layout[] = {{0, 0, 3, VT_FLOAT32, False}}; // ATTRIB0 = float3 位置
+    // ⚠️ 必须声明**与主路径完全相同**的元素表：DG 的 `InputLayout` 由元素表**推导步长**
+    //（= 各元素 offset + size 的最大值）。只写 `pos`（3 float）会推出步长 **12**，
+    // 而真实缓冲是 **52** ⇒ 顶点被读错位 ⇒ 阴影图里出现**放射状尖刺**（实测踩到）。
+    // 元素表与 `modern_pipeline.cpp` 的 `layout_elements` 一一对应，改那边必须同步改这里。
+    LayoutElement layout[] = {
+        {0, 0, 3, VT_FLOAT32, False}, // POSITION
+        {1, 0, 2, VT_FLOAT32, False}, // TEXCOORD
+        {2, 0, 3, VT_FLOAT32, False}, // COLOR
+        {3, 0, 3, VT_FLOAT32, False}, // NORMAL
+        {8, 0, 4, VT_UINT8, False},   // JOINTS_0（非归一化）
+        {9, 0, 4, VT_UINT8, True},    // WEIGHTS_0（UNORM8）
+    };
     ci.GraphicsPipeline.InputLayout.LayoutElements = layout;
     ci.GraphicsPipeline.InputLayout.NumElements = _countof(layout);
 
