@@ -148,6 +148,55 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     return valid();
 }
 
+bool ShadowMap::read_depth(IDeviceContext* context, std::vector<float>& out)
+{
+    if (context == nullptr || texture_ == nullptr || mvp_buffer_device_ == nullptr || size_ == 0u)
+    {
+        return false;
+    }
+
+    TextureDesc staging_desc;
+    staging_desc.Name = "asg.shadow.readback";
+    staging_desc.Type = RESOURCE_DIM_TEX_2D;
+    staging_desc.Width = size_;
+    staging_desc.Height = size_;
+    staging_desc.MipLevels = 1;
+    staging_desc.Format = TEX_FORMAT_D32_FLOAT;
+    staging_desc.Usage = USAGE_STAGING;
+    staging_desc.CPUAccessFlags = CPU_ACCESS_READ;
+    RefCntAutoPtr<ITexture> staging;
+    mvp_buffer_device_->CreateTexture(staging_desc, nullptr, &staging);
+    if (staging == nullptr)
+    {
+        return false;
+    }
+
+    CopyTextureAttribs copy;
+    copy.pSrcTexture = texture_;
+    copy.pDstTexture = staging;
+    copy.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    copy.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+    context->CopyTexture(copy);
+    context->WaitForIdle();
+
+    MappedTextureSubresource mapped;
+    context->MapTextureSubresource(staging, 0, 0, MAP_READ, MAP_FLAG_NONE, nullptr, mapped);
+    if (mapped.pData == nullptr)
+    {
+        return false;
+    }
+    out.resize(static_cast<std::size_t>(size_) * size_);
+    const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+    for (std::uint32_t row = 0; row < size_; ++row)
+    {
+        std::memcpy(out.data() + static_cast<std::size_t>(row) * size_,
+                    base + static_cast<std::size_t>(row) * mapped.Stride,
+                    static_cast<std::size_t>(size_) * sizeof(float));
+    }
+    context->UnmapTextureSubresource(staging, 0, 0);
+    return true;
+}
+
 void ShadowMap::update_object_mvp(IDeviceContext* context, const float* mvps, std::uint32_t count)
 {
     if (context == nullptr || mvp_buffer_ == nullptr || mvps == nullptr || count == 0u)

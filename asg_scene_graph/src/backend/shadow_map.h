@@ -55,6 +55,10 @@ public:
         return index * k_shadow_mvp_bytes;
     }
 
+    // 读回深度图（调试/判据用）：`out` 为 `size*size` 个深度值（D32）。
+    // 走 staging 纹理 + `CopyTexture`，会 `WaitForIdle` ⇒ **仅调试路径调用**。
+    bool read_depth(Diligent::IDeviceContext* context, std::vector<float>& out);
+
     // 上传本帧的逐物体 MVP（`count` 个 `mat4`，列主序）。容量不足时自动扩容。
     void update_object_mvp(Diligent::IDeviceContext* context, const float* mvps,
                            std::uint32_t count);

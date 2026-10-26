@@ -136,6 +136,58 @@ bool ModernPath::create()
     return true;
 }
 
+namespace
+{
+// 调试用：把深度图写成 24 位 BMP（近 = 白、远 = 黑；背景 1.0 会是纯黑，便于一眼看出"有没有几何"）。
+// 为什么是 BMP：无第三方依赖、Windows 双击可看；它只是**调试产物**，不进产物链。
+bool dump_depth_bmp(const char* path, const std::vector<float>& depth, std::uint32_t size)
+{
+    std::FILE* file = std::fopen(path, "wb");
+    if (file == nullptr)
+    {
+        return false;
+    }
+    const std::uint32_t row_bytes = size * 3u;
+    const std::uint32_t padding = (4u - (row_bytes % 4u)) % 4u;
+    const std::uint32_t pixel_bytes = (row_bytes + padding) * size;
+    const std::uint32_t file_size = 54u + pixel_bytes;
+
+    std::uint8_t header[54] = {};
+    header[0] = 'B';
+    header[1] = 'M';
+    std::memcpy(header + 2, &file_size, 4);
+    const std::uint32_t offset = 54u;
+    std::memcpy(header + 10, &offset, 4);
+    const std::uint32_t dib = 40u;
+    std::memcpy(header + 14, &dib, 4);
+    std::memcpy(header + 18, &size, 4);
+    std::memcpy(header + 22, &size, 4);
+    const std::uint16_t planes = 1;
+    std::memcpy(header + 26, &planes, 2);
+    const std::uint16_t bits = 24;
+    std::memcpy(header + 28, &bits, 2);
+    std::fwrite(header, 1, sizeof(header), file);
+
+    std::vector<std::uint8_t> row(row_bytes + padding, 0u);
+    for (std::uint32_t y = 0; y < size; ++y)
+    {
+        const std::uint32_t src_y = size - 1u - y; // BMP 行序自下而上
+        for (std::uint32_t x = 0; x < size; ++x)
+        {
+            const float d = depth[static_cast<std::size_t>(src_y) * size + x];
+            const float clamped = (d < 0.0f) ? 0.0f : (d > 1.0f ? 1.0f : d);
+            const std::uint8_t gray = static_cast<std::uint8_t>((1.0f - clamped) * 255.0f);
+            row[x * 3u + 0u] = gray;
+            row[x * 3u + 1u] = gray;
+            row[x * 3u + 2u] = gray;
+        }
+        std::fwrite(row.data(), 1, row.size(), file);
+    }
+    std::fclose(file);
+    return true;
+}
+} // namespace
+
 void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
                                        const FrameInput& input)
 {
@@ -166,13 +218,47 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     }
     center = center * (1.0f / static_cast<float>(counted));
 
-    float radius = 1.0f;
+    // 半径**不能**钳到 1.0：小模型（如 ToyCar，整体半径 ~0.05）会被缩成一个点，
+    // 阴影图看着"空白"（实测非背景像素仅 0.09%）。这里按"到中心的最大距离 × 1.5"取，
+    // 再留一个极小的下限防止单物体场景退化成 0。
+    float radius = 0.01f;
     for (const DrawGeometry& item : items)
     {
+        if (item.geometry == nullptr)
+        {
+            continue;
+        }
+        // ① 几何自身半径（局部空间 AABB 到原点最远距离，按 Geometry* 缓存一次）
+        float local_radius = 0.0f;
+        if (const auto found = shadow_geometry_radius_.find(item.geometry);
+            found != shadow_geometry_radius_.end())
+        {
+            local_radius = found->second;
+        }
+        else
+        {
+            if (const auto positions = item.geometry->vertex_array.cast<asg::Vec3Array>();
+                positions != nullptr)
+            {
+                for (std::size_t v = 0; v < positions->size(); ++v)
+                {
+                    const asg::vec3 p = (*positions)[v];
+                    local_radius = std::max(local_radius, asg::length(p));
+                }
+            }
+            shadow_geometry_radius_.emplace(item.geometry, local_radius);
+        }
+        // ② 世界缩放：取三个基向量长度的最大值
+        const float sx = asg::length(asg::vec3{item.world.value[0][0], item.world.value[0][1], item.world.value[0][2]});
+        const float sy = asg::length(asg::vec3{item.world.value[1][0], item.world.value[1][1], item.world.value[1][2]});
+        const float sz = asg::length(asg::vec3{item.world.value[2][0], item.world.value[2][1], item.world.value[2][2]});
+        const float world_radius = local_radius * std::max(sx, std::max(sy, sz));
+        // ③ 到中心的世界距离 + 自身半径
         const asg::vec3 offset{item.world.value[3][0] - center.x, item.world.value[3][1] - center.y,
                                item.world.value[3][2] - center.z};
-        radius = std::max(radius, asg::length(offset) * 1.5f);
+        radius = std::max(radius, asg::length(offset) + world_radius);
     }
+    radius *= 1.05f; // 一点余量，避免贴边裁剪
 
     ShadowExtent extent;
     extent.radius = radius;
@@ -736,6 +822,17 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         {
             prepare_shadow_params(*draw_items, input);
             record_shadow_pass(input.context, *draw_items);
+
+            // 调试：`ASG_SHADOW_DUMP=<path.bmp>` 导出阴影图（近=白）。只影响调试，不影响产物。
+            if (const char* dump = std::getenv("ASG_SHADOW_DUMP"); dump != nullptr && *dump != '\0')
+            {
+                std::vector<float> depth;
+                if (shadow_map_->read_depth(input.context, depth))
+                {
+                    dump_depth_bmp(dump, depth, shadow_map_->size());
+                    asg::info("[shadow][{}] dumped to {}", bench_label_, dump);
+                }
+            }
         }
     }
 

@@ -151,6 +151,9 @@ private:
     // 生命周期归本路径；设备指针来自 `DgContext`（同其它缓存）。
     std::unique_ptr<ShadowMap> shadow_map_;
     std::uint32_t shadow_map_size_ = 0;
+    // 逐几何的**局部包围半径**（首次按顶点数组算 AABB，之后复用）。
+    // 只用世界平移估半径会让"所有物体都堆在原点"的小模型退化成 0 ⇒ 阴影图全白。
+    std::map<const Geometry*, float> shadow_geometry_radius_;
     // IBL 专用采样器（linear + clamp + 三线性 mip，= 管线的默认采样器）。**主线程 create() 里取**
     // 并存指针：录制期直接复用，避免在 worker 上触发采样器缓存的首次写入（见 sampler() 缓存语义）。
     // 不能复用材质采样器：材质可能是 repeat，而 cube/LUT 必须 clamp（否则环境边缘出现接缝）。
