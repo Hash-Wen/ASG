@@ -116,6 +116,7 @@ add_library(asg SHARED
     backend/texture_cache.cpp
     backend/ibl_cache.cpp
     backend/geometry_cache_modern.cpp
+    backend/shadow_map.cpp
     backend/modern_pipeline.cpp
     backend/shader_loader.cpp
     backend/compute_pass.cpp
