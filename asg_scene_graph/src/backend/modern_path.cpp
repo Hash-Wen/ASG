@@ -55,7 +55,8 @@ ModernPath::ModernPath(const DgContext& dg_context) :
     target_desc_(dg_context.target_desc),
     context_(dg_context.context),
     prep_pool_(dg_context.prep_pool),
-    upload_budget_per_frame_(dg_context.upload_budget_per_frame)
+    upload_budget_per_frame_(dg_context.upload_budget_per_frame),
+    shadow_map_size_(dg_context.shadow_map_size)
 {
     bench_ = dg_context.bench; // v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -108,6 +109,26 @@ bool ModernPath::create()
     // IBL 采样器：管线默认采样器即 linear + clamp + 三线性 mip（sampler_util.h），正是 cube/LUT
     // 所需。**在主线程这里取一次**并存指针：录制期（含 worker）直接复用，不碰采样器缓存。
     ibl_sampler_ = pipeline_->sampler(nullptr);
+
+    // v7 阴影 `S2b`：按档位建**可采样深度靶 + depth-only PSO**（`ShadowMap`）。
+    // `shadow_map_size_ == 0`（默认）⇒ 不建任何资源 ⇒ 既有场景零扰动（构造性）。
+    // 这三件的可用性已由 `asg_verification/shadow_probe` 在三端实测（P1/P2/P3）。
+    if (shadow_map_size_ > 0)
+    {
+        auto map = std::make_unique<ShadowMap>();
+        if (map->initialize(device_, shadow_map_size_))
+        {
+            shadow_map_ = std::move(map);
+            asg::info("[shadow][{}] map {} created", bench_label_, shadow_map_size_);
+        }
+        else
+        {
+            // 建不出来就**整档关闭** —— 不要带着半个阴影图继续跑（那会静默画错）。
+            asg::warn("[shadow][{}] map {} create failed — shadows disabled", bench_label_,
+                      shadow_map_size_);
+            shadow_map_size_ = 0;
+        }
+    }
 
     // 注意：IBL 烘焙**不在这里**做 —— 环境图挂在 `AmbientLight` 上，只有 `render_frame` 拿得到
     // view（见那里的 `bake_if_changed` 调用）。

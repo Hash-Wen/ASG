@@ -115,6 +115,10 @@ struct DgContext
     // 消费方 = 现代路径的预热段；**GL 路径显式忽略**（理由见 `render_settings.h` 的语义说明）。
     std::uint32_t upload_budget_per_frame = 0;
 
+    // v7 阴影：阴影图边长（`RenderSettings::shadow_map_size`；`0` = 关闭 = 现状）。
+    // 消费方 = 现代路径的 `create()`（建 `ShadowMap`）；默认 0 ⇒ 不建任何资源。
+    std::uint32_t shadow_map_size = 0;
+
     // v7 `V7.2`：**GPU 剔除**（`RenderSettings::gpu_cull`；`false` = 关闭 = 现状）。
     // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。
     // 消费方 = `ModernPath` **与** `GlCompatPath`（v7 `M3` 起 GL 也真剔除）。

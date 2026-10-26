@@ -249,6 +249,9 @@ struct RenderEngine::Impl
     // 下发时机同 `upload_budget_per_frame_`：`initialize*` 早于 `create_*` ⇒ 装配 DgContext 时读到生效值。
     bool gpu_cull_ = false;
 
+    // v7 阴影：阴影图边长（0 = 关闭）。下发时机同 `gpu_cull_`（initialize* 早于 create_*）。
+    std::uint32_t shadow_map_size_ = 0;
+
 
     // v7 `C20`：**生效**的每帧 bench 统计开关（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。
     bool bench_ = false;
@@ -689,6 +692,7 @@ struct RenderEngine::Impl
         dg_context.upload_budget_per_frame = upload_budget_per_frame_;
         // v7 `V7.2`：GPU 剔除（路径构造期抄走；GL 路径不采纳）。
         dg_context.gpu_cull = gpu_cull_;
+        dg_context.shadow_map_size = shadow_map_size_;
         dg_context.bench = bench_;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
@@ -789,6 +793,7 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
+    impl_->shadow_map_size_ = settings_block.shadow_map_size;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;
@@ -914,6 +919,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->upload_budget_per_frame_ = settings_block.upload_budget_per_frame;
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
+    impl_->shadow_map_size_ = settings_block.shadow_map_size;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;
