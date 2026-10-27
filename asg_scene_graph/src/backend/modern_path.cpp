@@ -125,8 +125,7 @@ bool ModernPath::create()
             shadow_map_ = std::move(map);
             // 把帧级资源交给管线：之后新建的材质 SRB 会自动绑上（必须在任何 SRB 之前）。
             pipeline_->set_shadow_resources(shadow_map_->srv(), shadow_map_->comparison_sampler(),
-                                           shadow_map_->frame_params(),
-                                           shadow_map_->linear_sampler());
+                                           shadow_map_->matrix_params(), shadow_map_->frame_params());
             asg::info("[shadow][{}] map {} created", bench_label_, shadow_map_size_);
         }
         else

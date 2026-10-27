@@ -29,8 +29,10 @@ namespace asg
 namespace backend
 {
 
-// 每个物体一个 `mat4`（列主序）。
-inline constexpr std::uint32_t k_shadow_mvp_bytes = 64u;
+// 每个物体一个 `mat4`（列主序），但**按 256 字节步长排布**：
+// D3D11 要求常量缓冲的逐 draw 偏移 **256 字节对齐**（`SetBufferOffset(64)` 直接断言），
+// 四端取交集只能这样。代价 = 每个 draw 多 192B 常量内存（可忽略）。
+inline constexpr std::uint32_t k_shadow_mvp_bytes = 256u;
 
 class ShadowMap
 {
@@ -60,14 +62,16 @@ public:
     bool read_depth(Diligent::IDeviceContext* context, std::vector<float>& out);
 
     // 主 pass 采样用的帧级资源（v7 S3）：光视图投影 + 阴影参数 + 比较采样器。
-    [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return frame_buffer_.RawPtr(); }
-    [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
-    // **非比较**采样器：只给调试可视化用（`SampleLevel` 读原始深度）。
-    // 为什么必须单独一个：比较采样器配 `SampleLevel` 在部分后端是未定义行为。
-    [[nodiscard]] Diligent::ISampler* linear_sampler() const noexcept
+    // ⚠️ **两块独立缓冲**（矩阵 64B / 参数 16B），不用"一块缓冲 + 区间"：
+    // D3D11 要求常量缓冲的绑定偏移 **256 字节对齐**，`SetBufferRange(buf, 64, 16)` 在 D3D11 上
+    // 触发 `VerifyConstantBufferBinding` 断言（实测）。两块各自的偏移恒为 0 ⇒ 四端一致。
+    [[nodiscard]] Diligent::IBuffer* matrix_params() const noexcept
     {
-        return linear_sampler_.RawPtr();
+        return matrix_buffer_.RawPtr();
     }
+    [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return params_buffer_.RawPtr(); }
+    [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
+
     void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj);
 
     // 把阴影图**显式**转到 `SHADER_RESOURCE`（主 pass 采样前调用）。
@@ -88,9 +92,9 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> frame_buffer_;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> matrix_buffer_; // 64B：光视图投影
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> params_buffer_; // 16B：texel / bias / enabled / debug
     Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;
-    Diligent::RefCntAutoPtr<Diligent::ISampler> linear_sampler_; // 调试用（读原始深度）
     Diligent::IRenderDevice* mvp_buffer_device_ = nullptr; // 扩容时重建用（非所有权）
     std::uint32_t capacity_ = 0;
 };

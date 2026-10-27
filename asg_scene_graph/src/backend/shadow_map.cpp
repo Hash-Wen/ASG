@@ -101,19 +101,23 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         return false;
     }
 
-    // 主 pass 采样用的帧级参数：`float4x4 light_vp` + `float4 (texel, bias, enabled, 0)` = 80B。
-    BufferDesc frame_bd;
-    frame_bd.Name = "asg.shadow.frame";
-    frame_bd.Size = 80u;
-    // 用 DEFAULT + UpdateBuffer，而不是 DYNAMIC + Map(DISCARD)：
-    // DYNAMIC 缓冲每帧 Map(DISCARD) 会换新分配，而 SRB 里的变量绑定仍指向**旧分配**
-    // ⇒ PS 读到的是垃圾（表现为"阴影系数恒 0"）。DEFAULT + UpdateBuffer 不换分配，
-    // 绑定始终有效（四端可用性由 upload_probe 的 P9 实证）。
-    frame_bd.Usage = USAGE_DEFAULT;
-    frame_bd.BindFlags = BIND_UNIFORM_BUFFER;
-    // DEFAULT 用法**不允许** CPU 访问标志（DG 校验：static/default buffers can't have CPU access flags）。
-    device->CreateBuffer(frame_bd, nullptr, &frame_buffer_);
-    if (frame_buffer_ == nullptr)
+    // 主 pass 采样用的两块帧级常量：矩阵 64B + 参数 16B（**分开建**，理由见头文件）。
+    // 用 DEFAULT + UpdateBuffer 而不是 DYNAMIC + Map(DISCARD)：后者每帧换新分配，
+    // 而 SRB 里的绑定仍指向旧分配 ⇒ PS 读到垃圾。DEFAULT 用法不能带 CPU 访问标志。
+    BufferDesc matrix_bd;
+    matrix_bd.Name = "asg.shadow.matrix";
+    matrix_bd.Size = 64u;
+    matrix_bd.Usage = USAGE_DEFAULT;
+    matrix_bd.BindFlags = BIND_UNIFORM_BUFFER;
+    device->CreateBuffer(matrix_bd, nullptr, &matrix_buffer_);
+
+    BufferDesc params_bd;
+    params_bd.Name = "asg.shadow.params_frame";
+    params_bd.Size = 32u; // 2 × float4：参数 + 深度换算（GL 的 NDC z 是 [-1,1]）
+    params_bd.Usage = USAGE_DEFAULT;
+    params_bd.BindFlags = BIND_UNIFORM_BUFFER;
+    device->CreateBuffer(params_bd, nullptr, &params_buffer_);
+    if (matrix_buffer_ == nullptr || params_buffer_ == nullptr)
     {
         return false;
     }
@@ -129,23 +133,6 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     cmp_desc.ComparisonFunc = COMPARISON_FUNC_LESS_EQUAL;
     device->CreateSampler(cmp_desc, &cmp_sampler_);
     if (!cmp_sampler_)
-    {
-        return false;
-    }
-
-    // 非比较采样器（调试可视化用）：与上面同参数，但**不带 ComparisonFunc**。
-    // ⚠️ 比较采样器配 `SampleLevel` 在部分后端是未定义行为 ⇒ 读原始深度必须用它。
-    SamplerDesc linear_desc;
-    // ⚠️ **点采样**：深度格式（D32_FLOAT）在很多后端**不支持线性过滤**（Vulkan 需要
-    // SAMPLED_IMAGE_FILTER_LINEAR 特性），用 LINEAR 采样会返回 0（实测：整片 tex=0）。
-    linear_desc.MinFilter = FILTER_TYPE_POINT;
-    linear_desc.MagFilter = FILTER_TYPE_POINT;
-    linear_desc.MipFilter = FILTER_TYPE_POINT;
-    linear_desc.AddressU = TEXTURE_ADDRESS_CLAMP;
-    linear_desc.AddressV = TEXTURE_ADDRESS_CLAMP;
-    linear_desc.AddressW = TEXTURE_ADDRESS_CLAMP;
-    device->CreateSampler(linear_desc, &linear_sampler_);
-    if (!linear_sampler_)
     {
         return false;
     }
@@ -211,12 +198,26 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
 
 void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_view_proj)
 {
-    if (context == nullptr || frame_buffer_ == nullptr || light_view_proj == nullptr)
+    if (context == nullptr || matrix_buffer_ == nullptr || params_buffer_ == nullptr
+        || light_view_proj == nullptr)
     {
         return;
     }
-    float values[20] = {};
-    std::memcpy(values, light_view_proj, 16u * sizeof(float));
+    // 矩阵单独一块（64B）：直接原样上传列主序 16 个 float。
+    // 哨兵模式（`ASG_SHADOW_SENTINEL`）：整块填常数，验证 shader 读的确实是这块缓冲。
+    float matrix_values[16] = {};
+    std::memcpy(matrix_values, light_view_proj, sizeof(matrix_values));
+    if (std::getenv("ASG_SHADOW_SENTINEL") != nullptr)
+    {
+        for (float& value : matrix_values)
+        {
+            value = 0.125f;
+        }
+    }
+    context->UpdateBuffer(matrix_buffer_, 0, sizeof(matrix_values), matrix_values,
+                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+
+    float values[24] = {};
     const float size_f = static_cast<float>(size_ > 0u ? size_ : 1u);
     values[16] = 1.0f / size_f;                     // texel 尺寸（UV 空间）
     values[17] = 1.5f / size_f;                     // 深度偏移（随分辨率缩放；S3 后续做敏感性扫描）
@@ -241,7 +242,14 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
             values[i] = 0.125f;
         }
     }
-    context->UpdateBuffer(frame_buffer_, 0, sizeof(values), values,
+    // GL 的 NDC z ∈ [-1,1]，深度缓冲存的是 (z+1)/2 ⇒ 采样侧要把 ref 做同样换算。
+    // 其它后端（D3D11 / D3D12 / VK）的深度本身就是 [0,1]。
+    const bool is_gl = mvp_buffer_device_ != nullptr
+                       && mvp_buffer_device_->GetDeviceInfo().IsGLDevice();
+    values[20] = is_gl ? 0.5f : 1.0f; // z_scale
+    values[21] = is_gl ? 0.5f : 0.0f; // z_offset
+
+    context->UpdateBuffer(params_buffer_, 0, 8u * sizeof(float), values + 16,
                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 }
 
@@ -349,7 +357,13 @@ void ShadowMap::update_object_mvp(IDeviceContext* context, const float* mvps, st
     {
         return;
     }
-    std::memcpy(mapped, mvps, static_cast<std::size_t>(count) * k_shadow_mvp_bytes);
+    // 源是**紧凑**的 16 float/物体（64B）；目标是**按 256B 步长**的槽（D3D11 偏移对齐要求）。
+    const auto* src = reinterpret_cast<const std::uint8_t*>(mvps);
+    auto* dst = static_cast<std::uint8_t*>(mapped);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        std::memcpy(dst + static_cast<std::size_t>(i) * k_shadow_mvp_bytes, src + i * 64u, 64u);
+    }
     context->UnmapBuffer(mvp_buffer_, MAP_WRITE);
 }
 

@@ -189,7 +189,7 @@ public:
     // v7 阴影 `S3`：主 pass 的帧级资源（阴影图 SRV / 比较采样器 / ShadowFrame cbuffer）。
     // 传 nullptr ⇒ 不绑（关闭档；shader 里 `enabled=0` 也保证恒等）。
     void set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,
-                              Diligent::IBuffer* frame, Diligent::ISampler* linear);
+                              Diligent::IBuffer* matrix, Diligent::IBuffer* params);
 
     // 把 SRB 的 DrawItem 变量指向 (path, block, slot)。跨块时重绑缓冲 + 重设范围，块内只改动态偏移
     //（DrawItem 是 DYNAMIC 变量，允许逐 draw 改绑定，不需重建 SRB）。
@@ -232,8 +232,8 @@ private:
     // 每路径一块 per-draw 槽缓冲。
     Diligent::ITextureView* shadow_srv_ = nullptr;      // v7 阴影 S3（非所有权）
     Diligent::ISampler* shadow_sampler_ = nullptr;
-    Diligent::IBuffer* shadow_frame_ = nullptr;
-    Diligent::ISampler* shadow_linear_ = nullptr; // 调试可视化用（读原始深度）
+    Diligent::IBuffer* shadow_matrix_ = nullptr;
+    Diligent::IBuffer* shadow_params_ = nullptr;
 
     Diligent::IRenderDevice* device_ = nullptr;
     RenderTargetDesc target_desc_{};

@@ -822,6 +822,74 @@ asg::ref_ptr<asg::Geometry> make_backface_quad(bool front_facing_from_above)
 //    `PBR_PSOKey` 里 `double_sided` 维度丢失 ⇒ 全是双面 PSO），四端会**一起**退回"双面"画面
 //    ⇒ 跨端依旧一致、门禁全绿、**一条告警都没有**。本场景是唯一能抓住这种「共同静默失效」的判据。
 //    （`backlog.md` P2-7 的"遗留（可选）"、`planning/target_format_mapping.md` §3.12 均登记了这条缺口。）
+// ---------------------------------------------------------------------------
+// 场景：**阴影**（`docs/planning/shadows.md` §6 的判据场景）
+// ---------------------------------------------------------------------------
+// 一块**地板** + 一块**悬空面片** + 一盏**斜射有向光**。
+//
+// 为什么必须专用场景：阴影要"投在东西上"才看得见。现有场景（`toycar` 等）的地面远大于
+// 阴影图的正交视锥（视锥按场景包围球收紧）⇒ 地面像素全部落在 `uv ∉ [0,1]`，走"视锥外视为受光"
+// 的早退分支 ⇒ **肉眼一条影子都看不到**（实测），尽管阴影链路已经在工作。
+//
+// 几何刻意都取**水平四边形**：悬空片投在地板上的影子是**矩形**、位置可解析预测
+// ⇒ 既能肉眼判断"影子在不在、方向对不对"，将来接 CPU oracle 时也能算出每个像素的期望值。
+asg::ref_ptr<asg::Geometry> make_shadow_quad(float half, const asg::vec3& color)
+{
+    auto vertices = asg::Vec3Array::create({asg::vec3{-half, 0.0f, -half}, asg::vec3{half, 0.0f, -half},
+                                            asg::vec3{half, 0.0f, half}, asg::vec3{-half, 0.0f, half}});
+    auto normals = asg::Vec3Array::create(4u);
+    for (auto& normal : *normals)
+    {
+        normal = asg::vec3{0.0f, 1.0f, 0.0f}; // 朝上 ⇒ 从上方受光
+    }
+    auto texcoords = asg::Vec2Array::create(
+        {asg::vec2{0.0f, 0.0f}, asg::vec2{1.0f, 0.0f}, asg::vec2{1.0f, 1.0f}, asg::vec2{0.0f, 1.0f}});
+    // 绕序取反序 ⇒ 几何法线朝 +Y（与上面折入的着色法线一致）
+    auto indices = asg::UShortArray::create({0u, 2u, 1u, 0u, 3u, 2u});
+
+    auto geometry = asg::Geometry::create();
+    geometry->vertex_array = vertices;
+    geometry->normal_array = normals;
+    geometry->tex_coord_array = texcoords;
+    geometry->indices = indices;
+
+    auto material = asg::Material::create();
+    material->base_color_factor = asg::vec4{color.x, color.y, color.z, 1.0f};
+    material->metallic_factor = 0.0f; // 电介质（同其它程序化几何的理由）
+    material->double_sided = true;    // 相机可能从下方掠过，避免整块消失
+    geometry->material = material;
+    return geometry;
+}
+
+SceneSetup build_shadow(float aspect)
+{
+    auto root = asg::Group::create();
+
+    // 地板：半宽 2（4×4），y = 0，灰白 ⇒ 影子的明暗对比明显
+    auto floor = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 0.0f, 0.0f}));
+    floor->add_child(make_shadow_quad(2.0f, asg::vec3{0.8f, 0.8f, 0.8f}));
+    root->add_child(floor);
+
+    // 悬空遮挡片：半宽 0.5，抬到 y = 1.0 ⇒ 影子落在地板中央（光斜射 ⇒ 影子略偏移）
+    auto occluder = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}));
+    occluder->add_child(make_shadow_quad(0.5f, asg::vec3{0.9f, 0.3f, 0.3f}));
+    root->add_child(occluder);
+
+    SceneSetup setup;
+    setup.scene = root;
+
+    // 唯一光源：斜射有向光（方向朝下、带水平分量 ⇒ 影子会偏出去，方向对不对一眼可辨）
+    auto light = asg::DirectionalLight::create();
+    light->color = asg::vec3{1.0f, 1.0f, 1.0f};
+    light->intensity = 1.0f;
+    light->direction = asg::normalize(asg::vec3{0.35f, -1.0f, 0.25f});
+    light->cast_shadow = true;
+    setup.extra_lights.push_back(light);
+
+    setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.5f, 0.0f}, 6.0f, aspect, &setup);
+    return setup;
+}
+
 SceneSetup build_backface(float aspect, bool double_sided)
 {
     auto root = asg::Group::create();
@@ -1759,6 +1827,12 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     if (opts.scene == "materials")
     {
         out = build_materials(aspect);
+        return true;
+    }
+    if (opts.scene == "shadow")
+    {
+        // v7 阴影判据场景：地板 + 悬空片 + 斜射有向光（配 `--shadow-map N` 使用）。
+        out = build_shadow(aspect);
         return true;
     }
     if (opts.scene == "bins" || opts.scene == "bins_swap")

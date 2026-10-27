@@ -410,9 +410,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, "AsgShadowMatrix", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "AsgShadowParams", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_sampler", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
-        // 调试可视化专用（`SampleLevel` 读原始深度；比较采样器不能用于 `SampleLevel`）。
-        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_linear", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map_sampler", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         // v5 G2 收尾：多光源数组（帧粒度，同 LightParams）。**容忍缺失**（用户 PS 可以不声明它）。
@@ -972,7 +971,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         {
             var->Set(shadow_srv_);
         }
-        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_sampler"))
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_map_sampler"))
         {
             var->Set(shadow_sampler_);
         }
@@ -980,17 +979,13 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         // 这样 shader 侧每个 cbuffer 只含一种对齐单位，避免打包歧义（实测 80B 混排读取不符）。
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "AsgShadowMatrix"))
         {
-            var->SetBufferRange(shadow_frame_, 0, 64);
+            var->Set(shadow_matrix_);
         }
         if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "AsgShadowParams"))
         {
-            var->SetBufferRange(shadow_frame_, 64, 16);
+            var->Set(shadow_params_);
         }
-        // 调试可视化用（`SampleLevel` 读原始深度）。生产分支不读它，但**必须绑**（DG 要求）。
-        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_linear"))
-        {
-            var->Set(shadow_linear_);
-        }
+
     }
 
     auto* light_var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params);
@@ -1265,14 +1260,14 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
 }
 
 void ModernPipeline::set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,
-                                          Diligent::IBuffer* frame, Diligent::ISampler* linear)
+                                          Diligent::IBuffer* matrix, Diligent::IBuffer* params)
 {
     // 只记录指针：真正绑定发生在**之后新建的**材质 SRB 上（见 `material_srb`）。
     // ⇒ 必须在建任何 SRB 之前调用（`ModernPath::create()` 时机即可）。
     shadow_srv_ = srv;
     shadow_sampler_ = sampler;
-    shadow_frame_ = frame;
-    shadow_linear_ = linear;
+    shadow_matrix_ = matrix;
+    shadow_params_ = params;
 }
 
 } // namespace backend
