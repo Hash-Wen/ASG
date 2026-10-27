@@ -225,3 +225,38 @@
 ### 已知问题 2：gpu_msaa_diff_toycar 1 像素差
 
 VK vs D3D12 在 MSAA 4× 下有 1 个像素 max=5 的差（既有问题，用"摘掉阴影衰减"的 shader 对照验证过与本功能无关）。
+## 12. 待办（**backlog**，等有需求再做）
+
+> 记录时间：2026-10-27。以下两项都**不属于缺陷**：功能与判据已闭环，纯属"锦上添花"。
+
+### 12-1 GL 端一条 stub 日志噪音（优先级低）
+
+现象：GL 启动渲染时会打印
+
+```
+ERROR: [dg] Unable to find function stub for g_shadow_map.SampleCmpLevelZero(3 args). GLSL object type: sampler2D
+```
+
+- **不影响渲染**（实际编译产物走 `asg_shadow_cmp` 的手写比较分支，GL 与 VK 差异 max=74 / 0.01% 像素）；
+- 成因：DG 的 HLSL→GLSL 转换器**对函数体内的 `#if` 条件编译不生效**，`#else` 里那句 `SampleCmpLevelZero` 也会被扫到；
+- 彻底消除的做法：把"硬件比较 / 手写比较"做成**两个 shader 文件**（源级分叉，由加载器按后端选），
+  代价是 `record.hlsl` 要拆/复制一份，维护成本上升 ⇒ 暂不做。
+
+### 12-2 影子边缘偏硬（优先级低，属观感）
+
+- 现状：3×3 PCF + 2048 图 + 紧贴场景的正交视锥 ⇒ 边缘几乎无过渡；
+- 可选做法：
+  1. 3×3 → **5×5 / 12~16 tap 泊松盘**（每像素多 7~16 次比较采样）；
+  2. 视锥半径 ×1.5（同样 tap 数下更软，代价是有效分辨率下降）；
+  3. 加 `--shadow-soft` 之类的显式开关，默认保持当前硬边（零扰动）；
+- 触发条件：等出现"PCSS / 软阴影"的实际需求，或某个场景观感明显不达标时再动。
+
+### 12-3 日常门禁口径（已固化，供查阅）
+
+```powershell
+ctest --test-dir .build -C Debug -L fast    # 16 条，约 100 秒：结构性判据
+ctest --test-dir .build -C Debug -L gpu     # 全量（138 条），提交前跑
+```
+
+`fast` 覆盖：ABI 逐位对拍（t1×5）、阴影生效性/跨端一致/元断言（shadow×6）、双面语义（backface×2）、unlit（×3）、io。
+**不含** perf 档与 `rg_*`（并行跑偶发，会给假信号）。
