@@ -60,7 +60,7 @@ read(A) → write(B) → read(C)
 | **R1** | ~~**蒙皮写出**（`skins[]` + `JOINTS_0/WEIGHTS_0`）~~ ✅ **已完成** | CesiumMan 往返后**仍能蒙皮**（复用 `gpu_skin_bind_pose` / `gpu_skin_animates`） |
 | **R2** | ~~**`matrix` → TRS**~~ ✅ **已完成**（分解 + 重新组合比对，超容差才退回 `matrix`，`gltf_builder_scene.cpp:66-127`） | 往返后**动画仍可驱动** |
 | **R3** | ~~**warn 归零**~~ ✅ **已完成（2026-10-27）**：`tests/io/roundtrip_warn_test.cpp` 两条用例 —— ①全部资产往返**零未归类告警**；②自造探针场景**确实触发**三条规范边界告警并命中白名单（证明白名单不是装饰） | `[io][roundtrip][warn]` 两条用例 |
-| **R4** | ~~材质扩展对等~~ 🟡 **大部分完成（2026-10-27）**：`KHR_texture_transform`（7 通道）/ `sheen` / `emissive_strength` 写侧早已实现，本次补上**逐字段往返判据**（`tests/io/roundtrip_material_test.cpp`，19 断言）。**剩余**：实例化的无损往返（`InstancingNode`，见 §2-A/§6） | 逐字段往返相等 ✅；实例化待做 |
+| **R4** | ~~材质扩展对等~~ ✅ **已完成（2026-10-27）**：`KHR_texture_transform`（7 通道）/ `sheen` / `emissive_strength` 写侧早已实现，本次补**逐字段往返判据**（`tests/io/roundtrip_material_test.cpp`）；实例化无损往返也补上判据（`tests/io/roundtrip_instancing_test.cpp`，含"文件里必须出现 `EXT_mesh_gpu_instancing`"与"回读后仍是 `InstancingNode`"两条反降级断言） | 逐字段往返相等 ✅ |
 | **R5** | 顶点格式保真（量化/归一化） | 可选；当前"解量化成 float"语义无损，只是文件变大 |
 
 ## 4. 门禁形态（建议）
@@ -106,3 +106,17 @@ gpu_rt_<asset>  :  read → write → read，跑 §1 的三类断言（结构 / 
 当 7 个通道**互不相同**时会 warn「各通道变换不一致或需要多套 UV ⇒ 该变换已忽略（UV 保持原样）」。
 数据层字段仍然完整保留（本用例验证的就是数据层），但**渲染不生效** —— 这是既定设计边界，
 不是往返缺陷；要真正支持逐通道变换需要多套 UV 通道（`TEXCOORD_1`），属独立能力项。
+### 6-2. R4 实例化判据回写（2026-10-27）
+
+`tests/io/roundtrip_instancing_test.cpp`（tag `[io][roundtrip][instancing]`）。写侧有一条**降级路径**：
+无单几何子 / accessor 建失败时 warn 并"按普通组写出"（`gltf_builder_scene.cpp:311-316`）。
+降级后节点**还在**，但"一次提交画 N 实例"的语义已经丢了 —— 只看"节点数没变"会被骗过。故三条断言：
+
+1. 产物 JSON 里**必须出现** `EXT_mesh_gpu_instancing`（证明走的不是降级分支）；
+2. 回读后**仍是** `InstancingNode`（而不是被展开成 N 个 `MatrixTransform`）；
+3. 逐实例 T/R/S **逐元素相等**（三个实例刻意取不同值，能发现索引错位）。
+
+实测 75 断言全绿。
+
+**至此 glTF 往返的 R1~R4 全部收口**；仅剩 **R5（顶点量化/归一化保真）**，属可选优化
+（当前"解量化成 float"语义无损，只是文件更大）。
