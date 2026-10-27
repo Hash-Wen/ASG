@@ -1371,3 +1371,24 @@ foreach(_t IN LISTS _asg_perf_tests)
         set_tests_properties(${_t} PROPERTIES LABELS "gpu;perf" RUN_SERIAL TRUE)
     endif()
 endforeach()
+# ---------------------------------------------------------------------------
+# fast 标签：**结构性判据**的快速档（实测约 100 秒），日常迭代用它；
+# 提交/发布前仍应跑全量 `-L gpu`。
+# ---------------------------------------------------------------------------
+# 选入标准（刻意从严）：
+#   · 覆盖"错了就一定画不对"的结构性口径：ABI 逐位对拍（t1 系列）、阴影生效性/跨端一致（shadow 系列）、
+#     双面语义（backface 系列）、unlit 着色分支（unlit 系列）；
+#   · 单条耗时都在 ~20s 以内，整套实测约 100 秒（不建议 `-j`：GPU 争用会让 `rg_*` 那类偶发）；
+#   · 不含 perf 档与 `rg_*`（后者并行跑偶发、不适合做日常快速反馈）。
+set(_asg_fast_tests
+    asg_io
+    gpu_t1 gpu_t1_mt gpu_t1mr gpu_t1_params_set gpu_t1_params_identity
+    gpu_backface_diff gpu_backface_identity
+    gpu_unlit_off gpu_unlit_on gpu_unlit_changes
+    gpu_shadow_off gpu_shadow_on gpu_shadow_changes gpu_shadow_modern gpu_shadow_meta_assert)
+foreach(_t IN LISTS _asg_fast_tests)
+    if(TEST ${_t})
+        # 保留原有 `gpu` 标签（`-L gpu` 全量口径不受影响），额外加 `fast`
+        set_tests_properties(${_t} PROPERTIES LABELS "gpu;fast")
+    endif()
+endforeach()
