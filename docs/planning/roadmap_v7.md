@@ -78,12 +78,19 @@
 |---|---|---|---|---|
 | **1** | ~~**morph targets**~~ | ✅ **已完成（2026-10-23 `V7.5 P2/P3`）**：解析 → CPU 展开（`apply_morph`）→ 权重通道驱动（`apply_morph_weights`）→ 权重变化时"稳定指针 + revision"重展开（`geometry_cache_modern.cpp`）→ 门禁 `gpu_morph_*`。⚠️ 本条长期滞留为"能力缺口"＝**文档漂移**，2026-10-27 回写 | — | — |
 | **2** | ~~**阴影**（D105，v6 遗留）~~ | ✅ **已完成（2026-10-27）**：四端可用（VK/D3D11/D3D12 逐像素一致；GL 阈值档以"手写比较"绕开 DG 的 `SampleCmp` 路径）+ 6 条门禁（含 GL 跨端、元断言）+ `viewer --scene shadow` 交互场景。详见 `planning/shadows.md` §11/§12 | — | — |
-| **3** | **glTF 往返**（planning/gltf_roundtrip.md，R1~R5） | 对称性债务 | R1~R4 ≈ 3~5 天 | 不阻塞 |
+| **3** | ~~**glTF 往返**~~ | ✅ **R1~R4 已完成（2026-10-27）**：蒙皮写出（R1）、matrix→TRS（R2）早已实现；warn 归零判据（R3）、材质扩展逐字段 + 实例化无损判据（R4）本次补齐。**仅剩 R5 顶点量化保真（可选）**——当前"解量化成 float"语义无损、只是文件更大 | — | — |
 | **4** | ~~**色调映射**~~ | ✅ **已完成（2026-10-27，V7.10）**：`render/tonemap.h`（ACES / Reinhard，纯函数 + 6 例单测）→ `RenderSettings` 三参数 → 帧级 16B cbuffer → PS 尾部；关闭档**逐位零扰动**（`reinhard w=1` 与关闭逐位相同，实测 max=0）；8 条门禁。详见 `decisions/backlog.md` 2026-10-22 条 | — | — |
 | **5** | ~~**V7.8 profiler markers**~~ | ✅ **已完成（2026-10-27）**：`RenderSettings::gpu_markers`（默认 false = 零开销）→ 帧内 `InsertDebugLabel`（`asg/prep`、`asg/shadow`、`asg/sky`）；判据 `gpu_markers_off/on/no_pixel_change`（开关**零像素影响** + 一次性日志证明路径真的执行）。⚠️ **RenderDoc 抓帧级验证待做**（本机未安装 RenderDoc，无法自动化） | — | — |
-| **6** | **V7.9 README quickstart** | 交付面 | 半天 | 不阻塞 |
+| **6** | **V7.9 README quickstart** | 交付面 | 半天 | ⏸ **等 API 对照基准**（用户拍板：API 易用性"要有对照"再动，见 `api_ergonomics.md` §5；`quickstart` 那层已落地，README 暂缓，避免写成"样板教学"） |
 | **7** | **V7.6 UBSAN/TSAN** | 质量基建 | 半天~1 天（**主要是排构建环境**） | ⛔ **被工具链阻塞**（本机无 clang，实测 `clang-cl/clang/clang++` 全部未安装）。**接线已就绪**：`CMakeLists.txt:50-79` 的 `else()` 分支就是给 clang 的（`-DASG_SANITIZE=address,undefined` 直接可用），MSVC 下是**故意** `FATAL_ERROR` 挡住。**风险点**：①vcpkg 依赖（Catch2/rapidjson/stb）是否需用 clang 重编；②Diligent 是**预编译 MSVC 产物**，`annotate_vector/string` 这类 ABI 注解可能重演 ASAN 当年的 `LNK2038`（928 处）；③`/utf-8`、`/permissive-` 等 MSVC 专有开关要按编译器分支。**建议**：延后到"要改并发/数学代码前后"再上（那时收益最大），且**只编 `asg_tests`**（不编 examples/verification）把构建面压到最小；**TSAN 直接放弃**（clang TSAN 不兼容 MSVC STL），改用 `gpu_upload_stress_*` / `mt_stress` 的"跑 100 次不失败"作替代判据 |
 
 **已明确不做 / 作废**：V7.4（DG GL patch，GL 统一后不需要）、V7.3 的 L4 与 HUD 清深度、AnimationManager 完整版（无消费者）、场景数据库（V8 候选）。
 
-**结论**：V7 的"渲染能力线 + 质量基建"实质已完成；**真正剩下的硬核 = morph、阴影、往返**（三者互不阻塞，但阴影依赖 morph 才有完整表现力）。
+**结论**：V7 的"渲染能力线 + 质量基建"实质已完成。**能力线（morph / 阴影 / 往返 R1~R4 / 色调映射 / profiler markers）全部收口**；剩下的是：①README quickstart（等 API 对照）；②UBSAN/TSAN（等 clang 工具链）；③glTF 往返 R5 顶点量化（可选）；④零 CI（自托管 runner，见下）。
+
+### 文档卫生（2026-10-27 收口，独立于 V7 里程碑）
+
+- **文档漂移已治**：新增 `cmake/check_doc_code_refs.cmake`（`doc_code_refs` 硬门），悬空 `file:line` 引用 **293 → 0**；
+- **文档状态真源**：`docs/INDEX.md`（102 份四档分类 + 核对状态 + 归档结果）；
+- **遗留问题总表**：`docs/decisions/open_issues.md`（真 bug / 待做能力项 / 工程卫生 / 已知非缺陷）；
+- **归档**：`docs/audit/**`、`vsg_migration/**` 原地软归档（`roadmap_v5/v6` 保留为决策溯源）。
