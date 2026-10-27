@@ -149,6 +149,25 @@ log-average 方案）→ sRGB 编码；参数（曝光 / 中间灰 / 白点）�
 
 **判据**：无逐像素基准（观感项）⇒ 与参考实现在**同参数**下的直方图 + 肉眼对比。
 
+**状态**：✅ **已实现（2026-10-27，`V7.10`）**。
+
+| 层 | 内容 |
+|---|---|
+| 纯数学 | `include/asg/render/tonemap.h`：ACES（Narkowicz 拟合）+ Reinhard 扩展式；`None` **逐位原样返回** |
+| 单测 | `tests/render/tonemap_test.cpp`（6 例）：关闭档逐位、ACES 解析锚点（x=1 ⇒ 2.54/3.16）、Reinhard 白点语义、单调性/值域、曝光在曲线之前、通道独立 |
+| 管线 | `RenderSettings::{tone_map, exposure, white_point}` → `DgContext` → `ModernPath` → `ModernPipeline::update_tonemap`（16B 帧级 `AsgToneMap` cbuffer）→ PS 尾部 `asg_tonemap_apply` |
+| 参数 | `scene_diff --tonemap off|aces|reinhard --exposure X --white-point Y` |
+| 门禁 | `gpu_tonemap_off/aces/changes/identity/identity_check/modern/reinhard3/reinhard_changes`（8 条） |
+
+**两条值得记住的实现细节**：
+
+1. **恒等门比"观感对比"强得多**：`reinhard` 在 `white_point = 1` 时数学上恒等 ⇒ 其输出与**关闭档逐位相同**（实测 `max=0`）。这一条同时证明"曲线正确"与"参数通路不扰动像素"，比人为设阈值稳。
+2. **白点差异无法用图像判据覆盖**：本场景 `w=3` vs `w=8` 只有 `max≈18~26`（低于比较器的 64 阈值）⇒ 白点语义改由 **CPU 单测**保证（断言 `tone_map(w) == 1` 对 `w ∈ {1,3,8}`）。
+3. 顺带纠正一个概念错误：Reinhard **扩展式**在 `w=1` 时是**恒等**，不是经典 Reinhard（经典对应 `w → ∞`），最初写错过、被单测当场抓出。
+
+**未覆盖（明确划界）**：天空（`sky_ps.hlsl`）**不做** tonemap —— 它的输出本来就在 [0,1]，且走独立 PSO/SRB；将来若天空也用 HDR 环境强度，再一并接。
+**log-average 自动曝光**（DG `GLTFViewer` 那套：平均亮度 → 自适应曝光）未做，当前只有手动 `exposure`；需要时按"先降采样求 log 平均 → 单 float 回读/或 GPU 侧缓冲"另立一项。
+
 **它不会解释"GL 独有"的任何差异**：tonemap 是四端同一段代码，只改变整体观感。
 （当前 GL 独有残差 ≈ `toycar` 0.71% 面积、`max=47`，且 `--env-intensity 0` 时**归零** ⇒
 只在 IBL 参与时出现，与 tonemap 无关。）

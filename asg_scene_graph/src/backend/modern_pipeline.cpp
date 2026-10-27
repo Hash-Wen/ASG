@@ -95,6 +95,7 @@ bool ModernPipeline::create()
             entry.Release();
         }
     }
+    tonemap_buffer_.Release();
     vs_shader_.Release();
     vs_instanced_shader_.Release();
     user_psos_.clear();
@@ -326,6 +327,21 @@ bool ModernPipeline::create()
         return false;
     }
 
+    // v7 `V7.10` 色调映射参数：`float4 (op, exposure, white_point, unused)` = 16B，帧级。
+    // 用 **DEFAULT + UpdateBuffer**（与阴影帧参数同理）：DYNAMIC 每帧换分配会让已提交的绑定
+    // 指向旧分配；这里还要保证"指针稳定 ⇒ 建 SRB 时绑一次即可"。
+    Diligent::BufferDesc tonemap_bd;
+    tonemap_bd.Name = "ModernToneMap";
+    tonemap_bd.Size = 16u;
+    tonemap_bd.Usage = Diligent::USAGE_DEFAULT;
+    tonemap_bd.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
+    device_->CreateBuffer(tonemap_bd, nullptr, &tonemap_buffer_);
+    if (!tonemap_buffer_)
+    {
+        asg::error("[modern] CreateBuffer(ToneMap) failed");
+        return false;
+    }
+
     // 槽位通道：每录制路径先建**块 0**，其余块在录制前按本帧 draw 数按需补齐
     // （见 ensure_slot_blocks；worker 线程不允许创建 GPU 资源）。
     draw_item_blocks_.clear();
@@ -411,6 +427,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, "AsgShadowParams", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map_sampler", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v7 `V7.10` 色调映射参数（帧级常量，指针稳定 ⇒ 建 SRB 时绑一次即可）。
+        {Diligent::SHADER_TYPE_PIXEL, "AsgToneMap", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
 
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -1032,6 +1050,11 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         {
             var->Set(shadow_params_);
         }
+        // v7 `V7.10` 色调映射参数（同一块 16B 缓冲，帧级 `UpdateBuffer` 更新 ⇒ 绑一次即可）。
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "AsgToneMap"))
+        {
+            var->Set(tonemap_buffer_);
+        }
 
     }
 
@@ -1304,6 +1327,18 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
     }
     // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
     draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));
+}
+
+void ModernPipeline::update_tonemap(Diligent::IDeviceContext* context, std::uint32_t op,
+                                    float exposure, float white_point)
+{
+    if (context == nullptr || tonemap_buffer_ == nullptr)
+    {
+        return;
+    }
+    const float values[4] = {static_cast<float>(op), exposure, white_point, 0.0f};
+    context->UpdateBuffer(tonemap_buffer_, 0, sizeof(values), values,
+                          Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 }
 
 void ModernPipeline::set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,

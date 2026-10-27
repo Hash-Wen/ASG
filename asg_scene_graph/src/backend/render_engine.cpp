@@ -252,6 +252,11 @@ struct RenderEngine::Impl
     // v7 阴影：阴影图边长（0 = 关闭）。下发时机同 `gpu_cull_`（initialize* 早于 create_*）。
     std::uint32_t shadow_map_size_ = 0;
 
+    // v7 `V7.10` 色调映射（0 = 关闭）。下发时机同上。
+    std::uint32_t tone_map_ = 0;
+    float exposure_ = 1.0f;
+    float white_point_ = 3.0f;
+
 
     // v7 `C20`：**生效**的每帧 bench 统计开关（`RenderSettings::bench`；原 `ASG_BENCH` 环境变量）。
     bool bench_ = false;
@@ -693,6 +698,10 @@ struct RenderEngine::Impl
         // v7 `V7.2`：GPU 剔除（路径构造期抄走；GL 路径不采纳）。
         dg_context.gpu_cull = gpu_cull_;
         dg_context.shadow_map_size = shadow_map_size_;
+        // v7 `V7.10`：色调映射（同 `gpu_cull` 的下发时机：initialize* 早于 create_*）。
+        dg_context.tone_map = tone_map_;
+        dg_context.exposure = exposure_;
+        dg_context.white_point = white_point_;
         dg_context.bench = bench_;
         traversal = std::make_unique<RecordTraversal>(dg_context);
 
@@ -794,6 +803,9 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
     impl_->shadow_map_size_ = settings_block.shadow_map_size;
+    impl_->tone_map_ = settings_block.tone_map;
+    impl_->exposure_ = settings_block.exposure;
+    impl_->white_point_ = settings_block.white_point;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;
@@ -920,6 +932,9 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     // v7 `V7.2`：GPU 剔除开关（同 `upload_budget_per_frame_`：必须早于下方 create_*）。
     impl_->gpu_cull_ = settings_block.gpu_cull;
     impl_->shadow_map_size_ = settings_block.shadow_map_size;
+    impl_->tone_map_ = settings_block.tone_map;
+    impl_->exposure_ = settings_block.exposure;
+    impl_->white_point_ = settings_block.white_point;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
     impl_->bench_ = settings_block.bench;
     g_dg_info_verbose = settings_block.dg_info;

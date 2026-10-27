@@ -144,6 +144,11 @@ struct Options
     bool gpu_cull = false;
     // v7 阴影：阴影图边长（0 = 关闭）。验证用入口（`RenderSettings::shadow_map_size`）。
     uint32_t shadow_map_size = 0;
+
+    // v7 `V7.10` 色调映射：0 = 关闭（默认）／1 = ACES／2 = Reinhard；曝光与白点同下。
+    uint32_t tone_map = 0;
+    float exposure = 1.0f;
+    float white_point = 3.0f;
     // v7 `C27`：`--scene two_quad` 专用 —— 强制**单面**材质，用于验证"后端是否真的按 PSO 剔除背面"。
     // 判据：背面视角（`--views 2` 的第 2 个视角）与双面版本的 PNG 必须**不同**；相同 ⇒ 剔除没生效。
     bool single_sided = false;
@@ -340,6 +345,45 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
     // v7 阴影：`--shadow-map N`（0 = 关闭，默认）⇒ 写进 `RenderSettings::shadow_map_size`。
     opts.shadow_map_size = static_cast<uint32_t>(
         std::max(command_line.value(opts.shadow_map_size, {"--shadow-map"}), std::int64_t{0}));
+    // v7 `V7.10` 色调映射：`--tonemap off|aces|reinhard` + `--exposure` + `--white-point`。
+    if (const auto value = command_line.value({"--tonemap"}))
+    {
+        if (*value == "aces")
+        {
+            opts.tone_map = 1;
+        }
+        else if (*value == "reinhard")
+        {
+            opts.tone_map = 2;
+        }
+        else if (*value == "off")
+        {
+            opts.tone_map = 0;
+        }
+        else
+        {
+            asg::error("[scene_diff] --tonemap 只接受 off|aces|reinhard（got '{}'）", *value);
+            return false;
+        }
+    }
+    if (const auto value = command_line.value({"--exposure"}))
+    {
+        opts.exposure = static_cast<float>(std::strtod(value->c_str(), nullptr));
+        if (!(opts.exposure > 0.0f))
+        {
+            asg::error("[scene_diff] --exposure must be > 0 (got '{}')", *value);
+            return false;
+        }
+    }
+    if (const auto value = command_line.value({"--white-point"}))
+    {
+        opts.white_point = static_cast<float>(std::strtod(value->c_str(), nullptr));
+        if (!(opts.white_point > 0.0f))
+        {
+            asg::error("[scene_diff] --white-point must be > 0 (got '{}')", *value);
+            return false;
+        }
+    }
     // v7 `C27`：仅 `two_quad` 有意义（其它场景不受影响）。
     opts.single_sided = command_line.has({"--single-sided"});
     opts.modern_tol = static_cast<int>(
@@ -2741,7 +2785,10 @@ int main(int argc, char* argv[])
         // 否则 C++20 报 C7560（实测踩到）。
         render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count,
                                                  .shadow_map_size = opts.shadow_map_size,
-                                                 .gpu_cull = opts.gpu_cull});
+                                                 .gpu_cull = opts.gpu_cull,
+                                                 .tone_map = opts.tone_map,
+                                                 .exposure = opts.exposure,
+                                                 .white_point = opts.white_point});
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
                                                  static_cast<uint32_t>(opts.worker_threads), render_settings))
         {

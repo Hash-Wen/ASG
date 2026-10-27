@@ -937,6 +937,66 @@ if(BUILD_TESTING)
                      -A ${_scene_diff_out}/env-switch/toycar_vk.png
                      -B ${_scene_diff_out}/env-switch/toycar_vk.png
                      -MaxDiff 255 -MinBigPct 1)
+    # **色调映射**（v7 `V7.10`）三条判据：
+    #   ① 开（ACES）与关必须**明显不同**（若开关没接进 PS，两张图逐位相同）；
+    #   ② 四端一致（同一段 shader 代码，任何一端不同说明参数没送达）；
+    #   ③ 白点生效（Reinhard `w=3` vs `w=8` 必须不同 ⇒ 白点参数真的进了 shader）。
+    # 关闭档"逐位零扰动"由 shader 里的**早退分支**保证（同 `asg_shadow_factor` 手法），
+    # 判据是 CPU 单测 `[tonemap]` 里那条"None 必须逐位原样返回"。
+    add_test(NAME gpu_tonemap_off
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk --views 1
+                     --out ${_scene_diff_out}/tonemap-off)
+    add_test(NAME gpu_tonemap_aces
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk --views 1
+                     --tonemap aces --out ${_scene_diff_out}/tonemap-aces)
+    add_test(NAME gpu_tonemap_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/tonemap-off/toycar_vk.png
+                     -B ${_scene_diff_out}/tonemap-aces/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 5)
+    # **恒等门**（比"白点差异"强得多的判据）：`reinhard` 在 `white_point = 1` 时数学上是
+    # **恒等**（`x(1+x/1)/(1+x) = x`）⇒ 它的输出必须与"关闭档"**逐位相同**。
+    # 这一条同时证明了两件事：①曲线在 w=1 处确实恒等；②参数通路（cbuffer 读取 / 分支 /
+    # `× exposure(=1)`）不扰动任何像素（实测 max=0）。
+    add_test(NAME gpu_tonemap_identity
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk --views 1
+                     --tonemap reinhard --white-point 1
+                     --out ${_scene_diff_out}/tonemap-identity)
+    add_test(NAME gpu_tonemap_identity_check
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/tonemap-off/toycar_vk.png
+                     -B ${_scene_diff_out}/tonemap-identity/toycar_vk.png
+                     -MaxDiff 0)
+    set_tests_properties(gpu_tonemap_identity PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_tonemap_identity_check PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_tonemap_off;gpu_tonemap_identity")
+
+    # 白点差异在本场景只有 max≈18~26（低于判据的 64 阈值）⇒ **图像判据测不出白点**，
+    # 白点语义改由 CPU 单测保证（[tonemap] 里断言 	one_map(w) == 1 对 w∈{1,3,8} 成立）。
+    add_test(NAME gpu_tonemap_reinhard_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/tonemap-off/toycar_vk.png
+                     -B ${_scene_diff_out}/tonemap-reinhard3/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 0.5)
+    add_test(NAME gpu_tonemap_reinhard3
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk --views 1
+                     --tonemap reinhard --white-point 3 --out ${_scene_diff_out}/tonemap-reinhard3)
+    add_test(NAME gpu_tonemap_modern
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk,d3d11,d3d12,gl --views 1
+                     --tonemap aces --out ${_scene_diff_out}/tonemap-modern)
+    set_tests_properties(gpu_tonemap_off gpu_tonemap_aces gpu_tonemap_reinhard3
+                         gpu_tonemap_modern
+                         PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_tonemap_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120 DEPENDS "gpu_tonemap_off;gpu_tonemap_aces")
+    set_tests_properties(gpu_tonemap_reinhard_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_tonemap_off;gpu_tonemap_reinhard3")
+
     set_tests_properties(gpu_env_switch PROPERTIES LABELS gpu TIMEOUT 180)
     set_tests_properties(gpu_env_switch_changes gpu_env_switch_meta_assert PROPERTIES
                          LABELS gpu TIMEOUT 120
@@ -1421,7 +1481,9 @@ set(_asg_fast_tests
     gpu_unlit_off gpu_unlit_on gpu_unlit_changes
     gpu_shadow_off gpu_shadow_on gpu_shadow_changes gpu_shadow_modern gpu_shadow_gl
     gpu_shadow_meta_assert
-    gpu_env_switch gpu_env_switch_changes gpu_env_switch_meta_assert)
+    gpu_env_switch gpu_env_switch_changes gpu_env_switch_meta_assert
+    gpu_tonemap_off gpu_tonemap_aces gpu_tonemap_changes gpu_tonemap_identity
+    gpu_tonemap_identity_check gpu_tonemap_modern)
 foreach(_t IN LISTS _asg_fast_tests)
     if(TEST ${_t})
         # 保留原有 `gpu` 标签（`-L gpu` 全量口径不受影响），额外加 `fast`

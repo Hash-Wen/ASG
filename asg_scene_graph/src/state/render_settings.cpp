@@ -32,6 +32,11 @@ void RenderSettings::read(Input& input)
     std::int8_t dg_info_flag = dg_info ? 1 : 0;
     input.read("dg_info", dg_info_flag);
     dg_info = dg_info_flag != 0;
+
+    // v7 `V7.10` 色调映射（0 = 关闭；1 = ACES；2 = Reinhard）。
+    input.read("tone_map", tone_map);
+    input.read("exposure", exposure);
+    input.read("white_point", white_point);
 }
 
 void RenderSettings::write(Output& output) const
@@ -45,6 +50,11 @@ void RenderSettings::write(Output& output) const
 
     output.write_value<std::int8_t>("bench", bench ? 1 : 0);
     output.write_value<std::int8_t>("dg_info", dg_info ? 1 : 0);
+
+    // v7 `V7.10` 色调映射（同上：键序不依赖书写顺序）。
+    output.write("tone_map", tone_map);
+    output.write("exposure", exposure);
+    output.write("white_point", white_point);
 }
 
 } // namespace asg

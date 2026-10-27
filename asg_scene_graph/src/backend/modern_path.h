@@ -153,6 +153,11 @@ private:
     // 本帧的光视图投影（prepare_shadow_params 写入，调试对账用）。
     asg::mat4 shadow_view_proj_{};
     std::uint32_t shadow_map_size_ = 0;
+
+    // v7 `V7.10` 色调映射（0 = 关闭；默认关闭 ⇒ PS 里逐位原样返回 ⇒ 零扰动）。
+    std::uint32_t tone_map_ = 0;
+    float exposure_ = 1.0f;
+    float white_point_ = 3.0f;
     // 逐几何的**局部包围半径**（首次按顶点数组算 AABB，之后复用）。
     // 只用世界平移估半径会让"所有物体都堆在原点"的小模型退化成 0 ⇒ 阴影图全白。
     std::map<const Geometry*, float> shadow_geometry_radius_;

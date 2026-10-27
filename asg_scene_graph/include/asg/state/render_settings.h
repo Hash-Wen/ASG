@@ -93,6 +93,20 @@ struct ASG_API RenderSettings
     //   `true`  = 提级为 `asg::info`（排查 DG 侧问题时打开）。
     bool dg_info = false;
 
+    // v7 `V7.10` **色调映射**：光照结果是线性 HDR，而颜色靶是 8-bit sRGB
+    // ⇒ 不开这一步时超过 1.0 的部分被**硬裁剪**（高光无滚降、中间调压平、暗部发闷）。
+    //   `tone_map = 0` **关闭（默认）** ⇒ PS 里**逐位原样返回**，零扰动是构造性的；
+    //   `1` = ACES 拟合；`2` = Reinhard 扩展式（由 `white_point` 定"多亮算纯白"）。
+    // 算子/曲线实现在 `include/asg/render/tonemap.h`（纯函数 + 单测），shader 侧同式。
+    uint32_t tone_map = 0;
+
+    // 曝光：线性乘子，作用在曲线**之前**（`1.0` = 不改变输入）。
+    float exposure = 1.0f;
+
+    // Reinhard 的白点（仅 `tone_map = 2` 使用；`3.0` 与 DG `GLTFViewer` 默认一致）。
+    // ⚠️ `white_point = 1` 时扩展式退化为**恒等**（等价关闭）；`→ ∞` 才是经典 Reinhard。
+    float white_point = 3.0f;
+
     // 配置块的编解码（`HasReadWrite` 自动分发；定义在 `src/state/render_settings.cpp`）。
     // ⚠️ 键缺失 = 保持成员现值（`Input::read` 先 match 再读，值约定 §4.2 第 3 条）⇒ 直接以
     //    成员作入参即天然实现"缺失 = 保持块内默认值"。

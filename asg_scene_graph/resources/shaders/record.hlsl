@@ -135,8 +135,46 @@ cbuffer AsgShadowParams
 {
     float4   g_shadow_params; // x = 1/边长, y = bias, z = 开关, w = 调试
     // 深度换算：GL 的 NDC z ∈ [-1,1]（存进深度缓冲是 (z+1)/2），其它后端是 [0,1]。
-    float4   g_shadow_depth;  // x = z_scale, y = z_offset
+    float4   g_shadow_depth;  // x = z_scale, y = z_offset, z = 世界宽度(2r), w = V 翻转
 };
+
+// ---------------------------------------------------------------------------
+// v7 `V7.10` 色调映射：`x` = 算子(0 关/1 ACES/2 Reinhard)，`y` = 曝光，`z` = 白点。
+// ⚠️ 与 `include/asg/render/tonemap.h` **逐式一致**（那边有单测；改一处必须改另一处）。
+// ⚠️ 关闭档**逐位原样返回**：这是"默认档零扰动"的构造性保证。
+// ---------------------------------------------------------------------------
+cbuffer AsgToneMap
+{
+    float4 g_tonemap;
+};
+
+float3 asg_tonemap_aces(float3 x)
+{
+    const float3 num = x * (2.51 * x + 0.03);
+    const float3 den = x * (2.43 * x + 0.59) + 0.14;
+    return saturate(num / max(den, 1e-6));
+}
+
+float3 asg_tonemap_reinhard(float3 x, float white_point)
+{
+    const float w = max(white_point, 1e-4);
+    const float inv_w2 = 1.0 / (w * w);
+    return saturate(x * (1.0 + x * inv_w2) / max(1.0 + x, 1e-6));
+}
+
+float3 asg_tonemap_apply(float3 linear_color)
+{
+    if (g_tonemap.x < 0.5)
+    {
+        return linear_color; // 关闭：逐位原样（不做任何算术）
+    }
+    const float3 exposed = linear_color * g_tonemap.y;
+    if (g_tonemap.x < 1.5)
+    {
+        return asg_tonemap_aces(exposed);
+    }
+    return asg_tonemap_reinhard(exposed, g_tonemap.z);
+}
 
 Texture2D              g_shadow_map;
 // ⚠️ 采样器名必须满足 DG 的 **combined sampler** 约定（GL 端强制）：`<纹理名>_sampler`。
@@ -455,5 +493,7 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
 
     // v7 阴影：**只衰减直射项**（把系数乘进每盏直射光的累加项，见上），
     // 因此这里不再整体乘 `shaded`（否则环境/IBL 也会被一起乘暗 ⇒ 影子纯黑）。
-    return float4(shaded + emissive, out_alpha);
+    // v7 `V7.10` 色调映射：在**写线性值给 sRGB 靶之前**做（sRGB 编码由靶格式的硬件完成）。
+    // 关闭档 `asg_tonemap_apply` 逐位原样返回 ⇒ 既有画面零扰动。
+    return float4(asg_tonemap_apply(shaded + emissive), out_alpha);
 }

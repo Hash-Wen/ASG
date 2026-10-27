@@ -57,7 +57,10 @@ ModernPath::ModernPath(const DgContext& dg_context) :
     context_(dg_context.context),
     prep_pool_(dg_context.prep_pool),
     upload_budget_per_frame_(dg_context.upload_budget_per_frame),
-    shadow_map_size_(dg_context.shadow_map_size)
+    shadow_map_size_(dg_context.shadow_map_size),
+    tone_map_(dg_context.tone_map),
+    exposure_(dg_context.exposure),
+    white_point_(dg_context.white_point)
 {
     bench_ = dg_context.bench; // v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -775,6 +778,10 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
 
     // v7 `V7.5` 阶段 1f：蒙皮 —— 收集关节世界矩阵 → 算蒙皮矩阵 → 上传 SSBO（立即 context）。
     prepare_skinning(view, items);
+
+    // v7 `V7.10` 色调映射参数（帧级 16B；`tone_map_ == 0` 时 PS 逐位原样返回 ⇒ 零扰动）。
+    // 放在录制之前、立即 context 上：所有录制路径共享同一份参数。
+    pipeline_->update_tonemap(input.context, tone_map_, exposure_, white_point_);
 
     const auto bench_t0 = bench_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
 

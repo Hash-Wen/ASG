@@ -191,6 +191,11 @@ public:
     void set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,
                               Diligent::IBuffer* matrix, Diligent::IBuffer* params);
 
+    // v7 `V7.10` 色调映射：把 `(算子, 曝光, 白点)` 写进帧级常量缓冲（16B，指针稳定 ⇒ 无需重绑）。
+    // 算子取值与 `asg/render/tonemap.h` 的 `ToneMapOperator` 一致；`0` = 关闭 ⇒ PS 里逐位原样返回。
+    void update_tonemap(Diligent::IDeviceContext* context, std::uint32_t op, float exposure,
+                        float white_point);
+
     // 把 SRB 的 DrawItem 变量指向 (path, block, slot)。跨块时重绑缓冲 + 重设范围，块内只改动态偏移
     //（DrawItem 是 DYNAMIC 变量，允许逐 draw 改绑定，不需重建 SRB）。
     void set_draw_item_offset(Diligent::IShaderResourceBinding* srb, size_t path_index, size_t block_index,
@@ -234,6 +239,9 @@ private:
     Diligent::ISampler* shadow_sampler_ = nullptr;
     Diligent::IBuffer* shadow_matrix_ = nullptr;
     Diligent::IBuffer* shadow_params_ = nullptr;
+
+    // v7 `V7.10` 色调映射参数（`float4: op, exposure, white_point, unused`，16B，帧级）。
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> tonemap_buffer_;
 
     Diligent::IRenderDevice* device_ = nullptr;
     RenderTargetDesc target_desc_{};

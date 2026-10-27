@@ -119,6 +119,12 @@ struct DgContext
     // 消费方 = 现代路径的 `create()`（建 `ShadowMap`）；默认 0 ⇒ 不建任何资源。
     std::uint32_t shadow_map_size = 0;
 
+    // v7 `V7.10`：色调映射（`RenderSettings::{tone_map, exposure, white_point}`；
+    // `tone_map = 0` = 关闭 = 现状，PS 里逐位原样返回）。
+    std::uint32_t tone_map = 0;
+    float exposure = 1.0f;
+    float white_point = 3.0f;
+
     // v7 `V7.2`：**GPU 剔除**（`RenderSettings::gpu_cull`；`false` = 关闭 = 现状）。
     // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。
     // 消费方 = `ModernPath` **与** `GlCompatPath`（v7 `M3` 起 GL 也真剔除）。
