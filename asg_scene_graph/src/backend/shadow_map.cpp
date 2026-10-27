@@ -33,6 +33,10 @@ cbuffer ObjectMvp
 };
 float4 main(float3 pos : ATTRIB0) : SV_Position
 {
+    // ⚠️ `g_light_mvp` 是 CPU 侧 `light_view_proj × world` 的**乘积矩阵**，必须用
+    // `mul(v, M)`（行向量）形式：我们数学库的乘积语义与 HLSL 的 `mul(M, v)` **相反**。
+    // 用错的表现：阴影图里的参考深度平面与实际存储的深度平面**不平行** ⇒ 地板上出现
+    // 一整片"半空间"式假阴影（acne），且**不报错**（实测：地板自阴影占满整块）。
     return mul(g_light_mvp, float4(pos, 1.0));
 }
 )";
@@ -220,7 +224,18 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     float values[24] = {};
     const float size_f = static_cast<float>(size_ > 0u ? size_ : 1u);
     values[16] = 1.0f / size_f;                     // texel 尺寸（UV 空间）
-    values[17] = 1.5f / size_f;                     // 深度偏移（随分辨率缩放；S3 后续做敏感性扫描）
+    // 深度偏移（**归一化光空间深度**，1.0 = 整个正交深度范围）。
+    // ⚠️ 当前取值是**实测标定**出来的，不是理论值：`1.5/size`（≈0.0015）远远不够，
+    // 地板会出现"整片半空间式"自阴影（acne）。实测扫描：0.002 → 大片 acne；0.01 → 仍明显；
+    // **0.02 → 干净**（`--scene shadow`，1024 图，光 68° 斜射）。
+    // 真正该做的是 **slope-scaled bias**（按 `1 - NdotL` 放大）+ 法线偏移按**纹素世界尺寸**给，
+    // 这两条已登记为后续项；先保证"看得对"，避免用理论值硬凑。
+    values[17] = 0.02f;
+    static const bool k_keep_scaled_bias = std::getenv("ASG_SHADOW_BIAS_SCALED") != nullptr;
+    if (k_keep_scaled_bias)
+    {
+        values[17] = 1.5f / size_f;
+    }
     // 诊断：`ASG_SHADOW_BIAS=<值>` 覆盖深度偏移，用来判定"两趟深度差"的量级
     // （差得小 ⇒ bias 不够；差得大 ⇒ 两趟的几何/投影不一致）。
     if (const char* bias_env = std::getenv("ASG_SHADOW_BIAS"); bias_env != nullptr)

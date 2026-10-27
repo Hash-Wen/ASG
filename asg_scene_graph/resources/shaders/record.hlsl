@@ -289,6 +289,13 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz)
                     * lerp(1.0, occlusion_sample, ps_input.occlusion);
 
+    // v7 阴影：**只衰减直射项**（环境/IBL 不该被遮住 —— 现实里影子里的天空光仍在）。
+    // 做法是把系数乘进**每一盏直射光**的累加项里，而**不**在最后整体乘 `shaded`：
+    //   · 关闭档下 `asg_shadow_factor()` 恒返回 **1.0**，浮点上 `x * 1.0 == x` 逐位相等
+    //     ⇒ `t1`/`t1mr` 的 ABI 逐位对拍不受影响（整体改累加顺序则**会**破坏逐位一致）；
+    //   · 之前"最后整体乘"的表现是**影子纯黑**（连环境项一起乘掉），观感不自然（用户实测反馈）。
+    const float shadow_factor = asg_shadow_factor(ps_input.world, nrm);
+
     // ⚠️ 下列三段与 T1 ABI（`asg_abi.hlsli::asg_pbr`）**必须逐式一致** —— 「T1 复刻内置」靠
     //    逐位对拍判定（`scene_diff --scene t1 / t1mr`，四端 max=0）。改这里须同步改 ABI 两处实现。
     //    单盏平行光时与本文件旧版（直接 g_dir/g_directional）逐位相同：同一归一化方向值、
@@ -306,7 +313,7 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_dir_color[i].rgb;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_dir_color[i].rgb * shadow_factor;
     }
     // 点光：衰减 1/max(d², radius²)（约定见 light_array.h）。
     for (int i = 0; i < 8; ++i)
@@ -325,7 +332,7 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_point_color[i].rgb / dist2;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_point_color[i].rgb / dist2 * shadow_factor;
     }
     // 聚光：点光衰减 × 锥形衰减（cosθ 在 cos(outer)→cos(inner) 间线性过渡后平方）。
     for (int i = 0; i < 4; ++i)
@@ -348,7 +355,8 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
+        shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_spot_color[i].rgb * (cone * cone)
+              / dist2 * shadow_factor;
     }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
     // v6 批次 1 步骤 2（BLEND 档）：**仅** `alphaMode = BLEND`（z = 1）时输出真 alpha
@@ -373,16 +381,13 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     if (g_shadow_params.w > 0.5)
     {
         const float3 biased = ps_input.world + nrm * (g_shadow_params.y * 4.0);
-        const float4 clip = mul(g_light_view_proj, float4(biased, 1.0));
+        const float4 clip = mul(float4(biased, 1.0), g_light_view_proj);
         const float3 ndc = clip.xyz / clip.w;
         const float2 uv = ndc.xy * 0.5 + 0.5;
         const float has_geometry = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, 0.99);
         const float factor = asg_shadow_factor(ps_input.world, nrm);
         return float4(saturate(ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y), has_geometry, factor, 1.0);
     }
-
-    const float shadow_factor = asg_shadow_factor(ps_input.world, nrm);
-    shaded *= shadow_factor;
 
     return float4(shaded + emissive, out_alpha);
 }

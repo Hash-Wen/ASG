@@ -287,12 +287,13 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
                       first.world.value[3][0], first.world.value[3][1], first.world.value[3][2]);
         }
     }
-    // 同一份光视图投影也上传给**主 pass**（PS 用它把世界坐标投到阴影图 UV）。
+    // 上传前**转置**：我们数学库的 `A * B` 语义与 HLSL `mul(M, v)` 的期望相反
+    //（单个 `world` 矩阵没事 —— 主路径 `mul(g_world, p)` 是对的；但 `proj * view`
+    //  与 `vp * world` 这类**乘积**内存布局是转置的）。不转置的表现见下方 MVP 注释。
+    // ⚠️ **不转置**：实测转置后阴影图变空（mul(M, v) 配我们的列主序布局是对的）。
+    // 踩过的弯路：曾以为是乘积矩阵方向问题，把 vp / mvp 转置上传 ⇒ 阴影图整个空掉。
     shadow_map_->update_frame_params(input.context, reinterpret_cast<const float*>(&vp));
 
-    // 逐物体 MVP = light_view_proj × world（列主序 ⇒ shader 里一次 `mul` 即可）。
-    // 用 MVP 列表而**不复用** `DrawItem` 槽：两套 SRB 对同一块缓冲的 range 策略会互相干扰
-    //（实测触发 DG 的 `VerifyConstantBufferBinding` / `VerifyDynamicBufferOffset` 断言）。
     std::vector<float> mvps;
     mvps.reserve(items.size() * 16u);
     for (const DrawGeometry& item : items)

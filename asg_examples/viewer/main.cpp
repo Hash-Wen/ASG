@@ -18,16 +18,22 @@
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
 #include <asg/app/trackball.h>
+#include <asg/app/view.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
 #include <asg/config/command_line.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/geometry_builder.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/matrix_transform.h>
+#include <asg/state/light.h>
+#include <asg/state/material.h>
 #include <asg/state/render_settings.h>
 
 #include <cstdint>
+#include <string>
 
 namespace
 {
@@ -74,6 +80,61 @@ asg::ref_ptr<asg::Node> build_scene()
     return root;
 }
 
+// ---------------------------------------------------------------------------
+// 阴影演示场景（v7）：一块**地板** + 一个**立方体** + 一盏**斜射有向光**
+// ---------------------------------------------------------------------------
+// 为什么要单独一个交互场景：阴影最需要"转着看" —— 用轨道相机绕着走一圈，
+// 影子位置/方向/软硬对不对**立刻可辨**；离屏固定机位 PNG 只能看一个角度，
+// 容易把"投影偏了"误判成"看着还行"。
+//
+// 几何刻意取最简单的两种（平面 + 立方体）：影子是**清晰的方块**，
+// 形状可预测 ⇒ 任何偏移/缩放/方向错误都肉眼可见。
+asg::ref_ptr<asg::Node> build_shadow_scene()
+{
+    auto root = asg::Group::create();
+
+    // 地板：8×8 四边形，法线 +Y（朝上受光）。双面 ⇒ 相机转到下方也看得见。
+    auto floor_vertices = asg::Vec3Array::create({asg::vec3{-4.0f, 0.0f, -4.0f},
+                                                  asg::vec3{4.0f, 0.0f, -4.0f},
+                                                  asg::vec3{4.0f, 0.0f, 4.0f},
+                                                  asg::vec3{-4.0f, 0.0f, 4.0f}});
+    auto floor_normals = asg::Vec3Array::create(4u);
+    for (auto& normal : *floor_normals)
+    {
+        normal = asg::vec3{0.0f, 1.0f, 0.0f};
+    }
+    auto floor_uv = asg::Vec2Array::create({asg::vec2{0.0f, 0.0f}, asg::vec2{1.0f, 0.0f},
+                                            asg::vec2{1.0f, 1.0f}, asg::vec2{0.0f, 1.0f}});
+    // 绕序取反序 ⇒ 几何法线朝 +Y（与上面折入的着色法线一致）
+    auto floor_indices = asg::UShortArray::create({0u, 2u, 1u, 0u, 3u, 2u});
+
+    auto floor = asg::Geometry::create();
+    floor->vertex_array = floor_vertices;
+    floor->normal_array = floor_normals;
+    floor->tex_coord_array = floor_uv;
+    floor->indices = floor_indices;
+    auto floor_material = asg::Material::create();
+    floor_material->base_color_factor = asg::vec4{0.82f, 0.82f, 0.82f, 1.0f};
+    floor_material->metallic_factor = 0.0f; // 电介质：漫反射为主，影子对比清楚
+    floor_material->double_sided = true;
+    floor->material = floor_material;
+    root->add_child(floor);
+
+    // 立方体：抬到 y = 1.0 ⇒ 影子落在地板上、离本体有一段距离（光斜射）
+    auto box = asg::create_box();
+    auto box_material = asg::Material::create();
+    box_material->base_color_factor = asg::vec4{0.90f, 0.45f, 0.30f, 1.0f};
+    box_material->metallic_factor = 0.0f;
+    box->material = box_material;
+    auto box_transform =
+        asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}) *
+                                     asg::scale(asg::vec3{1.0f, 1.0f, 1.0f}));
+    box_transform->add_child(box);
+    root->add_child(box_transform);
+
+    return root;
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
@@ -86,12 +147,28 @@ int main(int argc, char* argv[])
                                                 asg::RenderEngine::Backend::OpenGL);
     const std::int64_t msaa_value = command_line.value(1, {"--msaa"});
     const uint32_t msaa = msaa_value > 1 ? static_cast<uint32_t>(msaa_value) : 1u;
+    // `--scene shadow`：立方体 + 地板 + 斜射光的**实时阴影**演示（可鼠标轨道旋转）。
+    const std::string scene_name = command_line.value("triangles", {"--scene"});
+    const bool shadow_demo = (scene_name == "shadow");
+    // 阴影档位：阴影场景**默认就开**（2048），其它场景默认关闭（0 = 零扰动）。
+    const std::int64_t shadow_value =
+        command_line.value(shadow_demo ? 2048 : 0, {"--shadow-map"});
 
     // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
     // ⚠️ 这里的 aspect 只是**初始值**：窗口缩放后由 `Window` 调 `Camera::set_aspect_ratio` 自动跟随（2026-10-08）。
     auto camera = asg::Camera::create();
     camera->set_perspective(3.14159265f / 3.0f, 16.0f / 9.0f, 0.1f, 100.0f);
-    camera->set_look_at(asg::vec3{0.0f, 0.0f, 2.0f}, asg::vec3{0.0f, 0.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f});
+    if (shadow_demo)
+    {
+        // 斜上方看：影子和立方体**同时**入画，便于判断投影方向与长度。
+        camera->set_look_at(asg::vec3{3.2f, 2.6f, 4.2f}, asg::vec3{0.0f, 0.7f, 0.0f},
+                            asg::vec3{0.0f, 1.0f, 0.0f});
+    }
+    else
+    {
+        camera->set_look_at(asg::vec3{0.0f, 0.0f, 2.0f}, asg::vec3{0.0f, 0.0f, 0.0f},
+                            asg::vec3{0.0f, 1.0f, 0.0f});
+    }
 
     // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定（默认 OpenGL）。
     auto viewer = asg::Viewer::create();
@@ -99,13 +176,41 @@ int main(int argc, char* argv[])
     // v6 V6.4 / V6.16（X6）：MSAA 走配置链的 `"render"` 段（`WindowTraits::render_settings`
     // 持 `ref_ptr<Settings>`）。链默认空 ⇒ 引擎回 `RenderSettings` 的成员默认值（1× = 零扰动）
     // ⇒ 只在显式要更高档位时才建链。
-    if (msaa > 1)
+    if (msaa > 1 || shadow_value > 0)
     {
         auto render_settings = asg::Settings::create();
-        render_settings->set(asg::RenderSettings{.sample_count = msaa});
+        // ⚠️ 指定初始化器必须按**成员声明顺序**（`sample_count` < `shadow_map_size` < `gpu_cull`）。
+        render_settings->set(asg::RenderSettings{.sample_count = msaa,
+                                                 .shadow_map_size = static_cast<uint32_t>(
+                                                     shadow_value > 0 ? shadow_value : 0),
+                                                 .gpu_cull = false});
         viewer->window_traits().render_settings = render_settings;
     }
-    viewer->set_view(camera, build_scene());
+
+    if (shadow_demo)
+    {
+        // 用 `View` 版入口：需要挂灯（灯是场景图节点，`add_light` 只是把它挂成 View 的子节点）。
+        auto view = asg::View::create(camera, build_shadow_scene());
+
+        // 环境光压到 0.15：影子区域只剩环境照明 ⇒ 影子**可见但不过黑**（纯黑会让贴图细节全丢）。
+        auto ambient = asg::AmbientLight::create();
+        ambient->color = asg::vec3{1.0f, 1.0f, 1.0f};
+        ambient->intensity = 0.15f;
+        view->add_light(ambient);
+
+        auto sun = asg::DirectionalLight::create();
+        sun->color = asg::vec3{1.0f, 0.97f, 0.92f};
+        sun->intensity = 1.2f;
+        sun->direction = asg::normalize(asg::vec3{0.45f, -1.0f, 0.35f});
+        sun->cast_shadow = true; // v7 阴影：只有有向光会被消费
+        view->add_light(sun);
+
+        viewer->set_view(view);
+    }
+    else
+    {
+        viewer->set_view(camera, build_scene());
+    }
 
     // B3：注册事件处理器——CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。
     // 控制（2026-10-08 按 VSG 对齐，见 CHANGELOG C37 / decisions.md D58、D59）：
