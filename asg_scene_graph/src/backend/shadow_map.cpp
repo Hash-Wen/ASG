@@ -133,6 +133,23 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         return false;
     }
 
+    // 非比较采样器（调试可视化用）：与上面同参数，但**不带 ComparisonFunc**。
+    // ⚠️ 比较采样器配 `SampleLevel` 在部分后端是未定义行为 ⇒ 读原始深度必须用它。
+    SamplerDesc linear_desc;
+    // ⚠️ **点采样**：深度格式（D32_FLOAT）在很多后端**不支持线性过滤**（Vulkan 需要
+    // SAMPLED_IMAGE_FILTER_LINEAR 特性），用 LINEAR 采样会返回 0（实测：整片 tex=0）。
+    linear_desc.MinFilter = FILTER_TYPE_POINT;
+    linear_desc.MagFilter = FILTER_TYPE_POINT;
+    linear_desc.MipFilter = FILTER_TYPE_POINT;
+    linear_desc.AddressU = TEXTURE_ADDRESS_CLAMP;
+    linear_desc.AddressV = TEXTURE_ADDRESS_CLAMP;
+    linear_desc.AddressW = TEXTURE_ADDRESS_CLAMP;
+    device->CreateSampler(linear_desc, &linear_sampler_);
+    if (!linear_sampler_)
+    {
+        return false;
+    }
+
     auto vs = make_shader(device, k_shadow_vs, SHADER_TYPE_VERTEX);
     auto ps = make_shader(device, k_shadow_ps, SHADER_TYPE_PIXEL);
     if (vs == nullptr || ps == nullptr)
@@ -203,11 +220,43 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     const float size_f = static_cast<float>(size_ > 0u ? size_ : 1u);
     values[16] = 1.0f / size_f;                     // texel 尺寸（UV 空间）
     values[17] = 1.5f / size_f;                     // 深度偏移（随分辨率缩放；S3 后续做敏感性扫描）
+    // 诊断：`ASG_SHADOW_BIAS=<值>` 覆盖深度偏移，用来判定"两趟深度差"的量级
+    // （差得小 ⇒ bias 不够；差得大 ⇒ 两趟的几何/投影不一致）。
+    if (const char* bias_env = std::getenv("ASG_SHADOW_BIAS"); bias_env != nullptr)
+    {
+        values[17] = static_cast<float>(std::atof(bias_env));
+    }
     // 占位图（8×8，关闭档）⇒ enabled=0：PS 里立即返回 1.0，画面逐位不变。
     values[18] = (size_ > 8u) ? 1.0f : 0.0f;          // enabled
     values[19] = (std::getenv("ASG_SHADOW_DEBUG") != nullptr) ? 1.0f : 0.0f; // w = 调试可视化开关
+
+    // 哨兵（`ASG_SHADOW_SENTINEL=1`）：写入四个**互不相同**的已知值，用来判定
+    // shader 侧读到的 `.x/.y/.z/.w` 究竟对应内存里的哪几个 float（验证偏移/打包）。
+    if (std::getenv("ASG_SHADOW_SENTINEL") != nullptr)
+    {
+        // 整块填同一常数：只要 shader 真的读这块缓冲，**任何**元素都应变成 0.125。
+        // 若读回仍是 CPU 侧算出的 11.42/0.5 之类 ⇒ 说明 shader 读的是**另一块**缓冲。
+        for (int i = 0; i < 19; ++i) // 保留 values[19] = 调试开关，否则调试分支不生效
+        {
+            values[i] = 0.125f;
+        }
+    }
     context->UpdateBuffer(frame_buffer_, 0, sizeof(values), values,
                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+}
+
+void ShadowMap::transition_to_readable(IDeviceContext* context)
+{
+    if (context == nullptr || texture_ == nullptr)
+    {
+        return;
+    }
+    StateTransitionDesc desc{};
+    desc.pResource = texture_;
+    desc.OldState = RESOURCE_STATE_UNKNOWN; // 强制转换（不猜旧状态）
+    desc.NewState = RESOURCE_STATE_SHADER_RESOURCE;
+    desc.Flags = STATE_TRANSITION_FLAG_UPDATE_STATE;
+    context->TransitionResourceStates(1, &desc);
 }
 
 bool ShadowMap::read_depth(IDeviceContext* context, std::vector<float>& out)

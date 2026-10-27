@@ -125,7 +125,8 @@ bool ModernPath::create()
             shadow_map_ = std::move(map);
             // 把帧级资源交给管线：之后新建的材质 SRB 会自动绑上（必须在任何 SRB 之前）。
             pipeline_->set_shadow_resources(shadow_map_->srv(), shadow_map_->comparison_sampler(),
-                                           shadow_map_->frame_params());
+                                           shadow_map_->frame_params(),
+                                           shadow_map_->linear_sampler());
             asg::info("[shadow][{}] map {} created", bench_label_, shadow_map_size_);
         }
         else
@@ -269,6 +270,24 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     ShadowExtent extent;
     extent.radius = radius;
     const asg::mat4 vp = shadow_view_proj(direction, center, extent);
+
+    // 诊断（`ASG_SHADOW_DEBUG=1`）：打出正交范围与矩阵关键元素 —— 用来判断
+    // "ref 恒 ≥ 1" 到底是矩阵算错，还是 shader 侧读到的不是这一份。
+    if (std::getenv("ASG_SHADOW_DEBUG") != nullptr)
+    {
+        static int logged = 0;
+        if (logged < 3)
+        {
+            ++logged;
+            asg::info("[shadow][dbg] dir=({:.3f},{:.3f},{:.3f}) center=({:.3f},{:.3f},{:.3f}) r={:.3f}",
+                      direction.x, direction.y, direction.z, center.x, center.y, center.z, radius);
+            asg::info("[shadow][dbg] vp[0][0]={:.5f} vp[1][1]={:.5f} vp[2][2]={:.5f} vp[3][2]={:.5f}",
+                      vp.value[0][0], vp.value[1][1], vp.value[2][2], vp.value[3][2]);
+            const DrawGeometry& first = items.front();
+            asg::info("[shadow][dbg] item0 world t=({:.3f},{:.3f},{:.3f})",
+                      first.world.value[3][0], first.world.value[3][1], first.world.value[3][2]);
+        }
+    }
     // 同一份光视图投影也上传给**主 pass**（PS 用它把世界坐标投到阴影图 UV）。
     shadow_map_->update_frame_params(input.context, reinterpret_cast<const float*>(&vp));
 
@@ -316,6 +335,11 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
     const float size = static_cast<float>(shadow_map_->size());
     Diligent::Viewport viewport{0.0f, 0.0f, size, size, 0.0f, 1.0f};
     ctx->SetViewports(1, &viewport, 0, 0);
+    // ⚠️ 视口之外**还必须设 scissor**：第二趟现在跑在主 pass 之前，没有可继承的裁剪矩形，
+    // DG 会在 `PrepareForDraw()` 断言（实测）。主 pass 之后跑的旧版本恰好继承到了，故没暴露。
+    Diligent::Rect shadow_scissor{0, 0, static_cast<Diligent::Int32>(shadow_map_->size()),
+                                  static_cast<Diligent::Int32>(shadow_map_->size())};
+    ctx->SetScissorRects(1, &shadow_scissor, 0, 0);
     // 不设 scissor：本 DG 版本的 `IDeviceContext` 没有 `SetScissors`（主路径同样只设视口），
     // 默认裁减矩形即整个靶。
 
@@ -783,9 +807,27 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         // （实测：并行路径下 written==0 的 worker 若完全不设 PSO，其空 command list 提交会崩。）
         // v7 阴影 S3：`ShadowFrame` 必须在**主 pass 录制之前**上传（DYNAMIC 缓冲未 Map 就引用
         // 会触发 `DvpVerifyDynamicAllocation` 断言）。
+        // 第二趟总开关（保留成常量便于临时关闭排查；默认开启，只在 `shadow_map_size_ > 0` 时跑）。
+        constexpr bool k_shadow_pass_enabled = true;
         if (shadow_map_ && input.draw_items != nullptr)
         {
             prepare_shadow_params(*input.draw_items, input);
+
+            // v7 阴影 `S3`：**第二趟必须在本帧主 pass 之前**。
+            // 之前放在主 pass 之后 ⇒ 主 pass 采样的是**上一帧**的阴影图，而 `light_view_proj`
+            // 用的是**本帧**的 —— 只要场景有任何变化（相机/模型转动），两者就对不上，
+            // 表现为"整片落在阴影里"，只能靠把 bias 调到 ~10 个纹素才勉强不黑（实测）。
+            if (k_shadow_pass_enabled && shadow_map_size_ > 0 && shadow_map_->valid())
+            {
+                record_shadow_pass(input.context, *input.draw_items);
+                // 阴影趟内部切到 depth-only 靶并解绑，这里**必须切回主靶**：
+                // 否则后续主 pass 的 draw 会落在"没有 render pass"的状态（Vulkan 断言）。
+                input.context->SetRenderTargets(1, &rtv, dsv,
+                                                Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            }
+
+            // 采样前**显式**把阴影图转到 SHADER_RESOURCE（DSV/SRV 双用，不能只依赖自动转换）。
+            shadow_map_->transition_to_readable(input.context);
         }
 
         input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
@@ -821,30 +863,20 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         }
     }
 
-    // v7 阴影 `S2b-2`：第二趟（depth-only）把所有 draw item 画进阴影图。
-    // ⚠️ 目前放在主 pass **之后**（阴影图本帧不消费，下一帧才用）；`S3` 接入采样时会移到主 pass 之前。
-    // 判据锚点：默认档（`shadow_map_size == 0`）时 `shadow_map_` 为空 ⇒ 这里整段跳过 ⇒ 零扰动。
-    // ⚠️ 暂时**关闭**（`S2b-2` 未收口）：开启后 DG 在 `VerifyConstantBufferBinding()` 断言 ——
-    // 阴影 PSO 的 `DrawItem` 变量在本路径上没被正确绑定（`pipeline_->set_draw_item_offset()`
-    // 走的是管线自己的槽缓冲，而 `ShadowMap` 的 SRB 是独立创建的）。修法见 TODO：
-    //   ① `ModernPipeline` 暴露槽缓冲访问口；② `ShadowMap::initialize()` 时用它把 `DrawItem` 绑上；
-    //   ③ 或让 `set_draw_item_offset()` 接受外部 SRB 并确保先 `SetBuffer` 再 `SetBufferRange`。
-    // 在修好之前**不调用**：宁可没有阴影，也不能"一开档就崩"。
-    static constexpr bool k_shadow_pass_enabled = true;
-    if (k_shadow_pass_enabled && shadow_map_size_ > 0 && shadow_map_ && shadow_map_->valid())
+    // v7 阴影：导出阴影图（`ASG_SHADOW_DUMP=<path.bmp>`，近=白）。**读取会 WaitForIdle**，
+    // 故只在调试时调用；此时本帧第二趟已在主 pass 之前完成，内容是本帧的。
+    if (shadow_map_size_ > 0 && shadow_map_ && shadow_map_->valid())
     {
-        if (const auto* draw_items = input.draw_items; draw_items != nullptr && !draw_items->empty())
         {
-            record_shadow_pass(input.context, *draw_items);
-
-            // 调试：`ASG_SHADOW_DUMP=<path.bmp>` 导出阴影图（近=白）。只影响调试，不影响产物。
-            if (const char* dump = std::getenv("ASG_SHADOW_DUMP"); dump != nullptr && *dump != '\0')
             {
-                std::vector<float> depth;
-                if (shadow_map_->read_depth(input.context, depth))
+                if (const char* dump = std::getenv("ASG_SHADOW_DUMP"); dump != nullptr && *dump != '\0')
                 {
-                    dump_depth_bmp(dump, depth, shadow_map_->size());
-                    asg::info("[shadow][{}] dumped to {}", bench_label_, dump);
+                    std::vector<float> depth;
+                    if (shadow_map_->read_depth(input.context, depth))
+                    {
+                        dump_depth_bmp(dump, depth, shadow_map_->size());
+                        asg::info("[shadow][{}] dumped to {}", bench_label_, dump);
+                    }
                 }
             }
         }

@@ -62,7 +62,19 @@ public:
     // 主 pass 采样用的帧级资源（v7 S3）：光视图投影 + 阴影参数 + 比较采样器。
     [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return frame_buffer_.RawPtr(); }
     [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
+    // **非比较**采样器：只给调试可视化用（`SampleLevel` 读原始深度）。
+    // 为什么必须单独一个：比较采样器配 `SampleLevel` 在部分后端是未定义行为。
+    [[nodiscard]] Diligent::ISampler* linear_sampler() const noexcept
+    {
+        return linear_sampler_.RawPtr();
+    }
     void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj);
+
+    // 把阴影图**显式**转到 `SHADER_RESOURCE`（主 pass 采样前调用）。
+    // 为什么必须显式：这张纹理同时是 DSV 与 SRV，若依赖"Commit 时自动转换"，
+    // 实测在 Vulkan 上 `Load()/SampleLevel()` 都读到 **0**（CPU 读回却有内容）——
+    // 典型的"资源状态不对"表现。
+    void transition_to_readable(Diligent::IDeviceContext* context);
 
     // 上传本帧的逐物体 MVP（`count` 个 `mat4`，列主序）。容量不足时自动扩容。
     void update_object_mvp(Diligent::IDeviceContext* context, const float* mvps,
@@ -78,6 +90,7 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> frame_buffer_;
     Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;
+    Diligent::RefCntAutoPtr<Diligent::ISampler> linear_sampler_; // 调试用（读原始深度）
     Diligent::IRenderDevice* mvp_buffer_device_ = nullptr; // 扩容时重建用（非所有权）
     std::uint32_t capacity_ = 0;
 };

@@ -407,9 +407,12 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         // v7 阴影 `S3`：这三个必须显式声明，否则 DG 判为 **static** ⇒ 要求 PSO 级
         // `BindStaticResources`，而我们在材质 SRB 上绑（报 "No resource is assigned to
         // static shader variable ..."）。
-        {Diligent::SHADER_TYPE_PIXEL, "ShadowFrame", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, "AsgShadowMatrix", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, "AsgShadowParams", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "g_shadow_map", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, "g_shadow_sampler", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // 调试可视化专用（`SampleLevel` 读原始深度；比较采样器不能用于 `SampleLevel`）。
+        {Diligent::SHADER_TYPE_PIXEL, "g_shadow_linear", Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_light_params,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         // v5 G2 收尾：多光源数组（帧粒度，同 LightParams）。**容忍缺失**（用户 PS 可以不声明它）。
@@ -943,6 +946,25 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
             return nullptr;
         }
         auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, shader_contract::k_scene_attribs);
+        // 一次性诊断：统计"创建 SRB 时阴影资源是否已就位"。
+        // 若这里出现 missing>0，说明那些材质的 SRB 永远拿不到阴影绑定（读到全 0）。
+        if (std::getenv("ASG_SHADOW_DEBUG") != nullptr)
+        {
+            static int ready = 0;
+            static int missing = 0;
+            if (shadow_srv_ != nullptr)
+            {
+                if (++ready <= 2)
+                {
+                    asg::info("[shadow][dbg] srb#ready {}", ready);
+                }
+            }
+            else if (++missing <= 2)
+            {
+                asg::info("[shadow][dbg] srb#MISSING {}", missing);
+            }
+        }
+
         // v7 阴影 `S3`：帧级资源（同一张图 + 同一个比较采样器，与材质无关 ⇒ 无需进 MaterialKey）。
     if (shadow_srv_ != nullptr)
     {
@@ -954,9 +976,20 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         {
             var->Set(shadow_sampler_);
         }
-        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "ShadowFrame"))
+        // 同一块 80B 缓冲按区间绑给两个 cbuffer：矩阵 [0,64) + 参数 [64,16)。
+        // 这样 shader 侧每个 cbuffer 只含一种对齐单位，避免打包歧义（实测 80B 混排读取不符）。
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "AsgShadowMatrix"))
         {
-            var->Set(shadow_frame_);
+            var->SetBufferRange(shadow_frame_, 0, 64);
+        }
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "AsgShadowParams"))
+        {
+            var->SetBufferRange(shadow_frame_, 64, 16);
+        }
+        // 调试可视化用（`SampleLevel` 读原始深度）。生产分支不读它，但**必须绑**（DG 要求）。
+        if (auto* var = srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "g_shadow_linear"))
+        {
+            var->Set(shadow_linear_);
         }
     }
 
@@ -1232,13 +1265,14 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
 }
 
 void ModernPipeline::set_shadow_resources(Diligent::ITextureView* srv, Diligent::ISampler* sampler,
-                                          Diligent::IBuffer* frame)
+                                          Diligent::IBuffer* frame, Diligent::ISampler* linear)
 {
     // 只记录指针：真正绑定发生在**之后新建的**材质 SRB 上（见 `material_srb`）。
     // ⇒ 必须在建任何 SRB 之前调用（`ModernPath::create()` 时机即可）。
     shadow_srv_ = srv;
     shadow_sampler_ = sampler;
     shadow_frame_ = frame;
+    shadow_linear_ = linear;
 }
 
 } // namespace backend

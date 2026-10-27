@@ -121,14 +121,27 @@ SamplerState g_normal_sampler;
 // ⚠️ **ABI 冻结面**：asg_light() 与 T1 用户源按名读这 5 个字段 —— 不得追加/重排（D82/D86）。
 // v7 阴影 `S3`：帧级参数（**PS 读**，与 `LightArray` 同款：不进 `DrawItem` 槽）。
 // `g_shadow_params.x` = 1/阴影图边长，`.y` = 深度偏移，`.z` = 开关（0 ⇒ 整段 no-op）。
-cbuffer ShadowFrame
+// ⚠️ **拆成两个 cbuffer**（各自 64B / 16B，CPU 侧用 `SetBufferRange` 绑到同一块缓冲的不同区间）。
+// 为什么不用一个 80B 的块：实测同一块里的 `float4` 读到的值与 CPU 写入不符（w 对、y/z 不对），
+// 属打包/偏移歧义；拆开后每个 cbuffer 只含**一种**对齐单位，歧义消失。
+cbuffer AsgShadowMatrix
 {
-    float4x4 g_light_view_proj;
+    // ⚠️ **必须显式 `column_major`**：CPU 侧 `asg::mat4` 是列主序（`value[列][行]`）。
+    // 实测（`[3][2]` 应为 0.5 却读到 0）说明这里的矩阵被按**行主序**解释 ⇒ `mul()` 结果错，
+    // 表现是"片元在光空间的深度恒 ≥ 1"（阴影图比较永远失败）。加限定词后与 CPU 一致。
+    column_major float4x4 g_light_view_proj;
+};
+
+cbuffer AsgShadowParams
+{
     float4   g_shadow_params;
 };
 
 Texture2D              g_shadow_map;
 SamplerComparisonState g_shadow_sampler;
+// 调试专用：**非比较**采样器（`SampleLevel` 读原始深度）。比较采样器配 `SampleLevel`
+// 在部分后端是未定义行为 ⇒ 必须单独一个。生产分支不读它，但 SRB 里必须绑（DG 要求）。
+SamplerState           g_shadow_linear;
 
 // 3x3 PCF：返回该点的受光系数（0 = 完全在阴影里，1 = 全亮）。
 // ⚠️ `g_shadow_params.z == 0` 时**必须**直接返回 1 —— 保证"关阴影"路径与加入本函数之前
@@ -350,13 +363,44 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     }
     // v7 阴影 `S3`：直射项按阴影系数衰减（**已知近似**：IBL 环境项也会被一起乘暗；
     // 要精确只衰减直射项，需要把环境项与直射项分开累加，留作后续优化）。
-    const float shadow_factor = asg_shadow_factor(ps_input.world, nrm);
-    // 调试可视化（`ASG_SHADOW_DEBUG=1`）：直接输出阴影系数 —— 黑=全遮、白=全亮，
-    // 用来区分"系数恒 0"与"图案错位"这两类完全不同的故障。
+    // 调试可视化（`ASG_SHADOW_DEBUG=1`）：把**两个原始深度**分别写进 R/G 通道。
+    //   R = `ref`（片元在光空间的深度，减过 bias）    G = `tex`（阴影图里存的深度）
+    //   B = 1 表示 UV 落在 [0,1] 内（0 = 越界，此时生产路径会 early-out 视为受光）
+    // 用途：一次出图就能分辨"差常量（bias）"/"差尺度（z 约定）"/"tex 恒 0（资源或状态错）"。
     if (g_shadow_params.w > 0.5)
     {
-        return float4(shadow_factor, shadow_factor, shadow_factor, 1.0);
+        // 第 1 步诊断：**PS 到底读到了哪份矩阵**（整屏恒定颜色，便于直接读数）。
+        //   期望（CPU 侧打印）：vp[0][0]=11.42 → R = 11.42/32 = 0.357（约 91/255）
+        //                       vp[3][2]=0.5  → G = 0.5/2    = 0.25 （约 64/255）
+        // 若 R/G 明显不符 ⇒ PS 读到的不是我们上传的 `ShadowFrame`（绑定/布局问题）。
+        // ⚠️ 用 **cbuffer 的标量字段**做指纹（它们由 CPU 精确写入，比矩阵元素更好判读）：
+        //   期望：z = 1/1024 ⇒ R = saturate(z*1024)      = 1.0  (255)
+        //         y = 1.5/1024 ⇒ G = saturate(y*1024/4)  = 0.375 (≈96)
+        //         w = 1（调试开）⇒ B = 1.0               = 255
+        // 线性刻度精确读数（除数 0.004 保证不饱和）：
+        //   期望 z = 1/1024 = 0.000977 ⇒ G = 0.244 (≈62)
+        //        y = 1.5/1024 = 0.001465 ⇒ R = 0.366 (≈93)
+        // R/G 原始深度（**注意输出经 sRGB 编码**：读数需按 sRGB 反解回线性）：
+        //   R = ref（片元光空间深度，已减 bias）    G = tex（阴影图存的深度）    B = UV 是否在 [0,1]
+        const float3 biased = ps_input.world + nrm * (g_shadow_params.y * 4.0);
+        const float4 light_clip = mul(g_light_view_proj, float4(biased, 1.0));
+        const float3 ndc = light_clip.xyz / light_clip.w;
+        const float2 uv = ndc.xy * 0.5 + 0.5;
+        const float ref_depth = ndc.z - g_shadow_params.y;
+        // `Load()` 直接读纹素（绕开采样器）：若它有值而 `SampleLevel` 为 0，
+        // 说明问题在采样器/状态；若两者都为 0，说明 SRV 指向的不是我们渲染的那张图。
+        // 深度图在 Vulkan 上必须走 **shadow sampler**（`SampleCmp*`）才可读；
+        // 普通 `SampleLevel`/`Load` 会返回 0（实测）。这里用两次不同参考值判定：
+        //   G = cmp(uv, 0.5)   ⇒ 1 表示该处深度 ≤ 0.5
+        //   B = cmp(uv, 0.99)  ⇒ 1 表示该处有几何（深度 < 0.99）
+        const float tex_cmp_half = g_shadow_map.SampleCmpLevelZero(g_shadow_sampler, uv, 0.5);
+        const float tex_cmp_far = g_shadow_map.SampleCmpLevelZero(g_shadow_sampler, uv, 0.99);
+        const float tex_depth = tex_cmp_far;
+        // R = ref；G = cmp(0.5)；B = cmp(0.99)（后者=1 说明阴影图该处确有几何）
+        return float4(saturate(ref_depth), saturate(tex_cmp_half), saturate(tex_cmp_far), 1.0);
     }
+
+    const float shadow_factor = asg_shadow_factor(ps_input.world, nrm);
     shaded *= shadow_factor;
 
     return float4(shaded + emissive, out_alpha);
