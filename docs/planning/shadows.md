@@ -191,3 +191,41 @@
 | 2 | **`SamplerComparisonState` + `SampleCmpLevelZero`** 四端行为一致（含 GL 的 immutable sampler 约束） | 全工程**零 comparison sampler**（§3-5） | 同上（探针内直接出"有阴影/无阴影"两图对照） |
 | 3 | （仅"引 FX"路线）把 `${DILIGENT_INSTALL_DIR}` 加进 include 路径后，`ShadowMapManager.hpp` 能否编过、`DiligentFX.lib` 是否含其符号 | §2 的两处**待实测** | 一次最小 TU 编译 + 一个 `Initialize` 调用 |
 | 4 | DG 对"深度靶同时作 DSV 与 SRV"的**屏障/状态转换**要求（VK/D3D12 显式 transition） | 四端里 VK/D3D12 最可能踩 | 探针 `P1` 一并验 |
+
+## 11. 实现现状（v7 已落地）与**已知问题**
+
+已实现（RenderSettings::shadow_map_size > 0 开启；默认 0 = 零扰动）：
+
+| 项 | 状态 |
+|---|---|
+| 深度靶 + depth-only PSO + DSV↔SRV 复用 | ✅ 四端（sg_verification/shadow_probe 固化） |
+| 光视图正交基 + 投影（纯数学，含单测） | ✅ include/asg/backend/shadow_math.h |
+| 第二趟 depth pass（逐物体 MVP 列表，不复用 DrawItem 槽） | ✅ 同帧、主 pass 之前 |
+| 主 pass 采样：comparison sampler + 3×3 PCF，**只衰减直射项** | ✅ VK / D3D11 / D3D12 |
+| 双面材质背面法线翻向观察者（含用户 shader 包装源） | ✅ 四端一致 |
+| 门禁 | ✅ gpu_shadow_off/on/changes/modern/meta_assert（5 条） |
+
+### 已知问题 1：GL 端影子偏弱（未解决）
+
+实测（--scene shadow，1024 图，同一屏幕像素）：
+
+| 端 | 阴影图正确的行 | 采样到的 tex | 结果 |
+|---|---|---|---|
+| VK / D3D11 / D3D12 | size-1-row（采样要翻 V） | ≈ 0.47 | 影子正常 |
+| **GL** | ow（**不翻**） | ≈ 0.50 | 影子只剩一层浅灰 |
+
+**已排除**（都有实测证据）：
+
+1. 矩阵/正交范围 —— CPU 对账：受光地板点的 
+dc_z 与图中对应行**精确相等**（0.5674 vs 0.5672）；
+2. V 轴方向 —— 按后端取（GL 不翻），已修正，仍偏弱；
+3. Z 换算 —— 对账证明 GL 读回的深度**就等于** 
+dc_z（DG 已折好），故 z=(1,0)；
+4. SV_IsFrontFace 语义 —— 试过"GL 取反"，结果**更糟**（立方体整体变暗、影子变大）⇒ 语义一致，已回退；
+5. 半纹素对齐补偿 —— 无效，已回退。
+
+**下一步建议**：在 GL 上对 SampleCmpLevelZero(uv, k) 扫 k，反解 GL 实际比较用的 tex 曲线（区分"采样器偏置"与"深度值缩放"）；并检查 GL 的**属性折入**路径（world→顶点）是否让 ps_input.normal 与 D3D/VK 不等价 —— 这也是 GL 与三端整体颜色差异的已知来源。
+
+### 已知问题 2：gpu_msaa_diff_toycar 1 像素差
+
+VK vs D3D12 在 MSAA 4× 下有 1 个像素 max=5 的差（既有问题，用"摘掉阴影衰减"的 shader 对照验证过与本功能无关）。

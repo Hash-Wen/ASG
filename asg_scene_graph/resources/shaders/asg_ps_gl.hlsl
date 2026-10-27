@@ -16,6 +16,7 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
     f.uv         = ps_input.uv;
     f.color      = ps_input.color;
     // v7 双面材质：背面把法线翻向观察者（与内置 PS 同一条语义）。
+    // ⚠️ 已验证：GL 的 `SV_IsFrontFace` 与 D3D/VK **语义一致**（取反反而更糟，已回退）。
     f.normal_ws  = is_front_face ? ps_input.normal : -ps_input.normal;
     f.world_pos  = ps_input.world;
     f.emissive   = ps_input.emissive;

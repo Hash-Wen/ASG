@@ -266,6 +266,9 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
     // 于是"从下方看被上方照亮的板子"仍然吃到直射光 ⇒ 底面也会显出影子（物理上不该有）。
     // 翻转后 `n_dot_l < 0` ⇒ 只剩环境光 ⇒ 底面暗、无影子，符合直觉（同 three.js / glTF 双面语义）。
     // ⚠️ 必须在调用 `asg_pbr`（T1 ABI）之前完成，否则两侧逐位一致性无从谈起。
+    // ⚠️ 试过"GL 端 `SV_IsFrontFace` 判定相反 ⇒ 这里取反"：**结果更糟**
+    //（立方体整体变暗、影子面积变大）⇒ GL 的 `is_front_face` 语义与 D3D/VK **一致**，已回退。
+    // GL 端的明暗/影子差异另有成因（见 planning/shadows.md 的已知问题条目）。
     const float3 raw_normal = normalize(ps_input.normal);
     const float3 geo_normal = is_front_face ? raw_normal : -raw_normal;
     const float3 tangent_normal = g_normal_tex.Sample(g_normal_sampler, ps_input.uv).xyz * 2.0 - 1.0;
