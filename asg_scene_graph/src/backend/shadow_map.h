@@ -82,6 +82,13 @@ public:
     [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return params_buffer_.RawPtr(); }
     [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
 
+    // **普通（非比较）采样器**：只给 GL 用 —— GL 的 `SampleCmp` 路径实测"比较结果与 ref 无关"
+    //（k 扫描：阴影区三个不同 ref 得到同一个常数），因此 GL 改为 `SampleLevel` 读深度后**手写比较**。
+    [[nodiscard]] Diligent::ISampler* point_sampler() const noexcept
+    {
+        return point_sampler_.RawPtr();
+    }
+
     // `world_extent` = 正交视锥的世界宽度（2×半径）：PS 用它把**纹素尺寸**换算成世界单位，
     // 从而给出"按纹素缩放的法线偏移"（纯常量 bias 在掠射角压不住自阴影）。
     void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj,
@@ -109,6 +116,7 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IBuffer> matrix_buffer_; // 64B：光视图投影
     Diligent::RefCntAutoPtr<Diligent::IBuffer> params_buffer_; // 16B：texel / bias / enabled / debug
     Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;
+    Diligent::RefCntAutoPtr<Diligent::ISampler> point_sampler_; // GL 手写比较用（点采样，深度格式不支持线性）
     Diligent::IRenderDevice* mvp_buffer_device_ = nullptr; // 扩容时重建用（非所有权）
     std::uint32_t capacity_ = 0;
 };

@@ -124,8 +124,13 @@ bool ModernPath::create()
         {
             shadow_map_ = std::move(map);
             // 把帧级资源交给管线：之后新建的材质 SRB 会自动绑上（必须在任何 SRB 之前）。
-            pipeline_->set_shadow_resources(shadow_map_->srv(), shadow_map_->comparison_sampler(),
-                                           shadow_map_->matrix_params(), shadow_map_->frame_params());
+            // GL 传**普通点采样器**（shader 侧手写比较），其余后端传比较采样器
+            //（GL 的 `SampleCmp` 路径实测"比较结果与 ref 无关"，见 record.hlsl 的 asg_shadow_cmp）。
+            const bool is_gl = device_ != nullptr && device_->GetDeviceInfo().IsGLDevice();
+            pipeline_->set_shadow_resources(
+                shadow_map_->srv(),
+                is_gl ? shadow_map_->point_sampler() : shadow_map_->comparison_sampler(),
+                shadow_map_->matrix_params(), shadow_map_->frame_params());
             asg::info("[shadow][{}] map {} created", bench_label_, shadow_map_size_);
         }
         else

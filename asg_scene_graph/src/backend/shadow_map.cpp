@@ -127,6 +127,17 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     cmp_desc.AddressW = TEXTURE_ADDRESS_CLAMP;
     cmp_desc.ComparisonFunc = COMPARISON_FUNC_LESS_EQUAL;
     device->CreateSampler(cmp_desc, &cmp_sampler_);
+
+    // GL 专用：**点采样**的非比较采样器（GL 上深度图可用 `sampler2D` 直接读，然后手写比较）。
+    // 用 POINT：深度格式在多数后端不支持线性过滤（LINEAR 会读回 0，实测）。
+    SamplerDesc point_desc;
+    point_desc.MinFilter = FILTER_TYPE_POINT;
+    point_desc.MagFilter = FILTER_TYPE_POINT;
+    point_desc.MipFilter = FILTER_TYPE_POINT;
+    point_desc.AddressU = TEXTURE_ADDRESS_CLAMP;
+    point_desc.AddressV = TEXTURE_ADDRESS_CLAMP;
+    point_desc.AddressW = TEXTURE_ADDRESS_CLAMP;
+    device->CreateSampler(point_desc, &point_sampler_);
     if (!cmp_sampler_)
     {
         return false;

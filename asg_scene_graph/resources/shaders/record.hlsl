@@ -141,7 +141,26 @@ cbuffer AsgShadowParams
 Texture2D              g_shadow_map;
 // ⚠️ 采样器名必须满足 DG 的 **combined sampler** 约定（GL 端强制）：`<纹理名>_sampler`。
 // 换别的名字 GL 会拒绝把 HLSL 转 GLSL（实测：`Failed to compile shader 'Modern PS'`）。
+#ifdef ASG_IS_GL
+// ⚠️ **GL 用手写比较**：GL 的 `SampleCmp` 路径实测"比较结果与参考值无关"——
+// k 扫描（cmp(uv,k)，k=0.45/0.50/0.55）在阴影区给出**同一个常数**，而在受光区又与三端逐值相同。
+// 因此 GL 改成"用普通采样器读深度 + 自己做 <= 比较"，绕开那条路径。
+SamplerState           g_shadow_map_sampler;
+#else
 SamplerComparisonState g_shadow_map_sampler;
+#endif
+
+// 统一的"深度比较"入口：非 GL 走硬件 shadow sampler；GL 走手写比较。
+// `cmp(uv, ref)` 语义：返回 1 表示**受光**（ref <= 记录的深度）。
+float asg_shadow_cmp(float2 uv, float ref_depth)
+{
+#ifdef ASG_IS_GL
+    const float tex_depth = g_shadow_map.SampleLevel(g_shadow_map_sampler, uv, 0).r;
+    return (ref_depth <= tex_depth) ? 1.0 : 0.0;
+#else
+    return g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth);
+#endif
+}
 // （调试只读"有没有几何"，用比较采样器即可 —— 深度图不能用普通 SampleLevel/Load，
 //  Vulkan 上会返回 0，见 `asg_shadow_factor` 的注释。）
 
@@ -200,7 +219,7 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
         [unroll] for (int dx = -1; dx <= 1; ++dx)
         {
             const float2 offset = float2(dx, dy) * texel;
-            sum += g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv + offset, depth);
+            sum += asg_shadow_cmp(uv + offset, depth);
         }
     }
     return sum / 9.0;
@@ -429,8 +448,8 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         // 三点读数（只用比较采样器 —— GL 的 sampler2DShadow 不支持 SampleLevel）：
         //   R = 生产路径的 PCF      G = 单点 cmp(uv, ref)      B = cmp(uv, 0.5)
         const float factor = asg_shadow_factor(ps_input.world, nrm);
-        const float single = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth);
-        const float half_probe = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, 0.5);
+        const float single = asg_shadow_cmp(uv, ref_depth);
+        const float half_probe = asg_shadow_cmp(uv, 0.5);
         return float4(factor, single, half_probe, 1.0);
     }
 
