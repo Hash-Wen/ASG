@@ -109,6 +109,7 @@ add_library(asg SHARED
     app/view.cpp
     app/window.cpp
     app/viewer.cpp
+    app/quickstart.cpp
     backend/render_engine.cpp
     backend/record_traversal.cpp
     backend/render_path.cpp

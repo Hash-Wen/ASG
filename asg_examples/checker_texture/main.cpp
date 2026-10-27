@@ -7,10 +7,7 @@
 //   checker_texture            # 默认 OpenGL
 //   checker_texture -m d3d11 / d3d12 / gl / vk
 
-#include <asg/app/camera.h>
-#include <asg/app/close_handler.h>
-#include <asg/app/trackball.h>
-#include <asg/app/viewer.h>
+#include <asg/app/quickstart.h> // v7 `V7.11`：相机/灯光/Esc/轨道相机 的默认组合
 #include <asg/backend/render_engine.h>
 #include <asg/config/command_line.h>
 #include <asg/core/array2d.h>
@@ -83,29 +80,17 @@ asg::ref_ptr<asg::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
-    // 命令行（消费式；v6 `V6.16` `C3` 余项）：本示例只用 `-m`，读法见 `asg/config/command_line.h`。
+    // ⚠️ **本示例刻意用最短路径**（v7 `V7.11` 的 `quickstart`）：相机 / 默认灯光 / Esc / 轨道相机
+    // 都由 `asg::show` 兜底 —— 之前这里要手写 20+ 行样板，且必须**知道**要装那两个事件处理器。
+    // 想接更细的控制（自定义处理器、多视图、逐帧回调）→ 照 `quickstart.h` 头注释里的"等价手写"退回底层。
     asg::CommandLine command_line(&argc, argv);
+    asg::QuickstartOptions options;
     // `-m d3d11|d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
-    const auto backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
-                                                asg::RenderEngine::Backend::OpenGL);
+    options.backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
+                                             asg::RenderEngine::Backend::OpenGL);
+    // 相机只给"看哪儿、站哪儿"两个点：单位立方体在原点，略侧视以同时看到两个面。
+    options.eye = asg::vec3{0.5f, 0.3f, 2.5f};
+    options.center = asg::vec3{0.0f, 0.0f, 0.0f};
 
-    // 相机：反深度透视 + 观察原点（fov 60°，aspect 16:9 与默认窗口 1280x720 匹配）。
-    // 立方体单位尺寸 [-0.5, 0.5]^3，相机 z=2.5 观察，略侧视以同时看到两个面。
-    auto camera = asg::Camera::create();
-    // aspect 只是**初始值**（16:9 = 默认窗口）：窗口缩放后由 `Window` 自动跟随重算（2026-10-08）。
-    camera->set_perspective(3.14159265f / 3.0f, 16.0f / 9.0f, 0.1f, 100.0f);
-    camera->set_look_at(asg::vec3{0.5f, 0.3f, 2.5f}, asg::vec3{0.0f, 0.0f, 0.0f}, asg::vec3{0.0f, 1.0f, 0.0f});
-
-    // 三行核心逻辑：创建 Viewer → 绑定视图 → 运行。渲染后端由命令行 -m 指定。
-    auto viewer = asg::Viewer::create();
-    viewer->window_traits().backend = backend;
-    viewer->set_view(camera, build_scene());
-
-    // 事件处理器：CloseHandler 接管 Esc 关闭，Trackball 接管相机交互。
-    viewer->add_event_handler(asg::CloseHandler::create());
-    viewer->add_event_handler(asg::Trackball::create(camera));
-
-    viewer->run();
-
-    return 0;
+    return asg::show(build_scene(), options);
 }

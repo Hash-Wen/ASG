@@ -1,0 +1,48 @@
+# API 易用性审计（2026-10-27）
+
+> **结论先行**：当前公开 API 的定位是"**能精确表达**"，不是"**能轻松上手**"。
+> 写 README quickstart 之前必须先承认这一点 —— 否则 quickstart 会变成"111 行样板的教学"。
+>
+> 本文只记录**实测到的摩擦点**与**已/未处理**，不做泛泛而谈的"应该更好用"。
+
+## 1. 证据：最小可用程序的成本
+
+| 示例 | 行数 | 与内容无关的样板 |
+|---|---|---|
+| `asg_examples/checker_texture`（显示一个贴图盒子） | **111 → 96**（本轮之后） | 相机/Viewer/处理器/后端解析 ≈ 25 行 + 4 条**隐性前提** |
+| `asg_examples/viewer`（三角形/阴影演示） | 226 | 同上 + 场景构建 |
+| `asg_examples/model_viewer`（glTF + 动画） | 555 | 同上 + 动画管理器 |
+
+## 2. 摩擦点清单（按"新手第 5 分钟会卡住"排序）
+
+| # | 摩擦点 | 证据 | 状态 |
+|---|---|---|---|
+| 1 | **不装 `CloseHandler` 窗口关不掉、不装 `Trackball` 转不动** | `checker_texture/main.cpp` 原先必须手写两行 `add_event_handler` | ✅ 本轮 `quickstart` 默认装 |
+| 2 | `aspect = 16/9` 与窗口默认尺寸**隐式耦合** | `camera->set_perspective(60°, 16/9, 0.1, 100)` | 🟡 `quickstart` 给默认值；`Camera` 本身仍要求显式 aspect |
+| 3 | 贴图要手填 **Vulkan 枚举数字** `properties.format = 37` | `checker_texture/main.cpp:36`（`k_rgba8_unorm = 37`） | ⬜ 后端概念泄漏进用户代码，应改为 `asg::PixelFormat::RGBA8_UNorm` |
+| 4 | 场景**没有默认灯光**，不加灯就是黑的（示例里看不出为什么） | `quickstart` 之前各示例各自手写 ambient+directional | ✅ 本轮默认灯光 |
+| 5 | `Viewer::set_view` 两个重载（`view` / `camera+scene`），且**只有 `View` 能挂灯** | `viewer.h:41/44` | 🟡 文档未点明；建议 `set_view(camera, scene, lights)` 便捷重载 |
+| 6 | 每加一个能力都要碰 `RenderSettings` + `DgContext` + `ModernPath` + `ModernPipeline` 四层 | 本轮 `gpu_markers` / `tonemap` 各改 5~6 个文件 | ⬜ 属架构（参数下行通道缺统一入口），非本轮范围 |
+| 7 | 数组/几何构造偏底层（`Vec3Array::create({...})`、索引手写绕序） | 各示例 `build_scene()` | ⬜ `create_box/quad` 已有；缺 `create_grid/plane/uv_sphere` |
+| 8 | 错误反馈是 `warn` 日志，**没有返回值语义**（如 `write_gltf` 只能说 true/false） | `gltf.h:191` | ⬜ 需要 `Result<T>` 化（io 域已有 `Result`，渲染侧没有） |
+
+## 3. 本轮已落地：`asg::app/quickstart.h`
+
+```cpp
+return asg::show(build_scene(), {});   // 相机/灯光/Esc/轨道/后端 ≈ 全默认
+```
+
+- 只做"**把隐性前提变成默认值**"，不引入新的渲染抽象；
+- 每一项都能用 `QuickstartOptions` 关掉（`add_default_lights` / `add_trackball` / `add_close_handler`），
+  头注释里给了**等价手写**的 12 行，随时可退回底层；
+- `checker_texture` 的 `main` 由 **28 行 → 16 行**，且不再需要知道 `CloseHandler`/`Trackball` 的存在。
+
+**这一层的判据**：`checker_texture -m vk` 能起窗口（本轮实测 5 秒不退出）；
+`gpu_*` 全量回归不受影响（quickstart 不被渲染路径引用，只被示例引用）。
+
+## 4. 建议的处理顺序（未排期）
+
+1. **`PixelFormat` 枚举**（消掉 `37` 这种魔法数）—— 改动面小、收益立刻可见；
+2. **`set_view(camera, scene, lights)` 便捷重载** + `View` 的 "自带灯光" 说明；
+3. **几何工具补齐**（`create_grid` / `uv_sphere`）—— 示例与判据场景都受益；
+4. 参数下行通道统一（#6）：属架构级，建议随 V8 一起评估，不要现在动。
