@@ -270,7 +270,7 @@ GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对
 这次要打的是"实际发生了什么"，而不是"代码写了什么"。
 
 **下次怎么查**：把两段 PSO 创建代码并排放（`modern_pipeline.cpp` 的 `draw_sky` vs
-`scene_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
+`modern_pipeline.cpp` 的 `draw_sky`），逐字段列成表；或直接把老路径的 sky PSO 描述整段复制给现代版，
 用 `two_quad --gl-modern` 的 `max` 是否归零作判据。
 
 ---
@@ -558,7 +558,7 @@ CI 固定 `record_workers = 1` 做 A/B 对照）；② 需要"配置文件决定
 
 **搬的形状**（低成本、不堵死）：给对应块加成员 + **删掉** `WindowTraits` 那个字段 + **删掉** `initialize*`
 那个形参（`AGENTS.md` §1.1「不保留向后兼容」）⇒ 纯加法 / 替换，不是重构。顺带清理：
-`checker_texture/main.cpp:120` 与 `material_diff/main.cpp:129` 的 `vsync = true` 是**显式写默认值**（无用代码）。
+`checker_texture/main.cpp:120` 与 `material_diff/main.cpp` 的 `vsync = true` 是**显式写默认值**（无用代码）。
 
 **状态**：未排期（2026-10-16 拍板"后期再统一处理"）。对应 `planning/config_options.md` §5 的
 「不入链的参数（`WindowTraits` 其余字段）」行。
@@ -689,7 +689,7 @@ GL 画面一致，asg 被逼成「一切每几何常量折进顶点 attribute + 
 ## 2026-09-10：v3 归档移交项（来自 `docs/planning/archive/roadmap_v3.md` 收口）
 
 - **E.3 尾部扩展**（v3 E.3 验收已达标，扩展未排）：
-  - `Material.sampler` 接入渲染——当前 backend 硬编码 immutable linear sampler（`scene_pipeline.cpp`），
+  - `Material.sampler` 接入渲染——当前 backend 硬编码 immutable linear sampler（`modern_pipeline.cpp`），
     字段有而未消费；
   - `emissive`（`emissiveFactor` + emissive 贴图）未实现——ToyCar 自带真实需求；
   - `double_sided` 仅留槽未消费。
@@ -1039,8 +1039,8 @@ asg（总集，最外层）
    「接 DiligentFX IBL」还是「自写」。
 
 **⚠️ 更正（同日自查，原稿有误）**：初稿曾写"PBR 化后 `g_spec` 已无读取者"——**错误**。`g_spec.x`
-的唯一读取者是 **ABI 白名单函数 `pls_light()`**（旧 Blinn-Phong；`resources/shaders/pls_abi.hlsli:70-84`
-与 `pls_abi_gl.hlsli:63`），而该函数属 **ABI core 冻结**面（`shader_contract.md` §13.1 + `decisions.md` **D82**）
+的唯一读取者是 **ABI 白名单函数 `pls_light()`**（旧 Blinn-Phong；`resources/shaders/pls_abi.hlsli`（已删）
+与 `pls_abi_gl.hlsli`（已删）），而该函数属 **ABI core 冻结**面（`shader_contract.md` §13.1 + `decisions.md` **D82**）
 ⇒ `g_spec` 是**冻结兼容面**，不是死字段；它只是"不再与内置 PBR 画面一致"。
 
 **由此得一条硬约束（多灯方案必须遵守）**：`LightParams` **前 20 floats 的字段名/语义/偏移不可动**

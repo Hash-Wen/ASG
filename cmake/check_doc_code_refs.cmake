@@ -34,7 +34,10 @@ get_filename_component(REPO_ROOT "${REPO_ROOT}" ABSOLUTE)
 set(_srcs "")
 file(GLOB_RECURSE _srcs
     "${REPO_ROOT}/asg_scene_graph/src/*.cpp"
+    "${REPO_ROOT}/asg_scene_graph/src/*.h"
+    "${REPO_ROOT}/asg_scene_graph/src/*.hpp"
     "${REPO_ROOT}/asg_scene_graph/include/*.h"
+    "${REPO_ROOT}/asg_scene_graph/include/*.hpp"
     "${REPO_ROOT}/asg_scene_graph/resources/*.hlsl"
     "${REPO_ROOT}/asg_scene_graph/resources/*.hlsli"
     "${REPO_ROOT}/asg_verification/*.cpp"

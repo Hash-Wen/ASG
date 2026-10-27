@@ -20,30 +20,33 @@ read(A) → write(B) → read(C)
 
 ## 2. 现状盘点（读 vs 写）
 
+> ⚠️ 本表是**动手前**的快照（`gltf.cpp` 尚未拆分、R1~R4 未做）。已完成的项见 §3 的 ✅；
+> 证据列改为**文件名（不带行号）**，指向拆分后的落点，避免行号漂移。
+
 ### A. **读得进、写不出**（往返会丢）
 
 | 面 | 读侧 | 写侧 | 证据 |
 |---|---|---|---|
-| **蒙皮 `skins[]`** | ✅ 解析关节 + IBM，挂 `SkeletonData` | ❌ **完全不写** | `gltf.cpp` 无 `skins` |
-| **`JOINTS_0` / `WEIGHTS_0`** | ✅ 读进 `Geometry::joints_array` | ❌ 不写（顶点属性只出 pos/uv/color/normal） | `gltf.cpp:575` 的元素宽白名单 |
-| **顶点量化/归一化整型** | ✅ 反量化 | ❌ 只出 float（`UNSIGNED_BYTE/SHORT` 全丢） | `gltf.cpp:575` |
-| **`sparse` accessor** | ✅ 支持 | ❌ 不写（反量化后写成 dense，尚可） | `gltf_read.cpp:7` |
-| **`EXT_meshopt_compression`** | ✅ 支持 | ❌ 不写（解压后写 dense，尚可） | `gltf_read.cpp:106` |
-| **`KHR_texture_transform`** | ✅ | ❓ 未见写出 | `gltf_read.cpp:118` |
-| **`KHR_materials_sheen`** | ✅ | ❓ 未见写出 | `gltf_read.cpp:119` |
-| **`KHR_texture_basisu`** | ✅（第二源） | ❌ 写出的是解码后的图 | `gltf_read.cpp:129` |
-| **morph targets** | ❌（读侧也未做） | ❌ | — |
+| **蒙皮 `skins[]`** | ✅ 解析关节 + IBM，挂 `SkeletonData` | ✅ **现已写**（R1） | `gltf_builder_anim.cpp` |
+| **`JOINTS_0` / `WEIGHTS_0`** | ✅ 读进 `Geometry::joints_array` | ✅ **现已写**（R1） | `gltf_builder_scene.cpp` |
+| **顶点量化/归一化整型** | ✅ 反量化 | ❌ 只出 float（`UNSIGNED_BYTE/SHORT` 全丢） | `gltf_builder_scene.cpp` |
+| **`sparse` accessor** | ✅ 支持 | ❌ 不写（反量化后写成 dense，尚可） | `gltf_read.cpp` |
+| **`EXT_meshopt_compression`** | ✅ 支持 | ❌ 不写（解压后写 dense，尚可） | `gltf_read.cpp` |
+| **`KHR_texture_transform`** | ✅ | ✅ **现已写**（R4，7 通道） | `gltf_builder_assets.cpp` |
+| **`KHR_materials_sheen`** | ✅ | ✅ **现已写**（R4） | `gltf_builder_assets.cpp` |
+| **`KHR_texture_basisu`** | ✅（第二源） | ❌ 写出的是解码后的图 | `gltf_read.cpp` |
+| **morph targets** | ✅（现已实现） | ✅（现已实现） | `geometry_cache_modern.cpp` |
 
 ### B. **写得进、读不出 / 语义不对等**
 
 | 面 | 现象 | 证据 |
 |---|---|---|
-| 自定义 shader | 写侧**无落点**，静默忽略 | `gltf.cpp:848` |
-| 采样器各向异性 | glTF 无字段 ⇒ 丢 | `gltf.cpp:747` |
-| 采样器 `wrapR` | 按 U 写 | `gltf.cpp:741` |
-| 相机 | 只支持 `maths::perspective()` 的**对称**形态 | `gltf.cpp:1264` |
-| 光源类型 | 只出 directional/point/spot | `gltf.cpp:1166` |
-| 平面子树包围体 | 尺寸为 0 的轴导致 2.1 `box` 写不出 | `gltf.cpp:1707` |
+| 自定义 shader | 写侧**无落点**，静默忽略 | `gltf_builder_assets.cpp` |
+| 采样器各向异性 | glTF 无字段 ⇒ 丢 | `gltf_builder_assets.cpp` |
+| 采样器 `wrapR` | 按 U 写 | `gltf_builder_assets.cpp` |
+| 相机 | 只支持 `maths::perspective()` 的**对称**形态 | `gltf_builder_scene.cpp` |
+| 光源类型 | 只出 directional/point/spot | `gltf_builder_scene.cpp` |
+| 平面子树包围体 | 尺寸为 0 的轴导致 2.1 `box` 写不出 | `gltf_builder_scene.cpp` |
 
 ### C. 已知的**结构性**不对等（最容易被忽视）
 

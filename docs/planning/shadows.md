@@ -61,6 +61,10 @@
 
 ## 3. asg 侧现状与缺口（每条带证据）
 
+> ⚠️ 本节是**动手前**的快照（阴影未实现、GL 尚有独立 `GlCompatPath`）。阴影现已落地，
+> 实现后现状见 §11；GL 也已统一走 `ModernPath`（`planning/gl_unify.md`）——
+> 故下表中指向 `gl_compat_path.cpp` 的引用已失效，仅作历史口径。
+
 | # | 事实 / 缺口 | 证据 |
 |---|---|---|
 | 1 | 灯是**场景图节点**（`Light : Node`），有向光是**方向向量**而非欧拉角；`DirectionalLight::angle_subtended` 是**登记字段**（注释明写"当前无阴影"） | `include/asg/state/light.h:40/98/102/106` |
@@ -68,13 +72,13 @@
 | 3 | 帧输入**只有单靶 + 单 `view_proj`**；靶结构 `RenderTarget{rtv,dsv,w,h}` | `src/backend/render_path.h:43`、`dg_context.h:44` |
 | 4 | ⚠️ **全工程深度纹理一律只 `BIND_DEPTH_STENCIL`、无 SRV** ⇒ **没有"可采样的深度靶"**，也没有建它的函数 | `render_engine.cpp:481-482`（离屏）、`:594`（窗口 MSAA） |
 | 5 | ⚠️ **零 comparison sampler**（`SamplerComparisonState` 全仓 0 命中）；现有全为普通 `SamplerState` | `record.hlsl:88`、`sky_ps.hlsl:40`；唯一 `COMPARISON_FUNC` 是**深度函数**（`modern_pipeline.cpp:319`） |
-| 6 | 主路径**没有任何多趟先例可抄**：只有"天空盒单独一遍 PSO"（同靶内）与 IBL 的**离屏**多遍 | `modern_path.cpp:187`、`gl_compat_path.cpp:288`；`ibl_cache.cpp:135` |
-| 7 | 帧序列落点：`SetRenderTargets` + Clear 在 `modern_path.cpp:163-169` / `gl_compat_path.cpp:258-264`；第二趟要插在它**之前** | 同上 |
+| 6 | 主路径**没有任何多趟先例可抄**：只有"天空盒单独一遍 PSO"（同靶内）与 IBL 的**离屏**多遍 | `modern_path.cpp`、`ibl_cache.cpp`（GL 现同走 ModernPath，无独立路径） |
+| 7 | 帧序列落点：`SetRenderTargets` + Clear 在 `modern_path.cpp`（GL 现同走，无独立路径）；第二趟要插在它**之前** | 同上 |
 | 8 | **T1 契约**：ABI core **已冻结**、额外纹理**不做**、扩展走 **T2 自声明轨**；要加新数据就**另开 cbuffer**（先例 `LightArray` / `SkyParams`） | `shader_contract.h:33/36/107`；`planning/t1_contract_abi.md` §6 / `R4`；`decisions.md` **D82** |
-| 9 | ✅ **有利**：asg 的 shader 包含是**自研递归展开**（认双引号 `#include`、无白名单、优先相对目录）⇒ 可 include 外部 `.fxh`/`.hlsli` | `src/backend/shader_loader.cpp:181/187/168` |
-| 10 | ✅ **有利**：**GL 端折入的是"世界矩阵"**（顶点属性）⇒ 第二趟**不必重新折入顶点**，只要换 PSO 与帧级 VP | `gl_compat_path.cpp:411-420`；`shader_contract.h:119` |
-| 11 | ⚠️ GL 端"**不按 draw 重放 per-draw 状态**"（换 SRB/纹理/uniform 全失效）；采样器 immutable（烘焙进 PSO） | `troubleshooting/gl_backend.md` §8.3/§8.5；`scene_pipeline.h:95` |
-| 12 | 现有 `SetRenderTargets` **全是单靶**（无 MRT 先例）；多 command list 已有（并行录制） | `modern_path.cpp:163/676`、`gl_compat_path.cpp:258/579`；`:623/:743` |
+| 9 | ✅ **有利**：asg 的 shader 包含是**自研递归展开**（认双引号 `#include`、无白名单、优先相对目录）⇒ 可 include 外部 `.fxh`/`.hlsli` | `src/backend/shader_loader.cpp` |
+| 10 | ✅ **有利**：**GL 端折入的是"世界矩阵"**（顶点属性）⇒ 第二趟**不必重新折入顶点**，只要换 PSO 与帧级 VP | `modern_path.cpp`（GL 现同走）；`shader_contract.h` |
+| 11 | ⚠️ GL 端"**不按 draw 重放 per-draw 状态**"（换 SRB/纹理/uniform 全失效）；采样器 immutable（烘焙进 PSO） | `troubleshooting/gl_backend.md` §8.3/§8.5；`modern_pipeline.h` |
+| 12 | 现有 `SetRenderTargets` **全是单靶**（无 MRT 先例）；多 command list 已有（并行录制） | `modern_path.cpp`（GL 现同走，无独立路径） |
 
 **⇒ asg 侧最缺的三样（按工作量降序）**：
 
@@ -88,7 +92,7 @@
 ## 4. 形态与范围（若将来做，建议的最小可用面）
 
 **⚠️ 一个关键事实先说：阴影图恰好**不受** GL 的"per-draw 不重放"限制** —— 它是**全帧唯一一张**
-纹理，天然走**帧级绑定**（GL 现有 IBL 三张图就是帧级 SRB，`scene_pipeline.h:83-86`）
+纹理，天然走**帧级绑定**（现有 IBL 三张图就是帧级 SRB，见 `modern_pipeline.cpp`）
 ⇒ 这条最凶的 GL 约束**不挡阴影**（挡的是"每材质一张阴影图"那种设计，本项不做）。
 
 | 维度 | 建议（最小可用） | 升级路径 |
@@ -111,7 +115,7 @@
 | # | 风险 | 依据 / 处置 |
 |---|---|---|
 | 1 | **GL 端阴影贴图只能帧级绑定**（不按 draw 重放） | 天然吻合（全帧一张）✓；但**若**将来要"每材质不同阴影图"就撞墙 ⇒ 明确不做 |
-| 2 | **GL 采样器 immutable**（烘焙进 PSO）⇒ comparison sampler 的过滤/寻址在 GL 端不受材质控制 | `scene_pipeline.h:95`；shadow sampler 走**帧级/PSO 级**固定配置（不接受消费方自定义） |
+| 2 | **GL 采样器 immutable**（烘焙进 PSO）⇒ comparison sampler 的过滤/寻址在 GL 端不受材质控制 | `modern_pipeline.h`；shadow sampler 走**帧级/PSO 级**固定配置（不接受消费方自定义） |
 | 3 | **四端 PCF 结果不可能逐位相同**（核位置/精度/bias） | 参照 MSAA 的教训（`verification/msaa.md`：GL 采样点布局不同 ⇒ `max=0` 原理上不可能）⇒ 判据口径**不得**要求阴影档 `max=0`（§6） |
 | 4 | **深度 bias / peter-panning** 是参数问题不是 bug，但会让"阴影位置"这一可判据量漂移 | 判据**只判"有/无阴影"与区域级差异**，不判阴影边缘像素位置 |
 | 5 | 灯方向是**方向向量**（非欧拉角）⇒ 光视图矩阵要自己造正交基；`angle_subtended` 现为登记字段（可作"半影"线索） | `light.h:102/106` |

@@ -117,7 +117,7 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 - 现有现代端占 **4** 个（`ATTRIB0..3`）→ 余量 12；
 - 现有 GL 端占 **10** 个（`ATTRIB0..9`：`ATTRIB3` = world normal、`ATTRIB4/5` = 主色/自发光 array slice、
   `ATTRIB6` = 自发光系数、`ATTRIB7` = F.4 收尾的自定义参数、`ATTRIB8` = PBR metallic/roughness、`ATTRIB9` = MR array slice）
-  → **余量 6**；证据 = `src/backend/scene_pipeline.cpp:215-226` + `resources/shaders/record_vs_gl.hlsl:22-34`
+  → **余量 6**；证据 = `modern_pipeline.cpp` + `resources/shaders/record.hlsl`
   （本行原写"8 个（`ATTRIB0..7`）/ 余量 8"是 v5 G2 之前的数，**2026-10-09 按实测更正**）；
 - 契约扩展（新增 per-draw 折入通道）受此上限约束，且 **GL 端是短板**。
 
@@ -159,7 +159,7 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 
 ### 3.2 GL 端（asg 内部）—— 用户通常不接触
 
-来源：`scene_pipeline.cpp:112-120`、`vertex_layout.h`。
+来源：`modern_pipeline.cpp`、`vertex_layout.h`。
 
 | 语义 | 内容 | 分量 | 字节偏移 | stride |
 |---|---|---|---|---|
@@ -215,7 +215,7 @@ struct AsgPSInput
 **`nointerpolation` 支持性（已确认，无需实测）**：DG 的 HLSL→GLSL 转换器完整实现插值限定符——
 `nointerpolation` 解析见 `HLSL2GLSLConverterImpl.cpp:2334-2338`，输出 GLSL `flat` 见 `:2895-2897`，
 且对整型 varying 自动补 `flat`（`:2908-2914`）；DG 官方测试覆盖该特性
-（`Tests/DiligentCoreAPITest/assets/shaders/HLSL2GLSLConverter/VS_PS.hlsl:1004-1026`）。
+（`Tests/DiligentCoreAPITest/assets/shaders/HLSL2GLSLConverter/VS_PS.hlsl004-1026`）。
 
 ### 4.3 契约载体：成员名（不是语义索引）
 
@@ -250,7 +250,7 @@ struct AsgPSInput
 | `resources/shaders/record.hlsl`（VS 区） | 新增 `ps_output.emissive = g_emissive.rgb;` |
 | `resources/shaders/record.hlsl`（PS 区） | 删 `DrawItem` 声明；`g_emissive` 改从 PSInput 读 |
 | `src/backend/modern_pipeline.cpp` | `DrawItem` 资源变量由 `VERTEX\|PIXEL` 改为**仅 `VERTEX`** |
-| `resources/shaders/record_vs_gl.hlsl` / `record_ps_gl.hlsl` | **不改**（已携带 emissive） |
+| `resources/shaders/record.hlsl` | **不改**（已携带 emissive） |
 
 > 现代端原为 `record_vs.hlsl` / `record_ps.hlsl` 两个文件；**F.4b（P1）起合并为单文件
 > `record.hlsl`**（`#pragma vertex` / `#pragma fragment` 双入口，由加载器切分），旧文件已删除。
@@ -343,7 +343,7 @@ SamplerState g_emissive_sampler;
 | `g_ibl_*_sampler` | 同名（`g_ibl_*_sampler`） | immutable（PSO 内烘焙；DG 按 `<纹理名>_sampler` 关联） |
 
 全场景纹理打包为**五张** `Texture2DArray`（主色 / 自发光 / MR / 遮蔽 / 法线），draw 之间零纹理切换（绕开 DG GL 的 per-draw 换纹理缺陷，见 `gl_backend.md` §8.3）。
-⚠️ **新增一条阵列时必须同步两处登记**（否则 DG 把它当 static 变量、建 PSO 即报 `No resource is assigned to static shader variable`）：`scene_pipeline.cpp` 的 `ShaderResourceVariableDesc` 表 + `PsoSamplerTables` 的 `k_material_arrays` / `material_names[]` —— 见 `gl_backend.md` **§8.17**。
+⚠️ **新增一条阵列时必须同步两处登记**（否则 DG 把它当 static 变量、建 PSO 即报 `No resource is assigned to static shader variable`）：`modern_pipeline.cpp` 的 `ShaderResourceVariableDesc` 表 + `PsoSamplerTables` 的 `k_material_arrays` / `material_names[]` —— 见 `gl_backend.md` **§8.17**。
 ⚠️ 三张 array 的**像素格式不同**：前两张 `RGBA8_UNORM_SRGB`（颜色），MR 是 `RGBA8_UNORM`（数据）——
 按 sRGB 采 MR 会把 roughness/metallic 解码成错误值。
 
@@ -713,14 +713,14 @@ asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hls
 | `GLSL_VERBATIM` 语义 | `Shader.h:59-67` |
 | 现代端资源变量与 SRB 逐名查找 | `src/backend/modern_pipeline.cpp:134-143`、`:282-289` |
 | 现代端 4 属性布局 | `src/backend/modern_pipeline.cpp:122-127` |
-| GL 端 8 属性布局 | `src/backend/scene_pipeline.cpp`（`layout_elements`） |
-| GL 端 immutable sampler | `scene_pipeline.cpp:137-150` |
+| GL 端 8 属性布局 | `modern_pipeline.cpp`（`layout_elements`） |
+| GL 端 immutable sampler | `modern_pipeline.cpp` |
 | stride 44（现代）/ 80（GL）与偏移 | `src/backend/vertex_layout.h` |
 | DrawItem 192 B / 槽 256 B / 容量 16384 每路径（64 块 × 256 槽） | `src/backend/draw_item.h` |
 | LightParams 20 floats 布局 | `src/backend/light_params.h` |
 | GL 折入映射（world/主色/slice） | `src/backend/draw_item.h` 顶部注释、`geometry_cache.cpp` |
 | 现代端 shader 资源声明 | `resources/shaders/record.hlsl`（**单文件双入口**：`#pragma vertex` / `#pragma fragment`） |
-| GL 端 shader 资源声明 | `resources/shaders/record_vs_gl.hlsl`、`record_ps_gl.hlsl` |
+| GL 端 shader 资源声明 | `resources/shaders/record.hlsl` |
 | `nointerpolation` → GLSL `flat` | `HLSL2GLSLConverterImpl.cpp:2334-2338`（解析）、`:2895-2897`（输出）、`:2908-2914`（整型自动 flat） |
-| 插值限定符官方测试覆盖 | `Tests/DiligentCoreAPITest/assets/shaders/HLSL2GLSLConverter/VS_PS.hlsl:1004-1026` |
+| 插值限定符官方测试覆盖 | `Tests/DiligentCoreAPITest/assets/shaders/HLSL2GLSLConverter/VS_PS.hlsl004-1026` |
 | DG GL per-draw 缺陷背景 | `docs/troubleshooting/gl_backend.md` §8.3 / §8.5 |
