@@ -908,7 +908,12 @@ if(BUILD_TESTING)
     add_test(NAME gpu_shadow_modern
              COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk,d3d11 --views 1
                      --shadow-map 1024 --out ${_scene_diff_out}/shadow-modern)
-    set_tests_properties(gpu_shadow_off gpu_shadow_on gpu_shadow_modern
+    # GL 与 VK 的跨实现对拍（**阈值档**：GL 走 gl_tol/gl_over 口径）。
+    # 锁住"GL 手写比较"这条修复：此前 GL 的影子只有一层浅灰，本用例会红。
+    add_test(NAME gpu_shadow_gl
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk,gl --views 1
+                     --shadow-map 1024 --out ${_scene_diff_out}/shadow-gl)
+    set_tests_properties(gpu_shadow_off gpu_shadow_on gpu_shadow_modern gpu_shadow_gl
                          PROPERTIES LABELS gpu TIMEOUT 180)
     set_tests_properties(gpu_shadow_changes PROPERTIES
                          LABELS gpu TIMEOUT 120
@@ -1385,7 +1390,8 @@ set(_asg_fast_tests
     gpu_t1 gpu_t1_mt gpu_t1mr gpu_t1_params_set gpu_t1_params_identity
     gpu_backface_diff gpu_backface_identity
     gpu_unlit_off gpu_unlit_on gpu_unlit_changes
-    gpu_shadow_off gpu_shadow_on gpu_shadow_changes gpu_shadow_modern gpu_shadow_meta_assert)
+    gpu_shadow_off gpu_shadow_on gpu_shadow_changes gpu_shadow_modern gpu_shadow_gl
+    gpu_shadow_meta_assert)
 foreach(_t IN LISTS _asg_fast_tests)
     if(TEST ${_t})
         # 保留原有 `gpu` 标签（`-L gpu` 全量口径不受影响），额外加 `fast`
