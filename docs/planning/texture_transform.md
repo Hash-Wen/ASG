@@ -37,7 +37,7 @@
 | 写出器 `src/io/gltf.cpp` | **不产**该扩展（自身往返不受影响） |
 | **消费点只有一处** | `resources/shaders/asg_abi.hlsli:21` 与 `asg_abi_gl.hlsli:15`：`float2 uv;  // 原始 UV（未做任何 tiling/atlas 变换）` |
 | 三张贴图**共用这一条 UV** | `asg_sample_base` / `asg_sample_emissive` / `asg_sample_mr` 全部用 `f.uv`（`asg_abi_gl.hlsli:78/83/91`） |
-| GL 端折入先例 | `src/backend/geometry_cache.cpp:110-161`：主色 / emissive / PBR / alpha **折进顶点属性**，且**以位模式入缓存键** |
+| GL 端折入先例 | `src/backend/geometry_cache_modern.cpp-161`：主色 / emissive / PBR / alpha **折进顶点属性**，且**以位模式入缓存键** |
 | 现代端"静态缓冲"不变式 | `src/backend/geometry_cache_modern.cpp:67-69`：键只有 `{pos, uv, col, nrm}`，注释明写"**材质/变换/纹理变化都不影响本缓冲内容**" |
 
 ---
@@ -64,7 +64,7 @@
 | **C 只登记不支持** | 维持现状（warn 一次，几何照读） | 零成本零风险 | ToyCar `Fabric` 的贴图 tiling 不生效（贴图只铺一格）；缺口继续挂 V6.11 |
 
 **推荐 A**：本项目已确立"**每几何一份、draw 内恒定的差异用顶点属性冗余表达**"（`gl_backend.md` §8.5 架构结论），
-且 `geometry_cache.cpp` 的**按值入键**机制正是为这类折入准备的 ⇒ A 是既有模式的自然延伸；B 为"一个 UV 变换"
+且 `geometry_cache_modern.cpp` 的**按值入键**机制正是为这类折入准备的 ⇒ A 是既有模式的自然延伸；B 为"一个 UV 变换"
 付 T1 契约成本并引入双轨，不划算。
 
 ---
@@ -119,6 +119,6 @@
 
 - 规范：`https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_texture_transform`（2026-10-10 拉取）
 - 证据文件：`asg_scene_graph/include/asg/io/gltf.h`（读侧覆盖面注释）· `src/io/gltf_read.cpp`（`kSupportedExtensions`）·
-  `resources/shaders/asg_abi.hlsli` / `asg_abi_gl.hlsli` · `src/backend/geometry_cache.cpp` / `geometry_cache_modern.cpp` ·
+  `resources/shaders/asg_abi.hlsli` / `asg_abi_gl.hlsli` · `src/backend/geometry_cache_modern.cpp` / `geometry_cache_modern.cpp` ·
   `docs/troubleshooting/gl_backend.md` §8.5 / §8.16 · `docs/reference/shader_contract.md`
 - 上游缺口清单：`.ai_scratch/gltf_native/red_list.md`（G3）

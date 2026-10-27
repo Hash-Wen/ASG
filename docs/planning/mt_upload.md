@@ -60,9 +60,9 @@
 
 | # | 缺口 | 证据 |
 |---|---|---|
-| 1 | **零同步**：`src/backend/` ~10k 行里 `mutex` / `atomic` / `lock_guard` / `thread_local` **0 命中**；现网并行只覆盖**录制**（deferred context），上行被**硬限制在主线程** | `modern_path.cpp:215-216`（"**主线程预热**…必须在任何 worker 线程启动前建齐"）；`modern_pipeline.cpp:367-371`、`scene_pipeline.cpp:460-463`（worker 期 `create_if_missing=false` **只查缓存**）；`modern_pipeline.cpp:634-641`（SRB 缓存 worker **不插入**）；`scene_pipeline.h:117`（"创建 GPU 资源 → 必须**主线程**调用"）；`gl_compat_path.h:82`（"worker 线程只读调用（缓存由主线程预热填充）"） |
+| 1 | **零同步**：`src/backend/` ~10k 行里 `mutex` / `atomic` / `lock_guard` / `thread_local` **0 命中**；现网并行只覆盖**录制**（deferred context），上行被**硬限制在主线程** | `modern_path.cpp-216`（"**主线程预热**…必须在任何 worker 线程启动前建齐"）；`modern_pipeline.cpp-371`、`modern_pipeline.cpp-463`（worker 期 `create_if_missing=false` **只查缓存**）；`modern_pipeline.cpp-641`（SRB 缓存 worker **不插入**）；`modern_pipeline.h`（"创建 GPU 资源 → 必须**主线程**调用"）；`modern_path.h`（"worker 线程只读调用（缓存由主线程预热填充）"） |
 | 2 | **同步阻塞 + 首帧一次性**：缓存未命中即 `CreateBuffer` / `CreateTexture`（含 **CPU 侧 mip 生成**），无暂存队列、不分帧；`UpdateBuffer` 全仓 **0 处** | `verification/upload_probe.md` §0/§1（已实测：CPU 侧准备占串行成本 **40~91%**） |
-| 3 | **缓存键存裸指针 + 无回收**：键是几何 / `Image` 对象指针；除"数组层序变了→顶点重打"的作废外**没有任何容量上限 / 淘汰 / 回收** | `geometry_cache.h:86-101`、`texture_cache.h:70-71`、`texture_array.h:78`（键类型）；`gl_compat_path.cpp:231` / `geometry_cache.cpp:351`（`invalidate_vertex_buffers` **不是回收**）；`budget` / `residency` / `evict` 全仓 **0 命中** |
+| 3 | **缓存键存裸指针 + 无回收**：键是几何 / `Image` 对象指针；除"数组层序变了→顶点重打"的作废外**没有任何容量上限 / 淘汰 / 回收** | `geometry_cache_modern.h-101`、`texture_cache.h-71`、`texture_array.h`（键类型）；`modern_path.cpp` / `geometry_cache_modern.cpp`（`invalidate_vertex_buffers` **不是回收**）；`budget` / `residency` / `evict` 全仓 **0 命中** |
 
 ---
 
@@ -90,7 +90,7 @@
   `GPU 创建`（`CreateBuffer` / `CreateTexture` —— **按后端能力决定放哪**）分开；
 - **分帧**：把"一口气建齐"改成**每帧有额度**（避免单帧长卡；额度进 `RenderSettings`，见 `U4`）；
 - **单一真源**：谁"准备好了"只能有一处记账（对齐 `V6.4` 的 `RenderTargetDesc::sample_count` 口径），
-  否则"预热阶段 / 录制阶段"两套判断必然漂移（`modern_path.cpp:215` 与 `modern_pipeline.cpp:367` 现在
+  否则"预热阶段 / 录制阶段"两套判断必然漂移（`modern_path.cpp` 与 `modern_pipeline.cpp` 现在
   就是**靠约定**而非类型保证的）。
 
 ### 4.2 生命周期契约：缓存**持引用**，键仍可用指针
@@ -211,9 +211,9 @@
 | 段 | 现代三端（D3D11 / D3D12 / VK） | GL | 证据 |
 |---|---|---|---|
 | ① **CPU 准备**（decode / interleave / mip / box-filter） | worker 池 | worker 池（纯数据，无 GL 调用） | `verification/upload_probe.md`：CPU 准备占串行成本 **40~91%** |
-| ② **GPU 创建** | **worker**（路线 `B`） | **必须渲染线程** | `DiligentCore/Graphics/GraphicsEngineOpenGL/include/GLObjectWrapper.hpp:88-94` —— 无 current context ⇒ `glGen*` 返回 0 ⇒ `VERIFY("Failed to initialize GL object")` |
-| ③ **搬运**（staging → `DEFAULT` / 初始数据） | worker 录 **deferred context** → `FinishCommandList` → immediate `ExecuteCommandLists` | 渲染线程直接做（**无 deferred**） | `.../GraphicsEngineOpenGL/src/EngineFactoryOpenGL.cpp:216-226`：`"OpenGL back-end does not support deferred contexts"` / `"... multiple immediate contexts"` |
-| ④ **淘汰 / 释放** | **建议也放渲染线程**（四端统一，理由见 §10.2 `Q2`） | **必须渲染线程** | `GLObjectWrapper.hpp:96-103` → `glDelete*`，**零 context / 线程保护** |
+| ② **GPU 创建** | **worker**（路线 `B`） | **必须渲染线程** | `DiligentCore/Graphics/GraphicsEngineOpenGL/include/GLObjectWrapper.hpp-94` —— 无 current context ⇒ `glGen*` 返回 0 ⇒ `VERIFY("Failed to initialize GL object")` |
+| ③ **搬运**（staging → `DEFAULT` / 初始数据） | worker 录 **deferred context** → `FinishCommandList` → immediate `ExecuteCommandLists` | 渲染线程直接做（**无 deferred**） | `.../GraphicsEngineOpenGL/src/EngineFactoryOpenGL.cpp-226`：`"OpenGL back-end does not support deferred contexts"` / `"... multiple immediate contexts"` |
+| ④ **淘汰 / 释放** | **建议也放渲染线程**（四端统一，理由见 §10.2 `Q2`） | **必须渲染线程** | `GLObjectWrapper.hpp-103` → `glDelete*`，**零 context / 线程保护** |
 | **唯一不可省的渲染线程同步点** | immediate 提交那一次 | 每帧的创建 / 淘汰调用 | — |
 
 **四条架构后果**（决定"GL 独立考虑"能不能真的独立）：
@@ -235,9 +235,9 @@
 
 **VSG 没有** `ResourceCache` 这种 `Key→ref_ptr` 的中心缓存（`VulkanSceneGraph` 全仓 `ResourceCache` **0 命中**）。它的两条真范式：
 
-- **保活 = 持有者持 `ref_ptr`**：`include/vsg/utils/SharedObjects.h:80-81`（`std::map<std::type_index, std::set<ref_ptr<Object>>>`，配 `std::recursive_mutex` `:75`）。
-- **GPU 资源 = 挂在对象自身的 per-device 槽**：`vk_buffer<T> _vulkanData` 按 `deviceID` 索引（`include/vsg/state/Image.h:90`、`state/Buffer.h:65-76`、`include/vsg/vk/vk_buffer.h:24-101`；`VSG_MAX_DEVICES` 默认 1）；`Context` 绑定单个 `deviceID`。
-- **反面范式（引以为戒）**：光追 BLAS 缓存用**裸指针 Key 且不保活**（`include/vsg/raytracing/BuildAccelerationStructureTraversal.h:53-54`），只在短生命周期 traversal 内安全。
+- **保活 = 持有者持 `ref_ptr`**：`include/vsg/utils/SharedObjects.h-81`（`std::map<std::type_index, std::set<ref_ptr<Object>>>`，配 `std::recursive_mutex` `:75`）。
+- **GPU 资源 = 挂在对象自身的 per-device 槽**：`vk_buffer<T> _vulkanData` 按 `deviceID` 索引（`include/vsg/state/Image.h`、`state/Buffer.h-76`、`include/vsg/vk/vk_buffer.h-101`；`VSG_MAX_DEVICES` 默认 1）；`Context` 绑定单个 `deviceID`。
+- **反面范式（引以为戒）**：光追 BLAS 缓存用**裸指针 Key 且不保活**（`include/vsg/raytracing/BuildAccelerationStructureTraversal.h-54`），只在短生命周期 traversal 内安全。
 
 ⇒ **`U2` ①（缓存持 `ref_ptr`）与 VSG 同款**；唯一分叉是"GPU 资源放哪"（VSG = 对象槽 / asg = per-engine map），**资源份数两者相同**（N 个引擎 = N 份）。
 
@@ -245,7 +245,7 @@
 
 **`Q1` 同时启动多个实例（同进程多引擎）会怎样？**
 
-- **基线事实（已核）**：`--quad` 已经是"4 个引擎共享同一场景"（`asg_examples/model_viewer/main.cpp:283` 的 `view` 先于 `:296` 的 4 个 `Window` 声明），同一 `Geometry`/`Image` 被 **4 个缓存同时引用**，今天能跑 —— 靠**成员声明顺序** + 手工示例；⚠️ **`tests/` 里没有任何多引擎用例**（唯一命中 `RenderEngine` 的是 `tests/io/gltf_test.cpp`）。
+- **基线事实（已核）**：`--quad` 已经是"4 个引擎共享同一场景"（`asg_examples/model_viewer/main.cpp` 的 `view` 先于 `:296` 的 4 个 `Window` 声明），同一 `Geometry`/`Image` 被 **4 个缓存同时引用**，今天能跑 —— 靠**成员声明顺序** + 手工示例；⚠️ **`tests/` 里没有任何多引擎用例**（唯一命中 `RenderEngine` 的是 `tests/io/gltf_test.cpp`）。
 - **改 `ref_ptr` 保活后**：语义更安全（键不会指向已释放内存），代价 = 对象释放时机从"用户 `release` 即释放"变成"**最后一个引擎销毁才释放**"（§4.2 已认下）。
 - ⚠️ **新增坑 ①：只允许单向引用**。缓存持场景对象 ⇒ **场景对象绝不反向持缓存 / SRB**，否则成环**永久泄漏**。当下 `nodes` / `state` 是纯数据、不反向引用 backend ⇒ 无环，**但必须作为纪律钉进 `U2` 的落地 D**。
 - ⚠️ **新增坑 ②：多实例下"内存有上限"会被削半**。4 个引擎各持一份引用 ⇒ 单引擎淘汰只减自己那份 ⇒ **`U3` 的记账口径必须写成"回收 = 释放本引擎的 GPU 资源 + 本缓存持有的那个引用"，而不是"对象被销毁"**（不写清，§5.3 的"预算生效"将来解释不清）。
@@ -253,16 +253,16 @@
 
 **`Q2` GL 的缓存如何释放、会不会影响？**
 
-- **释放必须在渲染线程**：`~GLObjWrapper` → `glDelete*`（`GLObjectWrapper.hpp:96-103`、`:187`、`:271`）**无任何 current-context 检查 / 线程断言**；GL 规范下无 current context 的 `glDelete*` 属**未定义行为**。DG 也不会给 worker 第二个 context（见 §9 第 ③ 行）。
-- **context 归 DG、与 device 同命**：给了 HWND 就自建、并在 device 析构时自删（`.../GraphicsEngineOpenGL/src/GLContextWindows.cpp:233-241`）；**无窗口不能建**（`gl_backend.md` §8.6）⇒ context 与 device **同线程、同寿命**。
+- **释放必须在渲染线程**：`~GLObjWrapper` → `glDelete*`（`GLObjectWrapper.hpp-103`、`:187`、`:271`）**无任何 current-context 检查 / 线程断言**；GL 规范下无 current context 的 `glDelete*` 属**未定义行为**。DG 也不会给 worker 第二个 context（见 §9 第 ③ 行）。
+- **context 归 DG、与 device 同命**：给了 HWND 就自建、并在 device 析构时自删（`.../GraphicsEngineOpenGL/src/GLContextWindows.cpp-241`）；**无窗口不能建**（`gl_backend.md` §8.6）⇒ context 与 device **同线程、同寿命**。
 - **会不会影响**：只影响**帧时间**，不影响正确性 ⇒ **必须配一条判据**：淘汰帧 vs 非淘汰帧的帧时间对照，防"回收反而卡帧"。
 - ⇒ **由此确定形态**：**淘汰走延迟队列、统一在帧末（`FinishFrame` 前）由渲染线程执行**。四端一律如此 —— 代价极低（淘汰是低频操作），换来"**释放路径零线程假设**"，且 GL 本来只有这一条路。
 - ⚠️ **既有雷区照旧**：`gl_backend.md` §8.11 已记 worker context **悬垂指针**导致 deferred `Begin/AddRef` AV（`0xDD/0xCD`）⇒ 释放队列与 worker 池的生命周期同样按"停线程 → 等空闲 → 再析构"管。
 
 **`Q3` 销毁顺序（"对齐 VSG"里最值得抄的一条）**
 
-- **asg 现状**：`RenderEngine::Impl` 的 `device` 声明在前（`asg_scene_graph/src/backend/render_engine.cpp:116`）、持缓存的 `traversal` 在后（`:161`）⇒ 逆序析构 ⇒ **缓存先亡**，"正确"但**无任何断言 / 注释兜底**（缓存析构全 `= default`）。
-- **VSG 更稳**：`Device` 只持 `observer_ptr`（`include/vsg/vk/Device.h:91-95`），真正 owner（`Context` / 池）持 `ref_ptr<Device>`（`include/vsg/vk/Context.h:79/113/147-148` 的声明顺序 + `src/vsg/vk/Context.cpp:101-132`）⇒ "资源先于 Device" 是**类型保证**；另 `Viewer::~Viewer` 先 `stopThreading()` 再 `deviceWaitIdle()`（`src/vsg/app/Viewer.cpp:41-49`）。
+- **asg 现状**：`RenderEngine::Impl` 的 `device` 声明在前（`asg_scene_graph/src/backend/render_engine.cpp`）、持缓存的 `traversal` 在后（`:161`）⇒ 逆序析构 ⇒ **缓存先亡**，"正确"但**无任何断言 / 注释兜底**（缓存析构全 `= default`）。
+- **VSG 更稳**：`Device` 只持 `observer_ptr`（`include/vsg/vk/Device.h-95`），真正 owner（`Context` / 池）持 `ref_ptr<Device>`（`include/vsg/vk/Context.h/113/147-148` 的声明顺序 + `src/vsg/vk/Context.cpp-132`）⇒ "资源先于 Device" 是**类型保证**；另 `Viewer::~Viewer` 先 `stopThreading()` 再 `deviceWaitIdle()`（`src/vsg/app/Viewer.cpp-49`）。
 - ⇒ **落地两条加固**：① 缓存 / 路径**持 `ref_ptr<IRenderDevice>`**（或至少加断言 + 注释固化顺序），防将来重排成员踩雷；② 引入 worker 池后必须有 **"停线程 → 等 `device` 空闲 → 再析构"** —— 这是 `U1` 落地的**硬前置**（没有它 = worker 还在用 device 就析构）。
 - ✅ **① 已落地（2026-10-14，`C83`，`M2`）**：取"**断言 + 注释固化顺序**"那条 —— `RenderEngine::Impl` 加**显式析构**，函数体内按"先收 GPU 资源持有者（`traversal` → 固定靶观察指针 → 窗口 MSAA 靶 → 离屏靶 → 交换链 / deferred contexts）、后留 `device`"收口 ⇒ 顺序**不再依赖成员声明顺序**（显式析构函数体先于任何成员析构执行）+ 末尾断言兜底。**`ref_ptr<IRenderDevice>` 那条未取**：`Impl` 是 caches / 靶的唯一 owner，显式顺序已足够把"资源先于 device"变成构造性事实；真需要它的是 `M5`（worker 创建）。⚠️ **② 仍未落地** —— 属 `M3`（worker 录制）/ `M5` 的前置。
 
@@ -331,12 +331,12 @@
 **背景**：`M2`（§7）含"顺带把'预热/录制'两阶段判断**收敛到单一真源**"；用户倾向**真收敛**，故按纪律**先出评估**。
 
 **现状（已核）**：阶段被表达在**两处、且混进了不同维度** ——
-- **阶段事实**：各 Path 的 `initialized_`（`gl_compat_path.h:105` / `modern_path.h:98`，惰性一次建资源）；
-- **阶段的传参**：`create_if_missing`（4 处签名：`scene_pipeline.h:119`、`modern_pipeline.h:116`、`:156`；调用点 `modern_path.cpp:234` 预热 `true` / `:359`·`:373` 录制 `false`、`gl_compat_path.cpp:116` 预热 `true`）；
+- **阶段事实**：各 Path 的 `initialized_`（`modern_path.h` / `modern_path.h`，惰性一次建资源）；
+- **阶段的传参**：`create_if_missing`（4 处签名：`modern_pipeline.h`、`modern_pipeline.h`、`:156`；调用点 `modern_path.cpp` 预热 `true` / `:359`·`:373` 录制 `false`、`modern_path.cpp` 预热 `true`）；
 - **⚠️ 不是阶段、不该并入**：`TextureBank::images_dirty_`（内容**脏**）与 `IBL::ever_baked_`（烘焙**有效性**）—— 属"内容/有效性"维度，与"我们在哪个阶段"**正交**；塞进同一状态机会把两个正交维度耦合成状态组合（违反关注点分离）。
 
 **必要性（拆成两个不同的问题）**：
-- ✅ **"阶段没有类型、靠 `bool` 字面量跨 TU 手工传递"是真问题**：编译器帮不上忙 —— 同一次 `render_frame` 里相隔十几行的预热段 / 录制段可以互相传错；前车之鉴 = `modern_pipeline.cpp:640` 那句运行期 `error("material SRB not prewarmed … draw skipped")`（漂移只能到运行期才发现）。
+- ✅ **"阶段没有类型、靠 `bool` 字面量跨 TU 手工传递"是真问题**：编译器帮不上忙 —— 同一次 `render_frame` 里相隔十几行的预热段 / 录制段可以互相传错；前车之鉴 = `modern_pipeline.cpp` 那句运行期 `error("material SRB not prewarmed … draw skipped")`（漂移只能到运行期才发现）。
 - ❌ **"阶段要有持有者（状态机）"此刻必要性不成立**：当前阶段**不是共享状态，而是逐调用的不可变事实**（谁调谁知道）；改成"持有者 + 查询"反而**引入共享可变状态**。真需要它的是**录制真并行之后**（`M3`）：那时预热段与录制段并发，"阶段必须跨线程可见、且不可被 worker 误改"—— 且 `U1`（创建放哪 = 策略开关）+ `U4`（分帧额度）本就要求**记账单一真源**（§9 后果 2）⇒ 阶段状态届时应当**与那套策略/记账同源**，而不是现在先造一个孤立的 phase 对象等着被改造。
 
 **工作量与风险**：
@@ -351,7 +351,7 @@
 
 **结论**：`M2` 做 **α**；**β 的正确时机 = `M3`**（与 `U1`/`U4` 的 `RenderSettings` + 记账同源落地）。**触发条件**：`M3` 引入 worker 录制时，若阶段仍无类型化持有者，则回来做 β。
 
-✅ **`α` 已落地（2026-10-14，`C83`）**：`enum class Pass { Prewarm, Record }` 落在 `src/backend/dg_context.h`（backend 私有、两管线共同 include 的层）；`ScenePipeline::t1_pso_for` / `ModernPipeline::pso_for` / `ModernPipeline::material_srb` 三处签名 + 四个调用点（`modern_path.cpp` 预热 ×2 / 录制 ×2、`gl_compat_path.cpp` 预热 ×1）改为 `Pass`；**建资源分支加 `assert(pass == Pass::Prewarm)`**（`material_srb` 的断言落在 SRB 创建分支 = 真正的"预热漏了哪个 (path, 材质)"漂移点）。控制流**未变**（`Pass::Record` 仍走原 `return nullptr` 早退），故回归面就是三处签名的四个调用点。
+✅ **`α` 已落地（2026-10-14，`C83`）**：`enum class Pass { Prewarm, Record }` 落在 `src/backend/dg_context.h`（backend 私有、两管线共同 include 的层）；`ScenePipeline::t1_pso_for` / `ModernPipeline::pso_for` / `ModernPipeline::material_srb` 三处签名 + 四个调用点（`modern_path.cpp` 预热 ×2 / 录制 ×2、`modern_path.cpp` 预热 ×1）改为 `Pass`；**建资源分支加 `assert(pass == Pass::Prewarm)`**（`material_srb` 的断言落在 SRB 创建分支 = 真正的"预热漏了哪个 (path, 材质)"漂移点）。控制流**未变**（`Pass::Record` 仍走原 `return nullptr` 早退），故回归面就是三处签名的四个调用点。
 
 ⚠️ **2026-10-14 复核（`C86`，`M3b` 落地后）：`β` 仍**不做**，且触发条件**比原先更远**。**
 `M3b` 的分帧实现方式是**无状态**的（§16）：额度只回答"本帧收不收这个 job"，被挡住的未命中资源

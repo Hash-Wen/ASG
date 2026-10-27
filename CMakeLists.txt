@@ -134,12 +134,11 @@ if(BUILD_TESTING)
     set_tests_properties(doc_links PROPERTIES LABELS doc TIMEOUT 60)
 
     # docs 代码引用「零悬空」（v7 文档审计）：活文档里的 `file:line` 引用必须指向真实存在、
-    # 行号在范围内的文件。⚠️ 整改期先 `-DALLOW_FAIL=1` 放行（只报告不红），
-    # 文档审计 Phase 3 把该开关去掉、变成硬门。当前实测 ~200 处悬空（Tier A/B 整改后归零）。
+    # 行号在范围内的文件。已从 293 处整改到 **0**（Tier A 修引用 + Tier B 剥行号 + 归档豁免），
+    # 现在是**硬门**：任何新的悬空引用都会让 `-L doc` 红。
     add_test(NAME doc_code_refs
              COMMAND ${CMAKE_COMMAND}
                      -DREPO_ROOT=${CMAKE_CURRENT_SOURCE_DIR}
-                     -DALLOW_FAIL=1
                      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/check_doc_code_refs.cmake)
     set_tests_properties(doc_code_refs PROPERTIES LABELS doc TIMEOUT 120)
 endif()

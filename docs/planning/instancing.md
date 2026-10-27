@@ -13,9 +13,9 @@
 
 ## 0. 结论摘要（先看这个）
 
-1. **可行性没有"GL 结构性不可行"这一刀** —— 与 `V6.3`（多线程上行，GL 路线 A 硬约束）不同：**四端逐个核过，`InstanceDataStepRate` 全部启用**（D3D11/D3D12 `EngineFactoryD3DBase.hpp:239`；GL `RenderDeviceGLImpl.cpp:823` + `VAOCache.cpp:327` 真有 `glVertexAttribDivisor`；VK `EngineFactoryVk.cpp:1150` + `VulkanTypeConversions.cpp:1047-1051`）。**只 WebGPU 禁用**（`EngineFactoryWebGPU.cpp:394`，本仓不涉及）。
-2. **但 GL 端与现状正面冲突**：GL 把**世界矩阵烘焙进顶点**（`geometry_cache.h:5-13`），且顶点缓冲键**含世界矩阵的位模式**（`geometry_cache.h:62-73`）⇒ 今天"同几何挂不同 `MatrixTransform`"**已经各存一份完整顶点缓冲**（`geometry_cache_modern.h:7/45`、`modern_path.cpp:562` 的注释都写着"同一几何的多个实例共享"——**GL 端其实共享不了**）。⇒ 实例化在 GL 上要拿到真收益，**必须新增"不折入世界矩阵"的实例化路径**，这会是本次最大的一块改造。
-3. **现状对真实资产是"硬拒绝"**：`DamagedHelmetGpuInstancing.gltf` 同时进了 `extensionsUsed` **和 `extensionsRequired`**（该文件 `:2-7`），而本仓对 `extensionsRequired` 里的未支持扩展是 `return nullptr`（`gltf_read.cpp:2585-2591`）⇒ **这份资产今天整份读不进来**（不是"warn + 跳过"）。
+1. **可行性没有"GL 结构性不可行"这一刀** —— 与 `V6.3`（多线程上行，GL 路线 A 硬约束）不同：**四端逐个核过，`InstanceDataStepRate` 全部启用**（D3D11/D3D12 `EngineFactoryD3DBase.hpp`；GL `RenderDeviceGLImpl.cpp` + `VAOCache.cpp` 真有 `glVertexAttribDivisor`；VK `EngineFactoryVk.cpp` + `VulkanTypeConversions.cpp-1051`）。**只 WebGPU 禁用**（`EngineFactoryWebGPU.cpp`，本仓不涉及）。
+2. **但 GL 端与现状正面冲突**：GL 把**世界矩阵烘焙进顶点**（`geometry_cache_modern.h-13`），且顶点缓冲键**含世界矩阵的位模式**（`geometry_cache_modern.h-73`）⇒ 今天"同几何挂不同 `MatrixTransform`"**已经各存一份完整顶点缓冲**（`geometry_cache_modern.h/45`、`modern_path.cpp` 的注释都写着"同一几何的多个实例共享"——**GL 端其实共享不了**）。⇒ 实例化在 GL 上要拿到真收益，**必须新增"不折入世界矩阵"的实例化路径**，这会是本次最大的一块改造。
+3. **现状对真实资产是"硬拒绝"**：`DamagedHelmetGpuInstancing.gltf` 同时进了 `extensionsUsed` **和 `extensionsRequired`**（该文件 `:2-7`），而本仓对 `extensionsRequired` 里的未支持扩展是 `return nullptr`（`gltf_read.cpp-2591`）⇒ **这份资产今天整份读不进来**（不是"warn + 跳过"）。
 4. **三条路线**（§4）：**A** 逐实例属性（VSG 同款，四端可行）/ **B** `SV_InstanceID` + GPU 缓冲（碰 shader 契约 + GL 撞 per-draw 限制，**建议不采用**）/ **C** 只做数据侧（读展开 / 写折叠，**零渲染改动**）。建议 = **C 先起步、A 随后**（C 补"能力线"，A 补"绘制收益"，两者不互斥）。
 5. **另有一处口径冲突须点名**（§12）：`EXT_mesh_gpu_instancing` 在 Khronos 仓库的 **`Vendor/`** 目录，而 `D102` 的归属判据按字面是"是不是 **Ratified**"⇒ 它会被判到**桥**；但桥已摘除（`C64`）且 roadmap 把它登记为**库本体**条目。**本页只点名，不擅改决策账本。**
 
@@ -25,7 +25,7 @@
 
 | 事实 | 来源 |
 |---|---|
-| 它是**节点级扩展**：`nodes[i].extensions.EXT_mesh_gpu_instancing.attributes` = 「属性名 → accessor 索引」的字典 | Cesium Native `ExtensionExtMeshGpuInstancing.h:26-37`（逐句）；three.js `GLTFLoader.js:1720-1721` |
+| 它是**节点级扩展**：`nodes[i].extensions.EXT_mesh_gpu_instancing.attributes` = 「属性名 → accessor 索引」的字典 | Cesium Native `ExtensionExtMeshGpuInstancing.h-37`（逐句）；three.js `GLTFLoader.js:1720-1721` |
 | `TRANSLATION` = **FLOAT_VEC3**（x/y/z 平移） | Cesium `:29-31` |
 | `ROTATION` = **VEC4 四元数，次序 `(x, y, z, w)`（w 是标量）**，分量类型 `FLOAT` **或归一化整型** | Cesium `:31-34` |
 | `SCALE` = **FLOAT_VEC3** | Cesium `:34-35` |
@@ -58,10 +58,10 @@
 
 | 事实 | 证据 |
 |---|---|
-| 支持扩展白名单**不含**它 | `src/io/gltf_read.cpp:137-147`（`kSupportedExtensions`） |
-| 节点解析不读节点级 `extensions`（全仓只有两处专读：可见性 / 灯） | `Reader::build_node` `gltf_read.cpp:2264`；`KHR_node_visibility` `:2457-2478`；`KHR_lights_punctual` `:2236-2262` |
-| `extensionsRequired` 含不支持扩展 ⇒ **整份 `return nullptr`** | `gltf_read.cpp:2585-2591` |
-| `extensionsUsed` 含不支持扩展 ⇒ 一条 warn、几何照读 | `gltf_read.cpp:2594-2604` |
+| 支持扩展白名单**不含**它 | `src/io/gltf_read.cpp-147`（`kSupportedExtensions`） |
+| 节点解析不读节点级 `extensions`（全仓只有两处专读：可见性 / 灯） | `Reader::build_node` `gltf_read.cpp`；`KHR_node_visibility` `:2457-2478`；`KHR_lights_punctual` `:2236-2262` |
+| `extensionsRequired` 含不支持扩展 ⇒ **整份 `return nullptr`** | `gltf_read.cpp-2591` |
+| `extensionsUsed` 含不支持扩展 ⇒ 一条 warn、几何照读 | `gltf_read.cpp-2604` |
 | 节点 `mesh` 读取点（实例化的"被实例化对象"入口） | `:2402-2409`（变换节点之下）、`:2411-2414`（纯几何叶子） |
 | 节点 TRS / `matrix` 读取点 | `local_matrix` `:516-560`（`matrix` `:519-534`；TRS `:540-559`）；调用点 `:2304` `:2398` `:2440` |
 
@@ -71,24 +71,24 @@
 
 | 事实 | 证据 |
 |---|---|
-| 节点写出入口 | `Builder::build_node` `src/io/gltf.cpp:1270` |
-| **节点级 `extensions` 合并 helper 已有**（先例 = 可见性 / 灯） | `node_extensions(index)` `gltf.cpp:370-378`；调用点 `:1300`（可见性）、`:1382`（灯） |
-| `extensionsUsed` 集中登记（按 `*_used_` 标志位、字母序） | `gltf.cpp:1550-1574` |
-| **`extensionsRequired` 不写**（选项 `extensions_required` "留给将来"、未消费） | `gltf.cpp:1542-1546` |
-| 材质级扩展写法可对照（直接 `AddMember("extensions", …)`，**无**合并 helper） | `KHR_materials_emissive_strength` `gltf.cpp:939-963`；`EXT_texture_webp` `:751-760` |
+| 节点写出入口 | `Builder::build_node` `src/io/gltf.cpp` |
+| **节点级 `extensions` 合并 helper 已有**（先例 = 可见性 / 灯） | `node_extensions(index)` `gltf.cpp-378`；调用点 `:1300`（可见性）、`:1382`（灯） |
+| `extensionsUsed` 集中登记（按 `*_used_` 标志位、字母序） | `gltf.cpp-1574` |
+| **`extensionsRequired` 不写**（选项 `extensions_required` "留给将来"、未消费） | `gltf.cpp-1546` |
+| 材质级扩展写法可对照（直接 `AddMember("extensions", …)`，**无**合并 helper） | `KHR_materials_emissive_strength` `gltf.cpp-963`；`EXT_texture_webp` `:751-760` |
 
 ### 2.3 场景图 / 绘制侧 —— 每个 draw = 一个 (几何, 世界矩阵) 对
 
 | 事实 | 证据 |
 |---|---|
 | **无实例化节点**（`include/asg/nodes/` 只有 6 个头，无 `Instance*`） | 目录清单；全仓无 `instanc*` 实现 |
-| `Node` 基类**只有可见性掩码**一个数据成员 | `node.h:41-79`（`Mask mask_ = mask_all` `:79`） |
-| `Geometry` 成员 = vertex/texcoord/color/normal + indices + image/sampler/material | `geometry.h:32-53` |
-| 遍历产物 = `DrawGeometry{ Geometry*, mat4 world }`（**每 draw 一份世界矩阵**） | `src/backend/scene_collect.h:76-80`；`collect_draw_items` `:123-127` |
-| per-draw 载荷 = `DrawItemData`（**240 B**，内含 `world` / `normal_matrix` / 材质标量） | `src/backend/draw_item.h:31-68`；唯一填充点 `fill_draw_item` `:112-158` |
-| 提交点：现代端 / GL 端 / 编排层 | `modern_path.cpp:508-597` / `gl_compat_path.cpp:400-457` / `record_traversal.cpp:214-220` |
-| **槽位通道**（v4 F.3）：240 B payload、256 B 对齐、256 槽/块、**64 块 = 16384 draw 上限**；**无任何"实例数"字段**；payload 余 16 B spare（`g_surface.zw`） | `draw_item.h:79-108`（`k_draw_item_slot_capacity`）、`:70-78`（spare）、`:99-104`（按 draw 序号定位） |
-| 槽写入/定位：`write_slot_block` / `set_draw_item_offset` | `modern_pipeline.cpp:855-888` / `:890-925` |
+| `Node` 基类**只有可见性掩码**一个数据成员 | `node.h-79`（`Mask mask_ = mask_all` `:79`） |
+| `Geometry` 成员 = vertex/texcoord/color/normal + indices + image/sampler/material | `geometry.h-53` |
+| 遍历产物 = `DrawGeometry{ Geometry*, mat4 world }`（**每 draw 一份世界矩阵**） | `src/backend/scene_collect.h-80`；`collect_draw_items` `:123-127` |
+| per-draw 载荷 = `DrawItemData`（**240 B**，内含 `world` / `normal_matrix` / 材质标量） | `src/backend/draw_item.h-68`；唯一填充点 `fill_draw_item` `:112-158` |
+| 提交点：现代端 / GL 端 / 编排层 | `modern_path.cpp-597` / `modern_path.cpp-457` / `record_traversal.cpp-220` |
+| **槽位通道**（v4 F.3）：240 B payload、256 B 对齐、256 槽/块、**64 块 = 16384 draw 上限**；**无任何"实例数"字段**；payload 余 16 B spare（`g_surface.zw`） | `draw_item.h-108`（`k_draw_item_slot_capacity`）、`:70-78`（spare）、`:99-104`（按 draw 序号定位） |
+| 槽写入/定位：`write_slot_block` / `set_draw_item_offset` | `modern_pipeline.cpp-888` / `:890-925` |
 
 ⇒ 现状结构是**"要画 N 个实例就收集 N 个 DrawGeometry"**，与"一次提交画 N 实例"正交。
 
@@ -96,21 +96,21 @@
 
 | 事实 | 证据 |
 |---|---|
-| GL 走 **attribute 折入**：世界矩阵**烘焙进位置/法线**，材质主色折进顶点色，纹理打包单 `Texture2DArray` | `gl_compat_path.h:3-7`、`geometry_cache.h:5-13`、`vertex_layout.h:3-14` |
-| 顶点布局：stride **120**，属性 **13** 个（`pos/uv/color/normal` + slice/emissive/params/pbr/alpha/occlusion/normal 等） | `vertex_layout.h:9-12` + `:21-71`（现 13 属性，GL 上限 16 ⇒ **余 3**） |
-| **顶点缓冲键含世界矩阵的位模式**（⇒ 同几何不同 MT = 各一份缓冲） | `geometry_cache.h:62-73` |
-| 现代端键 = 4 个数据裸指针（**不含**世界矩阵 ⇒ 共享得起来） | `geometry_cache_modern.h:47` |
-| GL 缓冲创建 / 绑定点 | `geometry_cache.cpp:405`（`commit_interleaved`）/ `:457`（索引）；绑定 `gl_compat_path.cpp:429-456` |
-| GL 的 per-draw 不重放限制与既有绕法 | `docs/troubleshooting/gl_backend.md` §8.3 / §8.5（`record_vs_gl.hlsl` 折入路线） |
+| GL 走 **attribute 折入**：世界矩阵**烘焙进位置/法线**，材质主色折进顶点色，纹理打包单 `Texture2DArray` | `modern_path.h-7`、`geometry_cache_modern.h-13`、`vertex_layout.h-14` |
+| 顶点布局：stride **120**，属性 **13** 个（`pos/uv/color/normal` + slice/emissive/params/pbr/alpha/occlusion/normal 等） | `vertex_layout.h-12` + `:21-71`（现 13 属性，GL 上限 16 ⇒ **余 3**） |
+| **顶点缓冲键含世界矩阵的位模式**（⇒ 同几何不同 MT = 各一份缓冲） | `geometry_cache_modern.h-73` |
+| 现代端键 = 4 个数据裸指针（**不含**世界矩阵 ⇒ 共享得起来） | `geometry_cache_modern.h` |
+| GL 缓冲创建 / 绑定点 | `geometry_cache_modern.cpp`（`commit_interleaved`）/ `:457`（索引）；绑定 `modern_path.cpp-456` |
+| GL 的 per-draw 不重放限制与既有绕法 | `docs/troubleshooting/gl_backend.md` §8.3 / §8.5（`record.hlsl` 折入路线） |
 
 ### 2.5 DG 能力（四端逐个核）
 
 | 端 | `InstanceDataStepRate` | 逐实例绘制调用 |
 |---|---|---|
-| D3D11 / D3D12 | **ENABLED** — `EngineFactoryD3DBase.hpp:239`；元素转换 `D3DTypeConversionImpl.hpp:423` | 原生 |
-| **GL** | **ENABLED** — `RenderDeviceGLImpl.cpp:823`；**真有** `glVertexAttribDivisor` — `VAOCache.cpp:327` | `glDrawElementsInstanced*`/`glDrawArraysInstanced*` — `DeviceContextGLImpl.cpp:1034-1053` `:1082-1087` `:916-925` |
-| VK | 条件启用 — `EngineFactoryVk.cpp:1150`；`divisor` 写入 `VulkanTypeConversions.cpp:1047-1051`；PSO 侧特性检查 `PipelineStateVkImpl.cpp:306` | 原生 |
-| WebGPU | **DISABLED** — `EngineFactoryWebGPU.cpp:394` | （本仓不涉及） |
+| D3D11 / D3D12 | **ENABLED** — `EngineFactoryD3DBase.hpp`；元素转换 `D3DTypeConversionImpl.hpp` | 原生 |
+| **GL** | **ENABLED** — `RenderDeviceGLImpl.cpp`；**真有** `glVertexAttribDivisor` — `VAOCache.cpp` | `glDrawElementsInstanced*`/`glDrawArraysInstanced*` — `DeviceContextGLImpl.cpp-1053` `:1082-1087` `:916-925` |
+| VK | 条件启用 — `EngineFactoryVk.cpp`；`divisor` 写入 `VulkanTypeConversions.cpp-1051`；PSO 侧特性检查 `PipelineStateVkImpl.cpp` | 原生 |
+| WebGPU | **DISABLED** — `EngineFactoryWebGPU.cpp` | （本仓不涉及） |
 
 ---
 
@@ -123,24 +123,24 @@
   | 层 | 位置 |
   |---|---|
   | 节点 | `include/vsg/nodes/{InstanceNode,InstanceDraw,InstanceDrawIndexed}.h` + `src/vsg/nodes/*.cpp`（三份完整实现，copyright **2025** ⇒ 1.1.16 内新增） |
-  | 录制遍历 | `src/vsg/app/RecordTraversal.cpp:487-502`（`apply(InstanceNode)` 设 `commandBuffer->instanceNode` 后递归；`apply(InstanceDraw)` → `state->record()`） |
-  | 命令缓冲 | `include/vsg/vk/CommandBuffer.h:45` `const InstanceNode* instanceNode` |
-  | 顶点数组状态 | `src/vsg/state/ArrayState.cpp:111-128`（`InstanceNode` → **固定绑定槽 6/7/8/9**；两个 Draw → `applyArrays(firstBinding, arrays)`） |
-  | 资源需求 | `src/vsg/vk/ResourceRequirements.cpp:327-355` |
+  | 录制遍历 | `src/vsg/app/record_traversal.cpp-502`（`apply(InstanceNode)` 设 `commandBuffer->instanceNode` 后递归；`apply(InstanceDraw)` → `state->record()`） |
+  | 命令缓冲 | `include/vsg/vk/CommandBuffer.h` `const InstanceNode* instanceNode` |
+  | 顶点数组状态 | `src/vsg/state/ArrayState.cpp-128`（`InstanceNode` → **固定绑定槽 6/7/8/9**；两个 Draw → `applyArrays(firstBinding, arrays)`） |
+  | 资源需求 | `src/vsg/vk/ResourceRequirements.cpp-355` |
   | 序列化 | 三节点均实现 `read/write`，并注册进 `io/ObjectFactory` / `io/Options` |
   | 构建 / 公共头 | `src/vsg/CMakeLists.txt`、`include/vsg/all.h` |
-  | **剔除 / 包围体侧** | `include/vsg/state/ArrayState.h:119-238` 的 `TranslationArrayState` / `TranslationRotationScaleArrayState` / `TranslationAndDisplacementMapArrayState` / `BillboardArrayState`（`vertexArray(instanceIndex)` **逐实例展开顶点**）⇒ 供 `utils/ComputeBounds` / Intersector 用 |
+  | **剔除 / 包围体侧** | `include/vsg/state/ArrayState.h-238` 的 `TranslationArrayState` / `TranslationRotationScaleArrayState` / `TranslationAndDisplacementMapArrayState` / `BillboardArrayState`（`vertexArray(instanceIndex)` **逐实例展开顶点**）⇒ 供 `utils/ComputeBounds` / Intersector 用 |
 
-  **运行机制（三步，Vulkan 原生）**：① 编译期 `InstanceNode::compile()`（`InstanceNode.cpp:118-138`）把 `translations/rotations/scales/colors` **合并成一个缓冲**，用法 = **`VK_BUFFER_USAGE_VERTEX_BUFFER_BIT`**（**不是** SSBO）；② 录制期 `InstanceDraw::record()`（`InstanceDraw.cpp:131-169`）把「逐顶点数组 + `instanceNode` 的 4 个逐实例数组」**依次塞进一个 `vkBuffers`**，然后 **一次 `vkCmdBindVertexBuffers` + 一次 `vkCmdDraw(cmd, vertexCount, instanceNode->instanceCount, firstVertex, firstInstance)`**（`:165` / `:168`）；③ 管线侧要求这些槽是 **`VK_VERTEX_INPUT_RATE_INSTANCE`**，由配套 **ShaderSet** 声明（`ArrayState.cpp:113` 注释：*"bindings set by Phong/PBR ShaderSets"*）。
+  **运行机制（三步，Vulkan 原生）**：① 编译期 `InstanceNode::compile()`（`InstanceNode.cpp-138`）把 `translations/rotations/scales/colors` **合并成一个缓冲**，用法 = **`VK_BUFFER_USAGE_VERTEX_BUFFER_BIT`**（**不是** SSBO）；② 录制期 `InstanceDraw::record()`（`InstanceDraw.cpp-169`）把「逐顶点数组 + `instanceNode` 的 4 个逐实例数组」**依次塞进一个 `vkBuffers`**，然后 **一次 `vkCmdBindVertexBuffers` + 一次 `vkCmdDraw(cmd, vertexCount, instanceNode->instanceCount, firstVertex, firstInstance)`**（`:165` / `:168`）；③ 管线侧要求这些槽是 **`VK_VERTEX_INPUT_RATE_INSTANCE`**，由配套 **ShaderSet** 声明（`ArrayState.cpp` 注释：*"bindings set by Phong/PBR ShaderSets"*）。
 
-  **另有更老的一条路线并存（老 `Builder` 路线）**：`include/vsg/utils/Builder.h:32-34`（`StateInfo::instance_colors_vec4` / `instance_positions_vec3` / `billboard`）+ `:91-93`（`GeometryInfo::positions/colors`）+ `:141-142`（`instancePositions()` / `instanceColors()`）+ `src/vsg/utils/Builder.cpp:102-116`（`enableArray("vsg_Translation"/"vsg_Color", VK_VERTEX_INPUT_RATE_INSTANCE, …)`）。**"单值 → 实例率属性"这个技巧还被文字（`src/vsg/text/CpuLayoutTechnique.cpp:311-318`）与瓦片（`src/vsg/io/tile.cpp:489-493`）在用。**
+  **另有更老的一条路线并存（老 `Builder` 路线）**：`include/vsg/utils/Builder.h-34`（`StateInfo::instance_colors_vec4` / `instance_positions_vec3` / `billboard`）+ `:91-93`（`GeometryInfo::positions/colors`）+ `:141-142`（`instancePositions()` / `instanceColors()`）+ `src/vsg/utils/Builder.cpp-116`（`enableArray("vsg_Translation"/"vsg_Color", VK_VERTEX_INPUT_RATE_INSTANCE, …)`）。**"单值 → 实例率属性"这个技巧还被文字（`src/vsg/text/CpuLayoutTechnique.cpp-318`）与瓦片（`src/vsg/io/tile.cpp-493`）在用。**
 
-  **它的自述约束（值得抄）**：子树不得含 ① `Transform` 节点 ② `Culling` 节点 ③ 嵌套 `InstanceNode` ④ 普通 `Geometry` / `VertexIndexDraw` 叶子 —— **只允许 `InstanceDraw` 叶子**（`InstanceNode.h:27-31`）。
+  **它的自述约束（值得抄）**：子树不得含 ① `Transform` 节点 ② `Culling` 节点 ③ 嵌套 `InstanceNode` ④ 普通 `Geometry` / `VertexIndexDraw` 叶子 —— **只允许 `InstanceDraw` 叶子**（`InstanceNode.h-31`）。
 
-  **⚠️ 它的未完成痕迹（照抄时要避开）**：① `InstanceDraw.cpp:164` 明写 **TODO**：*"…combining the **inherited** InstanceNode values with local arrays"* ⇒ **继承 / 嵌套组合没做**；② `RecordTraversal::apply(InstanceNode)` 对 `commandBuffer->instanceNode` **只设置不恢复**（`RecordTraversal.cpp:493`）⇒ 与"禁嵌套"一致，但**只能一层**；③ 缺 `InstanceNode` 时 `record()` 只 `vsg::info(...)` 后 **静默 return**（`InstanceDraw.cpp:136-138` / `InstanceDrawIndexed.cpp:170-174`）⇒ 用错位置**不报错**；④ 配套 ShaderSet **不在核心仓**（本仓只剩 `include/vsg/utils/ShaderSet.h:114`，`PhongMaterial` / `PbrMaterial` 类已不在）⇒ **绑定 6..9 是否真落地未核**；⑤ 本仓**无 `examples/`、无 `tests/`**（示例在独立仓 vsgExamples）⇒ 官方示例是否演示了它，本仓查不到；`docs/` 里实例化 **0 命中**。
+  **⚠️ 它的未完成痕迹（照抄时要避开）**：① `InstanceDraw.cpp` 明写 **TODO**：*"…combining the **inherited** InstanceNode values with local arrays"* ⇒ **继承 / 嵌套组合没做**；② `RecordTraversal::apply(InstanceNode)` 对 `commandBuffer->instanceNode` **只设置不恢复**（`record_traversal.cpp`）⇒ 与"禁嵌套"一致，但**只能一层**；③ 缺 `InstanceNode` 时 `record()` 只 `vsg::info(...)` 后 **静默 return**（`InstanceDraw.cpp-138` / `InstanceDrawIndexed.cpp-174`）⇒ 用错位置**不报错**；④ 配套 ShaderSet **不在核心仓**（本仓只剩 `include/vsg/utils/ShaderSet.h`，`PhongMaterial` / `PbrMaterial` 类已不在）⇒ **绑定 6..9 是否真落地未核**；⑤ 本仓**无 `examples/`、无 `tests/`**（示例在独立仓 vsgExamples）⇒ 官方示例是否演示了它，本仓查不到；`docs/` 里实例化 **0 命中**。
 
   **抄什么 / 不抄什么（asg 口径）**：**四件值得抄** —— ① **新节点类型**（不污染 `Geometry`）② **逐实例数据走"实例率顶点输入"**（不是 SSBO）③ **一次提交画 N 实例**（`instanceCount`）④ **固定槽位 + 专用 PSO / ShaderSet**（⇒ 只有内置 VS 支持实例化）。
-  ⚠️ **一件没有对应物、不能照搬**：`InstanceDraw` / `InstanceDrawIndexed` 是 VSG **命令式架构的产物**（它的叶子本身就是"下发 `vkCmdDraw` 的命令"）；asg 的绘制是 `collect_draw_items` 产出 **`(Geometry*, world)`** 的**数据式模型**（`scene_collect.h:76-80` / `:123-127`）⇒ asg **不需要"实例化专用叶子"**，只要让**收集阶段认得实例节点**即可（见 §14「是否要专用叶子」条）。
+  ⚠️ **一件没有对应物、不能照搬**：`InstanceDraw` / `InstanceDrawIndexed` 是 VSG **命令式架构的产物**（它的叶子本身就是"下发 `vkCmdDraw` 的命令"）；asg 的绘制是 `collect_draw_items` 产出 **`(Geometry*, world)`** 的**数据式模型**（`scene_collect.h-80` / `:123-127`）⇒ asg **不需要"实例化专用叶子"**，只要让**收集阶段认得实例节点**即可（见 §14「是否要专用叶子」条）。
 - **three.js r185**：读侧 `GLTFMeshGpuInstancing.createNodeMesh`（`GLTFLoader.js:1682+`）把逐实例数组喂给 `InstancedMesh`；写侧 `GLTFMeshGpuInstancing.writeNode`（`GLTFExporter.js:3533+`）对每个 `InstancedMesh` 的逐实例矩阵做 `decompose`，分别写 `translationAttr`(3) / `rotationAttr`(4) / `scaleAttr`(3) 三个 `Float32Array`。
 - **Cesium Native**：只有 schema（`ExtensionExtMeshGpuInstancing.h`），即"读取面"的 JSON 语义（上文 §1 的逐句即出自此）。
 - **DG 官方**：未见 instancing 专用 sample（本次未逐行核 `DiligentSamples`）；能力面以 §2.5 的**源码事实**为准。
@@ -151,7 +151,7 @@
 
 | 路线 | 做法 | 现代三端 | **GL 端** | 契约面 | 成本 |
 |---|---|---|---|---|---|
-| **A 逐实例属性**（VSG 同款） | 新增"实例化节点"持逐实例 T/R/S 数组；逐实例数据作为 **`INPUT_ELEMENT_FREQUENCY_PER_INSTANCE`** 顶点槽（`InstanceDataStepRate = 1`）；内置 VS 里按实例属性合成世界矩阵 | 直接支持（§2.5） | **必须新增"不折入世界矩阵"的路径**：新几何缓存键（不含世界矩阵）+ 逐实例槽 + **一个实例化版 GL VS**（放在 `record_vs_gl.hlsl` 同族）；DG 已暴露 `glVertexAttribDivisor` ⇒ 路径存在**但本仓未实测**（`I0`-①②） | 只动**内置 VS 的输入布局**（T1 用户 shader 不参与实例化）⇒ 与 `V6.2` 同款降险（§5） | **中~大** |
+| **A 逐实例属性**（VSG 同款） | 新增"实例化节点"持逐实例 T/R/S 数组；逐实例数据作为 **`INPUT_ELEMENT_FREQUENCY_PER_INSTANCE`** 顶点槽（`InstanceDataStepRate = 1`）；内置 VS 里按实例属性合成世界矩阵 | 直接支持（§2.5） | **必须新增"不折入世界矩阵"的路径**：新几何缓存键（不含世界矩阵）+ 逐实例槽 + **一个实例化版 GL VS**（放在 `record.hlsl` 同族）；DG 已暴露 `glVertexAttribDivisor` ⇒ 路径存在**但本仓未实测**（`I0`-①②） | 只动**内置 VS 的输入布局**（T1 用户 shader 不参与实例化）⇒ 与 `V6.2` 同款降险（§5） | **中~大** |
 | **B `SV_InstanceID` + GPU 缓冲** | 逐实例矩阵放 structured/uniform buffer，VS 用 `SV_InstanceID` 索引 | 支持（需新 buffer 绑定） | GL 需 SSBO/UBO 绑定；**同一 PSO 连续两个实例化 draw 组换 buffer = "draw 之间的变化"** ⇒ 正撞 §8.3 限制（须探针 `I0`-②）；且逐实例数据在 GL 侧必须**随几何折入**才能绕，逻辑上自相矛盾 | **碰 SRB / shader 契约**（新绑定变量），与 `D82` 冻结 ABI 的边界要重新审 | 中（**风险高**） |
 | **C 只做数据侧** | **读**：按实例数**展开**成 N 个 `MatrixTransform` 子节点（复用现有通道，零渲染改动）；**写**：把"同几何 + 一组 MT"**反向折叠**回扩展 | 零改动 | 零改动 | 零 | **小** |
 
@@ -159,7 +159,7 @@
 
 1. **B 不采用** —— GL 高风险（撞已实测的 per-draw 不重放）+ 碰契约 + 收益不明确（省下的顶点带宽，路线 A 也能省）。
 2. **C 与 A 不互斥，按 C → A 分期**：C 补"**能力线**"（格式能读进来 / 能写出去，把 §2.1 的"硬拒"消掉），验收便宜且可独立判定；A 才拿"绘制收益"（**N 实例一次提交 + 顶点带宽从 N× 降到 1×**）。
-3. **落点形态照 VSG**（`I2` = ✅ **已定，2026-10-16 用户「参考着来」**）：**新节点类型**（而非给 `Geometry` 加实例字段）—— 理由：VSG 的约束自述（`InstanceNode.h:27-31`）表明"实例化子图"与"普通几何"是**两条语义不同的通道**；给 `Geometry` 加字段会让"这个几何到底是 1 份还是 N 份"变成运行时状态，与"库给机制不给策略"相悖。⚠️ 但 VSG 的**"专用叶子"物不抄**（asg 是数据式收集，见 §3 末）。
+3. **落点形态照 VSG**（`I2` = ✅ **已定，2026-10-16 用户「参考着来」**）：**新节点类型**（而非给 `Geometry` 加实例字段）—— 理由：VSG 的约束自述（`InstanceNode.h-31`）表明"实例化子图"与"普通几何"是**两条语义不同的通道**；给 `Geometry` 加字段会让"这个几何到底是 1 份还是 N 份"变成运行时状态，与"库给机制不给策略"相悖。⚠️ 但 VSG 的**"专用叶子"物不抄**（asg 是数据式收集，见 §3 末）。
 4. **命名（`a` = ✅ 已定，2026-10-16 用户）**：文件 **`include/asg/nodes/instancing_node.h`**（用户点名）；类型名 **`asg::InstancingNode`** —— 与 `C6` 刚立的"**文件随主类型名**"惯例一致（`instancing_node.h` ⇄ `InstancingNode`）。⚠️ VSG 的原名是 `InstanceNode`（文件 `InstanceNode.h`）；若将来想与 VSG **逐字对齐**，则应把文件一并改成 `instance_node.h`（**一处改名，不阻塞**）。
 
 ### 4.1 透明队列的排序键（照 **DG / VSG** 核实后的定论，2026-10-16）
@@ -168,9 +168,9 @@
 
 | 家 | 做法 | 证据 |
 |---|---|---|
-| **DG** | ⚠️ **根本不做深度排序** —— 只把图元按材质 **`OPAQUE → MASK → BLEND` 分三组、BLEND 最后画**，代码里就留着 `// Transparent primitives - last (TODO: depth sorting)` | `DiligentFX/PBR/src/GLTF_PBR_Renderer.cpp:567-572` |
-| **VSG** | 键 = **包围球中心**（不是变换原点），且 `DepthSorted` 节点**由使用方显式提供 `dsphere bound`**（+ `binNumber` 定桶）；注释自述"其**包围球**与视锥测试…典型用于需**由远及近排序**的半透明对象" | `include/vsg/nodes/DepthSorted.h:21-35` |
-| **asg 现状** | 键 = **世界矩阵的平移分量**（`item.world * vec3(0,0,0)`）→ 视空间距离，远→近；注释已写明"不是世界 z、也不是 NDC 深度" | `record_traversal.cpp:49-88`（键在 `:72-76`） |
+| **DG** | ⚠️ **根本不做深度排序** —— 只把图元按材质 **`OPAQUE → MASK → BLEND` 分三组、BLEND 最后画**，代码里就留着 `// Transparent primitives - last (TODO: depth sorting)` | `DiligentFX/PBR/src/GLTF_PBR_Renderer.cpp-572` |
+| **VSG** | 键 = **包围球中心**（不是变换原点），且 `DepthSorted` 节点**由使用方显式提供 `dsphere bound`**（+ `binNumber` 定桶）；注释自述"其**包围球**与视锥测试…典型用于需**由远及近排序**的半透明对象" | `include/vsg/nodes/DepthSorted.h-35` |
+| **asg 现状** | 键 = **世界矩阵的平移分量**（`item.world * vec3(0,0,0)`）→ 视空间距离，远→近；注释已写明"不是世界 z、也不是 NDC 深度" | `record_traversal.cpp-88`（键在 `:72-76`） |
 
 **定论（照两家，且不破坏已有判据）**：
 
@@ -184,14 +184,14 @@
 
 | 事实 | 证据 |
 |---|---|
-| 内置 VS/PS **不 include** ABI 头，自持声明（现代端走 `cbuffer DrawItem`，GL 端走 `record_vs_gl.hlsl` 折入） | `resources/shaders/record.hlsl:34-48`（`g_world` `:36`、`mul(g_world, …)` `:61`）；`record.hlsl:16-18`（GL 不复用本文件） |
+| 内置 VS/PS **不 include** ABI 头，自持声明（现代端走 `cbuffer DrawItem`，GL 端走 `record.hlsl` 折入） | `resources/shaders/record.hlsl-48`（`g_world` `:36`、`mul(g_world, …)` `:61`）；`record.hlsl-18`（GL 不复用本文件） |
 | ABI 头只服务 `Material::shader`（T1 用户源） | 全仓仅 `user/t1_replica.hlsl` include `asg_abi.hlsli` |
 | `D82` 已定：**ABI core 冻结**、扩展走 **T2 自声明轨** | `decisions.md` `D82`；`planning/t1_contract_abi.md` |
 | `V6.2` 的同类降险结论（新输入只喂内置材质 ⇒ ABI 零改动） | `normal_ao.md` §4；`roadmap_v6.md` `V6.2` 行（`N4` ①） |
 
 **结论（建议）**：把逐实例属性限定在**内置几何路径**（`record.hlsl` / 实例化 GL VS）⇒ **ABI 面零改动、不触发 T1-P4 复议**。若将来要让 T1 用户 shader 也支持实例化，那是**另一件事**（走 T2 自声明轨，且要重新评估 GL 折入通道）。
 
-⚠️ **待核的一条**：`InputLayout` 加 `PER_INSTANCE` 元素之后，**是否会让"实例化/非实例化"成为 PSO 变体键的新一维**（现有键见 `scene_pipeline.h:104-112/165`（GL，2×3×2=12 份）与 `modern_pipeline.h:83-86/204-205`（现代，2×2=4 份））。**倾向 = 单列一张实例化 PSO**（不进现有矩阵），避免变体矩阵乘性膨胀；这点要进 `I0` 探针（③）。
+⚠️ **待核的一条**：`InputLayout` 加 `PER_INSTANCE` 元素之后，**是否会让"实例化/非实例化"成为 PSO 变体键的新一维**（现有键见 `modern_pipeline.h-112/165`（GL，2×3×2=12 份）与 `modern_pipeline.h-86/204-205`（现代，2×2=4 份））。**倾向 = 单列一张实例化 PSO**（不进现有矩阵），避免变体矩阵乘性膨胀；这点要进 `I0` 探针（③）。
 
 ---
 
@@ -200,9 +200,9 @@
 | 项 | 现代三端 | GL 端 |
 |---|---|---|
 | 逐实例数据 | 独立顶点槽（`PER_INSTANCE`），**不进**逐顶点缓冲 | 同左；**首次出现"不折入世界矩阵"的几何缓冲**（新键） |
-| 每实例字节 | T(12) + R(16) + S(12) = **40 B**（可选 color +12） | ⚠️ **属性预算吃紧（硬约束）**：GL 现 **13** 个属性、上限 **16**（`vertex_layout.h:9-12` + `:21-71`）⇒ 不压缩的 `T/R/S` 三属性 = **13+3 = 16 = 顶格、零余量**；压成 `float4 × 2 = 32 B`（**+2**）⇒ **15**，留 1 个余量。**这直接挤压后续 normal/AO 那类新通道的空间**，须在 `I0`-③ 一并与 PSO 变体一起定 |
-| **收益（可量化）** | N 实例的**顶点缓冲从 N 份 → 1 份**；draw 提交从 N → 1 | **GL 端最赚** —— 现状是"同几何不同 MT 各一份 120 B/顶点 × 顶点数"（`geometry_cache.h:62-73`），实例化后**只留 1 份** |
-| PSO 变体 | 见 §5 待核项（倾向单列 1 张） | 同左；GL 另有 per-geometry PSO 机制可承载（`gl_compat_path.h:114-127`） |
+| 每实例字节 | T(12) + R(16) + S(12) = **40 B**（可选 color +12） | ⚠️ **属性预算吃紧（硬约束）**：GL 现 **13** 个属性、上限 **16**（`vertex_layout.h-12` + `:21-71`）⇒ 不压缩的 `T/R/S` 三属性 = **13+3 = 16 = 顶格、零余量**；压成 `float4 × 2 = 32 B`（**+2**）⇒ **15**，留 1 个余量。**这直接挤压后续 normal/AO 那类新通道的空间**，须在 `I0`-③ 一并与 PSO 变体一起定 |
+| **收益（可量化）** | N 实例的**顶点缓冲从 N 份 → 1 份**；draw 提交从 N → 1 | **GL 端最赚** —— 现状是"同几何不同 MT 各一份 120 B/顶点 × 顶点数"（`geometry_cache_modern.h-73`），实例化后**只留 1 份** |
+| PSO 变体 | 见 §5 待核项（倾向单列 1 张） | 同左；GL 另有 per-geometry PSO 机制可承载（`modern_path.h-127`） |
 | 槽位通道 | **不占**（实例数据走属性/缓冲，不走 240 B per-draw 槽）；实例化后 per-draw 槽**只写一次/组** | 同左 |
 
 ---
@@ -269,7 +269,7 @@
 |---|---|---|
 | 1 | **读侧 = 展开**：逐实例 `M_i = T_i · R_i · S_i` 各建一个 `MatrixTransform`，全部挂**同一份** `mesh` 节点（只 `build_mesh` 一次）⇒ **零渲染改动**、画面正确。节点自身 TRS 在**外层**（`MatrixTransform` 或 `Group`），扩展给的逐实例 TRS 在**内层** | `src/io/gltf_read.cpp::read_instance_matrices` / `add_mesh_or_instances` |
 | 2 | **属性缺省 = 单位变换**（规范）；`ROTATION` **非单位先归一**（否则 `rotate()` 带进缩放）、**零四元数** ⇒ 该实例按无旋转 + warn 一次；三个属性 `count` 不一致 ⇒ warn 一次并取**最小值**（不越界）；未知属性名（`_COLOR_0` 等私货）⇒ 忽略 + warn | 同上 |
-| 3 | **读侧必须认 `extensionsRequired` 写法**（真实资产就这么写）⇒ 该扩展进 `kSupportedExtensions`；**写侧仍只进 `extensionsUsed`**（`I4`；规范另有反向 `should` ⇒ **待重拍**，见 §14.4） | `gltf_read.cpp:138-149` / `gltf.cpp` 的 `extensionsUsed` 块 |
+| 3 | **读侧必须认 `extensionsRequired` 写法**（真实资产就这么写）⇒ 该扩展进 `kSupportedExtensions`；**写侧仍只进 `extensionsUsed`**（`I4`；规范另有反向 `should` ⇒ **待重拍**，见 §14.4） | `gltf_read.cpp-149` / `gltf.cpp` 的 `extensionsUsed` 块 |
 | 4 | **写侧 = 反向折叠**（`Builder::fold_instancing`）：子节点是「**≥ 2 个** `MatrixTransform`、各自**恰好 1 个**子节点、且都指向**同一份** `Geometry` **对象**（指针相等）」⇒ 折回扩展（该 node 写 `mesh` + `attributes` 三个 accessor，被折的子节点**不再**单独写出）。**判据刻意收窄**：出现**第二种几何** / 只有**一个**子节点 / 矩阵**镜像或退化**（行列式 ≤ 0 或 `decompose` 失败）⇒ **一律不折**（保持原样 ⇒ 零扰动） | `src/io/gltf.cpp::fold_instancing` |
 | 5 | ⚠️ **顺带的口径后果**：用户**手写**的「同一组下 ≥ 2 个变换共享同一 `Geometry` **对象**」会被写出器折成实例化（语义等价、但 JSON 形态变了）。这是**有意的**（读→写往返要保持"实例化"这件事本身），也在 `reference/gltf_support.md` 登记；若将来要求"绝不自动折叠"，应加**显式选项**（当前无消费者 ⇒ 不做） | 本条 |
 | 6 | 逐实例属性**总是写满三件套**（`TRANSLATION` / `ROTATION` / `SCALE`）⇒ 产物确定、逐字节可重复；每实例 **40 B** + 3 个 accessor / 3 个 bufferView | 同上 |
@@ -284,7 +284,7 @@
 | 4 | **fail-closed（`I3`）**：逐实例属性**只喂内置 VS** ⇒ 带**自定义 shader** 的几何即使挂了 `InstancingNode` 也**不走实例化**（`draw_item` 直接跳过该 draw）—— 它的 PS/VS 没有逐实例输入，画出来必错；实例化 PSO 建失败时同样跳过（**不**退回普通档：槽 1 无人读时 `NumInstances > 1` 会把同一位置重复画 N 遍） | `modern_path.cpp::draw_item` |
 | 5 | **实例化 PSO 的 per-material SRB 必须单独预热**（SRB 缓存键含 PSO）⇒ 阶段 1b 对 `item.instancing != nullptr` 且 `shader_name` 为空的项额外预热一份；预热实现抽成单点 lambda（普通档 / 实例化档只有 PSO 一项不同） | `modern_path.cpp` 阶段 1b |
 | 6 | **透明队列排序键**：实例化项 ⇒ **逐实例平移 `T_i` 的 AABB 中心**经 `world` 变换（一个 draw 覆盖 N 个位置 ⇒ 给它一个原点）；非实例化项 ⇒ `world` 的平移分量（**逐位不变**）。⚠️ 不是 VSG 那种"包围球"：那需要**使用方显式提供 `dsphere` bound**，asg 没有这套机制（§8-7）⇒ 退化为"聚合中心" | `src/backend/scene_collect.h::sort_origin` · `record_traversal.cpp::sort_transparent_to_back` |
-| 7 | **提交次数可读**（判据 ① 的唯一载体）：`RenderEngine::last_draw_calls()` = 该帧实际下发的 `Draw`/`DrawIndexed` 次数（`true ⇔ 恰好一次提交`：无顶点几何改为返回 `false` ⇒ 计入 `skipped_draws` 而不是 `submitted_draws`）。并行路径**按 worker 分槽**汇总后再并入进程级全局（非原子全局，worker 直写即数据竞争） | `render_engine.h/.cpp` · `upload_stats.h::submitted_draws` · `modern_path.cpp::draw_item`/`record_parallel` · `gl_compat_path.cpp` |
+| 7 | **提交次数可读**（判据 ① 的唯一载体）：`RenderEngine::last_draw_calls()` = 该帧实际下发的 `Draw`/`DrawIndexed` 次数（`true ⇔ 恰好一次提交`：无顶点几何改为返回 `false` ⇒ 计入 `skipped_draws` 而不是 `submitted_draws`）。并行路径**按 worker 分槽**汇总后再并入进程级全局（非原子全局，worker 直写即数据竞争） | `render_engine.h/.cpp` · `upload_stats.h::submitted_draws` · `modern_path.cpp::draw_item`/`record_parallel` · `modern_path.cpp` |
 
 ---
 

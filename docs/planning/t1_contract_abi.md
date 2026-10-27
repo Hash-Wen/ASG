@@ -69,11 +69,11 @@ resources/shaders/
 
 | 文件 | 服务于 | 关系 |
 |---|---|---|
-| `record.hlsl`（现代）、`record_ps_gl.hlsl` + `record_vs_gl.hlsl`（GL） | **内置材质**（`Material::shader` 为空） | **保持不动**（`CHANGELOG.md` v4 F.4b-1/2 已验收的基线） |
+| `record.hlsl`（现代）、`record.hlsl` + `record.hlsl`（GL） | **内置材质**（`Material::shader` 为空） | **保持不动**（`CHANGELOG.md` v4 F.4b-1/2 已验收的基线） |
 | `asg_ps_modern.hlsl`、`asg_ps_gl.hlsl` | **T1 用户材质**（`Material::shader` include 了 ABI 头） | **新增文件**；与内置程序**并存但互斥使用**（不同材质 → 不同 PSO），不替代、不删除内置程序 |
 
 两者都遵守「**一变体一文件、禁止 `#ifdef` 双变体**」的既有约束（`gl_backend.md` §8.7 第 5 条）：
-每个文件只含一个变体的入口。**`asg_ps_gl.hlsl` 不是 `record_ps_gl.hlsl` 的修改版**，
+每个文件只含一个变体的入口。**`asg_ps_gl.hlsl` 不是 `record.hlsl` 的修改版**，
 而是并行的第二个 GL PS（一个跑内置材质逻辑，一个跑用户 `asg_material`）。
 
 用户文件（唯一需要用户维护的）：
@@ -154,12 +154,12 @@ float3 asg_light(float3 normal_ws, float3 world_pos);
 | `asg_sample_emissive(f)` | `g_emissive_tex.Sample(g_emissive_sampler, f.uv)` | `g_emissive_tex.Sample(g_emissive_tex_sampler, float3(f.uv, f.asg_slices.y))` |
 | `asg_light(n, p)` | 读 `LightParams`（帧粒度 cbuffer，**两端同布局**） | 同左 |
 | `AsgFragmentIn` 填充 | 从 `AsgPSInput`（pos/uv/color/normal/world/emissive）直接映射；**无** `asg_slices` | 同左，另填 `asg_slices = (ps_input.slice, ps_input.emissive_slice)`；`color`/`normal`/`world` 已是 world 空间/已折主色（CPU 侧行为），故映射后语义天然一致 |
-| slice 来源 | 无（`Texture2D`） | asg 的 GL VS **已**从 `ATTRIB4/5` 转发到 `AsgPSInput`（**已存在**，见 `record_vs_gl.hlsl`），入口再折进 `f.__slices` |
+| slice 来源 | 无（`Texture2D`） | asg 的 GL VS **已**从 `ATTRIB4/5` 转发到 `AsgPSInput`（**已存在**，见 `record.hlsl`），入口再折进 `f.__slices` |
 
 > ⚠️ **本轮对抗审查的 HIGH 修复点（2026-09-11）**：早期版本曾设计"ABI 内部 `static` 全局量 +
 > 入口 SETUP"传 slice。该机制**无任何实测或 DG 源码证据**，却支撑着"用户看不到 slice"这条核心
 > 设计（对照：更简单的 `nointerpolation` 在 `shader_contract.md` §4.2 有
-> `HLSL2GLSLConverterImpl.cpp:2334-2338` 行号证据）→ 被判 **HIGH：未验证前提被当作设计基线**。
+> `HLSL2GLSLConverterImpl.cpp-2338` 行号证据）→ 被判 **HIGH：未验证前提被当作设计基线**。
 > **现改为结构体内部成员传递（T1-D3 选②），彻底移除该依赖。**
 
 ---
@@ -179,7 +179,7 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 
 > ⚠️ **校验对象的分工（第 1、2 轮审查共同修复点，务必按此实现）**
 >
-> 现有 `validate_contract`（`src/backend/shader_loader.cpp:244-299`）对 **include 展开后的整份文本**做
+> 现有 `validate_contract`（`src/backend/shader_loader.cpp-299`）对 **include 展开后的整份文本**做
 > 子串 `find`，而 `expand_file`（同文件 `:218`）是**先递归展开 `#include`、再校验**。T1 下
 > `asg_abi` 的实现头**必然**声明 `LightParams` / 纹理名 / `SceneAttribs`（否则用户源根本无法编译）——
 > 所以若沿用"对展开后文本查禁用名"，**合法的 T1 输入会被误判为违约**：矛盾只是从"整份源"挪到了
@@ -205,11 +205,11 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
    | 现代（VK/D3D11/D3D12） | `LightParams` + `g_base_tex` + `g_emissive_tex` + `g_base_sampler` + `g_emissive_sampler` + `SceneAttribs` |
    | GL | `LightParams` + `g_tex` + `g_emissive_tex` + `SceneAttribs` |
 
-   （对应 `src/backend/shader_loader.cpp:253-282` 既有的 platform 分支口径。）
+   （对应 `src/backend/shader_loader.cpp-282` 既有的 platform 分支口径。）
 3. **白名单 vs 禁用清单不能混**：`asg_slices` 以 `pls_` 开头但**不是可调用函数**，只出现在
    **禁用清单**（用户源出现即拒绝），**不进**函数白名单——两者是两张独立的表。
 
-- 「展开前文本」在实现上直接取 `read_text_file` 的原始内容（`shader_loader.cpp:32-53` 已有），
+- 「展开前文本」在实现上直接取 `read_text_file` 的原始内容（`shader_loader.cpp-53` 已有），
   **不需要**给 `expand_file` 加"片段边界"——这正是现有实现里缺的切分锚点；
 - **待验证项（不写成结论）**：用户若把自声明资源放进**自建的 `.hlsli`** 再 include，则"展开前文本"
   检查不到 → **预期**在编译期以"重复声明/重复 cbuffer"暴露。该"预期"**尚未实测**（列 P2 验证项，
@@ -226,11 +226,11 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 | 阶段 | 内容 | 验收（可判定的硬指标） |
 |---|---|---|
 | — | **状态（2026-09-11）**：**P1 ✅ / P2 ✅**（`CHANGELOG.md` v4 F.4b-4）；**P3 ⛔ 排除**；**P4 ✅ 已收敛（不做额外纹理；仅 uniform 验证实例）**；"单次运行双材质对照"工具模式 ⬜ 后续 | — |
-| **T1-P1** | ABI 骨架：`asg_abi.hlsli` + 两端实现头 + 两个 asg PS 入口 + 采样/光照函数（签名见 §4.2）；**VS 复用内置**（现代：`record.hlsl` 的 VS 区；GL：`record_vs_gl.hlsl`）→ 无需新 VS 文件 | 用户写 T1 版"复刻内置效果"，**分三个比较对象判定**：① **现代三端**：同源档 **max=0**；② **GL(T1) vs GL(内置)**：**同一实现、同一数据** → 走 `exact` 档（≤1/255，逐位一致更佳）——**这才是能抓住 ABI 语义错误（world/model 反、主色未折）的锚点**；③ **GL(T1) vs VK(T1)**：跨实现档 **超限占比 ≤ 2%**（GL 无 mip + 边缘像素差可达 255，见 `roadmap_v4.md` §3 MD6）。⚠️ **不得**用 ③ 的宽松档去判 ② |
+| **T1-P1** | ABI 骨架：`asg_abi.hlsli` + 两端实现头 + 两个 asg PS 入口 + 采样/光照函数（签名见 §4.2）；**VS 复用内置**（现代：`record.hlsl` 的 VS 区；GL：`record.hlsl`）→ 无需新 VS 文件 | 用户写 T1 版"复刻内置效果"，**分三个比较对象判定**：① **现代三端**：同源档 **max=0**；② **GL(T1) vs GL(内置)**：**同一实现、同一数据** → 走 `exact` 档（≤1/255，逐位一致更佳）——**这才是能抓住 ABI 语义错误（world/model 反、主色未折）的锚点**；③ **GL(T1) vs VK(T1)**：跨实现档 **超限占比 ≤ 2%**（GL 无 mip + 边缘像素差可达 255，见 `roadmap_v4.md` §3 MD6）。⚠️ **不得**用 ③ 的宽松档去判 ② |
 | **T1-P1 前置（工具）** | **比较对象②需要一个"同场景双材质对照"模式**：`scene_diff` 原为"每后端只渲一次、只出一张图" → 已新增**阶段③**：同一场景分别用内置材质与 T1 材质各渲一次（同运行内），再逐后端互比 | ✅ **2026-09-11 完成**：`[replica] builtin vs t1: max=0` × 4 端（`--scene t1` 自动启用阶段③） |
 | **T1-P2** | ① 加载器新增 **T1 形态**：`load_shader_program` 追加 Platform 分支装载 asg 包装源并与用户源拼接——**用户源（含其 include 展开）在前、asg 包装入口在后**（入口调用 `asg_material`，HLSL 先声明后使用；**ABI 的声明随用户源的 include 已在最前**，不是"用户代码在前"）；② 校验器切 T1 规则（§5，**按展开前/展开后分工**）；③ `Material::shader` 按 include 自动分轨 + 轨道日志 | 故意写错的 T1 文件被精确拒绝（缺 include / 缺 `asg_material` / 用户源声明禁用名 / 用户源引用 `asg_slices` / 拼错 `pls_*`）各一例；且**ABI 头与包装源内的契约名不被误报** |
 | **T1-P3** | ⛔ **排除出 T1 首期范围**：用户自定义 `pls_vertex()`。原因：两端顶点输入**语义基数不同**（现代 4 属性 / stride 44 / 模型空间 vs GL 7 属性 / stride 64 / pos·normal 已 world + color 已乘主色），跨端一致性无法保证 → 若要做须**单独设计**（届时或在 GL 端强制"反向还原"到模型空间） | —（不计入 T1 验收） |
-| **T1-P4** | ✅ **已收敛（2026-09-11，经对抗审查；`decisions.md` D82）**：① **额外纹理：不做** —— 与 F.2b「独立纹理 + per-material SRB」是**输出契约类型差异**（`texture_cache.h:41` 的 `ensure_srv` 返回单个 `ITextureView*`），**不存在"array 并存"形态**；整体 array 化 = 回退 F.2b（**MD1 架构红线**）。② **ABI core 冻结**，扩展能力走 **T2 自声明轨**（§8 R4 的既定退路）。③ 仅落地「自定义 uniform」，定位**验证实例**（非需求驱动，用于取得 R4 的实测数字） | ① 不做（无验收）；③ 的验收 = **A/B 双条件**：默认参数**逐位回基线** + 改参数**画面必须变化**；并记录 GL stride 80 实跑（含后端硬限）✅ **2026-09-11 已落地**：`CHANGELOG.md` v4 F.4 收尾「自定义 uniform 验证实例」节（R4 实测数字：19 文件 / GL +25% 顶点带宽 / 现代端近零；默认恒等零扰动，`gpu` 20/20） |
+| **T1-P4** | ✅ **已收敛（2026-09-11，经对抗审查；`decisions.md` D82）**：① **额外纹理：不做** —— 与 F.2b「独立纹理 + per-material SRB」是**输出契约类型差异**（`texture_cache.h` 的 `ensure_srv` 返回单个 `ITextureView*`），**不存在"array 并存"形态**；整体 array 化 = 回退 F.2b（**MD1 架构红线**）。② **ABI core 冻结**，扩展能力走 **T2 自声明轨**（§8 R4 的既定退路）。③ 仅落地「自定义 uniform」，定位**验证实例**（非需求驱动，用于取得 R4 的实测数字） | ① 不做（无验收）；③ 的验收 = **A/B 双条件**：默认参数**逐位回基线** + 改参数**画面必须变化**；并记录 GL stride 80 实跑（含后端硬限）✅ **2026-09-11 已落地**：`CHANGELOG.md` v4 F.4 收尾「自定义 uniform 验证实例」节（R4 实测数字：19 文件 / GL +25% 顶点带宽 / 现代端近零；默认恒等零扰动，`gpu` 20/20） |
 
 **P1 的验收设计要点**：用"**T1 复刻内置**"当第一个用例——它把验收变成**与既有基线对比**，
 不需要人工判断画面好不好，且能立刻暴露 ABI 语义错误（例如 world/model 空间搞反）。
@@ -281,7 +281,7 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 ## 9. 与现状的衔接
 
 - **T2 不受影响**：T2a/T2b 已落地（`CHANGELOG.md` v4 F.4b-2 / F.4b-3），继续作为"现代三端 + 原生手感"轨；
-- **GL 端现状可复用**：`record_vs_gl.hlsl` 已经把 slice/emissive 从 `ATTRIB4/5/6` 转发到 `AsgPSInput`
+- **GL 端现状可复用**：`record.hlsl` 已经把 slice/emissive 从 `ATTRIB4/5/6` 转发到 `AsgPSInput`
   ——T1 的 GL 实现直接消费这个既有事实，**不需要动 GL 的顶点布局**；
 - **内置着色程序不动**：T1 首期只作为**用户轨**存在，不把内置 PS 改写成 T1 形式（避免为验证 ABI
   而扰动已验收的基线）；
@@ -299,7 +299,7 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 | 编号 | 定级 | 问题 | 处置 |
 |---|---|---|---|
 | ADV-002 | **HIGH** | GL 的 `static` 全局量传 slice **无实测/源码证据**却支撑核心设计（未验证前提当基线） | **改决策**：T1-D3 选②结构体内部成员（§4.1/§4.3/§7） |
-| ADV-003 | **HIGH** | §4.1 断言"不含 slice"与 `asg_psinput_gl.hlsli:21-22` 实际含 `slice`/`emissive_slice` **直接矛盾** | **改表述**：改为"公共成员一致 + 平台可加内部成员"（§4.1） |
+| ADV-003 | **HIGH** | §4.1 断言"不含 slice"与 `asg_psinput_gl.hlsli-22` 实际含 `slice`/`emissive_slice` **直接矛盾** | **改表述**：改为"公共成员一致 + 平台可加内部成员"（§4.1） |
 | ADV-005 | **HIGH** | §5"禁止声明原始资源名"与 `validate_contract`（现代端 PS 的 **required 恰是**那 5 个名字，且对整份源做子串 find）**直接互斥**；`pls_*` 白名单在真源中不存在 | **改规则**：校验按**用户源片段**拆分；白名单入 `shader_contract.h`（§5） |
 | ADV-006 | **HIGH** | 同上根因的 **required 侧漏报**：ABI 头声明 `LightParams` 会掩盖"用户漏声明" | 与 ADV-005 共用修复（裁决明确**不合并**两条） |
 | ADV-001 | MEDIUM | §6 T1-P1 验收"四端与内置**逐位一致**"与"落在跨实现档内"**自相矛盾** | 拆两档（§6） |
@@ -312,9 +312,9 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 
 | 编号 | 定级 | 问题 | 处置 |
 |---|---|---|---|
-| ADV2-001 | **HIGH** | 第 1 轮对 §5 的修复**未真正解决**矛盾：`expand_file`（`shader_loader.cpp:218`）**先展开 include 再校验**，而 `asg_abi` 实现头**必然**声明 `LightParams`/纹理名 → 展开后的"用户源"里出现这些名字 → **合法 T1 输入被误判违约**（矛盾只是从"整份源"挪到"展开后的用户源"） | **改口径**：按**展开前 / 展开后**分工——`forbidden`/白名单/`asg_material` 查**用户源原文**（`read_text_file` 原始文本），`required` 查**包装源 + ABI 头的展开结果**（§5） |
+| ADV2-001 | **HIGH** | 第 1 轮对 §5 的修复**未真正解决**矛盾：`expand_file`（`shader_loader.cpp`）**先展开 include 再校验**，而 `asg_abi` 实现头**必然**声明 `LightParams`/纹理名 → 展开后的"用户源"里出现这些名字 → **合法 T1 输入被误判违约**（矛盾只是从"整份源"挪到"展开后的用户源"） | **改口径**：按**展开前 / 展开后**分工——`forbidden`/白名单/`asg_material` 查**用户源原文**（`read_text_file` 原始文本），`required` 查**包装源 + ABI 头的展开结果**（§5） |
 | ADV2-002 | **HIGH** | "片段"未定义是展开前还是展开后；现有实现无切分锚点 → 方案不可执行 | 同上；并说明**不需要**给 `expand_file` 加片段边界（§5） |
-| ADV2-003 | **HIGH** | `asg_ps_gl.hlsl` 与既有 `record_ps_gl.hlsl` 的关系未定义（共存/替代/删除）→ 留下"两个 PS 源"歧义 | §3 增表：**并存但互斥使用**（内置材质用内置程序、T1 材质用包装源），互不替代；两者都守"一变体一文件" |
+| ADV2-003 | **HIGH** | `asg_ps_gl.hlsl` 与既有 `record.hlsl` 的关系未定义（共存/替代/删除）→ 留下"两个 PS 源"歧义 | §3 增表：**并存但互斥使用**（内置材质用内置程序、T1 材质用包装源），互不替代；两者都守"一变体一文件" |
 | ADV2-004 | **HIGH** | P1 验收丢掉"**GL(T1) vs GL(内置)**"（同实现、同数据 → 应走 `exact` 档），只用跨实现档 2% 判 → 语义错误幅度 <2% 时会被放行 | §6 P1 验收改为**三个比较对象**（现代三端 max=0 / GL(T1) vs GL(内置) 走 exact / GL vs VK 走跨实现档），并明令不得用宽松档判同实现比较 |
 | ADV2-005 | MEDIUM | "用户源在前"与 include 展开序冲突（ABI 声明实际上在用户代码之前） | §6 P2 明确：**用户源（含其 include 展开）在前、包装入口在后**；ABI 声明随 include 已在最前 |
 | ADV2-006/007 | MEDIUM | 内部成员名 `__slices` 用双下划线（HLSL/C 系保留标识符，PL2303 类风险），且未纳入白名单/禁用检查 | 改名 **`asg_slices`**，纳入 §5 白名单与禁用检查（用户源出现即拒绝） |
@@ -330,7 +330,7 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 |---|---|---|---|
 | ADV3-001 | **HIGH** | P1 的"比较对象②（GL(T1) vs GL(内置)）"在现有 `scene_diff` 内**不可执行**——每后端只渲一次、只出一张图，同运行内产不出两张 GL 图 | §6 增 **T1-P1 前置（工具）**：新增"同场景双材质对照"模式（内置材质 / T1 材质各渲一次后互比） |
 | ADV3-002 | **HIGH** | `asg_slices` 被**同时**要求"进 `pls_*` 白名单"（§4.1）与"出现即拒绝"（§5）→ 同一名字两条相反规则 | §4.1/§5：明确**白名单只列可调用函数**，`asg_slices` 属**禁用清单**（两张独立的表） |
-| ADV3-003 | **HIGH** | 改后的 `required`（查"包装源 + ABI 头展开结果"）对包装源**恒通过**、退化为恒真语句；且"4 个纹理名"未按平台分列（GL 是 `g_tex`，`shader_loader.cpp:279-280`） | §5：`required` 定性为 **asg 侧自检**（不约束用户），并按**平台分列**（现代 5 名 + `SceneAttribs`／GL 2 名 + `SceneAttribs`）；用户侧 required 只有两项 |
+| ADV3-003 | **HIGH** | 改后的 `required`（查"包装源 + ABI 头展开结果"）对包装源**恒通过**、退化为恒真语句；且"4 个纹理名"未按平台分列（GL 是 `g_tex`，`shader_loader.cpp-280`） | §5：`required` 定性为 **asg 侧自检**（不约束用户），并按**平台分列**（现代 5 名 + `SceneAttribs`／GL 2 名 + `SceneAttribs`）；用户侧 required 只有两项 |
 | ADV3-004 | MEDIUM | "用户自建头内声明会在**编译期**报错"无证据却写成结论 | §5 改为**待验证项**（列 P2 验证；若后端容忍则变静默错误，需补扫描） |
 | ADV3-005 | MEDIUM | §5 的 `forbidden` 含 `SceneAttribs`，但未声明**仅适用 T1**（T2b 用户 VS **必须**声明它，`shader_contract.md:448`） | §5 表增"**适用模式**"列：`forbidden` 标明**仅 T1** |
 
@@ -350,9 +350,9 @@ T1 把用户**声明**的契约换成用户**调用**的契约，校验规则随
 
 | 事实 | 位置 |
 |---|---|
-| GL 端 PS 经 `AsgPSInput` 获得 `slice` / `emissive_slice`（VS 从 `ATTRIB4/5` 转发） | `resources/shaders/record_vs_gl.hlsl`、`record_ps_gl.hlsl` |
-| GL 端 `pos`/`normal` 为 world 空间、`color` 已乘主色（CPU 折入） | `resources/shaders/record_vs_gl.hlsl` 注释、`reference/shader_contract.md` §3.2 |
+| GL 端 PS 经 `AsgPSInput` 获得 `slice` / `emissive_slice`（VS 从 `ATTRIB4/5` 转发） | `resources/shaders/record.hlsl`、`record.hlsl` |
+| GL 端 `pos`/`normal` 为 world 空间、`color` 已乘主色（CPU 折入） | `resources/shaders/record.hlsl` 注释、`reference/shader_contract.md` §3.2 |
 | 现代端 PS 读 `AsgPSInput`（含 `emissive`，无 slice）；`DrawItem` 为 VS-only（走甲） | `resources/shaders/asg_psinput.hlsli`、`reference/shader_contract.md` §4.2 |
-| GL 端 PS 的纹理为 `Texture2DArray` + immutable sampler（名字/类型与现代化端都不同） | `record_ps_gl.hlsl`、`reference/shader_contract.md` §6.2 |
+| GL 端 PS 的纹理为 `Texture2DArray` + immutable sampler（名字/类型与现代化端都不同） | `record.hlsl`、`reference/shader_contract.md` §6.2 |
 | `DILIGENT_MAX_LAYOUT_ELEMENTS = 16`；GL 现用 **8**（`ATTRIB0..7`，`ATTRIB7` = F.4 收尾的自定义参数）⇒ **余量 8** | `reference/shader_contract.md` §2.4（**权威值**；本条原写"7 / 余量 9"是 F.4 收尾**前**的数，2026-10-09 对齐） |
 | `LightParams` 两端同布局（帧粒度，20 floats） | `src/backend/light_params.h`、`reference/shader_contract.md` §5.3 |

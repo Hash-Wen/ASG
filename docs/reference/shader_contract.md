@@ -718,7 +718,7 @@ asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hls
 | stride 44（现代）/ 80（GL）与偏移 | `src/backend/vertex_layout.h` |
 | DrawItem 192 B / 槽 256 B / 容量 16384 每路径（64 块 × 256 槽） | `src/backend/draw_item.h` |
 | LightParams 20 floats 布局 | `src/backend/light_params.h` |
-| GL 折入映射（world/主色/slice） | `src/backend/draw_item.h` 顶部注释、`geometry_cache.cpp` |
+| GL 折入映射（world/主色/slice） | `src/backend/draw_item.h` 顶部注释、`geometry_cache_modern.cpp` |
 | 现代端 shader 资源声明 | `resources/shaders/record.hlsl`（**单文件双入口**：`#pragma vertex` / `#pragma fragment`） |
 | GL 端 shader 资源声明 | `resources/shaders/record.hlsl` |
 | `nointerpolation` → GLSL `flat` | `HLSL2GLSLConverterImpl.cpp:2334-2338`（解析）、`:2895-2897`（输出）、`:2908-2914`（整型自动 flat） |

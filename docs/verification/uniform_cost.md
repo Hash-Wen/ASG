@@ -25,7 +25,7 @@
 
 - **现代端**：per-draw 槽（`pack_draw_item` +4 floats）→ cbuffer `DrawItem.g_params` → 内置 VS →
   `PlsPSInput.params` → `PlsFragmentIn.params`；
-- **GL 端**：`GeometryCache` 折入顶点（ATTRIB7）→ `record_vs_gl.hlsl` → `PlsPSInput.params` →
+- **GL 端**：`GeometryCache` 折入顶点（ATTRIB7）→ `record.hlsl` → `PlsPSInput.params` →
   `PlsFragmentIn.params`；
 - **工具**：`scene_diff --params r,g,b,a` + `--expect-replica {match|differ}`；样例
   `user/t1_replica.hlsl` 乘 `f.params.rgb`（默认 `× 1.0f` **浮点精确** → 仍与内置逐位一致）。
@@ -67,5 +67,5 @@ cbuffer 字段顺序）与 GL AUTO offset 的一致性。
 ## 已知隐患（既有行为，本轮未改）
 
 `GeometryCache` 的顶点缓冲键现已含自定义参数（按值），但 **`base_color_factor` / `emissive_factor`
-仍只靠 material 指针区分**——**就地改值不会重新打包**（静默错渲染）。见 `src/backend/geometry_cache.h`
+仍只靠 material 指针区分**——**就地改值不会重新打包**（静默错渲染）。见 `src/backend/geometry_cache_modern.h`
 注释与 `docs/decisions/backlog.md` 待办。

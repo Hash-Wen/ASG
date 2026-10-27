@@ -9,14 +9,14 @@
 
 | 环节 | 现状 | 证据 |
 |---|---|---|
-| 收集 | `collect_draw_items()` 手工递归 `MatrixTransform` 累乘世界矩阵，叶子 push | `scene_collect.h:231-235, 249-254` |
-| 容器 | `RecordTraversal::record()` 内**栈上** `std::vector<DrawGeometry>`（本帧生命周期） | `record_traversal.cpp:218-222` |
-| 排序 | **只有一处**：`sort_transparent_to_back()` —— 先 `stable_partition`（是否 alpha blend），透明段再按**到相机距离**远→近 `stable_sort` | `record_traversal.cpp:49-90` |
+| 收集 | `collect_draw_items()` 手工递归 `MatrixTransform` 累乘世界矩阵，叶子 push | `scene_collect.h-235, 249-254` |
+| 容器 | `RecordTraversal::record()` 内**栈上** `std::vector<DrawGeometry>`（本帧生命周期） | `record_traversal.cpp-222` |
+| 排序 | **只有一处**：`sort_transparent_to_back()` —— 先 `stable_partition`（是否 alpha blend），透明段再按**到相机距离**远→近 `stable_sort` | `record_traversal.cpp-90` |
 | 不透明段 | **完全不排序**（保持收集顺序 = 场景图遍历序） | 同上 |
 | 按材质/PSO 排序 | **没有** | 全仓无相关 sort |
-| 批处理 | **没有**；SRB 逐 draw `CommitShaderResources`，只有"相邻同 PSO 不重复 Set"的最小合并 | `modern_path.cpp:886-891, 918` |
-| 透明 | 不是双 pass，仍是**一条线性列表**（透明排尾部）+ per-draw PSO 变体 | `modern_path.cpp:818-820` |
-| 槽缓冲 | 每 256 draw 写一块（64KB = D3D11 上限），块内只改动态偏移 | `draw_item_slots.cpp:17-23, 119-129` |
+| 批处理 | **没有**；SRB 逐 draw `CommitShaderResources`，只有"相邻同 PSO 不重复 Set"的最小合并 | `modern_path.cpp-891, 918` |
+| 透明 | 不是双 pass，仍是**一条线性列表**（透明排尾部）+ per-draw PSO 变体 | `modern_path.cpp-820` |
+| 槽缓冲 | 每 256 draw 写一块（64KB = D3D11 上限），块内只改动态偏移 | `draw_item_slots.cpp-23, 119-129` |
 
 **结论**：当前"透明正确"只靠"排到尾部 + 远→近"，**不透明段没有任何空间/状态一致性保证，也没有性能优化**。
 
@@ -37,14 +37,14 @@
 ## 3. 关键设计约束（本次调研发现的硬点）
 
 1. **槽号 = 路径局部 draw 序号**：`draw_item()` 取 `items[first + k]` 与 `slot_data[first + k]`
-   （`modern_path.cpp:517-527`）⇒ 任何重排必须让 **`DrawGeometry` 与 `DrawItemData` 同步置换**，
+   （`modern_path.cpp-527`）⇒ 任何重排必须让 **`DrawGeometry` 与 `DrawItemData` 同步置换**，
    否则"世界矩阵配错几何"（这类错**四端会一致地错**，对拍发现不了）。
    **✅ 规避方式（照 DG）**：**不重排原容器**，只排一个 `order[]` 索引数组，绘制时统一用
    `items[order[k]]` / `slot_data[order[k]]` ⇒ 结构上不可能错配。
 
 1b. **每桶自带排序方向**（照 VSG 的 `SortOrder`）：不透明桶按状态升序、透明桶按距离降序 —— 同一套代码。
-2. **并行按连续区间切块**（`modern_path.cpp:996-998`）⇒ 分桶后必须**按桶边界切**，否则透明顺序被破坏。
-3. **`DrawItem` 槽已满**：payload = 256B = 16×16B，最后一块顶到边界（`draw_item.h:92-110`）；
+2. **并行按连续区间切块**（`modern_path.cpp-998`）⇒ 分桶后必须**按桶边界切**，否则透明顺序被破坏。
+3. **`DrawItem` 槽已满**：payload = 256B = 16×16B，最后一块顶到边界（`draw_item.h-110`）；
    仅剩 spare 分量 `g_surface.zw`、`g_gl_slices.w` 三个 float。
 4. **并行 worker 提交顺序** = 命令表顺序 ⇒ 桶的先后必须与提交顺序一致（不能靠"桶号小先交"自行成立）。
 
@@ -67,16 +67,16 @@
 
 | 机制 | 实现 |
 |---|---|
-| 分桶 | `vsg::Bin` 节点：`int32_t binNumber` + `SortOrder`（`ASCENDING`/`DESCENDING`），`include/vsg/nodes/Bin.h:33-37` |
-| 桶内排序键 | **单个 `float`**：`_binElements.emplace_back((float)value, index)`，`src/vsg/nodes/Bin.cpp:104` |
-| 排序时机 | 桶 `traverse` 时按 `sortOrder` 选升/降序 `std::sort`（`Bin.cpp:111-120`）⇒ **逐桶独立排序，天然可并行** |
+| 分桶 | `vsg::Bin` 节点：`int32_t binNumber` + `SortOrder`（`ASCENDING`/`DESCENDING`），`include/vsg/nodes/Bin.h-37` |
+| 桶内排序键 | **单个 `float`**：`_binElements.emplace_back((float)value, index)`，`src/vsg/nodes/Bin.cpp` |
+| 排序时机 | 桶 `traverse` 时按 `sortOrder` 选升/降序 `std::sort`（`Bin.cpp-120`）⇒ **逐桶独立排序，天然可并行** |
 | 结论 | **"桶号（数据/场景图声明）+ 桶内 float 键 + 每桶排序方向"** —— 与"层标签 + 桶内排序"同构 |
 
 ### DG（Hydrogent 渲染器，`HnRenderPass.cpp`）
 
 | 机制 | 实现 |
 |---|---|
-| 不透明排序 | **比较器链**：`pPSO → pMaterial->GetSRB() → pMaterial → entityID`，`HnRenderPass.cpp:1160-1185` |
+| 不透明排序 | **比较器链**：`pPSO → pMaterial->GetSRB() → pMaterial → entityID`，`HnRenderPass.cpp-1185` |
 | 索引不重排 | 排的是 `m_RenderOrder`（索引数组），`m_DrawList` 原序不动（`:1153-1156`） |
 | 结论 | **"状态优先"的批处理排序** —— 正是本页 B 档要的东西 |
 
@@ -151,9 +151,9 @@
 
 | 引擎 | bin 是否并行 | 并行单位 |
 |---|---|---|
-| **VSG** | ❌ **串行**：`RecordTraversal.cpp:115` 就是 `for (auto& bin : bins)` | **CommandGraph（视图/窗口）**：`Viewer.cpp:759/761` 主图 `run_primary` + 其余图 `run_secondary` 并行**录制**，提交仍按序 |
+| **VSG** | ❌ **串行**：`record_traversal.cpp` 就是 `for (auto& bin : bins)` | **CommandGraph（视图/窗口）**：`Viewer.cpp/761` 主图 `run_primary` + 其余图 `run_secondary` 并行**录制**，提交仍按序 |
 | **DG** | 无 bin 概念 | 应用侧自定（deferred context 分块） |
-| **本仓现状** | 串行（一条线性列表） | 按**连续区间**切给 worker（`modern_path.cpp:996-998`），提交顺序 = worker 顺序 ⇒ 全局序**天然正确** |
+| **本仓现状** | 串行（一条线性列表） | 按**连续区间**切给 worker（`modern_path.cpp-998`），提交顺序 = worker 顺序 ⇒ 全局序**天然正确** |
 
 ⇒ **"按 bin 并行"不是主流**；主流是"按视图/命令图并行，bin 只作排序单位"。
 
@@ -191,7 +191,7 @@
 - OSG 的 HUD 配方是 **独立 osg::Camera 子图**：ABSOLUTE_RF + setClearMask(GL_DEPTH_BUFFER_BIT) +
   POST_RENDER + ortho2D（examples/osgdeferred/osgdeferred.cpp 的 createHUDCamera）。
   注意 OSG **没有** HUDCamera 类，那只是示例里的一个辅助函数。
-- VSG 同理：HUD 属于**独立 CommandGraph**（Viewer.cpp:759/761 的 primary/secondary 图），
+- VSG 同理：HUD 属于**独立 CommandGraph**（Viewer.cpp/761 的 primary/secondary 图），
   与 bin 无关。
 - ⇒ **HUD 是"渲染趟 / 视图"层面的东西，不是"排序"层面的**。塞进 bin 会把两个概念耦合。
 

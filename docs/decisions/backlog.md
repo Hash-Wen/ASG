@@ -603,7 +603,7 @@ CI 固定 `record_workers = 1` 做 A/B 对照）；② 需要"配置文件决定
   矩阵值。数据桥已把每个 `aiNode` 包成 `MatrixTransform`（row-major→列主序转置），
   glTF/FBX 层级导入正确性前提具备。
 - **遗留收尾：✅ 2026-09-09**：① 法线在非均匀缩放下改乘世界矩阵 3x3 的**逆转置**
-  （`geometry_cache.cpp`，A/B 对照验证：非均匀拉伸下直接线性法线明暗错位、逆转置正确，
+  （`geometry_cache_modern.cpp`，A/B 对照验证：非均匀拉伸下直接线性法线明暗错位、逆转置正确，
   四端回归一致）；② 非单位层级变换经真实 glTF 实测（ToyCar scale=1e-4，`model_viewer`
   相机适配补世界空间 AABB 收集）。仍遗留：`AbsoluteTransform`/`CoordinateFrame` 未做。
 
@@ -930,7 +930,7 @@ descriptor indexing / 资源数组支持度（见 `roadmap_v4.md` MD2「bindless
 
 ### 二、已确认**不必做**的（免得反复怀疑）
 
-- **深度测试：已完成且跨端一致** —— `DepthEnable/DepthWriteEnable=True` + **`DepthFunc=GREATER`（反深度）** + `ClearDepthStencil(…, 0.0f, …)`（`src/backend/scene_pipeline.cpp:184-186`、`modern_path.cpp:115`）；`D32_FLOAT`；窗口/离屏一致；GL 端 `ZeroToOneNDZ=true`（`render_engine.cpp:303`）对齐 [0,1]。
+- **深度测试：已完成且跨端一致** —— `DepthEnable/DepthWriteEnable=True` + **`DepthFunc=GREATER`（反深度）** + `ClearDepthStencil(…, 0.0f, …)`（`src/backend/modern_pipeline.cpp-186`、`modern_path.cpp:115`）；`D32_FLOAT`；窗口/离屏一致；GL 端 `ZeroToOneNDZ=true`（`render_engine.cpp:303`）对齐 [0,1]。
 
 ### 三、由此产生的建议（未排期）
 
@@ -1197,7 +1197,7 @@ FX 的 IBL 全链路（建 `PBR_Renderer` → BRDF LUT → cube RT → `Precompu
 - **能力缺口（成立，已补）**：DG 的 GL 后端**不应用 PSO 的 `CullMode`**（§8.10 实测）⇒ 单面材质在
   GL 端**照画背面**，与另三端语义不一致。
 - **已落地（2026-09-15）**：按 §8.10 指出的"只能在**着色器层**解决"——新增 GL 的**单面变体 PS**
-  （多收 `SV_IsFrontFace` + 首行 `discard` 背面）：`record_ps_gl_cull.hlsl` / `pls_ps_gl_cull.hlsl`；
+  （多收 `SV_IsFrontFace` + 首行 `discard` 背面）：`asg_ps_gl_cull.hlsl` / `pls_ps_gl_cull.hlsl`；
   变体由**已有的** `double_sided` PSO 维度选择（**不新增数据通道/缓存键**；T1 用户源对此不可见）。
 - **⚠️ 但"GL 头发发黑 = 不剔除背面"这条归因是**推断**，**实测不成立**（2026-09-15 反证）**：
   - 剔除生效后，female02（OBJ，单面）的 GL 画面与改动前**逐位相同**（`over=0.1940%`、`maxblob=1417`

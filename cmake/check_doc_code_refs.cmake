@@ -43,6 +43,8 @@ file(GLOB_RECURSE _srcs
     "${REPO_ROOT}/asg_verification/*.cpp"
     "${REPO_ROOT}/asg_verification/*.h"
     "${REPO_ROOT}/asg_examples/*.cpp"
+    "${REPO_ROOT}/asg_data_bridge/src/*.cpp"
+    "${REPO_ROOT}/asg_data_bridge/include/*.h"
     "${REPO_ROOT}/cmake/*.cmake")
 # 外部依赖树（可选，存在才纳入）：文档里有少量指向 DG / VSG 内部的引用（排障笔记），
 # 它们不是"我们的漂移"，但若能解析到真实文件就一并核验行号；找不到树时按"外部未知"放行。

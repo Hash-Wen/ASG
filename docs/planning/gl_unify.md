@@ -31,7 +31,7 @@
 
 | # | 代价 | 代码位置 |
 |---|---|---|
-| 1 | **GL 属性额度被烧 4 个**（实例矩阵整槽 3 + 逐实例色 1），16 上限只剩 8 | `record_vs_gl_instanced.hlsl` / `gl_compat_path.cpp` |
+| 1 | **GL 属性额度被烧 4 个**（实例矩阵整槽 3 + 逐实例色 1），16 上限只剩 8 | `record_vs_gl_instanced.hlsl` / `modern_path.cpp` |
 | 2 | 每加一种逐实例数据就再烧一个属性槽 | 同上 |
 | 3 | **双实现平行维护**（PSO 变体 / VS / SRB / 绘制各一套） | `ModernPath` vs `GlCompatPath` |
 | 4 | GPU 剔除被误判"GL 做不了" ⇒ 范围收缩到现代三端 | `planning/compute.md` §12 |
@@ -68,7 +68,7 @@
 
 | 位置 | 内容 | 状态 |
 |---|---|---|
-| `scene_pipeline.cpp`（`ps_cull` 分支） | 单面时切到 `record_ps_gl_cull.hlsl`（首行 `discard` 背面）—— 而 `CullMode` **本来就在设**（`scene_pipeline.cpp:431`） | ✅ **已删（`C28`）**，四端逐像素不变 |
+| `modern_pipeline.cpp`（`ps_cull` 分支） | 单面时切到 `asg_ps_gl_cull.hlsl`（首行 `discard` 背面）—— 而 `CullMode` **本来就在设**（`modern_pipeline.cpp`） | ✅ **已删（`C28`）**，四端逐像素不变 |
 
 **B. 代码级冗余（**决定：保留 + 注释写准**，不在本轮删）**
 
@@ -85,10 +85,10 @@
 | 文件 | 表述 |
 |---|---|
 | `record.hlsl` / `record_instanced.hlsl` | "GL 后端不使用本文件（DG GL 不按 draw 重放 per-draw 状态）" |
-| `record_vs_gl.hlsl` / `record_vs_gl_instanced.hlsl` | "GL 端**没有** per-draw uniform 通道" |
+| `record.hlsl` / `record_vs_gl_instanced.hlsl` | "GL 端**没有** per-draw uniform 通道" |
 | `record_vs_ssbo_instanced.hlsl` | "GL 不使用本文件" |
-| `gl_compat_path.h/.cpp` | "DG GL 不按 draw 重放任何 per-draw 变化" |
-| `geometry_cache.h` | "per-draw uniform 在 DG GL 不可用"、"GL 属性只剩 3 个余量（现 13/16）" |
+| `modern_path.h/.cpp` | "DG GL 不按 draw 重放任何 per-draw 变化" |
+| `geometry_cache_modern.h` | "per-draw uniform 在 DG GL 不可用"、"GL 属性只剩 3 个余量（现 13/16）" |
 | `matrix_transform.h` | "per-draw uniform 在 DG GL 不可用" |
 | `render_settings.h` / `dg_context.h` / `gpu_cull.h` | "GL 路径不生效（不重放 SRV/UAV 绑定）" |
 

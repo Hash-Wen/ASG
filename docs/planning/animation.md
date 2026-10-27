@@ -231,7 +231,7 @@
 
 **总体**：方案可落地；`S3/S4/S5/S7/S8 + P1ⓑ` 与现有代码同构，可直接做。
 **唯一格式级未知**：`S1`（**非归一化** `UINT8` 顶点属性）**没有任何探针背书** ——
-现有唯一先例是 `instancing_probe` 的 **normalized** `VT_UINT8`（`instancing_probe/main.cpp:668-676`，结论见 `docs/verification/instancing.md:18`）。
+现有唯一先例是 `instancing_probe` 的 **normalized** `VT_UINT8`（`instancing_probe/main.cpp-676`，结论见 `docs/verification/instancing.md:18`）。
 非归一化整型属性在 D3D 是 `R8G8B8A8_UINT`（HLSL `uint4`）、在 GL 要 `glVertexAttribIPointer`+`uvec4`，
 **DG 的 HLSL→GLSL 是否转译未验证** ⇒ 可能"只 GL 错、三端全绿"。**先补探针再落 S1**。
 
@@ -239,10 +239,10 @@
 
 | # | 位置 | 问题 |
 |---|---|---|
-| 1 | `modern_pipeline.cpp:497` `LayoutElement merged_elements[8]` | 现在 4 顶点 + 4 实例 = 8 **正好顶格**；加 2 顶点 ⇒ 10 **越界**。必须扩到 `[12]` |
+| 1 | `modern_pipeline.cpp` `LayoutElement merged_elements[8]` | 现在 4 顶点 + 4 实例 = 8 **正好顶格**；加 2 顶点 ⇒ 10 **越界**。必须扩到 `[12]` |
 | 2 | 属性语义编号 | 实例元素已占 **`ATTRIB4`~`ATTRIB7`** ⇒ 新顶点属性只能用 **`ATTRIB8`/`ATTRIB9`**（否则 shader 拿到错槽字节） |
-| 3 | `geometry_cache_modern.cpp:178` `VertexBufferKey` | 必须加 joints/weights 两个 `Data*`，否则跨网格**错命中缓存** ⇒ "改了没效果"式哑巴 bug |
-| 4 | `modern_pipeline.cpp:405-419` 资源变量追加 | `g_joints` 必须**只在 skinned 时**加入；无条件加会让非 skinned PSO 因"变量在 shader 中不存在"**建失败** |
+| 3 | `geometry_cache_modern.cpp` `VertexBufferKey` | 必须加 joints/weights 两个 `Data*`，否则跨网格**错命中缓存** ⇒ "改了没效果"式哑巴 bug |
+| 4 | `modern_pipeline.cpp-419` 资源变量追加 | `g_joints` 必须**只在 skinned 时**加入；无条件加会让非 skinned PSO 因"变量在 shader 中不存在"**建失败** |
 
 **同时确认/修正的点**
 
@@ -250,9 +250,9 @@
   限制要写死：`g_normal` 的逆转置只在 meshWorld 无剪切/非均匀缩放时严格（CesiumMan 近似单位，可接受）。
 - `P2`：**每 mesh 一个 buffer + DYNAMIC 变量**（与 `dg_gl_replay_probe` P6 同构）；"全局 buffer + byteOffset 视图"**无探针背书** ⇒ 不采用。
   关节数据**不进 `MaterialKey`**（逐帧变），避免重演 IBL 那类"该不该入键"的坑。
-- **buffer 不能用 `USAGE_IMMUTABLE`**（`modern_path.cpp:643` 的实例缓冲是静态的）；关节每帧变 ⇒ `USAGE_DEFAULT + UpdateBuffer`，帧首统一上传。
+- **buffer 不能用 `USAGE_IMMUTABLE`**（`modern_path.cpp` 的实例缓冲是静态的）；关节每帧变 ⇒ `USAGE_DEFAULT + UpdateBuffer`，帧首统一上传。
 - `g_surface.zw` 可用（恒 0），**不要用 `g_gl_slices.w`**（GL 专用，现代三端读不到）。
-- 新 PSO 记得**预热 SRB**（`modern_path.cpp:361-372`），否则 draw 被静默跳过（表现为"模型没了"）。
+- 新 PSO 记得**预热 SRB**（`modern_path.cpp-372`），否则 draw 被静默跳过（表现为"模型没了"）。
 - 门禁可复用 `--scene toycar --model <gltf> --time`；CesiumMan 还需在 `asg_verification/assets` 放一份（R2 审计：资产随消费仓自带）。
 
 **据此调整的实施顺序**
@@ -288,12 +288,12 @@
 |---|---|---|
 | 1 | **`T1` 的钩子换成"独立一趟"** `collect_transform_worlds(root, map, mask_all)`（形状照 `collect_light_children`），**不要**塞进 `collect_draw_children` 递归 | 递归里的掩码剪枝会把"不可见但仍是关节"的 MT 跳过；且展开档在 `:215` 把实例 TRS 折进 `world`，关节世界矩阵不可能含它 |
 | 2 | **`state` 没转发给 `collect_instancing`**（真 bug，已修） | `InstancingNode` 子树里的几何 `skin` 恒为 `-1` ⇒ 蒙皮静默丢失 |
-| 3 | **上传必须落在"帧首 + 立即 context"段**（`modern_path.cpp:458-460` 之后新增阶段 1f）；`draw_item` 里只允许 `Set` | `draw_item` 在 worker/deferred context 上 |
-| 4 | **蒙皮 PSO 必须预热**（`modern_path.cpp:361-373`）+ `g_joints` 走**条件追加表** | 漏预热 ⇒ `material_srb` 返 nullptr ⇒ draw **静默跳过**（网格消失，不报错） |
+| 3 | **上传必须落在"帧首 + 立即 context"段**（`modern_path.cpp-460` 之后新增阶段 1f）；`draw_item` 里只允许 `Set` | `draw_item` 在 worker/deferred context 上 |
+| 4 | **蒙皮 PSO 必须预热**（`modern_path.cpp-373`）+ `g_joints` 走**条件追加表** | 漏预热 ⇒ `material_srb` 返 nullptr ⇒ draw **静默跳过**（网格消失，不报错） |
 
 **另外三条发现**
 
-- `T3` 成立：`JOINTS_0` 原样读入（`gltf_read.cpp:2040-2042`），`Skeleton.joints` 严格按 `skin.joints` 顺序（`:3360-3367`）⇒ **不需要 offset**。
+- `T3` 成立：`JOINTS_0` 原样读入（`gltf_read.cpp-2042`），`Skeleton.joints` 严格按 `skin.joints` 顺序（`:3360-3367`）⇒ **不需要 offset**。
   但两个边角：① 关节若无 TRS 且不是动画目标 ⇒ `nullptr`（要补单位 MT）；② skin 缺 `joints` 时 `skeletons` 下标会**前移**，`DrawGeometry::skin` 会指错骨架 ⇒ 需对齐。
 - ~~`StructuredBuffer<float4x4>` 在 GL 上无先例~~ ⇒ **已决：走「矩阵自由」路线**：SSBO 存 `float4`（每关节 4 行），
   shader 里用 4 次 `dot` 还原 `M·p`（与 `g_instances` 同一形态，GL 已有先例），**彻底绕开** `float4x4` 的转置坑。
@@ -317,14 +317,14 @@
 
 | VSG 类型 | 位置 | 职责 | 我们第一刀对应 |
 |---|---|---|---|
-| AnimationSampler（抽象 Visitor） | include/vsg/animation/Animation.h:23 | update(double time) / maxTime() —— 按时间采样并**写入场景图对象** | UpdateVisitor |
+| AnimationSampler（抽象 Visitor） | include/vsg/animation/Animation.h | update(double time) / maxTime() —— 按时间采样并**写入场景图对象** | UpdateVisitor |
 | Animation | 同文件 :43 | 名字 + Mode（ONCE/REPEAT/FORWARD_AND_BACK）+ samplers + 时长 | Animation{name, duration, channels} |
-| AnimationGroup（节点） | AnimationGroup.h:23 | 挂一组动画 | 暂挂 Scene/View |
-| AnimationManager | AnimationManager.h:23 | 播放控制 | 暂用 --time <秒> |
+| AnimationGroup（节点） | AnimationGroup.h | 挂一组动画 | 暂挂 Scene/View |
+| AnimationManager | AnimationManager.h | 播放控制 | 暂用 --time <秒> |
 | FindAnimations | FindAnimations.h | 遍历收集 | 解析时直接建表 |
 
 **关键参照**：vsgXchange 的 glTF 加载器**真的读动画**并把它们装进 AnimationGroup
-（.deps/vsgXchange/source/src/gltf/Builder.cpp:2360-2363）⇒ glTF 动画在 VSG 侧是一等公民，
+（.deps/vsgXchange/source/src/gltf/Builder.cpp-2363）⇒ glTF 动画在 VSG 侧是一等公民，
 我们的读写器补齐后与它对等。
 
 **第一刀的范围（有意砍掉的部分）**：播放管理器、循环模式（先端点 clamp，等价 ONCE 一次）。

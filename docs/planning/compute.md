@@ -29,7 +29,7 @@
 |---|---|---|
 | 1 | **零 compute**：`backend` 域无 compute PSO / 无 `Dispatch` / 无 UAV/SSBO / 无 compute 契约 | `src/backend` 全仓 0 命中 `SHADER_TYPE_COMPUTE` / `DispatchCompute` / `BIND_UNORDERED_ACCESS` |
 | 2 | 唯一"compute 味道"的 IBL 是 **PS 逐面渲染**，不是 compute | `ibl_cache.cpp` 注释明言"无 compute / 无 GS" |
-| 3 | PSO 构建只有 graphics 一支（`GraphicsPipelineStateCreateInfo`） | `modern_pipeline.cpp` / `scene_pipeline.cpp` 的 `create_pso` |
+| 3 | PSO 构建只有 graphics 一支（`GraphicsPipelineStateCreateInfo`） | `modern_pipeline.cpp` / `modern_pipeline.cpp` 的 `create_pso` |
 | 4 | shader 加载**按 VS/PS 拆分**（`load_shader_program`）；单 stage 入口是 `load_shader(file, platform, stage)` | `shader_loader.h:47/95` |
 | 5 | 契约 `Stage` 只有 `vertex / pixel / sky_vertex / sky_pixel` —— **无 compute** | `shader_contract.h:180-188` |
 | 6 | 资源状态转换由 DG 托管（`RESOURCE_STATE_TRANSITION_MODE_TRANSITION`），asg 不手写 barrier | 既有 `CommitShaderResources` 调用 |
@@ -206,7 +206,7 @@ GPU-driven 必须 patch DG（每 draw 重放）。用户决定**先不碰 GL**�
 
 | 模块 | 是否动 |
 |---|---|
-| `gl_compat_path.cpp` / GL PSO / GL SRB | ❌ **完全不动** |
+| `modern_path.cpp` / GL PSO / GL SRB | ❌ **完全不动** |
 | GL 的 per-draw 不重放风险 | ❌ **不存在**（GL 走既有属性路径） |
 | `ComputePass::bind_srv` | ✅ 小 |
 | 实例 SSBO + cull CS + 新 VS 变体 | ✅ 新文件 |

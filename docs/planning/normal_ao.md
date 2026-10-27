@@ -26,7 +26,7 @@
 1. **⚠️ 本项可以设计成"不碰 T1 冻结契约"** —— 这是本页最重要的结论，也是门槛消解点：
    `state_gaps.md:47-48` 的前提是"**任何新增材质输入若进 `asg_abi.hlsli`**"。而实测 **内置 PS 既不 include ABI 头、
    也不经 ABI 采样函数**（`resources/shaders/record.hlsl` / `record_ps_gl*.hlsl` 自持资源声明；只有
-   `user/t1_replica.hlsl:16` 有 `#include "asg_abi.hlsli"`）⇒ **法线/AO 只喂内置材质 ⇒ ABI 面一行不改**。
+   `user/t1_replica.hlsl` 有 `#include "asg_abi.hlsli"`）⇒ **法线/AO 只喂内置材质 ⇒ ABI 面一行不改**。
    D82 已定"额外纹理不做、扩展走 T2" ⇒ 与"不暴露"是同一个决策。
 2. **三件分期，成本差一个数量级**：**AO 最便宜**（一张贴图 + PS 乘一项）→ **法线（B 路线）次之** → **切线（A 路线）最贵**。
    ✅ **步 1「AO 整链」已落地（2026-10-12，`C60`）** —— 含 glTF 读 / 写往返（`V6.9` 前半）、GL 第 4 条 array + 合并 `float2` 折入、
@@ -51,24 +51,24 @@
 
 > ⚠️ **读取侧只有一条路：原生 glTF 读器**（`asg::io::GltfReaderWriter`，`src/io/gltf_read.cpp`）。
 > **数据桥（assimp）不读 glTF**（`k_extensions` = `.obj/.fbx/.dae/.3ds/.ply/.stl/.x`，**不含 glTF**；
-> `assimp_reader_writer.cpp:65-68` 注释明写"本桥保留为**非 glTF 格式**的导入器"、glTF 一律走 `GltfReaderWriter`）。
+> `assimp_reader_writer.cpp-68` 注释明写"本桥保留为**非 glTF 格式**的导入器"、glTF 一律走 `GltfReaderWriter`）。
 > 而 `occlusionTexture` 是 **glTF 专有键** ⇒ **本项（AO / normal）的读取侧改动全在 `io` 域，与数据桥无关**。
 
 | 段 | 现状 | 位置 |
 |---|---|---|
-| **数据桥**（⚠️ **与 glTF 路径无关，本项不动**） | 桥**只服务非 glTF 格式**（`.obj/.fbx/.dae/.3ds/.ply/.stl/.x`）⇒ `occlusionTexture` 这类 glTF 专有键**经桥永远读不到**；桥内 `aiTextureType_NORMALS` / `OCCLUSION` **0 命中**、flags **无** `CalcTangentSpace` | `asg_data_bridge/src/assimp_reader_writer.cpp:65-71`（定位 + 扩展名表）、`:93-171`（`load_texture`）、`:184-185`（MR 候选）、`:202-252`（`convert_material`） |
-| **材质字段** | 只有 `base_color_image` / `emissive_image` / `metallic_roughness_image`；**无** normal / occlusion / tangent | `include/asg/state/material.h:45` `:51` `:82` |
-| **现代端绑定** | per-material SRB；`ensure_srv`(sRGB) / `ensure_srv_linear`(MR)，**返回单个 `ITextureView*`**（非数组） | `src/backend/texture_cache.h:42` `:47`；`src/backend/modern_path.cpp:241-243` `:363-369`；`modern_pipeline.cpp:595`（`material_srb`）`:643-650`（取变量）`:249-259`（资源变量） |
-| **GL 端打包** | 3 条 texture array（base / emissive / MR）+ 末层全白兜底；slice **折进顶点**（`ATTRIB4/5/9`），GL 不重放绑定 | `src/backend/texture_array.h:40` `:57-59`；`texture_array.cpp:83-210`；`geometry_cache.cpp:240` `:243` `:245`；`vertex_layout.h:24` `:27` `:39` |
-| **PS** | 内置 PS **自持资源声明、不经 ABI**：`record.hlsl:129/133/141`、`record_ps_gl.hlsl:56/61-64/73`、`record_ps_gl_cull.hlsl`、`sky_ps.hlsl` | `resources/shaders/` |
-| **glTF 读写** | 只写/读 `baseColorTexture` / `metallicRoughnessTexture` / `emissiveTexture`；`normalTexture` / `occlusionTexture` **0 命中**；`TANGENT` 未落字段 | `src/io/gltf.cpp:701-703` `:724-750`；`gltf_read.cpp:676-682`（注释明写"`TANGENT` 未落字段"）；`include/asg/io/gltf.h:203` |
+| **数据桥**（⚠️ **与 glTF 路径无关，本项不动**） | 桥**只服务非 glTF 格式**（`.obj/.fbx/.dae/.3ds/.ply/.stl/.x`）⇒ `occlusionTexture` 这类 glTF 专有键**经桥永远读不到**；桥内 `aiTextureType_NORMALS` / `OCCLUSION` **0 命中**、flags **无** `CalcTangentSpace` | `asg_data_bridge/src/assimp_reader_writer.cpp-71`（定位 + 扩展名表）、`:93-171`（`load_texture`）、`:184-185`（MR 候选）、`:202-252`（`convert_material`） |
+| **材质字段** | 只有 `base_color_image` / `emissive_image` / `metallic_roughness_image`；**无** normal / occlusion / tangent | `include/asg/state/material.h` `:51` `:82` |
+| **现代端绑定** | per-material SRB；`ensure_srv`(sRGB) / `ensure_srv_linear`(MR)，**返回单个 `ITextureView*`**（非数组） | `src/backend/texture_cache.h` `:47`；`src/backend/modern_path.cpp-243` `:363-369`；`modern_pipeline.cpp`（`material_srb`）`:643-650`（取变量）`:249-259`（资源变量） |
+| **GL 端打包** | 3 条 texture array（base / emissive / MR）+ 末层全白兜底；slice **折进顶点**（`ATTRIB4/5/9`），GL 不重放绑定 | `src/backend/texture_array.h` `:57-59`；`texture_array.cpp-210`；`geometry_cache_modern.cpp` `:243` `:245`；`vertex_layout.h` `:27` `:39` |
+| **PS** | 内置 PS **自持资源声明、不经 ABI**：`record.hlsl/133/141`、`record.hlsl/61-64/73`、`asg_ps_gl_cull.hlsl`、`sky_ps.hlsl` | `resources/shaders/` |
+| **glTF 读写** | 只写/读 `baseColorTexture` / `metallicRoughnessTexture` / `emissiveTexture`；`normalTexture` / `occlusionTexture` **0 命中**；`TANGENT` 未落字段 | `src/io/gltf.cpp-703` `:724-750`；`gltf_read.cpp-682`（注释明写"`TANGENT` 未落字段"）；`include/asg/io/gltf.h` |
 
 **含义**：这不是"接上现有字段"，而是**四段全新打通**（**原生 glTF 读器** → 材质 → 顶点/属性 + 资源 → PS），与 `V6.1` 半透明同性质的"整链活"；**数据桥不参与**（它不读 glTF）。
 
-> **顺带发现的小债**（可在本项一并清）：`src/backend/shader_contract.h:107` 的 `k_gl_attribute_count = 10`
-> **已滞后**（InputLayout 实为 `ATTRIB0..10` = **11** 元素，见 `scene_pipeline.cpp:220-232`），且该常量**全 backend
+> **顺带发现的小债**（可在本项一并清）：`src/backend/shader_contract.h` 的 `k_gl_attribute_count = 10`
+> **已滞后**（InputLayout 实为 `ATTRIB0..10` = **11** 元素，见 `modern_pipeline.cpp-232`），且该常量**全 backend
 > 无引用** ⇒ 要么改 11、要么删。
-> 🔶 **步 1 只清了"数字旧"这一半（C60）**：常量已随 `ATTRIB11` 更新为 `12`（`shader_contract.h:113`）；
+> 🔶 **步 1 只清了"数字旧"这一半（C60）**：常量已随 `ATTRIB11` 更新为 `12`（`shader_contract.h`）；
 > **"全 backend 无引用"仍成立**（实测仍只有定义处一处命中）⇒ 死值那半**未清**。
 > 🔶 **步 2 又只清了"数字"（`C62`，随 `ATTRIB12` 更新为 `13`）**——两次都动了这个常量、两次都没动"无引用"那一半
 > ⇒ **下次碰它时先决定"删"还是"接上"**（再跟着属性数改第三次不划算）。
@@ -97,9 +97,9 @@ PS 采样后把**几何法线**换成 **TBN 空间的扰动法线**。核心不�
 | 维度 | **A：显式 `TANGENT`** | **B：`ddx/ddy` 兜底 TBN** |
 |---|---|---|
 | 顶点带宽 | 现代 `44 → 56`（**+12 B/顶点**）；GL `104 → 116`（**+12 B/顶点**） | **0** |
-| GL 属性余量 | `11 → 12`（**余 4**，上限 16 见 `shader_contract.h:108`） | `11`（不变） |
+| GL 属性余量 | `11 → 12`（**余 4**，上限 16 见 `shader_contract.h`） | `11`（不变） |
 | 顶点切线来源（A 路线） | 需读 glTF `TANGENT` 属性并**新增** `Geometry::tangent_array`（**不走数据桥** —— 桥不读 glTF） | **0**（B 路线不用切线） |
-| glTF 读 | 需读 `TANGENT` 属性（当前未读 —— `gltf_read.cpp:677` / `gltf.h:203` = **G11**） | **0** |
+| glTF 读 | 需读 `TANGENT` 属性（当前未读 —— `gltf_read.cpp` / `gltf.h` = **G11**） | **0** |
 | 正确性 | 无瑕疵（真 TBN） | **硬边 / UV  seams / 大 UV 处退化**；镜像 UV 手性需正确处理 |
 | 试金石 | `female02` 头发（**UV 达 110**）+ `ToyCar_normal.png` | 同（用来暴露 B 的瑕疵） |
 
@@ -123,9 +123,9 @@ PS 采样后把**几何法线**换成 **TBN 空间的扰动法线**。核心不�
 
 | 事实 | 证据 |
 |---|---|
-| 内置 PS **不 include** ABI 头、不用 ABI 采样函数（自持 `g_*_tex` 声明） | `record.hlsl:129` `:133` `:141`；`record_ps_gl.hlsl:56` `:61` `:73` |
-| ABI 头只服务 `Material::shader` 用户源 | 全仓仅 `user/t1_replica.hlsl:16` include `asg_abi.hlsli` |
-| `AsgFragmentIn` 现成员 = `uv` / `color` / `normal_ws` / `world_pos` / `emissive` / `params` / `mr`（**无 normal/AO**） | `resources/shaders/asg_abi.hlsli:19-34`；GL 变体多内部成员 `asg_slices`（`asg_abi_gl.hlsli:27`） |
+| 内置 PS **不 include** ABI 头、不用 ABI 采样函数（自持 `g_*_tex` 声明） | `record.hlsl` `:133` `:141`；`record.hlsl` `:61` `:73` |
+| ABI 头只服务 `Material::shader` 用户源 | 全仓仅 `user/t1_replica.hlsl` include `asg_abi.hlsli` |
+| `AsgFragmentIn` 现成员 = `uv` / `color` / `normal_ws` / `world_pos` / `emissive` / `params` / `mr`（**无 normal/AO**） | `resources/shaders/asg_abi.hlsli-34`；GL 变体多内部成员 `asg_slices`（`asg_abi_gl.hlsli`） |
 | D82 已定：额外纹理**不做**、ABI core **冻结**、扩展走 **T2 自声明轨** | `decisions.md` D82；`t1_contract_abi.md:6-7` `:233` |
 
 **结论**：把 normal / AO 限定在**内置材质**（不进 `AsgFragmentIn`、不加 `asg_sample_*`）⇒ **ABI 面零改动、
@@ -142,7 +142,7 @@ PS 采样后把**几何法线**换成 **TBN 空间的扰动法线**。核心不�
 | **AO** | +1 SRB 变量（t4）；payload 不变（走 SRB 不走槽） | +1 array + **+4 B/顶点**（一个 slice float） |
 | **normal（B）** | +1 SRB 变量（t3）；PS 加 TBN 计算 | +1 array + **+4 B/顶点** |
 | **normal（A）** | 再 +tangent 顶点属性：**+12 B/顶点**（`44 → 56`） | 再 **+12 B/顶点**（`104 → 116`） |
-| **PSO 变体** | **不变**（2 双面 × 2 透明） | **不变** —— 新增贴图跟随**材质采样器**（`address_mode_u`），仍 `2×3×2 = 12`（`scene_pipeline.h:153`） |
+| **PSO 变体** | **不变**（2 双面 × 2 透明） | **不变** —— 新增贴图跟随**材质采样器**（`address_mode_u`），仍 `2×3×2 = 12`（`modern_pipeline.h`） |
 | **GL 属性数** | — | B：`11 → 13`（余 3）；A：`11 → 14`（**余 2**，吃紧） |
 
 > **可选优化**：normal 与 AO 两个 slice 可合并进**一个 `float2` 属性** ⇒ `+8 B/顶点`、`+1` 属性
@@ -173,7 +173,7 @@ PS 采样后把**几何法线**换成 **TBN 空间的扰动法线**。核心不�
 1. **试金石**：`ToyCar_normal.png`（现存唯一 normal 资产）+ **`female02` 头发硬边 / UV 110**（暴露 B 路线瑕疵）—— 🟡 **半完成（`C62`）**：ToyCar 的 **2 张** `normalTexture` 端到端已进 GL 第 5 条 array（日志 `SceneNormalTextureArray (linear): 2 image(s) [1024x1024, 512x512]`）且四端 6 视角一致（`vk vs gl max=8`）；**`female02` 硬边仍待人眼目视复核**（数据桥不读法线图 ⇒ `female02` 走不到法线路径，只能用 ToyCar）；
 2. **四端对拍**：新建 `normal` / `ao` 场景（同场景"开 vs 关"必须不同 ⇒ 排除静默 no-op，同 C51 的 `A/B` 手法）—— ✅ **两档均已落地**：`gpu_ao_diff` + `gpu_ao_asset`（步 1）、`gpu_normal_diff`（步 2，`--scene normal` / `normalbase`）；法线档实测 `max=126` / 2.61%；
 3. **零扰动**：无 normal / AO 贴图 ⇒ 与改造前**逐位一致**（用 `effective_*` 手法做成**构造性**保证，
-   同 `material_util.h:103-110` 的 `effective_alpha_cutoff`）—— ✅ **两档均构造性保证**：AO = "白层 ×1（浮点精确）"（`C60`）；
+   同 `material_util.h-110` 的 `effective_alpha_cutoff`）—— ✅ **两档均构造性保证**：AO = "白层 ×1（浮点精确）"（`C60`）；
    法线 = `effective_normal_scale()` **无贴图 ⇒ 0** ⇒ `asg_normal_map` **首行直接返回几何法线**（`C62`）⇒ 全部既有场景 `gpu_rg_*` 逐位不变；
 4. **官方校验器** + **往返**：`normalTexture` / `occlusionTexture` + `scale` / `strength` 过 Khronos 校验器并往返保真 —— ✅ **两档均已过**：`gltf_external_validate_occlusion`（`C60`）+ `gltf_external_validate_normal`（`C62`，含**负 `scale`** 这条与 AO 相反的路径）+ `[gltf]` 读写往返；
 5. **断言优先**（`D84`）：把"B 路线在 `female02` 上的差异量"固化成一条会主动报警的断言 —— 🟡 **部分达成（`C62`）**：**"法线扰动在四端共同静默失效"**已由 `gpu_normal_diff`（A/B **differ**）主动报警；`female02` 的**硬边差异量**仍无断言（数据桥不读法线图 ⇒ 该项需另找带法线图的硬边资产，记 `backlog`）。

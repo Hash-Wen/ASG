@@ -63,7 +63,7 @@
 
 > ⚠️ 本节是**动手前**的快照（阴影未实现、GL 尚有独立 `GlCompatPath`）。阴影现已落地，
 > 实现后现状见 §11；GL 也已统一走 `ModernPath`（`planning/gl_unify.md`）——
-> 故下表中指向 `gl_compat_path.cpp` 的引用已失效，仅作历史口径。
+> 故下表中指向 `modern_path.cpp` 的引用已失效，仅作历史口径。
 
 | # | 事实 / 缺口 | 证据 |
 |---|---|---|

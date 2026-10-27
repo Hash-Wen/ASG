@@ -12,7 +12,7 @@
 | 读侧 `primitive.targets` / `mesh.weights` | **零处理** | `gltf_read.cpp` 中 `"targets"`/`"weights"` 命中数 = **0** |
 | 顶点语义占用 | **10 / 16**（`0..3` = pos/uv/color/normal，`8/9` = joints/weights；`4..7` = 逐实例） | `modern_pipeline.cpp` 的 `LayoutElement` 表 |
 | 布局数组余量 | `merged_elements[12]`，当前用 10 ⇒ **只剩 2 格** | 同上 |
-| `DrawItem` spare | `g_surface.zw` **仍空闲** | `draw_item.h:104` |
+| `DrawItem` spare | `g_surface.zw` **仍空闲** | `draw_item.h` |
 | 动画基础设施 | 已具备：`AnimationPath` 尚无 `Weights`，但解析/求值/管理器已就位 | `animation.h` |
 
 ## 2. 数据面（glTF 事实，决定方案形状）
@@ -78,16 +78,16 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 | 问题 | 结论 | 证据 |
 |---|---|---|
 | 属于 core 还是扩展 | **core**（`primitive.targets` / `mesh.weights` / `node.weights` / `path="weights"`） | 我方 `kSupportedExtensions` 12 项里**没有** morph —— 因为无从登记；`docs/reference/gltf_support.md:82` 也把它列在"核心规范"表 |
-| 会被 `extensionsRequired` 拒读吗 | **不会**（morph 永不进 required） | `gltf_read.cpp:3188-3204` 的拒读逻辑只对 required 生效 |
+| 会被 `extensionsRequired` 拒读吗 | **不会**（morph 永不进 required） | `gltf_read.cpp-3204` 的拒读逻辑只对 required 生效 |
 | 不实现算违约吗 | **不算**：规范不要求实现，也不要求"保留数据以便往返" | 规范口径（仓内无副本）；我方对 core 未实现项**连 warn 都没有** ⇒ 见 8.2 |
-| 一致性失配怎么处理 | 规范要求 `weights.count == targets.count`，失配按**本仓惯例**：warn 一次 + 安全兜底（不硬拒） | 先例：`gltf_read.cpp:778-806`（实例化三属性取 min）、`:2079-2082`（texture_transform 忽略） |
+| 一致性失配怎么处理 | 规范要求 `weights.count == targets.count`，失配按**本仓惯例**：warn 一次 + 安全兜底（不硬拒） | 先例：`gltf_read.cpp-806`（实例化三属性取 min）、`:2079-2082`（texture_transform 忽略） |
 
 **规范层面的硬约束（实现时必须照做）**：
 1. `targets[i]` 是**增量**，`count`/`type`/`componentType` 必须与基础属性一致；混合式 `base + Σ wᵢ·Δᵢ`；
 2. 权重优先级 **`node.weights` > `mesh.weights` > 全 0**，三者长度必须 = target 数；
 3. `weights` 动画通道 output 是 **SCALAR、count = 关键帧数 × target 数（平铺）** ——
-   而我们现在**直接拒绝 FLOAT SCALAR**（`gltf_read.cpp:1169-1174`）且 `AnimationPath` 无 `Weights`、
-   `stride()` 硬编码 3/4（`animation.h:83-85`）⇒ 动态档前必须先放开这两处；
+   而我们现在**直接拒绝 FLOAT SCALAR**（`gltf_read.cpp-1174`）且 `AnimationPath` 无 `Weights`、
+   `stride()` 硬编码 3/4（`animation.h-85`）⇒ 动态档前必须先放开这两处；
 4. **morph 先于 skinning** 施加（顺序必须定死，否则蒙皮/表情互相打架）；
 5. sparse delta 读侧已支持，必须补"增量 + sparse"单测；写侧最小形态 = dense POSITION delta + `mesh.weights`。
 
@@ -95,8 +95,8 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 
 带 `targets` 的资产现在会**画出基础形状**，而且：
 - 不会触发 `extensionsUsed` warn（它不是扩展）；
-- 也不会触发任何 `read_gltf` 运行期 warn（`gltf_read.cpp:3541` 只是 `continue`）；
-- 只有 `gltf.h:223` 的一行注释提到"未读"。
+- 也不会触发任何 `read_gltf` 运行期 warn（`gltf_read.cpp` 只是 `continue`）；
+- 只有 `gltf.h` 的一行注释提到"未读"。
 
 ⇒ 比"打不开"更难排查。**低成本止血 = 加一条一次性 warn（0.5 天，零回归）**。
 
@@ -104,8 +104,8 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 
 | 引擎 | 路线 | 证据 |
 |---|---|---|
-| **OSG** | **CPU**：`osgAnimation::MorphGeometry` + `MorphTransformSoftware`，每帧逐顶点混合后回写顶点数组（`setUseVertexBufferObjects(true)`） | `include/osgAnimation/MorphGeometry:27,213-238`、`src/osgAnimation/MorphGeometry.cpp:23-32` |
-| **VSG / vsgXchange** | **完全不建几何**：`targets` 只当 JSON schema 读，`Builder.cpp` 里只有结构体声明与 `info` 打印计数，**无任何 `assignArray`** | `.deps/vsgXchange/source/src/gltf/Builder.cpp:799,859`（对比 `:1007-1009` 的 JOINTS/WEIGHTS 有 assignArray） |
+| **OSG** | **CPU**：`osgAnimation::MorphGeometry` + `MorphTransformSoftware`，每帧逐顶点混合后回写顶点数组（`setUseVertexBufferObjects(true)`） | `include/osgAnimation/MorphGeometry:27,213-238`、`src/osgAnimation/MorphGeometry.cpp-32` |
+| **VSG / vsgXchange** | **完全不建几何**：`targets` 只当 JSON schema 读，`Builder.cpp` 里只有结构体声明与 `info` 打印计数，**无任何 `assignArray`** | `.deps/vsgXchange/source/src/gltf/Builder.cpp,859`（对比 `:1007-1009` 的 JOINTS/WEIGHTS 有 assignArray） |
 | **three.js / Filament** | **GPU**（属性 + uniform 权重 / `MorphTargetBuffer`） | 外部知识 |
 
 ⇒ "我们做 morph"将**超出 VSG**；但也说明 CPU 路线不是落后方案（OSG 就是）。
@@ -116,14 +116,14 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 |---|---|---|---|
 | **只加 warn** | 低 | **0.5 天** | 无 |
 | **CPU 展开（静态权重）** | 中 | **3~4 天** | 解析 targets/weights/sparse 是大头；**不动 buffer usage、不动 PSO** |
-| **CPU 展开（每帧动态）** | 中偏高 | **再 +2~3 天** | 顶点缓冲现在是 `USAGE_IMMUTABLE`（`geometry_cache_modern.cpp:276`）⇒ 必须换 `DEFAULT + UpdateBuffer`，牵连 `commit/ensure/find_interleaved` + `CachedBuffer` + 上传记账；且 `modern_pipeline.h:22` 那条"D3D11 更新已绑定 buffer 不生效"是**CBV 的实测**，VB 需**新探针** |
-| **GPU（顶点属性）** | 高 | 3~5 天 | **额度判死**：现代端语义已用 **10/16**（`modern_pipeline.cpp:373-397`：顶点 0/1/2/3/8/9 + 实例 4/5/6/7），`merged_elements[12]`（`:560`）只剩 **2 格** ⇒ 最多 2 个 target。⚠️ 本表早期写的"GL 已满 16（ATTRIB13/14/15）"是**过时结论**，见 §9.6 |
+| **CPU 展开（每帧动态）** | 中偏高 | **再 +2~3 天** | 顶点缓冲现在是 `USAGE_IMMUTABLE`（`geometry_cache_modern.cpp`）⇒ 必须换 `DEFAULT + UpdateBuffer`，牵连 `commit/ensure/find_interleaved` + `CachedBuffer` + 上传记账；且 `modern_pipeline.h` 那条"D3D11 更新已绑定 buffer 不生效"是**CBV 的实测**，VB 需**新探针** |
+| **GPU（顶点属性）** | 高 | 3~5 天 | **额度判死**：现代端语义已用 **10/16**（`modern_pipeline.cpp-397`：顶点 0/1/2/3/8/9 + 实例 4/5/6/7），`merged_elements[12]`（`:560`）只剩 **2 格** ⇒ 最多 2 个 target。⚠️ 本表早期写的"GL 已满 16（ATTRIB13/14/15）"是**过时结论**，见 §9.6 |
 | **GPU（SSBO + 固定上限）** | 高 | **≈2 周** | "VS 按 `SV_VertexID` 取增量"**全仓无先例**（`record_vs_skinned.hlsl` / `record_vs_ssbo_instanced.hlsl` 都走 `ATTRIB*`）；PSO 组合爆炸（4 × N）⇒ 只能"固定上限 4 + 未用权重置 0" |
 
 ### 8.5 两个必须提前知道的坑
 
 1. **`VertexBufferKey` 不含脏计数**：它是 6 个裸指针，且 `begin_interleaved` 命中即"数据视为静态、永久复用"
-   （`geometry_cache_modern.cpp:214-219`）⇒ **原地改顶点数组 = 改了看不见**。
+   （`geometry_cache_modern.cpp-219`）⇒ **原地改顶点数组 = 改了看不见**。
    CPU 展开必须让结果落在**新数组对象**上（指针变，天然失配），或给缓存加脏版本。
 2. **PSO 组合**：若走 GPU，`每 target 数一套 VS` 会变成 4×N（N=2~8 ⇒ 8~32 个 PSO）；
    只有"**固定上限 + 未用权重 0**"（4 个）可辩护，且"加 0 = 逐位不变"是构造性保证。
@@ -243,15 +243,15 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 
 | 之前给的说法 | 核验结果 | 证据 |
 |---|---|---|
-| 现代端语义 **10/16**（顶点  /1/2/3 + 8/9，实例 4..7） | ✅ **成立** | modern_pipeline.cpp:373-383（6 个顶点元素）+ :388-397（4 个实例元素） |
-| `merged_elements[12]` 只剩 **2 格** | ✅ **成立** | modern_pipeline.cpp:560，6 + 4 = 10 |
+| 现代端语义 **10/16**（顶点  /1/2/3 + 8/9，实例 4..7） | ✅ **成立** | modern_pipeline.cpp-383（6 个顶点元素）+ :388-397（4 个实例元素） |
+| `merged_elements[12]` 只剩 **2 格** | ✅ **成立** | modern_pipeline.cpp，6 + 4 = 10 |
 | **GL 端 16/16 已满（ATTRIB13/14/15）** | ❌ **过时，不成立** | 全仓 `*.h/*.cpp/*hlsl` 里 ATTRIB1[0-5] **没有任何非注释使用**；旧 `GlCompatPath` 相关文件**已不存在**；GL 现在与其余三端走同一条 `ModernPath`（同一份布局） |
 | `facecap` **52 个 target** | ✅ **成立**（复测） | .asserts\_tools\glb_inspect.ps1；顺带确认其 `extensionsRequired` = meshopt / quantization / basisu，**我们全部支持** |
 
 ### 9.6.1 为什么那条会过时（教训）
 
 ertex_layout.h 里仍留着**旧 GL 兼容路径**的常量（`k_vertex_stride = 120`、`k_alpha_offset` 等，注释写着 `ATTRIB10..15`、`stride 120`），
-而 **`geometry_cache.{h,cpp}`（旧 `GeometryCache` 类）仍在参与编译** —— 但**全仓没有任何地方实例化它**（`modern_path.cpp:76` 用的是 `GeometryCacheModern`）。
+而 **`geometry_cache.{h,cpp}`（旧 `GeometryCache` 类）仍在参与编译** —— 但**全仓没有任何地方实例化它**（`modern_path.cpp` 用的是 `GeometryCacheModern`）。
 
 ⇒ 结论：那套"GL 用满 16 个属性"的布局是**死代码**，实际的活管线四端同布局。
 **真正的约束是 `merged_elements[12]`（只剩 2 格）**，不是"GL 满了"。
@@ -263,4 +263,4 @@ animation.channels[].target.path == "weights"       每帧变化的权重（一�
 | 删除 `geometry_cache.{h,cpp}`（旧 `GeometryCache`，120 字节布局） | 少一个编译单元；消除"看起来还在用"的误导 |
 | 清 `vertex_layout.h` 里 `k_vertex_stride` / `k_alpha_offset` 等旧常量 | 同理（这次就误导了我，也会误导后来人） |
 
-⚠️ 注意：删之前要确认真没有外部消费者（当前证据：仅 `geometry_cache.cpp` 自身在用）。
+⚠️ 注意：删之前要确认真没有外部消费者（当前证据：仅 `geometry_cache_modern.cpp` 自身在用）。

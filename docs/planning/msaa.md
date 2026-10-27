@@ -17,12 +17,12 @@
 | # | 事实 | 证据 |
 |---|---|---|
 | 1 | `SampleCount` / `SampleDesc` / `ResolveSubresource` 在 `asg_scene_graph/{include,src}` **0 命中** —— 全仓无任何采样/解析代码 | 目录级检索；唯一有采样代码的是 `asg_verification/ddx_probe/main.cpp` |
-| 2 | 四端交换链只设 `Width/Height/ColorBufferFormat`，**无采样字段** | `render_engine.cpp:183-189`（D3D11）/ `:226-232`（D3D12）/ `:270-276`（VK）/ `:305-311`（GL） |
-| 3 | 窗口路径深度格式取交换链默认（`D32_FLOAT`） | `render_engine.cpp:511` |
-| 4 | 离屏靶：颜色 `RGBA8_UNORM_SRGB` + `BIND_RENDER_TARGET`；深度 `D32_FLOAT` + DSV；staging `USAGE_STAGING` + `CPU_ACCESS_READ` | `render_engine.cpp:324-337` / `:345-362` / `:364-375`；`RenderTargetDesc.depth_format` 见 `:586` |
-| 5 | **读回六步**：`record(view)` → `CopyTexture(color→staging)` → （VK/D3D12）fence `Wait` → `MapTextureSubresource(MAP_READ)` → 逐行按 `mapped.Stride` 拷贝（GL 端 Y 翻转）→ `FinishFrame()` ⇒ 返回 `Image` | `render_engine.cpp:600-679` |
-| 6 | PSO 变体键**无采样维度**：GL 轨 `(shader_file, double_sided, address, transparent)`；现代轨 `(shader_file, double_sided, transparent)` | `scene_pipeline.cpp:447`；`modern_pipeline.cpp:355` |
-| 7 | IBL **不自建 RT/PSO**（立方体与 PBR 管线全由 DG `PBR_Renderer` 内部创建）⇒ 改主路径采样数**不牵连**它的代码 | `ibl_cache.cpp:334-350`（`CreateIrradianceCube` / `CreatePrefilteredEnvMap` / `PrecomputeCubemaps`） |
+| 2 | 四端交换链只设 `Width/Height/ColorBufferFormat`，**无采样字段** | `render_engine.cpp-189`（D3D11）/ `:226-232`（D3D12）/ `:270-276`（VK）/ `:305-311`（GL） |
+| 3 | 窗口路径深度格式取交换链默认（`D32_FLOAT`） | `render_engine.cpp` |
+| 4 | 离屏靶：颜色 `RGBA8_UNORM_SRGB` + `BIND_RENDER_TARGET`；深度 `D32_FLOAT` + DSV；staging `USAGE_STAGING` + `CPU_ACCESS_READ` | `render_engine.cpp-337` / `:345-362` / `:364-375`；`RenderTargetDesc.depth_format` 见 `:586` |
+| 5 | **读回六步**：`record(view)` → `CopyTexture(color→staging)` → （VK/D3D12）fence `Wait` → `MapTextureSubresource(MAP_READ)` → 逐行按 `mapped.Stride` 拷贝（GL 端 Y 翻转）→ `FinishFrame()` ⇒ 返回 `Image` | `render_engine.cpp-679` |
+| 6 | PSO 变体键**无采样维度**：GL 轨 `(shader_file, double_sided, address, transparent)`；现代轨 `(shader_file, double_sided, transparent)` | `modern_pipeline.cpp`；`modern_pipeline.cpp` |
+| 7 | IBL **不自建 RT/PSO**（立方体与 PBR 管线全由 DG `PBR_Renderer` 内部创建）⇒ 改主路径采样数**不牵连**它的代码 | `ibl_cache.cpp-350`（`CreateIrradianceCube` / `CreatePrefilteredEnvMap` / `PrecomputeCubemaps`） |
 
 **⇒ 现状 = "全仓默认 1 采样，且没有任何一处为多采样留了口子"**（与 `backlog.md` P2-6 的登记一致）。
 
@@ -32,11 +32,11 @@
 
 | # | 事实 | 证据（`DiligentEngine` 源码） |
 |---|---|---|
-| 8 | ⚠️ **`SwapChainDesc` 没有 `SampleDesc` / `SampleCount` 字段**（字段仅 `Width/Height/ColorBufferFormat/DepthBufferFormat/Usage/PreTransform/BufferCount/DefaultDepthValue/DefaultStencilValue/IsPrimary`）⇒ **交换链恒单采样，DG 不代劳 MSAA** | `GraphicsTypes.h:1476-1550` |
-| 9 | `TextureDesc::SampleCount`（默认 `1`）：**只有 2D / 2D array 可多采样**，且**多采样纹理只能有 1 个 mip** | `Texture.h:112-120` |
-| 10 | `GraphicsPipelineDesc::SmplDesc`（`SampleDesc{Count=1, Quality=0}`）⇒ **PSO 的采样数必须与所绑 RTV/DSV 一致** | `PipelineState.h:57-63` / `:354` |
-| 11 | resolve API：`ResolveTextureSubresource(src, dst, attribs)`；`attribs` = `SrcMipLevel/SrcSlice/SrcTextureTransitionMode/DstTextureTransitionMode/Format` ⇒ **src 必须多采样、dst 必须非多采样**（D3D12/VK 的状态转换由 `*TransitionMode` 承担） | `DeviceContext.h:3551` / `:1024-1050` |
-| 12 | 能力查询可用：`TextureFormatInfoExt::SampleCounts`（`SAMPLE_COUNT` 位掩码，"支持 n 采样 ⇒ `SampleCounts & n`"） | `GraphicsTypes.h:4572-4575` |
+| 8 | ⚠️ **`SwapChainDesc` 没有 `SampleDesc` / `SampleCount` 字段**（字段仅 `Width/Height/ColorBufferFormat/DepthBufferFormat/Usage/PreTransform/BufferCount/DefaultDepthValue/DefaultStencilValue/IsPrimary`）⇒ **交换链恒单采样，DG 不代劳 MSAA** | `GraphicsTypes.h-1550` |
+| 9 | `TextureDesc::SampleCount`（默认 `1`）：**只有 2D / 2D array 可多采样**，且**多采样纹理只能有 1 个 mip** | `Texture.h-120` |
+| 10 | `GraphicsPipelineDesc::SmplDesc`（`SampleDesc{Count=1, Quality=0}`）⇒ **PSO 的采样数必须与所绑 RTV/DSV 一致** | `PipelineState.h-63` / `:354` |
+| 11 | resolve API：`ResolveTextureSubresource(src, dst, attribs)`；`attribs` = `SrcMipLevel/SrcSlice/SrcTextureTransitionMode/DstTextureTransitionMode/Format` ⇒ **src 必须多采样、dst 必须非多采样**（D3D12/VK 的状态转换由 `*TransitionMode` 承担） | `DeviceContext.h` / `:1024-1050` |
+| 12 | 能力查询可用：`TextureFormatInfoExt::SampleCounts`（`SAMPLE_COUNT` 位掩码，"支持 n 采样 ⇒ `SampleCounts & n`"） | `GraphicsTypes.h-4575` |
 
 **⇒ 结论 ①**：窗口路径要 MSAA，**必须自建多采样颜色靶 + 深度靶，画完再 resolve 到交换链后备缓冲**。
 **⇒ 结论 ②**：采样数是 **PSO 的一个维度**（`SmplDesc.Count`）⇒ 变体数**翻倍**，这正是 §C.3 要"先评估"的理由。
@@ -45,7 +45,7 @@
 
 ## 3. 已有实测证据（可引用，但**不是同一条路**）
 
-`ddx_probe --msaa 4` 已跑通完整链路：建 MSAA 靶（`ddx_probe/main.cpp:769-776`）→ 用同采样数的 PSO
+`ddx_probe --msaa 4` 已跑通完整链路：建 MSAA 靶（`ddx_probe/main.cpp-776`）→ 用同采样数的 PSO
 （`:506`）→ `ResolveTextureSubresource`（`:540-547`）→ `CopyTexture` 到 staging → `Map` 读回（`:550-558`）。
 
 - `docs/verification/ddx_convention.md` §2 的结论：**四端 2D MSAA 渲染靶 + resolve 均可用（含 GL）**；
@@ -61,12 +61,12 @@
 
 | 项 | VSG 的做法 | 证据 |
 |---|---|---|
-| 声明方式 | `WindowTraits::samples` —— **位掩码**，"取设备支持的最高值" | `include/vsg/app/WindowTraits.h:92-96` |
-| 能力协商 | `framebufferColorSampleCounts & framebufferDepthSampleCounts & samples` ⇒ 取**最高 2 的幂** | `src/vsg/app/Window.cpp:197-216` |
-| render pass | 自动分叉：`samples == 1` → `createRenderPass`；否则 → **`createMultisampledRenderPass`** | `src/vsg/app/Window.cpp:249-256` |
-| 靶 | 自建 `_multisampleImage`（`samples = N`）+ 深度 `_depthImage->samples = N` | `Window.cpp:291-332` |
-| **深度 resolve** | **仅当"需要读回深度"时**才额外建**单采样深度靶**：`requiresDepthResolve = (multisampling && requiresDepthRead)` | `Window.cpp:316-317` / `:340-364` |
-| PSO | `MultisampleState` = **Vulkan `VkPipelineMultisampleStateCreateInfo` 全量暴露**（含 `alphaToCoverageEnable` / `alphaToOneEnable`） | `include/vsg/state/MultisampleState.h:28-33` |
+| 声明方式 | `WindowTraits::samples` —— **位掩码**，"取设备支持的最高值" | `include/vsg/app/WindowTraits.h-96` |
+| 能力协商 | `framebufferColorSampleCounts & framebufferDepthSampleCounts & samples` ⇒ 取**最高 2 的幂** | `src/vsg/app/Window.cpp-216` |
+| render pass | 自动分叉：`samples == 1` → `createRenderPass`；否则 → **`createMultisampledRenderPass`** | `src/vsg/app/Window.cpp-256` |
+| 靶 | 自建 `_multisampleImage`（`samples = N`）+ 深度 `_depthImage->samples = N` | `Window.cpp-332` |
+| **深度 resolve** | **仅当"需要读回深度"时**才额外建**单采样深度靶**：`requiresDepthResolve = (multisampling && requiresDepthRead)` | `Window.cpp-317` / `:340-364` |
+| PSO | `MultisampleState` = **Vulkan `VkPipelineMultisampleStateCreateInfo` 全量暴露**（含 `alphaToCoverageEnable` / `alphaToOneEnable`） | `include/vsg/state/MultisampleState.h-33` |
 | 后处理 AA | **核心库零实现**（`FXAA` / `TAA` / `SMAA` 检索命中全是 `data` / `metadata` 子串） | 全仓检索 |
 
 ### 3.5.2 Diligent 官方 `Tutorial17_MSAA`（本项目的**后端参照**）
@@ -267,7 +267,7 @@ if (actual != requested) asg::warn("MSAA {} 不被支持（颜色∩深度={:#x}
 |---|---|---|
 | (a) | **颜色靶** `TextureDesc::SampleCount` | `backend/render_engine.cpp`（离屏 id 建靶处；窗口路径自建 MSAA 颜色靶） |
 | (b) | **深度靶** `TextureDesc::SampleCount` | 同上（⚠️ 深度**不** resolve） |
-| (c) | **PSO** `SmplDesc.Count` | `backend/scene_pipeline.cpp` / `modern_pipeline.cpp`（进变体键 ⇒ 变体数 ×2） |
+| (c) | **PSO** `SmplDesc.Count` | `backend/modern_pipeline.cpp` / `modern_pipeline.cpp`（进变体键 ⇒ 变体数 ×2） |
 | (d) | **resolve** | `render_to_image` 的 `CopyTexture` **之前**插 `ResolveTextureSubresource`；`render_frame` 里 resolve 到后备缓冲 |
 
 ⚠️ **`sample_count == 1` 时四条路径都不进**（不建 MSAA 靶、不变体键、不 resolve）⇒ **零扰动是构造性的**，不是"测出来的"。
@@ -281,7 +281,7 @@ if (actual != requested) asg::warn("MSAA {} 不被支持（颜色∩深度={:#x}
 | **P0 探针** | ✅ **全部完成**：`P1` sRGB resolve 语义 · `P2` MSAA 深度靶 · `P3` 窗口路径 resolve（`C69`，2026-10-13）· `P4` 读回口径（`C71`，2026-10-13） | `asg_verification/msaa_probe/`（`P3` 走 `--window`；`P4` 随离屏档一起跑） | `P1`/`P3` 四端**全为线性**（D3D11/D3D12/VK=`188`；GL `P1` 均值=`181`、`P3` 均值=`182`）；`P2` 四端均可建 MSAA 深度靶且深度测试正确；`P4` 四端**非边缘逐位相同** | 已完成 |
 | **P1 基座** | ✅ **已完成（2026-10-13）**：新建 `RenderSettings`（落 **`state`** 域，非 `app`；理由见文末口径）；`WindowTraits` 挂载；`initialize*` 接收；能力协商 + 回落告警；新增 `RenderEngine::sample_count()` 读口 | `include/asg/app/window_traits.h`、`backend/render_engine.{h,cpp}`、新增头 | **默认 `1` ⇒ 全量门禁逐位不变**（零扰动的机器断言） | 0.5 天 |
 | **P2 资源层** | ✅ **已完成（2026-10-13）**：**离屏**（`C72`）= 颜色/深度按 `N` 建 + 新增单采样 resolve 靶 + 在 `CopyTexture` 前插 resolve；**窗口**（`C75`）= 自建多采样颜色 + 深度靶，`RecordTraversal` 经固定靶渲染、`render_frame` 帧内 resolve 回后备缓冲，`resize` 就地重建（口径见 §13） | `backend/render_engine.cpp`（`render_to_image` / `render_frame` / 建靶处） | `sample_count == 1` 时**不建** MSAA 靶（构造性） | 1 天 |
-| **P3 PSO 层** | ✅ **已完成（2026-10-13）**：`RenderTargetDesc::sample_count` + 四处 PSO 建点设 `SmplDesc.Count`；⚠️ **变体键不加维度**（每引擎一个管线实例 ⇒ 采样数是常量，理由见文末口径） | `backend/scene_pipeline.cpp` / `modern_pipeline.cpp` | 负例（采样数与绑定靶不匹配）**必须报错**，不得静默 | 0.5 天 |
+| **P3 PSO 层** | ✅ **已完成（2026-10-13）**：`RenderTargetDesc::sample_count` + 四处 PSO 建点设 `SmplDesc.Count`；⚠️ **变体键不加维度**（每引擎一个管线实例 ⇒ 采样数是常量，理由见文末口径） | `backend/modern_pipeline.cpp` / `modern_pipeline.cpp` | 负例（采样数与绑定靶不匹配）**必须报错**，不得静默 | 0.5 天 |
 | **P4 工具层** | ✅ **已完成（2026-10-13）**：`scene_diff`（`C72`：`--msaa N` + `--require-cross-over`，且 `--msaa 1` 与不带该参数产物 SHA256 逐文件相同）+ **`viewer` / `gl_minimal`（`C75`，`M1` 第二步）** —— `viewer` 走 `WindowTraits::render_settings.sample_count`；`gl_minimal`（直连 DG）按 `P3` 自带靶 + resolve；两者均只支持 `1`/`4`、回落告警、生效值进启动日志 | `asg_verification/scene_diff/main.cpp`、`asg_examples/viewer`、`asg_verification/gl_minimal` | `--msaa 1` 与不带该参数**产物逐位相同** | 0.5 天 |
 | **P5 判据层** | ✅ **已完成（2026-10-13）**：`gpu_msaa_diff_materials` / `gpu_msaa_diff_toycar`（四端互拍 ≤2%）+ `gpu_msaa_resolve`（`--require-cross-over 0.02`，MSAA 生效指纹）+ `gpu_msaa_resolve_floor_meta`（`WILL_FAIL` 元断言） | `asg_verification/CMakeLists.txt`（门禁注册地）+ `scene_diff` 新增 `--require-cross-over` | 见 **§6.1**（原文"半黑白边界"在生产路径不可实现，已改口径） | 0.5~1 天 |
 | **P6 收口** | ✅ **已完成（2026-10-13，`C72`）**：`CHANGELOG` 节点 + `verification/msaa.md` **§5.1**（生产路径实测）+ `roadmap_v6` V6.4 行 / `backlog` P2-6 / `decisions` `D103` 状态与口径 + 本页 §5/§6/§11/§12 回写 | — | 门禁全绿（`gpu` **57/57** + 非 `gpu` **21/21**） | 0.5 天 |

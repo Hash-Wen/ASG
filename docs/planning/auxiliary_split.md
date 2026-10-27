@@ -38,7 +38,7 @@
 
 ## 1. 现状（事实，逐条带位置）
 
-**两职责合一**（`auxiliary.h:19-25` 自述）：
+**两职责合一**（`auxiliary.h-25` 自述）：
 
 | 职责 | 载体 | 性质 |
 |---|---|---|
@@ -48,28 +48,28 @@
 **持有协议（今天的真源，拆分必须原样保住）**：
 
 ```
-get_or_create_auxiliary()  object.cpp:165-175   new Auxiliary(this) + ref()      ← 宿主持 1 份
-~Object()              object.cpp:37-44     auxiliary_->unref()              ← 宿主释放
-_attempt_delete()      object.cpp:155-163   先断链（connected_object_ = nullptr）再 delete this
-observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ← 观察者各持 1 份
+get_or_create_auxiliary()  object.cpp-175   new Auxiliary(this) + ref()      ← 宿主持 1 份
+~Object()              object.cpp-44     auxiliary_->unref()              ← 宿主释放
+_attempt_delete()      object.cpp-163   先断链（connected_object_ = nullptr）再 delete this
+observer_ptr           observer_ptr.h   ref_ptr<Auxiliary> auxiliary_    ← 观察者各持 1 份
                     ⇒ Auxiliary 活得比宿主久 —— 弱引用能工作的全部原因
 ```
 
-**共享状态**：**一把 `mutex_` 同时保护**两职责（`auxiliary.cpp:56 / 67 / 84 / 90 / 98 / 109`）
-⇒ **读元数据会阻塞 `observer_ptr` 转强引用**（`observer_ptr.h:219` 锁同一把）。
+**共享状态**：**一把 `mutex_` 同时保护**两职责（`auxiliary.cpp / 67 / 84 / 90 / 98 / 109`）
+⇒ **读元数据会阻塞 `observer_ptr` 转强引用**（`observer_ptr.h` 锁同一把）。
 
 **调用面（已全量核对）**：
 
 | 接触点 | 位置 | 职责 |
 |---|---|---|
-| `observer_ptr` | `ui/window_event.h:25`（**每个 UI 事件一个**） | ② |
-| `_attempt_delete` | `object.cpp:155-163` | ② |
-| `Object` 拷贝构造 | `object.cpp:63-77` | ① **（判据借用了 ②，见 §7）** |
-| `Object::operator=` | `object.cpp:80-91` | ① |
-| `Object::compare` | `object.cpp:127-132` | ① |
-| ~~`Data::set/get_mipmap_layout`~~ | ~~`data.cpp:111-122`；被 `array.h` / `array2d.h` / `array3d.h` 调用~~ —— **已随 `MipmapLayout` 删除（S1，2026-09-18）** | ① |
-| `IoOptions` 构造 | `io_options.cpp:15,42`（**无条件建容器**） | ① |
-| `External` | **asg 侧零调用点**（仅 `external.h:11` 抄来的 VSG 原注释）；VSG 侧属文档化用法 | ① |
+| `observer_ptr` | `ui/window_event.h`（**每个 UI 事件一个**） | ② |
+| `_attempt_delete` | `object.cpp-163` | ② |
+| `Object` 拷贝构造 | `object.cpp-77` | ① **（判据借用了 ②，见 §7）** |
+| `Object::operator=` | `object.cpp-91` | ① |
+| `Object::compare` | `object.cpp-132` | ① |
+| ~~`Data::set/get_mipmap_layout`~~ | ~~`data.cpp-122`；被 `array.h` / `array2d.h` / `array3d.h` 调用~~ —— **已随 `MipmapLayout` 删除（S1，2026-09-18）** | ① |
+| `IoOptions` 构造 | `io_options.cpp,42`（**无条件建容器**） | ① |
+| `External` | **asg 侧零调用点**（仅 `external.h` 抄来的 VSG 原注释）；VSG 侧属文档化用法 | ① |
 
 ---
 
@@ -84,7 +84,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 > `observer_ptr::valid()` **永久恒 `false`**，弱引用机制当场失效。
 >
 > ⚠️ **第二个易踩点**：`Object` 的**拷贝构造/拷贝赋值不得复制 `metadata_` / `auxiliary_` 指针本身**
-> （否则新宿主与旧宿主**共享**同一容器、双双 `unref` ⇒ 双释放）。现状 `object.cpp:63-77` 已是
+> （否则新宿主与旧宿主**共享**同一容器、双双 `unref` ⇒ 双释放）。现状 `object.cpp-77` 已是
 > "新建容器 + 复制内容"，拆分时必须**保持**这一形态。
 
 ---
@@ -140,7 +140,7 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
    这是形态 B 的**核心价值证明**；
 3. **M1 附带（开工时发现）**：`Metadata` 是**新增可遍历类型** ⇒ 必须同步注册
    `visitor.h` / `const_visitor.h` 的 `apply(Metadata&)` / `apply(const Metadata&)`，并在 `visitor.cpp`
-   补降级转调（`visitor.h:65-67` 明文约定：**不注册则该类型无法被派发**）。
+   补降级转调（`visitor.h-67` 明文约定：**不注册则该类型无法被派发**）。
 
 ---
 
@@ -151,25 +151,25 @@ observer_ptr           observer_ptr.h:235   ref_ptr<Auxiliary> auxiliary_    ←
 | 值域 | 任意 `ref_ptr<Object>` | **只 `Value<T>`**（+ 显式 `kind` 标签） |
 | 环 | **可成环**：`set_object("self", host)` ⇒ 宿主→容器→宿主 | **结构上不可能** |
 | 落盘 | 无法 JSON 化（任意对象图） | **可无损映射**（`Value` 家族 = JSON 原生类型） |
-| 附带 | `Auxiliary::compare` 退化为**指针比较**（`auxiliary.cpp:30` 注释自认） | 可升级为**内容比较** ⇒ round-trip 断言可写（**TF8**） |
+| 附带 | `Auxiliary::compare` 退化为**指针比较**（`auxiliary.cpp` 注释自认） | 可升级为**内容比较** ⇒ round-trip 断言可写（**TF8**） |
 
 **前置动作（2026-09-17，两次更正后的结论）**：全仓 `set_object(` 调用点已穷举 —— **唯一真实消费者是
-`Data::set_mipmap_layout`（`data.cpp:114`，挂 `MipmapLayout`）**；`External` 在 asg 侧**零调用点**
-（`external.h:11` 是抄自 VSG 的注释），`IoOptions` 只 `get_or_create_auxiliary()`、不存任何东西。
+`Data::set_mipmap_layout`（`data.cpp`，挂 `MipmapLayout`）**；`External` 在 asg 侧**零调用点**
+（`external.h` 是抄自 VSG 的注释），`IoOptions` 只 `get_or_create_auxiliary()`、不存任何东西。
 
 ⇒ 收窄的**真前置 = 删除 `MipmapLayout` 全链路**（**A4' 定档版**，见 **§4.3**），而**不是**
 "给 `MipmapLayout` 升为 `Data` 成员"（那会把 VSG 故意避开的 **+8B × 每个 `Data`** 拿回来）。
 
 > ⚠️ **更正说明**：本文件与 `target_format_mapping.md` §16.2.1 此前把 `External` 记为"唯一真实
 > 消费者"——那是**沿用旧说法、未核调用点**。更正依据：全仓 `set_object(` 命中仅 3 处 ——
-> `object.cpp:196`（定义）、`value.h:184`（`set_value` 转发）、**`data.cpp:114`（唯一真调用）**。
+> `object.cpp`（定义）、`value.h`（`set_value` 转发）、**`data.cpp`（唯一真调用）**。
 
 ### 4.1 「元数据边」在 VSG 是图边，在 asg 只是侧表（**半搬态**，2026-09-17 查证）
 
 | | VSG | asg |
 |---|---|---|
-| `Object::write` | **序列化 `userObjects` 表**（`vsg/core/Object.cpp:153-170`：写 `userObjects` 计数 + 逐条 `key`/对象） | **空实现**（`object.h:118-119`）⇒ 元数据**完全不落盘** |
-| `Object::read` | **读回该表**（`vsg/core/Object.cpp:140-151`）⇒ 走 `object_id` 共享去重 ⇒ **是真图边** | 同空 ✓ |
+| `Object::write` | **序列化 `userObjects` 表**（`vsg/core/Object.cpp-170`：写 `userObjects` 计数 + 逐条 `key`/对象） | **空实现**（`object.h-119`）⇒ 元数据**完全不落盘** |
+| `Object::read` | **读回该表**（`vsg/core/Object.cpp-151`）⇒ 走 `object_id` 共享去重 ⇒ **是真图边** | 同空 ✓ |
 | `traverse` | 不遍历 | 不遍历（`Object::traverse` 空；`Group::traverse` 只走 `children()`） |
 
 ⇒ **结论**：VSG 的元数据容器**是图的一部分**（可序列化、可共享、是边）；**asg 不是**（既不入档也不被遍历）。
@@ -181,17 +181,17 @@ asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 
 | 作用形态 | 位置 | 体现在哪个功能 |
 |---|---|---|
-| ① **跨阶段状态传递**（visitor 产出 → 挂场景 → 后阶段取回） | `vsg/vk/ResourceRequirements.cpp:126` | **3D Tiles 分页的 GPU 资源预分配**（`ResourceHints` 由 `CollectResourceRequirements` 产出，`io/tile.cpp:262` 挂上） |
-| ② **通用持久化通道**（挂上去即入档） | `vsg/core/Object.cpp:140-170` 遍历全表 | **任何**挂在元数据里的对象都跨文件保留；`External` 正靠这条（**它不需要被"读"**：自身 `read` 即加载外链文件） |
-| （附带真读者） | `vsg/core/Data.cpp:146` → `TransferTask.cpp:621` | **GPU 上传**时算各级 mip / 压缩块尺寸与偏移 |
+| ① **跨阶段状态传递**（visitor 产出 → 挂场景 → 后阶段取回） | `vsg/vk/ResourceRequirements.cpp` | **3D Tiles 分页的 GPU 资源预分配**（`ResourceHints` 由 `CollectResourceRequirements` 产出，`io/tile.cpp` 挂上） |
+| ② **通用持久化通道**（挂上去即入档） | `vsg/core/Object.cpp-170` 遍历全表 | **任何**挂在元数据里的对象都跨文件保留；`External` 正靠这条（**它不需要被"读"**：自身 `read` 即加载外链文件） |
+| （附带真读者） | `vsg/core/Data.cpp` → `TransferTask.cpp` | **GPU 上传**时算各级 mip / 压缩块尺寸与偏移 |
 
 **asg（三条证据 ⇒ 作用 = 0）**：
 
 | 环节 | 证据 | 结论 |
 |---|---|---|
 | 生产者 | `MipmapLayout::create` 全仓**仅 2 处、都在 `tests/`** | **生产代码里无人能造出 layout** ⇒ 无人挂 |
-| 消费者 | `data.cpp:148` / `:195` 两个 `if` | 永远读到 `nullptr` ⇒ **分支永不执行** |
-| 持久化 | `Object::read/write` 空（`object.h:118-119`） | 即使挂了也不落盘 |
+| 消费者 | `data.cpp` / `:195` 两个 `if` | 永远读到 `nullptr` ⇒ **分支永不执行** |
+| 持久化 | `Object::read/write` 空（`object.h-119`） | 即使挂了也不落盘 |
 
 ⇒ **这条边在 asg 一次都没生效过**；`MipmapLayout` + 元数据通道 = **半搬件**（照 VSG 形态搬入、
 消费者从未到达），与 `audit/core` 的"无消费者不补"口径吻合。
@@ -218,7 +218,7 @@ asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 >
 > 关联既决：`decisions/architecture.md:184`（`DiligentTools::TextureLoader` 触发路径写的是"改用
 > DDS/KTX2 + **让 DG 生成 mip 链**"）与 2026-09-15 实测（**DG 的 GL 后端不提供 `GenerateMips`**
-> ⇒ 自写 `mipmap_util.h`，且**必须自生成才能四端一致**，`texture_cache.h:10-11`）**存在张力**
+> ⇒ 自写 `mipmap_util.h`，且**必须自生成才能四端一致**，`texture_cache.h-11`）**存在张力**
 > ⇒ 将来接 KTX2 时"**mip 从哪来**"需**重新拍板**（文件搬 / 自生成 / DG 生成）。
 
 **三条必须补的约束**（§16.2.1）：① 类型显式带 `kind` 标签；② `External` 升为正式属性；
@@ -261,12 +261,12 @@ asg 目前处于**"能建边、但建了白建"的半搬态** —— 这才是"�
 
 | 影响点 | 位置 | 拆分后 | 覆盖它的测试 |
 |---|---|---|---|
-| 拷贝构造判据借用 ② | `object.cpp:63-77` 用 `connected_object() == &rhs` 判"元数据是否独有" | **必须重写**为判 metadata | `copy_op_test` / `objects_test` / `objects_round_trip_test` |
-| `Object::compare` | `object.cpp:127-132` | 改为比 metadata | `compare_test` / `rtti_test` |
+| 拷贝构造判据借用 ② | `object.cpp-77` 用 `connected_object() == &rhs` 判"元数据是否独有" | **必须重写**为判 metadata | `copy_op_test` / `objects_test` / `objects_round_trip_test` |
+| `Object::compare` | `object.cpp-132` | 改为比 metadata | `compare_test` / `rtti_test` |
 | 元数据往返 | `set_value/get_value` | 行为不变（A2 后值域收窄） | `value_test` |
 | 断链 / 竞态 | `observer_ptr` | **语义不变** | `observer_ptr_test` |
-| `Data` mipmap 元数据 | `data.cpp:111-122` | 条件可简化为 metadata 存在性 | `data_test` / `mipmap_layout_test` |
-| UI 事件路径（每帧） | `ui/window_event.h:25` | **零改动** | `visitor_test`（事件构造）/ GPU 组 |
+| `Data` mipmap 元数据 | `data.cpp-122` | 条件可简化为 metadata 存在性 | `data_test` / `mipmap_layout_test` |
+| UI 事件路径（每帧） | `ui/window_event.h` | **零改动** | `visitor_test`（事件构造）/ GPU 组 |
 
 ---
 

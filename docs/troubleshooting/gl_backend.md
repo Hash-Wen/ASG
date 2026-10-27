@@ -270,7 +270,7 @@ slice 等「每几何一份、draw 内恒定」的差异改用**顶点属性冗�
 - **UBO 变量必须声明为 `DYNAMIC`**：`SHADER_RESOURCE_VARIABLE_TYPE_STATIC` 下
   `GetVariableByName` 返回 null，无法逐帧绑定（`SceneAttribs` 即用 DYNAMIC）。
 - **GL 后端必须 `UseCombinedTextureSamplers = True`**：OpenGL 强制要求；当前
-  `scene_pipeline.cpp` 仍照此设置。
+  `modern_pipeline.cpp` 仍照此设置。
 - **`USAGE_IMMUTABLE` 缓冲的 `Size` 必须精确等于初始数据大小**：DG `ValidateBufferInitData`
   不允许向上取整；数据变化即按新大小重建。
 - **D3D12 动态缓冲使用前必须 Map**：否则触发 `DvpVerifyDynamicAllocation` 断言；deferred 并行
@@ -332,7 +332,7 @@ F.2 把「每 draw 可变状态如何送达 shader」按后端切开（`RenderPa
 5. **shader 不能用条件编译做双变体**。DG 的 HLSL→GLSL 转换对「含 `#ifdef` 的双 `main` 源」
    不稳定——实测 GL 报 `error C7527: OpenGL requires main to take no parameters` 与结构体成员
    错配。改为**一变体一文件**：现代端曾为 `record_vs.hlsl`/`record_ps.hlsl`（读槽），
-   GL 端为 `record_vs_gl.hlsl`/`record_ps_gl.hlsl`（读顶点属性），语义靠两文件同步维护。
+   GL 端为 `record.hlsl`/`record.hlsl`（读顶点属性），语义靠两文件同步维护。
    **F.4b 起现代端已合并为单文件双入口 `record.hlsl`**（`#pragma vertex`/`#pragma fragment`，
    由 asg 加载器切分下发）——即该缺陷的最终解法是"把切分责任从 DG 转译器移到 asg 一侧"，
    而不是依赖转译器的条件编译能力。
@@ -452,7 +452,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
 
 > #### 8.10 补充：着色器层剔除**已落地**（2026-09-15），以及 `SV_IsFrontFace` 的实测
 >
-> **落地形态**：新增 GL **单面变体 PS**（`record_ps_gl_cull.hlsl` / T1 包装 `asg_ps_gl_cull.hlsl`），
+> **落地形态**：新增 GL **单面变体 PS**（`asg_ps_gl_cull.hlsl` / T1 包装 `asg_ps_gl_cull.hlsl`），
 > 入口多收 `in bool is_front_face : SV_IsFrontFace`、首行 `if (!is_front_face) { discard; }`。
 > 变体选择**复用已有的 `double_sided` PSO 维度**（`pso_[0]` 单面 / `pso_[1]` 双面；T1 侧由加载器的
 > `cull_backface` 选包装源）⇒ **零新增数据通道/缓存键**，用户 T1 源**逐字不变**。
@@ -545,7 +545,7 @@ GL 画面必须反映单/双面，只能在**几何或着色器层**解决（按
     ⚠️ 同一份代码在现代三端（DXC/FXC）**照过** ⇒ 这条**只在 GL 端暴露**：
     改 shader 后**必须四端都跑**，别用单端"编译通过"当结论。
 22. **循环边界要编译期常量**：`for (i < <uniform count>)` 这类运行期边界在 GL 转换期不可靠；
-    写法 = **常量上限 + `if (i >= int(count)) { break; }`**（见 `record_ps_gl.hlsl` 的多灯循环）。
+    写法 = **常量上限 + `if (i >= int(count)) { break; }`**（见 `record.hlsl` 的多灯循环）。
 23. **漏括号的报错形如"作用域错"**：少一个 `)` 会得到 `Error parsing scope` +
     指向**函数末尾**的插入符（**不是**出错行）——排查时先数括号，别被位置误导。
 
@@ -685,11 +685,11 @@ g_ibl_prefiltered.SampleLevel(g_ibl_prefiltered_sampler, refl, roughness * max_m
 单集设计（代价换"不闪错贴图"），不是渲染缺陷；要取稳定帧须至少渲染 2 帧。
 
 **对原"下次的读点"的核验结果（两处都已读 —— 都不是根因，勿再怀疑）**：
-① **GL 折入几何的缓存键**（`geometry_cache.h`）：含 pos/uv/color/normal + **`geometry.material.get()`** +
+① **GL 折入几何的缓存键**（`geometry_cache_modern.h`）：含 pos/uv/color/normal + **`geometry.material.get()`** +
 三个贴图**来源指针** + 世界矩阵等折入值的位模式 —— T1 与内置是**不同的 `Geometry`/`Material` 对象**
 ⇒ 键本就分开；resolve 后的 **slice 层号不进键**，但每次层序变化都伴随 `invalidate_vertex_buffers()`，
 故不存在串用。
-② **`t1_psos_` 的 `cache_key`**（`scene_pipeline.cpp`）= `(shader 文件, double_sided)`，单/双面**完备**
+② **`t1_psos_` 的 `cache_key`**（`modern_pipeline.cpp`）= `(shader 文件, double_sided)`，单/双面**完备**
 （日志里该轮只建 2 个 PSO 正是两个 `double_sided`，符合预期）。
 
 **已排除的路线（都有实测证据，勿重复试）**：
@@ -724,7 +724,7 @@ T1 / builtin** 时出现（round 0 正常 ⇒ **累积型状态**，不是每轮
 2. `asg::Sampler` 默认寻址 = **Repeat**（`include/asg/state/sampler.h`，枚举值对齐 Vk）；
 3. 现代端**按 draw 绑材质采样器**（`modern_path.cpp` → `make_sampler_desc`），如实执行 WRAP；
 4. **GL 的 combined 模式只能把采样器烤进 PSO**（DG GL 不按 draw 重放绑定状态，§8.3/§8.5），而
-   `scene_pipeline.cpp` 早先把它**写死 `TEXTURE_ADDRESS_CLAMP`**；
+   `modern_pipeline.cpp` 早先把它**写死 `TEXTURE_ADDRESS_CLAMP`**；
 5. female02 头发 UV **-25.49 ~ 110.98**（`vt` 实测；平铺头发贴图）⇒ CLAMP 下**整片头发只采到贴图边沿那一个
    纹素** ⇒ 平色发黑。而 **UV ∈ [0,1] 的资产上 CLAMP ≡ REPEAT 恒等** ⇒ 门禁（ToyCar/materials/T1）
    全绿 —— 这是**结构性盲区**，不是判据松。
@@ -764,18 +764,18 @@ T1 / builtin** 时出现（round 0 正常 ⇒ **累积型状态**，不是每轮
 ```
 ERROR: [dg] No resource is assigned to static shader variable 'g_normal_tex' in pipeline resource signature
            'Implicit signature of PSO 'RecordTraversal PSO [addr=clamp]''.
-ERROR: [dg] No resource is bound to variable 'g_normal_tex' in shader 'record_ps_gl_cull.hlsl' of PSO ...
+ERROR: [dg] No resource is bound to variable 'g_normal_tex' in shader 'asg_ps_gl_cull.hlsl' of PSO ...
 ```
 
 **根因**：GL 端「材质阵列」有**两张必须同步的登记表**，新 array 只加了 shader 声明与绑定，两处都漏了：
 
-1. **`ScenePipeline` 的资源变量声明表**（`scene_pipeline.cpp` 的 `ShaderResourceVariableDesc` 列表）——
+1. **`ScenePipeline` 的资源变量声明表**（`modern_pipeline.cpp` 的 `ShaderResourceVariableDesc` 列表）——
    漏了 ⇒ DG 认为该变量是 **static**、建 PSO 时直接要求赋值（而不是由 SRB `Set`）⇒ 报上面第一条；
 2. **`PsoSamplerTables` 的 immutable sampler 表**（`k_material_arrays` 计数 + `material_names[]`）——
    GL 是 **combined 模式**（纹理与采样器按**纹理变量名**配对烤进 PSO，§8.16）⇒ 漏列 ⇒ 该纹理没有兜底采样器。
 
 **修复**（两处各一行 + 一个计数）：
-- `scene_pipeline.cpp`：`{SHADER_TYPE_PIXEL, k_normal_tex, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE}`；
+- `modern_pipeline.cpp`：`{SHADER_TYPE_PIXEL, k_normal_tex, SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE}`；
 - `PsoSamplerTables`：`k_material_arrays` `4 → 5`、`material_names[]` 加 `k_normal_tex`。
 
 **教训（写入纪律）**：`main`/MR/遮蔽/法线**每次加阵列都要动这两处** —— 与"双轨漂移"是同一类坑

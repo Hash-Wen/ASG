@@ -31,11 +31,11 @@
 
 | 面 | 现状 | 证据 |
 |---|---|---|
-| 编解码 | 只有 `decode_image`（stb 嗅探 PNG/JPEG，**强制 RGBA8**）与 `encode_png`；**无格式枚举、无 mimeType 参数** | `src/io/image_codec.h:29-35`；`src/io/image_codec.cpp:8-14`（stb 唯一实例化点）、`:52-57`（强制 4 通道）、`:24`（`k_rgba8_unorm = 37`） |
+| 编解码 | 只有 `decode_image`（stb 嗅探 PNG/JPEG，**强制 RGBA8**）与 `encode_png`；**无格式枚举、无 mimeType 参数** | `src/io/image_codec.h-35`；`src/io/image_codec.cpp-14`（stb 唯一实例化点）、`:52-57`（强制 4 通道）、`:24`（`k_rgba8_unorm = 37`） |
 | WebP | 源码 **0 命中**（全仓 `webp` 只在 4 个文档里出现） | `README.md:46`；`target_format_mapping.md:59/174`；`roadmap_v6.md:49`；`CHANGELpG.md:2111` |
-| `mimeType` | 只写 `"image/png"` 一个值；读侧**只校验存在、从不读它的值** | 写 `src/io/gltf.cpp:570`；读 `src/io/gltf_read.cpp:438` |
-| 多源 | `textures[].source` **严格单值**；`Material` 三个贴图槽也是单 `ref_ptr<omage>`；**全仓无"备用源/回退"语义** | 写 `src/io/gltf.cpp:669`；读 `src/io/gltf_read.cpp:598/619`；`include/asg/state/material.h:45,51,82` |
-| backend | **只认 `Array2D<ubvec4>` + RGBA8** ⇒ WebP 只要解码产物仍是 `UBVec4Array2D` + `format=37`，**backend 零改动** | `src/backend/texture_cache.cpp:35,59`；`src/backend/texture_array.cpp:167` |
+| `mimeType` | 只写 `"image/png"` 一个值；读侧**只校验存在、从不读它的值** | 写 `src/io/gltf.cpp`；读 `src/io/gltf_read.cpp` |
+| 多源 | `textures[].source` **严格单值**；`Material` 三个贴图槽也是单 `ref_ptr<omage>`；**全仓无"备用源/回退"语义** | 写 `src/io/gltf.cpp`；读 `src/io/gltf_read.cpp/619`；`include/asg/state/material.h,51,82` |
+| backend | **只认 `Array2D<ubvec4>` + RGBA8** ⇒ WebP 只要解码产物仍是 `UBVec4Array2D` + `format=37`，**backend 零改动** | `src/backend/texture_cache.cpp,59`；`src/backend/texture_array.cpp` |
 
 ## 3. 依赖账（**最反直觉的一条：依赖其实已在本地**）
 
@@ -97,11 +97,11 @@ WebP 相对 JPEG 的价值恰在"**再小 25~34% + 支持 alpha**" ⇒ 拿 JPEG 
 
 | # | 路径 | 入口 | 贴图解码点 | 现状 |
 |---|---|---|---|---|
-| ① | **桥（assimp）** | `asg::read(path, pptions{AssimpReaderWriter})` —— **`asg_examples/model_viewer/main.cpp:377-379` 走这条** | `asg_data_bridge/src/assimp_reader_writer.cpp:129`（内嵌 `*N` → `stbi_load_from_memory`）/ `:142`（外部文件 → `stbi_load`） | **无格式分支**（不读 `achFormatHint`、不嗅探魔数）⇒ WebP 读不到 |
+| ① | **桥（assimp）** | `asg::read(path, pptions{AssimpReaderWriter})` —— **`asg_examples/model_viewer/main.cpp-379` 走这条** | `asg_data_bridge/src/assimp_reader_writer.cpp`（内嵌 `*N` → `stbi_load_from_memory`）/ `:142`（外部文件 → `stbi_load`） | **无格式分支**（不读 `achFormatHint`、不嗅探魔数）⇒ WebP 读不到 |
 | ② | 库内读器 | `asg::read_gltf(path)`（`asg_scene_graph/src/io/gltf_read.cpp`） | `io/image_codec.cpp::decode_image`（stb 嗅探） | 同上 |
 
 只改 ② 的后果 = **"库内测试全绿、viewer 里贴图仍旧不显示"** —— 与本项目历史上 `DamagedHelmet`
-内嵌贴图漏支持（⇒ 主色系数变白 ⇒ **整个模型全白**）同款坑，桥的注释里就记着这件事（`assimp_reader_writer.cpp:81-83`）。
+内嵌贴图漏支持（⇒ 主色系数变白 ⇒ **整个模型全白**）同款坑，桥的注释里就记着这件事（`assimp_reader_writer.cpp-83`）。
 
 桥侧还多一层**未实测**的不确定：**assimp 是否肯把 WebP 图带进 `aiScene::mTextures`**
 （它交出的是**文件字节** + `achFormatHint`，需自己解码）⇒ 若不带出，桥侧要另案处理。

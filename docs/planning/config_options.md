@@ -28,7 +28,7 @@
 >
 > **审查与订正记录**：两轮「攻击者→（辩护者）→裁决者」独立子代理审查。
 > 第 1 轮（对象 = 本页）HIGH×1 / MEDIUM×1 / LOW×4 / rejected×8；**第 2 轮（对象 = 决策轨迹）**HIGH×1 / MEDIUM×3 / LOW×6 / rejected×4。
-> 已落实的订正：① **`X3` 曾从"拍板项"降为"待探针"** ⇒ 最终**取候选 a 且保留"可后切"**；② **判据 1 补 must-differ 反向断言**（`Object::compare` 对非 Asset 类恒真，`src/core/object.cpp:112`）；
+> 已落实的订正：① **`X3` 曾从"拍板项"降为"待探针"** ⇒ 最终**取候选 a 且保留"可后切"**；② **判据 1 补 must-differ 反向断言**（`Object::compare` 对非 Asset 类恒真，`src/core/object.cpp`）；
 > ③ **`X6` 的判定理由**改用"双真源随 `apply_options` 出现"（与存储形态无关）。
 > **三处本页回源推翻旧结论**：`extras.h` 并非通用 JSON 桥（§3.4）；io 改名**不破坏已落盘产物**（§3.1）；**`P1` 推翻"落点决定依赖敞口"的原设定**（§9.3-B2）。
 > 报告落点：`.ai_scratch/adversarial_review/20261015_1455_config_options_D106.md` · `20261015_1611_决策轨迹_D106_round2.md`。
@@ -60,13 +60,13 @@
 
 | # | 现在是什么 | 证据 | 为什么不是它 |
 |---|---|---|---|
-| 1 | **`io::IoOptions` = IO 上下文**（不是应用配置） | `include/asg/io/io_options.h:55`（`Inherit<Object, IoOptions>`）；**活字段** = `paths` · `find_file_callback` · `check_filename_hint` · `extension_hint`（`:141`）· `reader_writers` | 它服务 `read/write` / `ReaderWriter` 分派 ⇒ **没有"层"的概念**（无 `set` / `find` / `derive`），单层单实例 |
-| 2 | ~~⚠️ **4 个字段空转**（**账本记 3 个，本次实测修正**）~~ ✅ **已删（`C97`）** | 原病灶：`file_cache`（`io_options.h:99`）· `scene_coordinate_convention`（`:105`）· `format_coordinate_conventions`（`:107`）· **`map_rgb_to_rgba_hint`（`:103`）** —— 只在构造 / 拷贝构造 / `compare` 里自引用，**全仓零功能消费者**。**现状**：4 个全删（两个坐标字段**成对**），`io::IoOptions` 活字段 = `paths` · `find_file_callback` · `check_filename_hint` · `extension_hint` · `reader_writers` | 这是 `V6.15` 要收拾的东西，**也是"照 VSG 抄字段清单"的教训现场**（宿主数据桥 `C64` 已摘除，字段却留了下来） |
-| 3 | **环境变量**是散落的 `getenv` | `ASG_BENCH`（`modern_path.cpp:53` / `gl_compat_path.cpp:51`）· `ASG_DG_INFO`（`render_engine.cpp:73`）· `ASG_SHADER_PATH`（`shader_loader.cpp`）；已登记 `reference/env_variables.md` | 读取**原语现成**（`asg::env` / `env_paths`），但**优先级 / 合成 / 回读全无** |
-| 4 | ~~**CLI 解析每个示例各抄一份**~~ ✅ **已收口（`C96`）** | 原病灶：`parse_backend` **三份**（`viewer/main.cpp:36` / `model_viewer/main.cpp:148` / `checker_texture/main.cpp:80`）；`model_viewer` 另有 `parse_model:174` · `parse_quad:203` · `parse_threads:216` · `parse_msaa:232` · `find_option:246`。**现状**：唯一一份 = `config::CommandLine`（`asg/config/command_line.h`）+ `asg::backend_from_name`（`backend/render_engine.h`）；示例 / 工具的调用点各剩"`main` 开头读完选项" | 同样 ~20 行抄 3 遍 ⇒ **"加一个开关" = 改 N 个文件**（已消） |
-| 5 | `RenderSettings` = **第一个真实配置块**，但形态是**值类型纯 struct**：无稳定名 / 无链 / 无 `apply_options` | `include/asg/state/render_settings.h`（3 字段：`sample_count` / `prep_workers` / `upload_budget_per_frame`）；载体 = `WindowTraits::render_settings`（`app/window_traits.h:47`，**内嵌副本**）→ `Viewer::traits_`（`app/viewer.h:62`） | `capture_options` 这条**输出端已有一半** —— `RenderEngine::sample_count()` ⇒ 机制是**接上**不是从零起 |
+| 1 | **`io::IoOptions` = IO 上下文**（不是应用配置） | `include/asg/io/io_options.h`（`Inherit<Object, IoOptions>`）；**活字段** = `paths` · `find_file_callback` · `check_filename_hint` · `extension_hint`（`:141`）· `reader_writers` | 它服务 `read/write` / `ReaderWriter` 分派 ⇒ **没有"层"的概念**（无 `set` / `find` / `derive`），单层单实例 |
+| 2 | ~~⚠️ **4 个字段空转**（**账本记 3 个，本次实测修正**）~~ ✅ **已删（`C97`）** | 原病灶：`file_cache`（`io_options.h`）· `scene_coordinate_convention`（`:105`）· `format_coordinate_conventions`（`:107`）· **`map_rgb_to_rgba_hint`（`:103`）** —— 只在构造 / 拷贝构造 / `compare` 里自引用，**全仓零功能消费者**。**现状**：4 个全删（两个坐标字段**成对**），`io::IoOptions` 活字段 = `paths` · `find_file_callback` · `check_filename_hint` · `extension_hint` · `reader_writers` | 这是 `V6.15` 要收拾的东西，**也是"照 VSG 抄字段清单"的教训现场**（宿主数据桥 `C64` 已摘除，字段却留了下来） |
+| 3 | **环境变量**是散落的 `getenv` | `ASG_BENCH`（`modern_path.cpp` / `modern_path.cpp`）· `ASG_DG_INFO`（`render_engine.cpp`）· `ASG_SHADER_PATH`（`shader_loader.cpp`）；已登记 `reference/env_variables.md` | 读取**原语现成**（`asg::env` / `env_paths`），但**优先级 / 合成 / 回读全无** |
+| 4 | ~~**CLI 解析每个示例各抄一份**~~ ✅ **已收口（`C96`）** | 原病灶：`parse_backend` **三份**（`viewer/main.cpp` / `model_viewer/main.cpp` / `checker_texture/main.cpp`）；`model_viewer` 另有 `parse_model:174` · `parse_quad:203` · `parse_threads:216` · `parse_msaa:232` · `find_option:246`。**现状**：唯一一份 = `config::CommandLine`（`asg/config/command_line.h`）+ `asg::backend_from_name`（`backend/render_engine.h`）；示例 / 工具的调用点各剩"`main` 开头读完选项" | 同样 ~20 行抄 3 遍 ⇒ **"加一个开关" = 改 N 个文件**（已消） |
+| 5 | `RenderSettings` = **第一个真实配置块**，但形态是**值类型纯 struct**：无稳定名 / 无链 / 无 `apply_options` | `include/asg/state/render_settings.h`（3 字段：`sample_count` / `prep_workers` / `upload_budget_per_frame`）；载体 = `WindowTraits::render_settings`（`app/window_traits.h`，**内嵌副本**）→ `Viewer::traits_`（`app/viewer.h`） | `capture_options` 这条**输出端已有一半** —— `RenderEngine::sample_count()` ⇒ 机制是**接上**不是从零起 |
 | 6 | **没有 `asg::Application`** | 全库 **0 命中** | §2 形态里的"抽象 `Application` 收口…"**尚无落点** ⇒ **明确不入本项范围**（§9.1），属独立立项 |
-| 7 | **`rapidjson` 的可见面很窄** | `src/CMakeLists.txt` 里是 **PUBLIC**；但**只经 `include/asg/io/extras.h:63` 可见**（该头自陈"它**只**经本头可见 —— core / maths / nodes / state / ui 仍**零三方依赖**"） | ⇒ **真正的判据是"公共头是否暴露 `rapidjson::*`"，不是"落哪个域"**（§9.3-B2 实测） |
+| 7 | **`rapidjson` 的可见面很窄** | `src/CMakeLists.txt` 里是 **PUBLIC**；但**只经 `include/asg/io/extras.h` 可见**（该头自陈"它**只**经本头可见 —— core / maths / nodes / state / ui 仍**零三方依赖**"） | ⇒ **真正的判据是"公共头是否暴露 `rapidjson::*`"，不是"落哪个域"**（§9.3-B2 实测） |
 
 ---
 
@@ -91,9 +91,9 @@
 
 ⚠️ **本机制不引入任何基类**（`X3` = 候选 a）：块是**纯值类型 struct** + 稳定名 + **成员 `read(Input&)` / `write(Output&)`**
 ⇒ 与「胖基类」顾虑**无关**（那个是"所有功能的字段堆一个类"）；**且 `io` 域的 `HasReadWrite` duck-typing 会自动认这两个成员**
-（`io/input.h:45-55` + 通用模板通道 `:98-109`）⇒ **不需要任何新抽象、不需要继承**（§9.3-B3 实测）。
+（`io/input.h-55` + 通用模板通道 `:98-109`）⇒ **不需要任何新抽象、不需要继承**（§9.3-B3 实测）。
 
-**顺带收益（已有落点）**：`prepend_path_to_io_options_if_required`（`io/io_options.h:127`，语义 = "复制并插一条路径" = **派生一层**）⇒ 正好承载 glTF 多文件 / 嵌套引用 / `Packaged` 的 `files` 虚拟文件系统的**路径派生**。
+**顺带收益（已有落点）**：`prepend_path_to_io_options_if_required`（`io/io_options.h`，语义 = "复制并插一条路径" = **派生一层**）⇒ 正好承载 glTF 多文件 / 嵌套引用 / `Packaged` 的 `files` 虚拟文件系统的**路径派生**。
 
 ---
 
@@ -107,8 +107,8 @@
 | **`X4`** | **复用 io 域既有通道**（`rapidjson` 的公共头可见面**不扩**） | 用户指示「**AGENTS.md 要跟随实际情况来**」。⚠️ `extras.h` **不是**通用 JSON 桥（§3.4）；⚠️ **"落点决定敞口"的原设定已被 `P1` 推翻**（§9.3-B2） |
 | **`X5`** | **Trackball + `V6.15`（4 个孤儿字段）+ `V6.12` ③（缩放下限）同批** | `roadmap_v6.md:63` 明写「`V6.15` 与 `V6.16` 是**同一处机制** ⇒ 二者同期做」 |
 | **`X6`** | ✅ **已落地（`C94`）** —— **同批改**：`WindowTraits::render_settings`（内嵌副本）→ 改持 **`ref_ptr<Settings>`**；「代码提供的默认值」由**链的默认层**承担 = **默认块**语义 | `backlog:1053`；理由 = **「第二处真源」随 `apply_options` 出现**，与存储形态无关 |
-| **`A2`** | **「链在何时被读」= 构造快照**；**改配置 = 重建对象，或显式再调一次 `apply_options`** | 与现状同向：`RenderEngine::Impl::sample_count_` = 构造期定的单一真源；`ASG_BENCH` 也是构造期 `getenv` 一次并缓存（`modern_path.cpp:53`） |
-| **值约定** | 见 **§4** | 基本映射**沿用 D94**（`extras.h:17-23`），另补 5 条 |
+| **`A2`** | **「链在何时被读」= 构造快照**；**改配置 = 重建对象，或显式再调一次 `apply_options`** | 与现状同向：`RenderEngine::Impl::sample_count_` = 构造期定的单一真源；`ASG_BENCH` 也是构造期 `getenv` 一次并缓存（`modern_path.cpp`） |
+| **值约定** | 见 **§4** | 基本映射**沿用 D94**（`extras.h-23`），另补 5 条 |
 | **`B2`/`B3`** | 见 **§9.3-B**（`C0`/`P1` 后裁定） | 容器落 **新 `config` 域**；块序列化 = **JSON 版 `Input`/`Output`**（属 io 域） |
 
 ### 3.1 `X1` 影响面（**回源实测**，非估算）
@@ -116,14 +116,14 @@
 | # | 要改 | 实测规模 |
 |---|---|---|
 | 1 | `class Options` → `class IoOptions` ✅ | `include/asg/io/io_options.h`（30 处） |
-| 2 | `class_name()` 返回 `"asg::Options"` → `"asg::IoOptions"` ✅ | `src/io/io_options.cpp:41` |
+| 2 | `class_name()` 返回 `"asg::Options"` → `"asg::IoOptions"` ✅ | `src/io/io_options.cpp` |
 | 3 | `ObjectFactory` 注册 key（= `type_name<IoOptions>()`）+ 剥前缀兜底逻辑 | `src/io/object_factory.cpp`（✅ **无需改注册代码** —— key 由 `type_name<T>()` 生成、随类名自动跟随；`IoOptions` 本就**不由库默认注册**，消费方按需 `add<T>()`）|
 | 4 | 散在 io 域的其它文件 | 共 **61 个文件**含 `\bOptions\b`（代码 ≈ 15 头 + 15 源 + 6 测试/示例）；✅ **本次实改 = 代码 43 个 + 文档 12 个** |
-| 5 | `prepend_path_to_io_options_if_required` 等带 `options` 字样的 API | `io/io_options.h:127`（**已定**：一并改名 ✅，见 §9.3-C5）|
+| 5 | `prepend_path_to_io_options_if_required` 等带 `options` 字样的 API | `io/io_options.h`（**已定**：一并改名 ✅，见 §9.3-C5）|
 | 6 | 文档回写：`08_io_mapping.md`（26 处）· `backlog.md`（24）· `roadmap_v6.md`（6）· `decisions.md`（5）· `auxiliary_split.md`（7）· `gltf_export_modes.md`（5）· `docs/README.md`（2）等 | — |
 
 ✅ **关键实测结论**：`asg::Options`（改名后 `asg::IoOptions`）这个**类名只出现在代码与文档里**，**仓内没有含该类名的序列化资产** ⇒ **不破坏任何已落盘数据**（`P3` 破坏面 = **0**）⇒ 真实代价 = **机械改名**（**半天~1 天**）。
-⚠️ 残余事实：`IoOptions` **只序列化 `extension_hint`**（`io_options.cpp:62-66`），4 个孤儿字段**不落盘** ⇒ `X1` 与 `X5` **互相独立**。
+⚠️ 残余事实：`IoOptions` **只序列化 `extension_hint`**（`io_options.cpp-66`），4 个孤儿字段**不落盘** ⇒ `X1` 与 `X5` **互相独立**。
 
 ### 3.2 `X2` 键方案（含**编译期**防重名机制）
 
@@ -177,20 +177,20 @@ template<typename T> concept SettingBlock = requires {
 
 ⚠️ **本项不是结构性拍板**：`set<T>` / `find<T>` 的**模板接口不暴露存储形态** ⇒ **接口不变、随时可后切**（`backlog:903` 同）。
 ⚠️ 块的 `read`/`write` 需完整 `Input`/`Output` 类型 ⇒ **声明在块头（仅前向声明 io 类型）、定义在块自己的 `.cpp`**
-—— 与 `Object::read/write`（`core/object.h:140-145`）及 `state/image.cpp`·`sampler.cpp`·`material.cpp` 的既有手法**同款**。
+—— 与 `Object::read/write`（`core/object.h-145`）及 `state/image.cpp`·`sampler.cpp`·`material.cpp` 的既有手法**同款**。
 ⚠️ **块必须带 `ASG_API`**（`C93` 实测）：既然 `read`/`write` 是 out-of-line 符号就得**导出** —— 否则使用方
 （示例 / 测试）在 `Settings::set<T>` / `find<T>` 处**链接不到**（实测 `LNK2019`）。导出宏**不改变**
 "纯值类型 struct、无基类"的形态（只管 DLL 符号）。
 ⚠️ **块头若间接拉进 `observer_ptr<Window>`**（如经 `ui/pointer_event.h` → `ui/window_event.h`），
-块的 `.cpp` 须显式 `#include <asg/app/window.h>`（同 `src/ui/keyboard.cpp:13`）—— 与"值类型"无关的编译期陷阱。
+块的 `.cpp` 须显式 `#include <asg/app/window.h>`（同 `src/ui/keyboard.cpp`）—— 与"值类型"无关的编译期陷阱。
 
 ### 3.4 `X4` JSON 落点（**回源实测的订正**）
 
 | ✅ 复用什么 | ❌ 不复用什么 |
 |---|---|
 | 「JSON 工作**落在 io 域**」 | **没有**现成的"块 → JSON"可用 ⇒ **要到 io 域新写** |
-| `rapidjson` 依赖与"**确定性**"口径（字典序 + `dtoa` 最短数值表示，`extras.h:21-23`） | `extras.h` 的 `Metadata`/`kind` 模型与配置块不同构（`write_extras`/`read_extras` 签名**绑死 `Metadata`**，`extras.h:80-89`） |
-| `extras_to_string` / `extras_from_string` 的"紧凑文本"先例（`extras.h:93-95`） | 缩进/美化输出（现无，`extras.h:53`） |
+| `rapidjson` 依赖与"**确定性**"口径（字典序 + `dtoa` 最短数值表示，`extras.h-23`） | `extras.h` 的 `Metadata`/`kind` 模型与配置块不同构（`write_extras`/`read_extras` 签名**绑死 `Metadata`**，`extras.h-89`） |
+| `extras_to_string` / `extras_from_string` 的"紧凑文本"先例（`extras.h-95`） | 缩进/美化输出（现无，`extras.h`） |
 
 ※ "落点"的**真实约束**已由 `P1` 澄清为"公共头不暴露 `rapidjson::*`"，与落哪个域无关 —— 见 §9.3-B2。
 
@@ -223,28 +223,28 @@ template<typename T> concept SettingBlock = requires {
 
 ## 4. 值约定（JSON ↔ C++）
 
-### 4.1 基本映射 —— **直接沿用 D94 的 `kind ↔ JSON` 表**（`io/extras.h:17-23`），**不另立一套**
+### 4.1 基本映射 —— **直接沿用 D94 的 `kind ↔ JSON` 表**（`io/extras.h-23`），**不另立一套**
 
 | C++ 值 | JSON 表示 | 依据 |
 |---|---|---|
-| `bool` | JSON bool | `extras.h:18`。⚠️ **通道层例外（`C2` 实测）**：`Output`/`Input` **没有 bool 通道**（内联重载转 `int8_t`，VSG 同款设计）⇒ 配置块的布尔量在 JSON 里是**整数 `0`/`1`**；需要 `true`/`false` 的场合请用**枚举**（§4.2 第 1 条，一并拿到可读文本） |
-| **整型** | **JSON integer 节点**（**不走 double** —— 避免 53 位截断） | `extras.h:18-19` |
-| 浮点 | JSON number（`dtoa` 最短且**往返无损**） | `extras.h:22-23` |
+| `bool` | JSON bool | `extras.h`。⚠️ **通道层例外（`C2` 实测）**：`Output`/`Input` **没有 bool 通道**（内联重载转 `int8_t`，VSG 同款设计）⇒ 配置块的布尔量在 JSON 里是**整数 `0`/`1`**；需要 `true`/`false` 的场合请用**枚举**（§4.2 第 1 条，一并拿到可读文本） |
+| **整型** | **JSON integer 节点**（**不走 double** —— 避免 53 位截断） | `extras.h-19` |
+| 浮点 | JSON number（`dtoa` 最短且**往返无损**） | `extras.h-23` |
 | 字符串 | JSON string | 同上 |
-| `VEC2/3/4` · `QUAT` · `MAT4` | **number 数组**（`mat4` **列主序 16 个**，与 glTF 一致） | `extras.h:19-20` |
-| `BLOB64/128` | **base64 字符串** | `extras.h:20` |
+| `VEC2/3/4` · `QUAT` · `MAT4` | **number 数组**（`mat4` **列主序 16 个**，与 glTF 一致） | `extras.h-20` |
+| `BLOB64/128` | **base64 字符串** | `extras.h` |
 
 ### 4.2 本机制新增的五条（2026-10-15 拍板）
 
 | # | 约定 | 内容 |
 |---|---|---|
-| 1 | **枚举** | 一律**字符串**；`to_string(E)` / `from_string` 由**枚举所在的主类域出自由函数**（几行 `switch`，**零新依赖**）。⚠️ 现有 `CoordinateConvention`（`maths/transform.h:236-242`）与 `FindFileHint`（`io/io_options.h:59-64`）**尚无** `to_string` ⇒ **若它们进配置块，须补** |
+| 1 | **枚举** | 一律**字符串**；`to_string(E)` / `from_string` 由**枚举所在的主类域出自由函数**（几行 `switch`，**零新依赖**）。⚠️ 现有 `CoordinateConvention`（`maths/transform.h-242`）与 `FindFileHint`（`io/io_options.h-64`）**尚无** `to_string` ⇒ **若它们进配置块，须补** |
 | 2 | **`Path`** | **UTF-8 字符串**（对齐 `Path::string()` 的既有口径） |
 | 3 | **缺失 / `null`** | 字段**缺失** = 保持块内默认值（**不算错**）；显式 `null` ⇒ `warn` + **视为缺失** |
 | 4 | ⚠️ **容器字段** | **块内不允许容器字段**（只放标量 + 定长向量/矩阵）⇒ **`io::IoOptions::format_coordinate_conventions`（`map`）天然进不了配置块** ⇒ 与 `V6.15` 处置**联动**（§9.3-C2）。**收敛（`C97`）**：该字段已按此**删除**（连同 `scene_coordinate_convention` 成对走） |
-| 5 | **保留键前缀** | `_asg_`（对齐 `extras.h:72` 的 `kExtrasKindsKey = "_asg_kinds"`）；**不写 `__type`** —— `X2` 的编译期名字表已保证"段名 ↔ 类型"在本构建内唯一 |
+| 5 | **保留键前缀** | `_asg_`（对齐 `extras.h` 的 `kExtrasKindsKey = "_asg_kinds"`）；**不写 `__type`** —— `X2` 的编译期名字表已保证"段名 ↔ 类型"在本构建内唯一 |
 
-**确定性**：键序**字典序** + `dtoa` 最短表示（`extras.h:21-23`）⇒ 判据 1 的"JSON 文本相等"**可直接做字节级断言**。
+**确定性**：键序**字典序** + `dtoa` 最短表示（`extras.h-23`）⇒ 判据 1 的"JSON 文本相等"**可直接做字节级断言**。
 ✅ **已落地（`C92`）**：`JsonOutput` 用 `std::map` 收集成员 ⇒ 字典序是**实现自带**的，**不依赖块的书写顺序**（同一块无论成员怎么排，产出文本逐字节相同）。
 
 ### 4.3 `find<T>` 的合并粒度（`C2` 细化：**逐键合并**）
@@ -266,7 +266,7 @@ template<typename T> concept SettingBlock = requires {
 | **主消费者 = Trackball** | ✅ **已接 6 项（`C93` + `C97`）**：3 个按钮掩码 + `zoom_scale` + `supports_throw` + **`zoom_min_distance_ratio`**（`TrackballSettings`，段名 `"trackball"`）；⬜ **12 个键位**（`KeySymbol`）待**枚举字符串化**（需 `to_string(KeySymbol)` 全套 ⇒ 独立小任务，见 §4.2 第 1 条） | 最典型的"消费者偏好" —— `backlog:314` 原话"手感常量**应外露**" |
 | **第二消费者 = `RenderEngine`（`C94`）** | ✅ **已接（`X6`）**：`WindowTraits::render_settings` 持 `ref_ptr<Settings>`，`RenderEngine::initialize*` **构造期**读 `"render"` 段（3 个键）；**空链 ⇒ 块内成员默认值**（1× / 自动 worker / 不限额度）⇒ 零扰动构造性 | `X6` 的落地物 —— 消掉"第二处真源"（"代码提供的默认值"只剩块内那一份）；⚠️ 只做**构造快照**，`apply_options` / `capture_options` 无消费者**暂不做** |
 | **顺带 `V6.12` ③** | ✅ **已落地（`C97`）**：**缩放下限护栏**（`zoom_min_distance_ratio`，默认 1% 参考距离；`0` = 关 = 严格 VSG 行为）—— 加即 **asg 扩展**（VSG 亦无） | 与 Trackball 同批 ⇒ **不额外开工**；④（指针捕获）跨平台未验证，**不并** |
-| **顺带 `V6.15`** | ✅ **已落地（`C97`）**：4 个孤儿字段**全删**（给不出消费者） | 纪律：**字段 = 有消费者才进**；⚠️ 两个坐标字段**成对**（`NoPreference` 语义 = **不施加变换**，非"未知"，`maths/transform.h:245-246`）；`maths::CoordinateConvention` / `transform()` **留着不动**（属 maths 域自用，不在本项范围） |
+| **顺带 `V6.15`** | ✅ **已落地（`C97`）**：4 个孤儿字段**全删**（给不出消费者） | 纪律：**字段 = 有消费者才进**；⚠️ 两个坐标字段**成对**（`NoPreference` 语义 = **不施加变换**，非"未知"，`maths/transform.h-246`）；`maths::CoordinateConvention` / `transform()` **留着不动**（属 maths 域自用，不在本项范围） |
 | **⚙️ `X1` io 改名 `IoOptions`** | ✅ **已落地（`C99`，2026-10-16）** —— 机械改名（§3.1）：代码 43 个文件 + 文档 12 个 | 与机制本体解耦 |
 | **不入链的参数（`WindowTraits` 其余字段）** | ✅ **判据已定、暂时不搬（2026-10-16）**：`native_window_handle` **机制上排除**（运行时指针，不可序列化）；`width` / `height` = 本次**实参**（多窗口 / 多离屏靶各异 ⇒ 进链即第二处真源）⇒ **不进**；`vsync` / `num_worker_threads` / `backend` = **候选**（当前各只有一处真源、无消费者；且键名进链即成对外契约）⇒ 回来条件见 `decisions/backlog.md`「2026-10-16」 | 入链判据 = 跨运行稳定 + 三层可供给 + **与实例无关** + 可 JSON 表达；⚠️ 键名即**对外契约**（§3.2 `X2` 风险）⇒ 无消费者不提前搬 |
 | **明确不做** | ❌ 胖基类 · ❌ 为每个功能建配置块类并注册进 `ObjectFactory` · ❌ 配置热重载（`D83` 同款） · ❌ "键不存在也静默通过"（§7 判据 4） · ❌ **`Application` 抽象**与**跨 DSO 配置分发**（§9.1） | — |
@@ -296,7 +296,7 @@ template<typename T> concept SettingBlock = requires {
 
 | # | 判据 | 形态 | 牙齿 |
 |---|---|---|---|
-| 1 | **JSON 往返** | 块 → JSON 文本 → 读回 ⇒ 与原文**字节级相等**；键序确定 | ⚠️ **必须补 must-differ 反向断言**：**两个不同块 / 删掉一个键 ⇒ 输出的 JSON 文本必须不同**。理由：`Object::compare` 对非 Asset 类**恒真**（`src/core/object.cpp:112`），单靠"相等"会**假通过** |
+| 1 | **JSON 往返** | 块 → JSON 文本 → 读回 ⇒ 与原文**字节级相等**；键序确定 | ⚠️ **必须补 must-differ 反向断言**：**两个不同块 / 删掉一个键 ⇒ 输出的 JSON 文本必须不同**。理由：`Object::compare` 对非 Asset 类**恒真**（`src/core/object.cpp`），单靠"相等"会**假通过** |
 | 2 | **优先级（链的深度）** | 四层各给**同一键的不同值** ⇒ 生效值必须**逐层压过**（`默认 < env < 文件 < CLI`）；再删掉上层 ⇒ 必须**回落到下层值**（不是回落默认） | 只有"一层时能读"的实现会**静默取默认值** ⇒ 判失败 |
 | 3 | **元断言（反证）** | 链只有一层且**不设任何值** ⇒ `find<T>()` 必须失败 / 回默认；**且**把"覆盖"写成"写入父层"时，父层值必须**不变**（`derive` 不污染） | 防判据 2 退化成恒真 |
 | 4 | **fail-closed** | **段名未知**（不在 `k_block_names`，§3.2）/ **段内键未知** / **类型不符** / **已知键写 `null`** ⇒ 必须 `warn` + **不生效**（**不静默**）；反向断言：故意拼错键 ⇒ 生效值**等于**不写该键 | 段名未知 = 名字表（`Configuration::add_from_text`）；段内未知键 = ✅ **`Settings::find<T>` 消费 `unconsumed_keys()`**（`C98`，§9.3-C7 收口）；`null` = `JsonInput`（**且不得**被误报为未知键，`C98` 修） |
@@ -358,7 +358,7 @@ template<typename T> concept SettingBlock = requires {
 | `rapidjson` 之所以是 **PUBLIC**，判据是「**公共头是否暴露 `rapidjson::*`**」（`extras.h` 的签名带 `rapidjson::Value`）—— **不是"落在哪个域"** | `src/CMakeLists.txt:197-199` |
 | **导出包层面与落域无关**：`find_dependency(RapidJSON CONFIG)` **已在包里**（且有"否则消费方 `LNK1104: 无法打开 RapidJSON.lib`"的实证注释） | `cmake/asg-config.cmake.in:14-20` |
 | 新增域的**实际成本** ≈ 源文件登记 + `include/asg/<域>/` + `src/<域>/`；`install(DIRECTORY include/ ...)` 与 `install(EXPORT)` **自动覆盖** | `src/CMakeLists.txt:369-395` |
-| `Input`/`Output` 的 **`HasReadWrite` 已支持"任意值类型 struct 的逐成员序列化"** ⇒ 块只需**成员** `read`/`write`，**不需要基类、不需要新抽象** | `io/input.h:45-55` + `:98-109` |
+| `Input`/`Output` 的 **`HasReadWrite` 已支持"任意值类型 struct 的逐成员序列化"** ⇒ 块只需**成员** `read`/`write`，**不需要基类、不需要新抽象** | `io/input.h-55` + `:98-109` |
 
 ⇒ **裁定**：
 
@@ -368,7 +368,7 @@ template<typename T> concept SettingBlock = requires {
 | **B3 块序列化形态** | **JSON 版 `Input`/`Output`**（属 io 域，与 ascii / binary **并列**） | ① 复用既有抽象 ⇒ **零新类型**（`AGENTS.md` §1.6）；② `io` 域**完全不需要认识 `Settings`** ⇒ 保 B2 的单向依赖；③ 块只需成员 `read`/`write`，由 `HasReadWrite` 自动分发；④ 顺带产出"JSON = 第三种格式"的可复用能力。✅ **已落地（`C92`）**：`io/json_input.h` + `io/json_output.h`，PIMPL 隐藏 `rapidjson` ⇒ 公共头敞口**未扩**；31 个纯虚通道全部实现（数值通道模板化归并 ⇒ 实际代码量远低于 31 份手写） |
 
 ⚠️ **如实记两笔 B3 的代价**：
-- 要**实现全部 31 个纯虚通道**（`Output` 16 / `Input` 15，`io/output.h:44-61` · `io/input.h:71-89`），其中**数值通道可模板化归并**；
+- 要**实现全部 31 个纯虚通道**（`Output` 16 / `Input` 15，`io/output.h-61` · `io/input.h-89`），其中**数值通道可模板化归并**；
 - 还要处理**对象引用 / 对象 ID / `ObjectFactory`** 语义（`write(const Object*)` / `read()`）—— **配置块根本没有对象图** ⇒ 这几条按 `warn + 不支持` 兜住（记为已知裁剪，并入 §9.3-C6 的范围）。
 - 工作量参照（**实测行数**）：`ascii_input.cpp` **191** + `ascii_output.cpp` **147**（一套 ≈ 338 行）；`binary_input.cpp` **103** + `binary_output.cpp` **81**（≈ 184 行）；`extras.cpp`（Metadata↔JSON 桥）**386** 行 ⇒ 估 **≈250~400 行**，⇒ `C2` 由 1.5 天订正为 **2~2.5 天**。
 
@@ -428,4 +428,4 @@ template<typename T> concept SettingBlock = requires {
 |---|---|---|---|
 | **P1** | **机制落域 × `rapidjson` 敞口** | **✅ 已做（2026-10-15）** | **原设定被推翻**：敞口由"公共头是否暴露 `rapidjson::*`"决定，**与落域无关**（`src/CMakeLists.txt:192-203`；`asg-config.cmake.in:14-20` 的 `find_dependency(RapidJSON)` 已存在）⇒ `B2` 改按**语义/分层**定；另确认 `HasReadWrite` 已支持"任意值类型 struct 逐成员序列化" ⇒ `B3` = JSON 版 `Input`/`Output`。详见 §9.3-B |
 | **P2** | `std::any` 跨 SHARED 库边界 | **不再需要** | `X3` 取候选 a（容器只存 JSON 文本，**零类型擦除**）；若将来后切到候选 b 再启用 |
-| **P3** | io 改名影响面（`ObjectFactory` 注册 key / `class_name()` / 已落盘产物） | **✅ 已做（2026-10-15）** | `\bOptions\b` 命中 **61 个文件**（代码 ≈ 15 头 + 15 源 + 6 测试/示例）；`class_name()` = `"asg::Options"`（`src/io/io_options.cpp:41`；改名后 = `"asg::IoOptions"`）；**仓内无含该类名的序列化资产** ⇒ **破坏面 = 0**（`C99` 已兑现）。详见 §3.1 |
+| **P3** | io 改名影响面（`ObjectFactory` 注册 key / `class_name()` / 已落盘产物） | **✅ 已做（2026-10-15）** | `\bOptions\b` 命中 **61 个文件**（代码 ≈ 15 头 + 15 源 + 6 测试/示例）；`class_name()` = `"asg::Options"`（`src/io/io_options.cpp`；改名后 = `"asg::IoOptions"`）；**仓内无含该类名的序列化资产** ⇒ **破坏面 = 0**（`C99` 已兑现）。详见 §3.1 |
