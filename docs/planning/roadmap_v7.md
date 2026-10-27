@@ -33,7 +33,7 @@
 
 | # | 项 | 现状 | 备注 |
 |---|---|---|---|
-| **V7.6** | **Sanitizers（ASAN / UBSAN / TSAN）** | ✅ **ASAN 已落地（2026-10-19，`C1`）**：`-DASG_SANITIZE=address` + 实测两坑（注解不匹配 / 运行时 DLL）；UBSAN/TSAN 需 clang（未配置） | `V6.3` 多线程 + 裸 DG 调用 ⇒ 价值最高的一类 |
+| **V7.6** | **Sanitizers（ASAN / UBSAN / TSAN）** | ✅ **ASAN 已落地（2026-10-19，`C1`）**：`-DASG_SANITIZE=address` + 实测两坑（注解不匹配 / 运行时 DLL）。**UBSAN**：接线已就绪（`CMakeLists.txt:74-77` 的 clang 分支），卡在**本机无 clang 工具链**（2026-10-27 实测）；估计半天~1 天、风险在 vcpkg 重编与预编译 DG 的 ABI 注解。**TSAN**：Windows + MSVC STL 组合下不可用，放弃，改用 stress 判据替代（详见 §F 第 7 条） |
 | **V7.7** | **glTF reader fuzzing** | ✅ **已落地（2026-10-19，`C2`）**：`asg_verification/gltf_fuzz`（便携变异驱动，300 次迭代门禁；2000 次实测无崩溃） | libFuzzer harness；解析不可信文件 |
 | **V7.8** | **静态分析 / profiler markers** | ✅ **静态分析已落地（2026-10-19，`C3`）**：`.clang-tidy` + `nodes` 域 0 warning；⏳ profiler markers 待做（触热路径 + 需 RenderDoc 验证） | clang-tidy（clang 旁路）+ Tracy/RenderDoc markers |
 | **V7.9** | README quickstart + 截图 | 缺 | 低成本；换机/交接有用 |
@@ -82,7 +82,7 @@
 | **4** | ~~**色调映射**~~ | ✅ **已完成（2026-10-27，V7.10）**：`render/tonemap.h`（ACES / Reinhard，纯函数 + 6 例单测）→ `RenderSettings` 三参数 → 帧级 16B cbuffer → PS 尾部；关闭档**逐位零扰动**（`reinhard w=1` 与关闭逐位相同，实测 max=0）；8 条门禁。详见 `decisions/backlog.md` 2026-10-22 条 | — | — |
 | **5** | ~~**V7.8 profiler markers**~~ | ✅ **已完成（2026-10-27）**：`RenderSettings::gpu_markers`（默认 false = 零开销）→ 帧内 `InsertDebugLabel`（`asg/prep`、`asg/shadow`、`asg/sky`）；判据 `gpu_markers_off/on/no_pixel_change`（开关**零像素影响** + 一次性日志证明路径真的执行）。⚠️ **RenderDoc 抓帧级验证待做**（本机未安装 RenderDoc，无法自动化） | — | — |
 | **6** | **V7.9 README quickstart** | 交付面 | 半天 | 不阻塞 |
-| **7** | **V7.6 UBSAN/TSAN** | 质量基建 | 1 天 | **被工具链阻塞**（需 clang） |
+| **7** | **V7.6 UBSAN/TSAN** | 质量基建 | 半天~1 天（**主要是排构建环境**） | ⛔ **被工具链阻塞**（本机无 clang，实测 `clang-cl/clang/clang++` 全部未安装）。**接线已就绪**：`CMakeLists.txt:50-79` 的 `else()` 分支就是给 clang 的（`-DASG_SANITIZE=address,undefined` 直接可用），MSVC 下是**故意** `FATAL_ERROR` 挡住。**风险点**：①vcpkg 依赖（Catch2/rapidjson/stb）是否需用 clang 重编；②Diligent 是**预编译 MSVC 产物**，`annotate_vector/string` 这类 ABI 注解可能重演 ASAN 当年的 `LNK2038`（928 处）；③`/utf-8`、`/permissive-` 等 MSVC 专有开关要按编译器分支。**建议**：延后到"要改并发/数学代码前后"再上（那时收益最大），且**只编 `asg_tests`**（不编 examples/verification）把构建面压到最小；**TSAN 直接放弃**（clang TSAN 不兼容 MSVC STL），改用 `gpu_upload_stress_*` / `mt_stress` 的"跑 100 次不失败"作替代判据 |
 
 **已明确不做 / 作废**：V7.4（DG GL patch，GL 统一后不需要）、V7.3 的 L4 与 HUD 清深度、AnimationManager 完整版（无消费者）、场景数据库（V8 候选）。
 
