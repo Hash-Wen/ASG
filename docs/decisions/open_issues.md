@@ -21,9 +21,9 @@
 |---|---|---|---|
 | 1 | **场景级材质合并**（`material_switches` 有数据支撑，优先级低于能力线） | `backlog.md` 2026-10-22 | 🟡 未排期 |
 | 2 | shader 路径收敛 **per-engine**（当前"太散"） | `backlog.md` 2026-10-19 | 🟡 已认可、未排期，估 ≈1.5h |
-| 3 | **分层 / 多 bin（渲染队列）+ 透明排序合并** | `backlog.md` 2026-10-19 A | 🟡 目标 V7 |
+| 3 | ~~**分层 / 多 bin（渲染队列）+ 透明排序合并**~~ | `roadmap_v7.md` V7.3 | ✅ **已收官（2026-10-22）**：`Group::set_render_bin` + 排序键 + `gpu_draw_order`/`gpu_bins_*` 门禁（本条此前误抄 `backlog.md` 2026-10-19 旧条目为"待做"，2026-10-27 核对更正） |
 | 4 | **场景数据库（OSGB 组织形式）** | `backlog.md` 2026-10-19 B | 🟡 V8 候选，评估页待出 |
-| 5 | **DG GL per-draw 缓存失效 bug**（先探针 → 本地小补丁 → thin fork/PR） | `backlog.md` 2026-10-17/19 | 🟡 V7 候选 |
+| 5 | ~~**DG GL per-draw 缓存失效 bug**~~ | `roadmap_v7.md` §F | ❌ **已作废**（GL 统一走 `ModernPath` 后不需要，`GlCompatPath` 已物理删除；本条此前误抄 `backlog.md` 旧条目，2026-10-27 核对更正） |
 | 6 | `DrawItem` 容量**即将填满**（240 B / 槽 256 B） | `backlog.md` 2026-10-20 | 🟡 有数据支撑，未动 |
 | 7 | 逐 draw 管线状态（剔除类）的**四端能力边界** | `backlog.md` 2026-09-12 | 🟡 未排期 |
 | 8 | 动态场景分级策略 | `backlog.md` 2026-09-09 | 🟡 备忘 |
