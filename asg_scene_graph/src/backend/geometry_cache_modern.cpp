@@ -290,7 +290,9 @@ GeometryCacheModern::VertexStage GeometryCacheModern::begin_interleaved(Geometry
     const auto* col_ptr = (col != nullptr && col->data_available())
         ? static_cast<const std::uint8_t*>(col->data_pointer())
         : nullptr;
-    const auto* nrm_ptr = (nrm != nullptr && nrm->data_available())
+    // ⚠️ 必须同时判 **count**：空数组（`value_count()==0`）的 `data_pointer()` 可能非空，
+    // 只判"可用"会让下游 `memcpy` **越界读垃圾法线** ⇒ 立方体棱边出现怪亮线、面间明暗不连续（实测）。
+    const auto* nrm_ptr = (nrm != nullptr && nrm->data_available() && nrm->value_count() > 0u)
         ? static_cast<const std::uint8_t*>(nrm->data_pointer())
         : nullptr;
     prep.position = static_cast<const std::uint8_t*>(pos->data_pointer());

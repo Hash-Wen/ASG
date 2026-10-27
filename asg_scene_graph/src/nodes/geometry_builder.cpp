@@ -54,8 +54,27 @@ ref_ptr<Geometry> create_box(const box& bb)
                                         16, 17, 18, 16, 18, 19,
                                         20, 21, 22, 20, 22, 23});
 
+    // 24 法线：**每面一个平坦法线**（与上面的顶点分组一一对应，顺序由顶点坐标推出）：
+    //   组1 y 全 = min ⇒ -Y ；组2 x 全 = max ⇒ +X ；组3 y 全 = max ⇒ +Y ；
+    //   组4 x 全 = min ⇒ -X ；组5 z 全 = min ⇒ -Z ；组6 z 全 = max ⇒ +Z。
+    // ⚠️ 以前这里**没有法线**：后端拿到空数组仍按"指针非空"去 `memcpy` ⇒ **越界读垃圾法线**，
+    //    表现为立方体棱边出现一条不属于任何面的亮线、面与面明暗不连续（用户实测反馈"看着奇怪"）。
+    const vec3 n_bottom(0.0f, -1.0f, 0.0f);
+    const vec3 n_right(1.0f, 0.0f, 0.0f);
+    const vec3 n_top(0.0f, 1.0f, 0.0f);
+    const vec3 n_left(-1.0f, 0.0f, 0.0f);
+    const vec3 n_near(0.0f, 0.0f, -1.0f);
+    const vec3 n_far(0.0f, 0.0f, 1.0f);
+    auto normals = Vec3Array::create({n_bottom, n_bottom, n_bottom, n_bottom,
+                                      n_right, n_right, n_right, n_right,
+                                      n_top, n_top, n_top, n_top,
+                                      n_left, n_left, n_left, n_left,
+                                      n_near, n_near, n_near, n_near,
+                                      n_far, n_far, n_far, n_far});
+
     auto geometry = Geometry::create();
     geometry->vertex_array = vertices;
+    geometry->normal_array = normals;
     geometry->tex_coord_array = texcoords;
     geometry->indices = indices;
     return geometry;

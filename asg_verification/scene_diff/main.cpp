@@ -896,6 +896,12 @@ SceneSetup build_shadow(float aspect)
     setup.extra_lights.push_back(light);
 
     setup.camera = make_orbit_camera(asg::vec3{0.0f, 0.5f, 0.0f}, 6.0f, aspect, &setup);
+    // TEMP（近距离复现用户截图）：`ASG_SHADOW_CLOSE=1` 把机位拉近到立方体前上方。
+    if (std::getenv("ASG_SHADOW_CLOSE") != nullptr)
+    {
+        setup.camera->set_look_at(asg::vec3{1.45f, 1.25f, 1.85f}, asg::vec3{0.0f, 0.5f, 0.0f},
+                                  asg::vec3{0.0f, 1.0f, 0.0f});
+    }
     return setup;
 }
 
