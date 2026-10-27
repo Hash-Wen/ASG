@@ -68,6 +68,12 @@ foreach(_f IN LISTS _docs)
         continue()
     elseif(_f STREQUAL "docs/planning/roadmap_v4.md")
         continue()
+    elseif(_f MATCHES "^docs/audit/")
+        # 一次性 VSG 迁移审计产物（2026-09-25 达成目的后归档），历史快照，引用随拆分/改名失效属预期。
+        continue()
+    elseif(_f MATCHES "^docs/reference/vsg_migration/")
+        # 迁移期映射表，迁移已完成后归档，同上一并豁免。
+        continue()
     endif()
     list(APPEND _files "${_f}")
 endforeach()

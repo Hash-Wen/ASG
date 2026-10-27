@@ -39,6 +39,12 @@ foreach(_f IN LISTS _docs)
         continue()
     elseif(_f STREQUAL "docs/planning/roadmap_v4.md")
         continue()
+    elseif(_f MATCHES "^docs/audit/")
+        # 一次性 VSG 迁移审计产物（已归档），同 check_doc_code_refs.cmake 口径。
+        continue()
+    elseif(_f MATCHES "^docs/reference/vsg_migration/")
+        # 迁移期映射表（已归档）。
+        continue()
     endif()
     list(APPEND _files "${_f}")
 endforeach()

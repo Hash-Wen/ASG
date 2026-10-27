@@ -32,22 +32,29 @@
 
 | 文档 | 状态 | 最后核对 | 触发更新条件 |
 |---|---|---|---|
-| `reference/shader_contract.md` | ⚠️ 待核对（对外 ABI 契约，18 处失效引用） | 待 P1 | 任何 shader 变量/布局改动 |
-| `decisions/backlog.md` | ⚠️ 待核对（11 处失效引用 + 已修条目未标） | 待 P1 | 每收口一个能力项 |
-| `planning/capability_plan.md` | ⚠️ 待核对（能力矩阵已变） | 待 P1 | 每收口一个能力项 |
-| `planning/shadows.md` | 🟡 已部分回写（§11/§12），§2/§5 行号待换 | 待 P1 | 阴影改动 |
-| `planning/gltf_roundtrip.md` | 🟡 已回写 R1~R4，§2 表行号待换 | 待 P1 | 往返改动 |
-| `planning/morph.md` | ⚠️ 过时（写"评估/待拍板"，实际已落地） | 待 P1 | — |
+| `reference/shader_contract.md` | ✅ 已修（P1a：引用改为现文件名） | 2026-10-27 | 任何 shader 变量/布局改动 |
+| `decisions/backlog.md` | ✅ 已修（P1a：失效引用清零） | 2026-10-27 | 每收口一个能力项 |
+| `planning/capability_plan.md` | 🟡 待核对（能力矩阵已变，未逐项重核） | 待 P2 | 每收口一个能力项 |
+| `planning/shadows.md` | ✅ 已修（P1a：§3 历史口径 + 引用更新） | 2026-10-27 | 阴影改动 |
+| `planning/gltf_roundtrip.md` | ✅ 已修（P1a：§2 表改为现文件名） | 2026-10-27 | 往返改动 |
+| `planning/morph.md` | ✅ 已修（P1a：状态改"已实现"+历史快照标注） | 2026-10-27 | — |
 | `planning/roadmap_v7.md` | ✅ 现行（本轮多轮回写） | 2026-10-27 | 每个里程碑 |
 | `planning/api_ergonomics.md` | ✅ 现行 | 2026-10-27 | API 改动 |
-| `planning/roadmap_v5.md` / `v6.md` | 归档候选（里程碑已收口） | — | — |
+| `planning/roadmap_v5.md` / `v6.md` | ✅ 历史（已收官，**保留**：被 ~30 处决策溯源引用） | — | — |
 | `planning/roadmap_v4.md` | 历史（已豁免） | — | — |
 
-## 归档候选清单（P2 处理）
+## 归档结果（P2，原地软归档）
 
-- `docs/audit/**`（12 份：core/nodes/state 的 mapping + todo_list + README）
-- `docs/reference/vsg_migration/**`（12 份：迁移期映射表）
-- `docs/planning/roadmap_v5.md`（已收口）、`roadmap_v6.md`（已收口）
+> 结论：**不移动文件** —— `roadmap_v5/v6` 被 ~30 处作为"决策出处"引用（`D98`/`D100`/`MD9`/`V5.x`），
+> 移动会断可追溯性；`audit/**`、`vsg_migration/**` 被 backlog/decisions 等 ~10 处引用，移动也会断链。
+> 故采用**原地软归档**：文件留在原位、头部加"已归档"标记、从两个检查脚本豁免（历史快照的失效引用属预期）。
+
+| 目录 | 处置 | 状态 |
+|---|---|---|
+| `docs/audit/**`（12 份） | 头部加"已归档"标记 + 检查豁免 | ✅ 已软归档 |
+| `docs/reference/vsg_migration/**`（12 份） | 同上 | ✅ 已软归档 |
+| `docs/planning/roadmap_v5.md` / `v6.md` | **不归档**（决策溯源），保留原状 | ✅ 保留 |
+| `docs/planning/roadmap_v4.md` | 维持已豁免 | ✅ |
 
 ## 遗留问题总表
 
