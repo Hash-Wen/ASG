@@ -1,20 +1,22 @@
 # ASG 路线图 v8：node 域对齐 × glTF 2.1 结构（候选清单，草案）
 
 > **立项**：2026-10-27（V7 收官后）。**性质**：候选清单，**未排期**。
-> **方向（用户拍板）**：node 域从**两个面**补齐 —— ① VSG 特有 node 还没对齐的（如 `PagedLOD`）；
-> ② glTF 2.1 新增结构还没实现的（如内置 `shapes`：box/sphere/…）。**两者必须融合**：
-> **每新增一个 asset，都得同时回答"它在 glTF 里怎么落"**。
+> **方向（用户拍板，三条主线）**：
+> ① node 域对齐 × glTF 2.1 结构 —— VSG 特有 node（如 `PagedLOD`）与 2.1 新增结构（如内置 `shapes`）
+>   两个面补齐，且**必须融合**（每新增一个 asset 都得同时回答"它在 glTF 里怎么落"）；
+> ② **顶层可用性审核（产品形态）** —— 顶层 Viewer 使用方式、自带 demo 示例、默认 Viewer 浏览工具。
 >
 > **口径不变**：机制给机制、不给策略（无消费者不补）；**评估 → 拍板 → 动手**；
 > 门禁 = 判据。上游依据：`nodes_todo_list.md`（草案）、`target_format_mapping.md` §11、
-> `backlog.md` 2026-10-19（分层/场景数据库）。
+> `backlog.md` 2026-10-19（分层/场景数据库）、`api_ergonomics.md`（顶层易用性）。
 
-## A. 两条主线（用户明确）
+## A. 三条主线（用户明确）
 
 | 面 | 内容 | 对应 glTF 2.1 落点（`target_format_mapping.md` §11） |
 |---|---|---|
 | **一 · VSG node 对齐** | `PagedLOD`、`Switch`/`CullGroup`/`CullNode`/`RegionOfInterest`、`LOD`、变换族（`Transform`/`AbsoluteTransform`/`CoordinateFrame`） | §11.1 External Assets、§11.9 `KHR_node_visibility`、LOD 无标准对应 |
 | **二 · glTF 2.1 结构实现** | 内置 `shapes`（box/sphere/capsule/cylinder/plane）、External Assets、`files` 打包 | §11.5 Shapes、§11.1/§11.2/§11.3 |
+| **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | 见 §B.5（与本表一/二同属 V8，独立评估） |
 
 ## B. 候选清单（按依赖分层，未排期）
 
@@ -53,6 +55,22 @@
 | 场景数据库（OSGB 组织形式）——与 L3 的 `PagedLOD`/分页 VFS **强相关**，评估页待出 | `roadmap_v7.md` §B.4、`backlog.md` 2026-10-19 |
 | V7 收尾 4 项（README quickstart / UBSAN·TSAN / glTF R5 / 托管 CI） | `roadmap_v7.md` §F |
 | glTF 2.1 材质 clearcoat/ior/specular | `target_format_mapping.md` §11.10、`state_todo_list.md` P2-2 |
+
+### B.5 顶层可用性审核（产品形态，主线三）
+
+> **定位**：把"高质量工程资产"补成"别人能跑起来的东西"。这是 V8 与以往里程碑最大的不同——
+> 不再只做能力，还要**审核"怎么用"**。触发依据：用户反馈"API 只属于能用、易用性差"，以及
+> "5 天日均 23 提交、内核变强但外部可用性三座山原封未动"的外部评审。
+
+| # | 审核项 | 现状（2026-10-27 实况） | 待评估 |
+|---|---|---|---|
+| U-1 | **顶层 Viewer 使用方式** | `viewer`（三角形/阴影 demo，M5）与 `model_viewer`（glTF 加载，D5）**两个二进制分裂**；`set_view` 两个重载（`view` / `camera+scene`）且**只有 View 能挂灯**；`asg::show` 已加（第一刀） | 收敛成**一条**"怎么看模型"的清晰路径；`set_view(camera, scene, lights)` 便捷重载 |
+| U-2 | **自带 demo 示例** | 5 个示例：checker_texture(96)、data_bridge_demo、instancing(437)、model_viewer(555)、viewer(226)；各自是"验收示例"而非"教程" | 定每个示例的**角色**（教程 / 功能演示 / 工具），删/并/补；对照 `api_ergonomics.md` §2 的 8 条摩擦点 |
+| U-3 | **默认 Viewer 浏览工具** | 无统一工具；`model_viewer` 最接近（`-m` / `<model.gltf>` / `-q` 四端对比），但定位是示例 | 是否升级/收敛出一个 **`asg-viewer`**（开任意 glTF + 内置场景 + 四端对比 + 阴影/动画/色调映射等开关），对标 DG `GLTFViewer` 的角色 |
+
+> ⚠️ **依赖约束**：主线三的 U-1/U-3 依赖"API 对照基准"（`api_ergonomics.md` §5 三步口径，
+> 用户拍板"要有对照再动"）。**审核可以先行**（产出"现状 + 差距 + 建议"的评估结论），
+> **动手改造要等对照数据**。
 
 ## C. 融合原则（**验收口径，写死**）
 
