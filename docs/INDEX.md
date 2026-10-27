@@ -58,4 +58,4 @@
 
 ## 遗留问题总表
 
-见 `docs/decisions/open_issues.md`（P_i 生成，含 TODO/FIXME/已知 bug/暂缓项）。
+见 `docs/decisions/open_issues.md`（✅ 已建立，2026-10-27）：真 bug / 待做能力项 / 工程卫生 / 已知非缺陷四类索引。
