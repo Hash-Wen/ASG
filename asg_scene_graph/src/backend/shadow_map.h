@@ -23,6 +23,7 @@
 #include "Graphics/GraphicsEngine/interface/TextureView.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace asg
 {
@@ -47,9 +48,12 @@ public:
     [[nodiscard]] Diligent::ITextureView* srv() const noexcept { return srv_; }
     [[nodiscard]] Diligent::IPipelineState* pso() const noexcept { return pso_.RawPtr(); }
     [[nodiscard]] Diligent::IShaderResourceBinding* srb() const noexcept { return srb_.RawPtr(); }
-    [[nodiscard]] Diligent::IBuffer* object_mvp_buffer() const noexcept
+    // **每个 draw item 一块独立常量缓冲**（64B）。为什么不用"大缓冲 + 逐 draw 偏移"：
+    // 实测 DG 的动态偏移在本路径上不按预期生效（第一个 draw 会沿用到上一帧最后一个偏移
+    // ⇒ 地板拿到立方体的矩阵 ⇒ 地板整片假阴影），改用"每项一块 buffer + `Set()`"后行为确定。
+    [[nodiscard]] Diligent::IBuffer* object_mvp(std::size_t index) const noexcept
     {
-        return mvp_buffer_.RawPtr();
+        return index < mvp_buffers_.size() ? mvp_buffers_[index].RawPtr() : nullptr;
     }
     // 第 i 个物体的 MVP 在缓冲里的字节偏移（配合 `SetBufferOffset` 使用）。
     [[nodiscard]] static std::uint32_t object_mvp_offset(std::uint32_t index) noexcept
@@ -91,7 +95,7 @@ private:
     Diligent::ITextureView* srv_ = nullptr;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb_;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> mvp_buffer_;
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>> mvp_buffers_; // 每 draw item 一块（64B）
     Diligent::RefCntAutoPtr<Diligent::IBuffer> matrix_buffer_; // 64B：光视图投影
     Diligent::RefCntAutoPtr<Diligent::IBuffer> params_buffer_; // 16B：texel / bias / enabled / debug
     Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;

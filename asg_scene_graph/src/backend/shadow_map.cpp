@@ -91,19 +91,8 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     dsv_ = texture_->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
     srv_ = texture_->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
 
-    // 逐物体 MVP 列表：每项一个 `mat4`（64B）。动态缓冲，按需增长到 `capacity_`。
-    capacity_ = 256; // 起步 256 个物体（16KB），不够再扩
-    BufferDesc bd;
-    bd.Name = "asg.shadow.object_mvp";
-    bd.Size = static_cast<Uint64>(capacity_) * k_shadow_mvp_bytes;
-    bd.Usage = USAGE_DYNAMIC;
-    bd.BindFlags = BIND_UNIFORM_BUFFER;
-    bd.CPUAccessFlags = CPU_ACCESS_WRITE;
-    device->CreateBuffer(bd, nullptr, &mvp_buffer_);
-    if (mvp_buffer_ == nullptr)
-    {
-        return false;
-    }
+    // 逐物体 MVP 缓冲**按需创建**（见 `update_object_mvp`）：每个 draw item 一块 64B 的
+    // DEFAULT 缓冲，用 `UpdateBuffer` 更新、用 `Set()` 绑定 —— 不用动态偏移（见头文件说明）。
 
     // 主 pass 采样用的两块帧级常量：矩阵 64B + 参数 16B（**分开建**，理由见头文件）。
     // 用 DEFAULT + UpdateBuffer 而不是 DYNAMIC + Map(DISCARD)：后者每帧换新分配，
@@ -188,15 +177,8 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
         return false;
     }
     pso_->CreateShaderResourceBinding(&srb_, true);
-    if (srb_ != nullptr)
-    {
-        if (auto* var = srb_->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
-        {
-            // range 恒定一个 mat4 ⇒ 之后逐 draw 只改 offset（满足 DG 的
-            // "offset + range ≤ buffer size" 与 "range 全程一致" 两条约束）。
-            var->SetBufferRange(mvp_buffer_, 0, k_shadow_mvp_bytes);
-        }
-    }
+    // `ObjectMvp` 的绑定发生在**每帧更新逐物体缓冲之后**（见 `update_object_mvp`）：
+    // 每项一块 buffer，逐 draw 用 `Set()` 换指针，不依赖动态偏移。
     return valid();
 }
 
@@ -333,53 +315,36 @@ bool ShadowMap::read_depth(IDeviceContext* context, std::vector<float>& out)
 
 void ShadowMap::update_object_mvp(IDeviceContext* context, const float* mvps, std::uint32_t count)
 {
-    if (context == nullptr || mvp_buffer_ == nullptr || mvps == nullptr || count == 0u)
+    if (context == nullptr || mvp_buffer_device_ == nullptr || mvps == nullptr || count == 0u)
     {
         return;
-    }
-    // 容量不足就重建（数量多于上一帧）。
-    if (count > capacity_)
-    {
-        capacity_ = count * 2;
-        mvp_buffer_.Release();
-        BufferDesc bd;
-        bd.Name = "asg.shadow.object_mvp";
-        bd.Size = static_cast<Uint64>(capacity_) * k_shadow_mvp_bytes;
-        bd.Usage = USAGE_DYNAMIC;
-        bd.BindFlags = BIND_UNIFORM_BUFFER;
-        bd.CPUAccessFlags = CPU_ACCESS_WRITE;
-        auto* device = mvp_buffer_device_;
-        if (device == nullptr)
-        {
-            capacity_ = 0;
-            return;
-        }
-        device->CreateBuffer(bd, nullptr, &mvp_buffer_);
-        if (mvp_buffer_ == nullptr)
-        {
-            capacity_ = 0;
-            return;
-        }
-        if (auto* var = srb_->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
-        {
-            var->SetBufferRange(mvp_buffer_, 0, k_shadow_mvp_bytes);
-        }
     }
 
-    void* mapped = nullptr;
-    context->MapBuffer(mvp_buffer_, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-    if (mapped == nullptr)
+    // 每项一块 64B 的 DEFAULT 缓冲（首次按需创建，之后只 `UpdateBuffer`）。
+    // 为什么不用"大缓冲 + 逐 draw 动态偏移"：实测偏移在本路径上不按预期生效
+    //（第一个 draw 沿用上一帧最后一个偏移 ⇒ 地板拿到立方体的矩阵 ⇒ 地板整片假阴影）。
+    while (mvp_buffers_.size() < count)
     {
-        return;
+        BufferDesc bd;
+        bd.Name = "asg.shadow.object_mvp";
+        bd.Size = 64u;
+        bd.Usage = USAGE_DEFAULT;
+        bd.BindFlags = BIND_UNIFORM_BUFFER;
+        RefCntAutoPtr<IBuffer> buffer;
+        mvp_buffer_device_->CreateBuffer(bd, nullptr, &buffer);
+        if (buffer == nullptr)
+        {
+            return;
+        }
+        mvp_buffers_.push_back(std::move(buffer));
     }
-    // 源是**紧凑**的 16 float/物体（64B）；目标是**按 256B 步长**的槽（D3D11 偏移对齐要求）。
+
     const auto* src = reinterpret_cast<const std::uint8_t*>(mvps);
-    auto* dst = static_cast<std::uint8_t*>(mapped);
     for (std::uint32_t i = 0; i < count; ++i)
     {
-        std::memcpy(dst + static_cast<std::size_t>(i) * k_shadow_mvp_bytes, src + i * 64u, 64u);
+        context->UpdateBuffer(mvp_buffers_[i], 0, 64u, src + static_cast<std::size_t>(i) * 64u,
+                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     }
-    context->UnmapBuffer(mvp_buffer_, MAP_WRITE);
 }
 
 } // namespace backend

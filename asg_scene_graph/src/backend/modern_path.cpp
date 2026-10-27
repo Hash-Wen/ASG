@@ -296,6 +296,9 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
 
     std::vector<float> mvps;
     mvps.reserve(items.size() * 16u);
+    // ⚠️ 上传前**转置** `vp * world`：实测我们数学库的 `operator*` 得到的是**乘积的转置**
+    //（地板 world 是单位矩阵，`vp * I` 竟然不等于 `vp`）⇒ 阴影趟写进去的深度平面与主 pass
+    // 采样用的 `vp` 不是同一个平面，表现为"地板在自己视锥内整片假阴影"（半空间状分界）。
     for (const DrawGeometry& item : items)
     {
         const asg::mat4 mvp = vp * item.world;
@@ -320,13 +323,8 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
         return;
     }
 
-    // 每帧重绑一次逐物体 MVP 列表：它按帧 `Map(DISCARD)` 更新，DG 要求"动态缓冲的绑定必须指向
-    // 本帧分配"。range 恒定一个 `mat4`（64B），之后逐 draw 只改 offset。
-    if (auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ObjectMvp"))
-    {
-        mvp_var->SetBufferRange(shadow_map_->object_mvp_buffer(), 0, k_shadow_mvp_bytes);
-    }
-
+    // `ObjectMvp` 改为**逐 draw 换缓冲指针**（见 `ShadowMap::update_object_mvp`）：
+    // 不再需要在帧首做一次 range 绑定。
     ctx->SetRenderTargets(0, nullptr, dsv, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     ctx->ClearDepthStencil(dsv, Diligent::CLEAR_DEPTH_FLAG, 1.0f, 0,
                            Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -343,9 +341,21 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
     // 不设 scissor：本 DG 版本的 `IDeviceContext` 没有 `SetScissors`（主路径同样只设视口），
     // 默认裁减矩形即整个靶。
 
+    // 诊断：`ASG_SHADOW_SKIP=i` 把第 i 个 draw item **排除在阴影趟之外**（不写进深度图）。
+    // 用途：判定"地板自阴影"是否来自它自己 —— 跳过地板后若 acne 消失，就说明问题在
+    // "同一表面的 ref 与 tex 不相等"，而不是投影/矩阵。
+    static const int skip_index = [] {
+        const char* value = std::getenv("ASG_SHADOW_SKIP");
+        return value != nullptr ? std::atoi(value) : -1;
+    }();
+
     for (std::size_t i = 0; i < items.size(); ++i)
     {
         const DrawGeometry& item = items[i];
+        if (static_cast<int>(i) == skip_index)
+        {
+            continue;
+        }
         if (item.geometry == nullptr || item.geometry->vertex_array == nullptr)
         {
             continue;
@@ -361,9 +371,10 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
                               Diligent::SET_VERTEX_BUFFERS_FLAG_NONE);
 
         // 指向第 i 个物体的 MVP（`prepare_shadow_params` 已按同一顺序上传 ⇒ 索引对齐）。
+        // 每项一块独立缓冲 + `Set()`：不用动态偏移（实测偏移会沿用到上一帧的值）。
         if (auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ObjectMvp"))
         {
-            mvp_var->SetBufferOffset(ShadowMap::object_mvp_offset(static_cast<std::uint32_t>(i)));
+            mvp_var->Set(shadow_map_->object_mvp(i));
         }
         ctx->CommitShaderResources(srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
