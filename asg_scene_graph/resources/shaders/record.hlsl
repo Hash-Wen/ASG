@@ -426,6 +426,8 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         // 只用比较采样器（GL 的 sampler2DShadow 不支持 SampleLevel）：
         //   R = 生产路径的 PCF 结果      G = 单点 cmp(uv, ref)      B = cmp(uv, 0.5)（判别 tex 是否 ≥ 0.5）
         const float ref_depth = ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y;
+        // 三点读数（只用比较采样器 —— GL 的 sampler2DShadow 不支持 SampleLevel）：
+        //   R = 生产路径的 PCF      G = 单点 cmp(uv, ref)      B = cmp(uv, 0.5)
         const float factor = asg_shadow_factor(ps_input.world, nrm);
         const float single = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth);
         const float half_probe = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, 0.5);
