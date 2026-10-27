@@ -107,6 +107,11 @@ struct ASG_API RenderSettings
     // ⚠️ `white_point = 1` 时扩展式退化为**恒等**（等价关闭）；`→ ∞` 才是经典 Reinhard。
     float white_point = 3.0f;
 
+    // v7 `V7.8` **GPU 调试标记**（profiler markers）：开启后在帧内关键段落插
+    // `InsertDebugLabel`（RenderDoc/NSight 里显示为事件名）。
+    // 默认 `false` = 一次调用都不发（零开销，且不会有"标签点"污染商业驱动的命令流）。
+    bool gpu_markers = false;
+
     // 配置块的编解码（`HasReadWrite` 自动分发；定义在 `src/state/render_settings.cpp`）。
     // ⚠️ 键缺失 = 保持成员现值（`Input::read` 先 match 再读，值约定 §4.2 第 3 条）⇒ 直接以
     //    成员作入参即天然实现"缺失 = 保持块内默认值"。

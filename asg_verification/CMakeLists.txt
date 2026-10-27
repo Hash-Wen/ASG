@@ -914,6 +914,29 @@ if(BUILD_TESTING)
              COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk,gl --views 1
                      --shadow-map 1024 --out ${_scene_diff_out}/shadow-gl)
 
+    # **GPU 调试标记**（v7 `V7.8` profiler markers）两条判据：
+    #   ① 开关必须**零像素影响**（markers 只是命令流里的标签，不该改画面）；
+    #   ② 开启时**确实发出了标签** —— 用一次性日志做 `PASS_REGULAR_EXPRESSION`
+    #      （本机无 RenderDoc，这是"能不能自动化验证"的替代：路径没执行到就会红）。
+    add_test(NAME gpu_markers_off
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk --views 1
+                     --shadow-map 1024 --out ${_scene_diff_out}/markers-off)
+    add_test(NAME gpu_markers_on
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk --views 1
+                     --shadow-map 1024 --gpu-markers --out ${_scene_diff_out}/markers-on)
+    set_tests_properties(gpu_markers_on PROPERTIES
+                         PASS_REGULAR_EXPRESSION "GPU debug labels enabled")
+    add_test(NAME gpu_markers_no_pixel_change
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/markers-off/shadow_vk.png
+                     -B ${_scene_diff_out}/markers-on/shadow_vk.png
+                     -MaxDiff 0)
+    set_tests_properties(gpu_markers_off gpu_markers_on PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_markers_no_pixel_change PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_markers_off;gpu_markers_on")
+
     # **换环境生效性**（`MaterialKey` 含三张 IBL SRV 的判据；见 `decisions/backlog.md` 2026-10-22）。
     # 判据设计：用 `--scene toycar`（天空不可见）⇒ 两次渲染的差异**只能来自材质 IBL**；
     # 若 `MaterialKey` 漏了 IBL SRV，材质的 SRB 复用旧纹理 ⇒ 两张图**逐位相同**。

@@ -37,6 +37,11 @@ void RenderSettings::read(Input& input)
     input.read("tone_map", tone_map);
     input.read("exposure", exposure);
     input.read("white_point", white_point);
+
+    // v7 `V7.8` GPU 调试标记（同上：bool 用 int8 承载）。
+    std::int8_t gpu_markers_flag = gpu_markers ? 1 : 0;
+    input.read("gpu_markers", gpu_markers_flag);
+    gpu_markers = gpu_markers_flag != 0;
 }
 
 void RenderSettings::write(Output& output) const
@@ -55,6 +60,8 @@ void RenderSettings::write(Output& output) const
     output.write("tone_map", tone_map);
     output.write("exposure", exposure);
     output.write("white_point", white_point);
+
+    output.write_value<std::int8_t>("gpu_markers", gpu_markers ? 1 : 0);
 }
 
 } // namespace asg

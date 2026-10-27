@@ -158,6 +158,9 @@ private:
     std::uint32_t tone_map_ = 0;
     float exposure_ = 1.0f;
     float white_point_ = 3.0f;
+
+    // v7 `V7.8`：GPU 调试标记（`RenderSettings::gpu_markers`；默认 false = 一次调用都不发）。
+    bool gpu_markers_ = false;
     // 逐几何的**局部包围半径**（首次按顶点数组算 AABB，之后复用）。
     // 只用世界平移估半径会让"所有物体都堆在原点"的小模型退化成 0 ⇒ 阴影图全白。
     std::map<const Geometry*, float> shadow_geometry_radius_;

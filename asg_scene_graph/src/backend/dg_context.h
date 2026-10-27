@@ -122,8 +122,12 @@ struct DgContext
     // v7 `V7.10`：色调映射（`RenderSettings::{tone_map, exposure, white_point}`；
     // `tone_map = 0` = 关闭 = 现状，PS 里逐位原样返回）。
     std::uint32_t tone_map = 0;
+
     float exposure = 1.0f;
     float white_point = 3.0f;
+
+    // v7 `V7.8`：GPU 调试标记开关（`RenderSettings::gpu_markers`；默认 false = 零开销）。
+    bool gpu_markers = false;
 
     // v7 `V7.2`：**GPU 剔除**（`RenderSettings::gpu_cull`；`false` = 关闭 = 现状）。
     // 值类型（同 `upload_budget_per_frame`）—— 引擎初始化时定死，路径构造时抄一份自己的成员。

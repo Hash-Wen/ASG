@@ -80,7 +80,7 @@
 | **2** | ~~**阴影**（D105，v6 遗留）~~ | ✅ **已完成（2026-10-27）**：四端可用（VK/D3D11/D3D12 逐像素一致；GL 阈值档以"手写比较"绕开 DG 的 `SampleCmp` 路径）+ 6 条门禁（含 GL 跨端、元断言）+ `viewer --scene shadow` 交互场景。详见 `planning/shadows.md` §11/§12 | — | — |
 | **3** | **glTF 往返**（planning/gltf_roundtrip.md，R1~R5） | 对称性债务 | R1~R4 ≈ 3~5 天 | 不阻塞 |
 | **4** | ~~**色调映射**~~ | ✅ **已完成（2026-10-27，V7.10）**：`render/tonemap.h`（ACES / Reinhard，纯函数 + 6 例单测）→ `RenderSettings` 三参数 → 帧级 16B cbuffer → PS 尾部；关闭档**逐位零扰动**（`reinhard w=1` 与关闭逐位相同，实测 max=0）；8 条门禁。详见 `decisions/backlog.md` 2026-10-22 条 | — | — |
-| **5** | **V7.8 profiler markers** | 质量基建尾项 | 半天 | 需 RenderDoc 验证 |
+| **5** | ~~**V7.8 profiler markers**~~ | ✅ **已完成（2026-10-27）**：`RenderSettings::gpu_markers`（默认 false = 零开销）→ 帧内 `InsertDebugLabel`（`asg/prep`、`asg/shadow`、`asg/sky`）；判据 `gpu_markers_off/on/no_pixel_change`（开关**零像素影响** + 一次性日志证明路径真的执行）。⚠️ **RenderDoc 抓帧级验证待做**（本机未安装 RenderDoc，无法自动化） | — | — |
 | **6** | **V7.9 README quickstart** | 交付面 | 半天 | 不阻塞 |
 | **7** | **V7.6 UBSAN/TSAN** | 质量基建 | 1 天 | **被工具链阻塞**（需 clang） |
 

@@ -254,6 +254,7 @@ struct RenderEngine::Impl
 
     // v7 `V7.10` 色调映射（0 = 关闭）。下发时机同上。
     std::uint32_t tone_map_ = 0;
+    bool gpu_markers_ = false; // v7 `V7.8`：GPU 调试标记（`RenderSettings::gpu_markers`）
     float exposure_ = 1.0f;
     float white_point_ = 3.0f;
 
@@ -700,6 +701,7 @@ struct RenderEngine::Impl
         dg_context.shadow_map_size = shadow_map_size_;
         // v7 `V7.10`：色调映射（同 `gpu_cull` 的下发时机：initialize* 早于 create_*）。
         dg_context.tone_map = tone_map_;
+        dg_context.gpu_markers = gpu_markers_;
         dg_context.exposure = exposure_;
         dg_context.white_point = white_point_;
         dg_context.bench = bench_;
@@ -804,6 +806,7 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     impl_->gpu_cull_ = settings_block.gpu_cull;
     impl_->shadow_map_size_ = settings_block.shadow_map_size;
     impl_->tone_map_ = settings_block.tone_map;
+    impl_->gpu_markers_ = settings_block.gpu_markers;
     impl_->exposure_ = settings_block.exposure;
     impl_->white_point_ = settings_block.white_point;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。
@@ -933,6 +936,7 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     impl_->gpu_cull_ = settings_block.gpu_cull;
     impl_->shadow_map_size_ = settings_block.shadow_map_size;
     impl_->tone_map_ = settings_block.tone_map;
+    impl_->gpu_markers_ = settings_block.gpu_markers;
     impl_->exposure_ = settings_block.exposure;
     impl_->white_point_ = settings_block.white_point;
     // v7 `C20`：bench 统计 + DG INFO 提级（同属引擎级开关，同一条链路下发）。

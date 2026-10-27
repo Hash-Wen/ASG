@@ -147,6 +147,9 @@ struct Options
 
     // v7 `V7.10` 色调映射：0 = 关闭（默认）／1 = ACES／2 = Reinhard；曝光与白点同下。
     uint32_t tone_map = 0;
+
+    // v7 `V7.8`：`--gpu-markers` ⇒ `RenderSettings::gpu_markers`（帧内插 `InsertDebugLabel`）。
+    bool gpu_markers = false;
     float exposure = 1.0f;
     float white_point = 3.0f;
     // v7 `C27`：`--scene two_quad` 专用 —— 强制**单面**材质，用于验证"后端是否真的按 PSO 剔除背面"。
@@ -365,6 +368,12 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
             asg::error("[scene_diff] --tonemap 只接受 off|aces|reinhard（got '{}'）", *value);
             return false;
         }
+    }
+    if (command_line.has({"--gpu-markers"}))
+    {
+        // Profiler markers：在 RenderDoc / Nsight 的事件流里插入 sg/prep/sg/shadow/sg/sky。
+        // ⚠️ 默认关闭 = 一次调用都不发（零开销，也不污染驱动的命令流）。
+        opts.gpu_markers = true;
     }
     if (const auto value = command_line.value({"--exposure"}))
     {
@@ -2788,7 +2797,8 @@ int main(int argc, char* argv[])
                                                  .gpu_cull = opts.gpu_cull,
                                                  .tone_map = opts.tone_map,
                                                  .exposure = opts.exposure,
-                                                 .white_point = opts.white_point});
+                                                 .white_point = opts.white_point,
+                                                 .gpu_markers = opts.gpu_markers});
         if (!engine_holder->initialize_offscreen(opts.width, opts.height, gl_handle,
                                                  static_cast<uint32_t>(opts.worker_threads), render_settings))
         {

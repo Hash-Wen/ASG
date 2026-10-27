@@ -60,7 +60,8 @@ ModernPath::ModernPath(const DgContext& dg_context) :
     shadow_map_size_(dg_context.shadow_map_size),
     tone_map_(dg_context.tone_map),
     exposure_(dg_context.exposure),
-    white_point_(dg_context.white_point)
+    white_point_(dg_context.white_point),
+    gpu_markers_(dg_context.gpu_markers)
 {
     bench_ = dg_context.bench; // v7 `C20`：原 `ASG_BENCH` 环境变量 ⇒ `RenderSettings::bench`
     bench_label_ = dg_context.backend_name != nullptr ? dg_context.backend_name : "";
@@ -437,6 +438,27 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
         return false;
     }
 
+    // v7 `V7.8` **GPU 调试标记**（profiler markers）：在帧内关键段插 `InsertDebugLabel`，
+    // RenderDoc / Nsight 抓帧时这些名字会出现在事件流里（定位"这一帧的阴影趟到底跑没跑"）。
+    // 默认关闭 ⇒ 一次调用都不发（零开销）。DG 这版只提供**点标记**，没有 begin/end 作用域，
+    // 故用"段名前缀"表达归属（`asg/prep`、`asg/shadow` …）。
+    const auto marker = [this, ctx = input.context](const char* label) {
+        if (!gpu_markers_ || ctx == nullptr)
+        {
+            return;
+        }
+        ctx->InsertDebugLabel(label);
+        // 一次性证据（本机没有 RenderDoc 时的**可自动化**替代）：证明这条路径真的执行到了。
+        // 门禁用它做 `PASS_REGULAR_EXPRESSION`，否则"开了 markers 但一个标签都没发"会被静默放过。
+        static bool announced = false;
+        if (!announced)
+        {
+            announced = true;
+            asg::info("[markers][{}] GPU debug labels enabled (asg/prep, asg/shadow, asg/sky)",
+                      bench_label_);
+        }
+    };
+
     // IBL 环境来源（v5 G3）：环境图挂在 `AmbientLight` 上（`state/light.h`）⇒ 只能在**有 view 时**取。
     // `bake_if_changed` 内建变更检测：同一张图只做一次指针比较（每帧调用零成本），**只有换图才重烘**。
     {
@@ -496,6 +518,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     // ⚠️ 必须在 SetViewports 之后（全屏三角形由 NDC 经视口映射到屏幕）。
     // ⚠️ `view_proj` 是**帧粒度**的 projection × view（`FrameInput` 已算好）——内部求逆写 SkyParams，
     //    背景因此跟随相机。
+    marker("asg/sky");
     pipeline_->draw_sky(input.context, input.view_proj, ibl_cache_->environment_srv());
 
     Rect scissor;
@@ -777,6 +800,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
     prepare_gpu_cull(items, input.view_proj);
 
     // v7 `V7.5` 阶段 1f：蒙皮 —— 收集关节世界矩阵 → 算蒙皮矩阵 → 上传 SSBO（立即 context）。
+    marker("asg/prep");
     prepare_skinning(view, items);
 
     // v7 `V7.10` 色调映射参数（帧级 16B；`tone_map_ == 0` 时 PS 逐位原样返回 ⇒ 零扰动）。
@@ -845,6 +869,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
             // 表现为"整片落在阴影里"，只能靠把 bias 调到 ~10 个纹素才勉强不黑（实测）。
             if (k_shadow_pass_enabled && shadow_map_size_ > 0 && shadow_map_->valid())
             {
+                marker("asg/shadow");
                 record_shadow_pass(input.context, *input.draw_items);
                 // 阴影趟内部切到 depth-only 靶并解绑，这里**必须切回主靶**：
                 // 否则后续主 pass 的 draw 会落在"没有 render pass"的状态（Vulkan 断言）。
