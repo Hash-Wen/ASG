@@ -11,12 +11,14 @@
 
 #include "asg_psinput.hlsli" // 现代端实现（含 emissive；无 slice）
 
-float4 main(in AsgPSInput ps_input) : SV_Target
+float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV_Target
 {
     AsgFragmentIn f;
     f.uv        = ps_input.uv;
     f.color     = ps_input.color;
-    f.normal_ws = ps_input.normal;
+    // v7 双面材质：背面把法线翻向观察者（与内置 PS 同一条语义）。
+    // ⚠️ 必须与 record.hlsl 同式，否则 T1「复刻内置」的逐位对拍会红（实测）。
+    f.normal_ws = is_front_face ? ps_input.normal : -ps_input.normal;
     f.world_pos = ps_input.world;
     f.emissive  = ps_input.emissive;
     f.params    = ps_input.params;

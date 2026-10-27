@@ -10,12 +10,13 @@
 
 #include "asg_psinput.hlsli" // GL 平台展开为 asg_psinput_gl.hlsli（含 slice/emissive_slice）
 
-float4 main(in AsgPSInput ps_input) : SV_Target
+float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV_Target
 {
     AsgFragmentIn f;
     f.uv         = ps_input.uv;
     f.color      = ps_input.color;
-    f.normal_ws  = ps_input.normal;
+    // v7 双面材质：背面把法线翻向观察者（与内置 PS 同一条语义）。
+    f.normal_ws  = is_front_face ? ps_input.normal : -ps_input.normal;
     f.world_pos  = ps_input.world;
     f.emissive   = ps_input.emissive;
     f.asg_slices = float3(ps_input.slice, ps_input.emissive_slice, ps_input.mr_slice);

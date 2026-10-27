@@ -236,7 +236,7 @@ cbuffer LightArray
 //     final    = 环境(近似) + 直接光[(kD·albedo + spec)·NdotL·light] + emissive
 //   ⚠️ 本式与 T1 ABI（`asg_abi.hlsli` 的 `asg_pbr`）**必须逐式一致**——"T1 复刻内置"靠
 //      逐位对拍判定；改这里必须同步改 ABI 实现与 `user/t1_replica.hlsl`。
-float4 ps_main(in AsgPSInput ps_input) : SV_Target
+float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV_Target
 {
     // v6 批次 1（半透明 · MASK 档）：取**完整 RGBA** 采样（下面仍只取 .rgb ⇒ 既有算式逐字不变），
     // 再按 MASK 判据二值裁剪。glTF 语义：alpha = 主色贴图 .a × 主色系数 .a（系数由 VS 经
@@ -257,7 +257,14 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     // ⚠️ 与 T1 ABI（`asg_abi.hlsli::asg_pbr`，直接用 `f.normal_ws`）的**逐式一致**仅在"无法线贴图"
     //    时成立 —— T1 不暴露法线贴图（决策 N4 / D82）⇒ 带法线贴图的资产只在内置材质下生效，
     //    这也是 `scene_diff --scene t1mr` 在构建期**中性化法线贴图**的原因（同遮蔽的处理）。
-    const float3 geo_normal = normalize(ps_input.normal);
+    // v7 双面材质（`double_sided`）：**背面把法线翻向观察者**。
+    // 为什么需要：单面材质背面被剔除，PS 永远看不到 ⇒ 这里对它们无影响；
+    // 而双面材质（如判据场景的地板）若不做翻转，正反两面会**共用同一个法线**，
+    // 于是"从下方看被上方照亮的板子"仍然吃到直射光 ⇒ 底面也会显出影子（物理上不该有）。
+    // 翻转后 `n_dot_l < 0` ⇒ 只剩环境光 ⇒ 底面暗、无影子，符合直觉（同 three.js / glTF 双面语义）。
+    // ⚠️ 必须在调用 `asg_pbr`（T1 ABI）之前完成，否则两侧逐位一致性无从谈起。
+    const float3 raw_normal = normalize(ps_input.normal);
+    const float3 geo_normal = is_front_face ? raw_normal : -raw_normal;
     const float3 tangent_normal = g_normal_tex.Sample(g_normal_sampler, ps_input.uv).xyz * 2.0 - 1.0;
     const float3 nrm = asg_normal_map(geo_normal, ps_input.world, ps_input.uv, tangent_normal,
                                       ps_input.normal_params);
