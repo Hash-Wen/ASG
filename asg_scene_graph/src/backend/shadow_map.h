@@ -82,7 +82,10 @@ public:
     [[nodiscard]] Diligent::IBuffer* frame_params() const noexcept { return params_buffer_.RawPtr(); }
     [[nodiscard]] Diligent::ISampler* comparison_sampler() const noexcept { return cmp_sampler_.RawPtr(); }
 
-    void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj);
+    // `world_extent` = 正交视锥的世界宽度（2×半径）：PS 用它把**纹素尺寸**换算成世界单位，
+    // 从而给出"按纹素缩放的法线偏移"（纯常量 bias 在掠射角压不住自阴影）。
+    void update_frame_params(Diligent::IDeviceContext* context, const float* light_view_proj,
+                             float world_extent);
 
     // 把阴影图**显式**转到 `SHADER_RESOURCE`（主 pass 采样前调用）。
     // 为什么必须显式：这张纹理同时是 DSV 与 SRV，若依赖"Commit 时自动转换"，

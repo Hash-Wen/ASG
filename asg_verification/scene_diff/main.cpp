@@ -872,7 +872,14 @@ SceneSetup build_shadow(float aspect)
 
     // 悬空遮挡片：半宽 0.5，抬到 y = 1.0 ⇒ 影子落在地板中央（光斜射 ⇒ 影子略偏移）
     auto occluder = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}));
-    occluder->add_child(make_shadow_quad(0.5f, asg::vec3{0.9f, 0.3f, 0.3f}));
+    // 用**立方体**而不是平面片：立方体有"侧面对光掠射"的情形，
+    // 正好能抓"自身接受自身阴影（acne）"这一类问题（用户肉眼在 viewer 里就是看到这个）。
+    auto box = asg::create_box();
+    auto box_material = asg::Material::create();
+    box_material->base_color_factor = asg::vec4{0.90f, 0.45f, 0.30f, 1.0f};
+    box_material->metallic_factor = 0.0f;
+    box->material = box_material;
+    occluder->add_child(box);
     root->add_child(occluder);
 
     SceneSetup setup;

@@ -1,5 +1,7 @@
 #include "shadow_map.h"
 
+#include <asg/io/logger.h> // `asg::info`（调试日志）
+
 #include "Graphics/GraphicsEngine/interface/DeviceContext.h"
 #include "Graphics/GraphicsEngine/interface/Shader.h"
 
@@ -182,7 +184,8 @@ bool ShadowMap::initialize(IRenderDevice* device, std::uint32_t size)
     return valid();
 }
 
-void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_view_proj)
+void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_view_proj,
+                                    float world_extent)
 {
     if (context == nullptr || matrix_buffer_ == nullptr || params_buffer_ == nullptr
         || light_view_proj == nullptr)
@@ -237,10 +240,34 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
         }
     }
     // 实验：强制恒等换算（验证"ref 约等于真实深度的一半"是否来自这里）。
+    // GL 的 NDC z ∈ [-1,1]（深度缓冲存 (z+1)/2），其它后端是 [0,1] ⇒ 采样侧要把 ref 换算。
+    // ⚠️ 之前排障时这里被临时写成恒等，**忘了恢复** ⇒ GL 端影子几乎消失（实测：只剩一层浅灰）。
+    const bool is_gl = mvp_buffer_device_ != nullptr
+                       && mvp_buffer_device_->GetDeviceInfo().IsGLDevice();
+    // CPU 对账证明：**GL 读回的深度值就等于我们算的 ndc_z**（0.5674 vs 0.5672），
+    // 即 DG 在 GL 上已经把投影的 z 折成 [0,1] ⇒ 采样侧**做恒等换算**即可。
+    // （之前按"GL 是 [-1,1]"推的 0.5/0.5 是多余的，会把 ref 推高 ⇒ 影子消失。）
     values[20] = 1.0f; // z_scale
     values[21] = 0.0f; // z_offset
+    if (std::getenv("ASG_SHADOW_DEBUG") != nullptr)
+    {
+        static int logged = 0;
+        if (logged == 0)
+        {
+            ++logged;
+            asg::info("[shadow][dbg] is_gl={} z=({},{}) v_flip={}", is_gl, values[20], values[21],
+                      values[23]);
+        }
+    }
     // PCF spread: 1 = normal 3x3, 0 = single tap (diagnostic).
-    values[22] = 1.0f; // PCF spread (1 = 3x3)
+    // 正交视锥的世界宽度（2r）：PS 用 `1/size × 2r` 得到**纹素的世界尺寸**，
+    // 据此做"按纹素缩放的法线偏移" —— 掠射角下的自阴影只能靠这个压住（常量 bias 不够）。
+    values[22] = world_extent > 0.0f ? world_extent : 1.0f;
+    // **V 轴翻转方向**（按后端）：CPU 对账实测 —— 同一世界点在阴影图里的正确行，
+    //   · VK / D3D11 / D3D12：`size-1-row`（即采样要 `uv.y = 0.5 - ndc.y*0.5`）；
+    //   · GL：`row`（**不翻**，因为 GL 的纹理原点在左下）。
+    // 用同一个公式硬套会在 GL 上采到镜像行 ⇒ 影子几乎消失（实测：只剩一层浅灰）。
+    values[23] = is_gl ? 0.0f : 1.0f;
 
     context->UpdateBuffer(params_buffer_, 0, 8u * sizeof(float), values + 16,
                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

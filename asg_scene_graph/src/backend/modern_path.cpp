@@ -293,7 +293,8 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     //  与 `vp * world` 这类**乘积**内存布局是转置的）。不转置的表现见下方 MVP 注释。
     // ⚠️ **不转置**：实测转置后阴影图变空（mul(M, v) 配我们的列主序布局是对的）。
     // 踩过的弯路：曾以为是乘积矩阵方向问题，把 vp / mvp 转置上传 ⇒ 阴影图整个空掉。
-    shadow_map_->update_frame_params(input.context, reinterpret_cast<const float*>(&vp));
+    shadow_map_->update_frame_params(input.context, reinterpret_cast<const float*>(&vp),
+                                     radius * 2.0f);
 
     std::vector<float> mvps;
     mvps.reserve(items.size() * 16u);

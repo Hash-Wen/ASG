@@ -155,19 +155,22 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
         return 1.0;
     }
 
-    // 法线方向偏移：沿法线推一点，压掉自阴影（acne）—— 比纯深度 bias 稳。
-    const float3 biased_pos = world_pos + normal * (g_shadow_params.y * 4.0);
+    // 法线方向偏移：沿法线推**约 1.5 个纹素的世界距离**，压掉自阴影（acne）。
+    // 为什么按纹素算而不是按 bias 算：bias 是"归一化深度"单位，量级随视锥大小变化，
+    // 在掠射角表面（如立方体侧面）根本压不住；而"一个纹素的宽度"是几何量，各场景通用。
+    const float texel_world = g_shadow_params.x * g_shadow_depth.z; // (1/size) × 2r
+    const float3 biased_pos = world_pos + normal * (texel_world * 1.5);
     const float4 light_clip = mul(g_light_view_proj, float4(biased_pos, 1.0));
     const float3 ndc = light_clip.xyz / light_clip.w;
     // ⚠️ V 轴翻转：我们自己造的正交投影**没有**做 API 适配（DG 的 `MatrixOrthoOffCenter*` 会在
     // Vulkan 上翻转 `proj[1][1]`）。阴影图渲染与采样虽然用同一个矩阵，但纹理的 V 轴方向由 API 决定，
     // 两个方向不一致时表现为"整片都在阴影里"（实测：车体全黑）。
-    // ⚠️ V 轴翻转试过：**结果与不翻转完全相同**（车体一样全黑）⇒ 不是坐标系问题，已回退。
-    // ⚠️ **V 轴必须翻转**：CPU 侧对账证明——受光地板点算出的 ndc_z 与阴影图里
-    // `size-1-row` 那一行**精确相等**（0.5674 vs 0.5672），与同一行差 0.05。
-    // 写图走的是 GL/VK 的纹理行序，采样用 `ndc.y*0.5+0.5` 会**上下镜像**，
-    // 表现就是整片错位造成的假阴影（acne）。
-    const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    // ⚠️ **V 轴方向按后端取值**（`g_shadow_depth.w`：1 = 翻，0 = 不翻）。
+    // CPU 对账实测：受光地板点的 ndc_z 在 VK/D3D 上与阴影图 `size-1-row` 行**精确相等**
+    //（0.5674 vs 0.5672），而在 GL 上与 `row` 行相等 —— 两端**方向相反**（纹理原点不同）。
+    // 同一个公式硬套会在其中一端采到镜像行：VK 上是整片假阴影、GL 上是影子几乎消失。
+    const float2 uv = float2(ndc.x * 0.5 + 0.5,
+                             lerp(ndc.y * 0.5 + 0.5, 0.5 - ndc.y * 0.5, g_shadow_depth.w));
     if (ndc.z <= 0.0 || ndc.z >= 1.0
         || uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0)
     {
@@ -196,7 +199,7 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     {
         [unroll] for (int dx = -1; dx <= 1; ++dx)
         {
-            const float2 offset = float2(dx, dy) * texel * g_shadow_depth.z;
+            const float2 offset = float2(dx, dy) * texel;
             sum += g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv + offset, depth);
         }
     }
@@ -414,16 +417,16 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         const float3 biased = ps_input.world + nrm * (g_shadow_params.y * 4.0);
         const float4 clip = mul(g_light_view_proj, float4(biased, 1.0));
         const float3 ndc = clip.xyz / clip.w;
-        // ⚠️ **V 轴必须翻转**：CPU 侧对账证明——受光地板点算出的 ndc_z 与阴影图里
-    // `size-1-row` 那一行**精确相等**（0.5674 vs 0.5672），与同一行差 0.05。
-    // 写图走的是 GL/VK 的纹理行序，采样用 `ndc.y*0.5+0.5` 会**上下镜像**，
-    // 表现就是整片错位造成的假阴影（acne）。
-    const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        // V 轴方向同生产分支（按后端取 `g_shadow_depth.w`）。
+    const float2 uv = float2(ndc.x * 0.5 + 0.5,
+                             lerp(ndc.y * 0.5 + 0.5, 0.5 - ndc.y * 0.5, g_shadow_depth.w));
+        // 只用比较采样器（GL 的 sampler2DShadow 不支持 SampleLevel）：
+        //   R = 生产路径的 PCF 结果      G = 单点 cmp(uv, ref)      B = cmp(uv, 0.5)（判别 tex 是否 ≥ 0.5）
         const float ref_depth = ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y;
         const float factor = asg_shadow_factor(ps_input.world, nrm);
         const float single = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth);
-        const float shifted = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth - 0.02);
-        return float4(factor, single, shifted, 1.0);
+        const float half_probe = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, 0.5);
+        return float4(factor, single, half_probe, 1.0);
     }
 
     // v7 阴影：**只衰减直射项**（把系数乘进每盏直射光的累加项，见上），
