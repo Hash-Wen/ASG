@@ -38,7 +38,8 @@
 | `planning/shadows.md` | ✅ 已修（P1a：§3 历史口径 + 引用更新） | 2026-10-27 | 阴影改动 |
 | `planning/gltf_roundtrip.md` | ✅ 已修（P1a：§2 表改为现文件名） | 2026-10-27 | 往返改动 |
 | `planning/morph.md` | ✅ 已修（P1a：状态改"已实现"+历史快照标注） | 2026-10-27 | — |
-| `planning/roadmap_v7.md` | ✅ 现行（本轮多轮回写） | 2026-10-27 | 每个里程碑 |
+| `planning/roadmap_v7.md` | ✅ 现行（V7 已收官 2026-10-27） | 2026-10-27 | 每个里程碑 |
+| `planning/roadmap_v8.md` | ✅ 现行（候选清单草案，未排期） | 2026-10-27 | node 域 / glTF 2.1 方向确定时 |
 | `planning/api_ergonomics.md` | ✅ 现行 | 2026-10-27 | API 改动 |
 | `planning/roadmap_v5.md` / `v6.md` | ✅ 历史（已收官，**保留**：被 ~30 处决策溯源引用） | — | — |
 | `planning/roadmap_v4.md` | 历史（已豁免） | — | — |
