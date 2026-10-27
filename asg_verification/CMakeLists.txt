@@ -886,6 +886,47 @@ if(BUILD_TESTING)
                          LABELS gpu TIMEOUT 120
                          DEPENDS "gpu_sheen_off;gpu_sheen_on")
 
+    # v7 阴影 `S5`：**生效性 + 现代端一致**两条判据（`--scene shadow` = 地板 4x4 + 悬空片 1x1 + 斜射有向光）。
+    #   ① 开/关必须**明显不同**（影子是一块实面积；若采样没接上，两帧一模一样）。
+    #      阈值 0.05% 是按当前机位实测的 0.10% 定的：影子只占画面一小块、但幅度很大（max=172），
+    #      **占比小 + 幅度大**是阴影的正常形态，不能按 sheen 那种整屏生效的 1% 来卡。
+    #   ② VK / D3D11 两端**必须一致**（`scene_diff` 内部做跨端对拍，非 0 退出即红）。
+    # ⚠️ 判据刻意**不**要求"开档逐位稳定"：PCF 核的位置/精度在两端不同（同 MSAA 的教训），
+    #    跨端只能走阈值档 —— 这里用默认 `--gl-over`/`modern-tol` 口径即可。
+    add_test(NAME gpu_shadow_off
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk --views 1
+                     --out ${_scene_diff_out}/shadow-off)
+    add_test(NAME gpu_shadow_on
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk --views 1
+                     --shadow-map 1024 --out ${_scene_diff_out}/shadow-on)
+    add_test(NAME gpu_shadow_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/shadow-off/shadow_vk.png
+                     -B ${_scene_diff_out}/shadow-on/shadow_vk.png
+                     -MaxDiff 255 -MinBigPct 0.05)
+    add_test(NAME gpu_shadow_modern
+             COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk,d3d11 --views 1
+                     --shadow-map 1024 --out ${_scene_diff_out}/shadow-modern)
+    set_tests_properties(gpu_shadow_off gpu_shadow_on gpu_shadow_modern
+                         PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_shadow_changes PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS "gpu_shadow_off;gpu_shadow_on")
+
+    # **元断言**（防判据退化）：把"关 vs 关"（同一张图）喂给同一个比较器，它**必须判失败**。
+    # 若这里反而通过 ⇒ 说明 `gpu_shadow_changes` 恒真（例如阈值被写成 0），那条门禁就失去意义。
+    # 同一课来自 `gpu_backface_identity`：判据本身也要有判据。
+    add_test(NAME gpu_shadow_meta_assert
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/shadow-off/shadow_vk.png
+                     -B ${_scene_diff_out}/shadow-off/shadow_vk.png
+                     -MaxDiff 255 -MinBigPct 0.05)
+    set_tests_properties(gpu_shadow_meta_assert PROPERTIES
+                         LABELS gpu TIMEOUT 120 WILL_FAIL TRUE
+                         DEPENDS "gpu_shadow_off")
+
     # v7 `V7.5` P2：**morph（静态权重，CPU 展开）**的三条判据。
     #   ① 恒等门：权重全 0 的资产（AnimatedMorphCube 缺省 0,0）⇒ 开/关 morph **必须逐位相同**
     #      （实测 max=0，构造性零扰动 —— 因为全 0 时 `apply_morph` 直接返回 nullptr）。
