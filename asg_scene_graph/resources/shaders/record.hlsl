@@ -163,7 +163,11 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     // Vulkan 上翻转 `proj[1][1]`）。阴影图渲染与采样虽然用同一个矩阵，但纹理的 V 轴方向由 API 决定，
     // 两个方向不一致时表现为"整片都在阴影里"（实测：车体全黑）。
     // ⚠️ V 轴翻转试过：**结果与不翻转完全相同**（车体一样全黑）⇒ 不是坐标系问题，已回退。
-    const float2 uv = ndc.xy * 0.5 + 0.5;
+    // ⚠️ **V 轴必须翻转**：CPU 侧对账证明——受光地板点算出的 ndc_z 与阴影图里
+    // `size-1-row` 那一行**精确相等**（0.5674 vs 0.5672），与同一行差 0.05。
+    // 写图走的是 GL/VK 的纹理行序，采样用 `ndc.y*0.5+0.5` 会**上下镜像**，
+    // 表现就是整片错位造成的假阴影（acne）。
+    const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (ndc.z <= 0.0 || ndc.z >= 1.0
         || uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0)
     {
@@ -397,17 +401,25 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     // 用途：R 异常 ⇒ 矩阵/UV 错；G=1 但 B=0 ⇒ 深度比较方向/bias 有问题。
     if (g_shadow_params.w > 0.5)
     {
+        // 三点读数（**全部用与生产路径相同的列向量形式**）：
+        //   R = 生产路径的阴影系数（PCF 9 tap）      G = 单点 cmp(uv, ref)
+        //   B = 单点 cmp(uv, ref - 0.02)            （B=1 而 G=0 ⇒ 差值 < 0.02，bias 可解）
         const float3 biased = ps_input.world + nrm * (g_shadow_params.y * 4.0);
-        const float4 clip = mul(float4(biased, 1.0), g_light_view_proj);
+        const float4 clip = mul(g_light_view_proj, float4(biased, 1.0));
         const float3 ndc = clip.xyz / clip.w;
-        const float2 uv = ndc.xy * 0.5 + 0.5;
-        // 系数可视化：R = 阴影系数（黑=全遮、白=全亮），G = 单点 cmp(ref)，B = 是否在视锥内
+        // ⚠️ **V 轴必须翻转**：CPU 侧对账证明——受光地板点算出的 ndc_z 与阴影图里
+    // `size-1-row` 那一行**精确相等**（0.5674 vs 0.5672），与同一行差 0.05。
+    // 写图走的是 GL/VK 的纹理行序，采样用 `ndc.y*0.5+0.5` 会**上下镜像**，
+    // 表现就是整片错位造成的假阴影（acne）。
+    const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        const float ref_depth = ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y;
         const float factor = asg_shadow_factor(ps_input.world, nrm);
-        const float lit_single = g_shadow_map.SampleCmpLevelZero(
-            g_shadow_map_sampler, uv, saturate(ndc.z * g_shadow_depth.x + g_shadow_depth.y
-                                               - g_shadow_params.y));
-        return float4(factor, lit_single, 1.0, 1.0);
+        const float single = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth);
+        const float shifted = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, ref_depth - 0.02);
+        return float4(factor, single, shifted, 1.0);
     }
 
+    // v7 阴影：**只衰减直射项**（把系数乘进每盏直射光的累加项，见上），
+    // 因此这里不再整体乘 `shaded`（否则环境/IBL 也会被一起乘暗 ⇒ 影子纯黑）。
     return float4(shaded + emissive, out_alpha);
 }

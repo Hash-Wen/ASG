@@ -150,6 +150,8 @@ private:
     // v7 阴影（`S2b`）：`shadow_map_size_ > 0` 时才建（默认 0 = 关闭 ⇒ 零扰动构造性成立）。
     // 生命周期归本路径；设备指针来自 `DgContext`（同其它缓存）。
     std::unique_ptr<ShadowMap> shadow_map_;
+    // 本帧的光视图投影（prepare_shadow_params 写入，调试对账用）。
+    asg::mat4 shadow_view_proj_{};
     std::uint32_t shadow_map_size_ = 0;
     // 逐几何的**局部包围半径**（首次按顶点数组算 AABB，之后复用）。
     // 只用世界平移估半径会让"所有物体都堆在原点"的小模型退化成 0 ⇒ 阴影图全白。

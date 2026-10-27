@@ -269,6 +269,7 @@ void ModernPath::prepare_shadow_params(const std::vector<DrawGeometry>& items,
     ShadowExtent extent;
     extent.radius = radius;
     const asg::mat4 vp = shadow_view_proj(direction, center, extent);
+    shadow_view_proj_ = vp;
 
     // 诊断（`ASG_SHADOW_DEBUG=1`）：打出正交范围与矩阵关键元素 —— 用来判断
     // "ref 恒 ≥ 1" 到底是矩阵算错，还是 shader 侧读到的不是这一份。
@@ -840,6 +841,45 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
 
             // 采样前**显式**把阴影图转到 SHADER_RESOURCE（DSV/SRV 双用，不能只依赖自动转换）。
             shadow_map_->transition_to_readable(input.context);
+
+            // ---- CPU 侧对账（`ASG_SHADOW_DEBUG=1`）----
+            // 直接算"世界原点"在光空间的 uv/深度，再去阴影图里读该位置的深度：
+            //   · 两者一致 ⇒ 写图与矩阵自洽，问题在 shader 侧的 ref 计算；
+            //   · 两者不一致 ⇒ 写图用的变换与 `vp` 不是同一个（MVP 路径有问题）。
+            if (std::getenv("ASG_SHADOW_DEBUG") != nullptr && shadow_map_size_ > 0)
+            {
+                static int traced = 0;
+                if (traced < 2)
+                {
+                    ++traced;
+                    std::vector<float> depth;
+                    if (shadow_map_->read_depth(input.context, depth))
+                    {
+                        const auto size = shadow_map_->size();
+                        const asg::vec3 probes[3] = {asg::vec3{0.0f, 0.0f, 0.0f},
+                                                     asg::vec3{1.5f, 0.0f, 0.0f},
+                                                     asg::vec3{0.0f, 0.0f, 1.5f}};
+                        for (const asg::vec3& p : probes)
+                        {
+                            const asg::vec4 clip =
+                                shadow_view_proj_ * asg::vec4{p.x, p.y, p.z, 1.0f};
+                            const float ndc_z = clip.z / clip.w;
+                            const float u = (clip.x / clip.w) * 0.5f + 0.5f;
+                            const float v = (clip.y / clip.w) * 0.5f + 0.5f;
+                            const auto px = static_cast<std::uint32_t>(
+                                std::min(std::max(u, 0.0f), 1.0f) * static_cast<float>(size - 1u));
+                            const auto py = static_cast<std::uint32_t>(
+                                std::min(std::max(v, 0.0f), 1.0f) * static_cast<float>(size - 1u));
+                            const float d_direct = depth[static_cast<std::size_t>(py) * size + px];
+                            const float d_flip =
+                                depth[static_cast<std::size_t>(size - 1u - py) * size + px];
+                            asg::info("[shadow][dbg] p=({:.1f},{:.1f},{:.1f}) ndc_z={:.4f} uv=({:.3f},{:.3f}) "
+                                      "map={:.4f} map_flip={:.4f}",
+                                      p.x, p.y, p.z, ndc_z, u, v, d_direct, d_flip);
+                        }
+                    }
+                }
+            }
         }
 
         input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
