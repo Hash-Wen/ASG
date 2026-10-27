@@ -871,7 +871,9 @@ SceneSetup build_shadow(float aspect)
     root->add_child(floor);
 
     // 悬空遮挡片：半宽 0.5，抬到 y = 1.0 ⇒ 影子落在地板中央（光斜射 ⇒ 影子略偏移）
-    auto occluder = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}));
+    // 立方体**坐在**地板上（边长 1 ⇒ 中心 y = 0.5）：影子与本体相连。
+    // 之前放在 y = 1.0（悬空）⇒ 影子与本体断开、看着像浮在空中（用户实测反馈"奇怪"）。
+    auto occluder = asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 0.5f, 0.0f}));
     // 用**立方体**而不是平面片：立方体有"侧面对光掠射"的情形，
     // 正好能抓"自身接受自身阴影（acne）"这一类问题（用户肉眼在 viewer 里就是看到这个）。
     auto box = asg::create_box();

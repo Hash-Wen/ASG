@@ -127,7 +127,7 @@ asg::ref_ptr<asg::Node> build_shadow_scene()
     box_material->metallic_factor = 0.0f;
     box->material = box_material;
     auto box_transform =
-        asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 1.0f, 0.0f}) *
+        asg::MatrixTransform::create(asg::translate(asg::vec3{0.0f, 0.5f, 0.0f}) *
                                      asg::scale(asg::vec3{1.0f, 1.0f, 1.0f}));
     box_transform->add_child(box);
     root->add_child(box_transform);
