@@ -212,12 +212,9 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     // **0.02 → 干净**（`--scene shadow`，1024 图，光 68° 斜射）。
     // 真正该做的是 **slope-scaled bias**（按 `1 - NdotL` 放大）+ 法线偏移按**纹素世界尺寸**给，
     // 这两条已登记为后续项；先保证"看得对"，避免用理论值硬凑。
-    values[17] = 0.02f;
-    static const bool k_keep_scaled_bias = std::getenv("ASG_SHADOW_BIAS_SCALED") != nullptr;
-    if (k_keep_scaled_bias)
-    {
-        values[17] = 1.5f / size_f;
-    }
+    // 斜率的补偿在 shader 里做（DG 同款 `ComputeReceiverPlaneDepthBias`），这里只留**固定项**：
+    // 约 1.5 个纹素深度，负责"同一平面上的数值抖动"。
+    values[17] = 1.5f / size_f;
     // 诊断：`ASG_SHADOW_BIAS=<值>` 覆盖深度偏移，用来判定"两趟深度差"的量级
     // （差得小 ⇒ bias 不够；差得大 ⇒ 两趟的几何/投影不一致）。
     if (const char* bias_env = std::getenv("ASG_SHADOW_BIAS"); bias_env != nullptr)
@@ -337,6 +334,40 @@ void ShadowMap::update_object_mvp(IDeviceContext* context, const float* mvps, st
             return;
         }
         mvp_buffers_.push_back(std::move(buffer));
+
+        // 同时给这一项建一个**独立 SRB**：`ObjectMvp` 绑到本项缓冲，`ShadowParams` 绑帧级矩阵区。
+        RefCntAutoPtr<IShaderResourceBinding> item_srb;
+        if (pso_ != nullptr)
+        {
+            pso_->CreateShaderResourceBinding(&item_srb, false);
+        }
+        if (item_srb == nullptr)
+        {
+            return;
+        }
+        if (auto* var = item_srb->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
+        {
+            var->SetBufferRange(mvp_buffers_.back(), 0, 64);
+        }
+        item_srbs_.push_back(std::move(item_srb));
+    }
+
+    // `ShadowParams`（帧级矩阵）也绑到每个 item SRB 上（每次更新都重绑，指向当前矩阵缓冲）。
+    for (std::size_t i = 0; i < item_srbs_.size(); ++i)
+    {
+        auto& item_srb = item_srbs_[i];
+        if (item_srb == nullptr)
+        {
+            continue;
+        }
+        if (auto* var = item_srb->GetVariableByName(SHADER_TYPE_VERTEX, "ObjectMvp"))
+        {
+            // 缓冲可能在扩容时换过，这里确保指向最新的那一块。
+            if (i < mvp_buffers_.size())
+            {
+                var->SetBufferRange(mvp_buffers_[i], 0, 64);
+            }
+        }
     }
 
     const auto* src = reinterpret_cast<const std::uint8_t*>(mvps);

@@ -92,3 +92,27 @@ TEST_CASE("shadow/光视图投影：包围球落在裁剪体内且中心在近�
     const float z_far = (vp * vec4{farther.x, farther.y, farther.z, 1.0f}).z;
     REQUIRE(z_near < z_far);
 }
+
+// ---------------------------------------------------------------------------
+// 乘积恒等（v7 阴影排障）：`vp * 单位矩阵` 必须**逐元素等于** `vp`。
+// 为什么单独测这条：阴影趟写深度图用 `vp * world`，主 pass 采样用裸 `vp`；
+// 若这条不成立，两者就不是同一个投影 —— 表现是"接收面整片自阴影"，极难定位。
+// ---------------------------------------------------------------------------
+TEST_CASE("shadow: vp * 单位矩阵 == vp（乘积语义自检）", "[shadow]")
+{
+    ShadowExtent extent;
+    extent.radius = 2.0f;
+    const mat4 vp = shadow_view_proj(normalize(vec3{0.4f, -1.0f, 0.3f}), vec3{0.0f, 0.0f, 0.0f},
+                                     extent);
+    const mat4 identity; // 默认构造 = 单位矩阵
+    const mat4 product = vp * identity;
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            INFO("element [" << c << "][" << r << "] = " << product.value[c][r]
+                             << " vs " << vp.value[c][r]);
+            REQUIRE(std::fabs(product.value[c][r] - vp.value[c][r]) < 1e-6f);
+        }
+    }
+}

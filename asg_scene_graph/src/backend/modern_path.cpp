@@ -370,13 +370,14 @@ void ModernPath::record_shadow_pass(Diligent::IDeviceContext* ctx,
                               Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                               Diligent::SET_VERTEX_BUFFERS_FLAG_NONE);
 
-        // 指向第 i 个物体的 MVP（`prepare_shadow_params` 已按同一顺序上传 ⇒ 索引对齐）。
-        // 每项一块独立缓冲 + `Set()`：不用动态偏移（实测偏移会沿用到上一帧的值）。
-        if (auto* mvp_var = srb->GetVariableByName(Diligent::SHADER_TYPE_VERTEX, "ObjectMvp"))
+        // **每项一个 SRB**（`ObjectMvp` 在建 SRB 时就绑到该项缓冲）⇒ 逐 draw 只切 SRB，
+        // 不再对同一个变量做逐 draw 改写（实测那条路第一个 draw 会残留上一帧的绑定）。
+        Diligent::IShaderResourceBinding* item_srb = shadow_map_->srb_at(i);
+        if (item_srb == nullptr)
         {
-            mvp_var->Set(shadow_map_->object_mvp(i));
+            continue;
         }
-        ctx->CommitShaderResources(srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        ctx->CommitShaderResources(item_srb, Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
         if (item.geometry->indices != nullptr && item.geometry->indices->data_available())
         {

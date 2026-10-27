@@ -168,8 +168,24 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     {
         return 1.0; // 视锥外 ⇒ 视为受光（否则边缘会出现一圈假阴影）
     }
-    const float depth = ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y;
+    const float3 uv_depth = float3(uv, ndc.z * g_shadow_depth.x + g_shadow_depth.y);
     const float texel = g_shadow_params.x;
+
+    // ---- slope-scaled bias（照 DG `Shadows.fxh::ComputeReceiverPlaneDepthBias`）----
+    // 为什么必须这么做：常量 bias 对"倾斜接收面"完全不适用 —— 相邻纹素的深度差随斜率线性增大，
+    // 用 0.02 这种一刀切大值虽然能压住 acne，但会让影子**脱离物体**（peter-panning）。
+    // DG/Unity 的做法是：由屏幕空间导数求出该像素处"每纹素深度变化量"，按实际斜率给 bias。
+    // 变量名**不能**叫 ddx/ddy：那会遮蔽同名内建函数（实测 d3d12/gl 直接编译失败）。
+    const float3 dpx = ddx(uv_depth);
+    const float3 dpy = ddy(uv_depth);
+    const float det = dpx.x * dpy.y - dpx.y * dpy.x;
+    const float inv_det = 1.0 / (sign(det) * max(abs(det), 1e-10));
+    const float2 slope = float2(dpy.y * dpx.z - dpx.y * dpy.z,
+                                -dpy.x * dpx.z + dpx.x * dpy.z) * inv_det;
+    // 每纹素换算 + 取绝对值（保守：±1 纹素邻域的 PCF 采样都落在斜率包络内）
+    const float slope_scaled_bias = (abs(slope.x) + abs(slope.y)) * texel;
+
+    const float depth = uv_depth.z - g_shadow_params.y - slope_scaled_bias;
     float sum = 0.0;
     [unroll] for (int dy = -1; dy <= 1; ++dy)
     {
@@ -384,9 +400,10 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float4 clip = mul(float4(biased, 1.0), g_light_view_proj);
         const float3 ndc = clip.xyz / clip.w;
         const float2 uv = ndc.xy * 0.5 + 0.5;
-        const float has_geometry = g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv, 0.99);
-        const float factor = asg_shadow_factor(ps_input.world, nrm);
-        return float4(saturate(ndc.z * g_shadow_depth.x + g_shadow_depth.y - g_shadow_params.y), has_geometry, factor, 1.0);
+        // **投影自检**：把光空间 NDC 直接画出来（不受 bias / 深度换算影响）。
+        //   R = ndc.x * 0.5 + 0.5   G = ndc.y * 0.5 + 0.5   B = ndc.z
+        // 地板应呈**平滑渐变**、B 约 0.2~0.8；若 B 恒 0 或恒 1，说明投影/深度换算坏了。
+        return float4(saturate(ndc.x * 0.5 + 0.5), saturate(ndc.y * 0.5 + 0.5), saturate(ndc.z), 1.0);
     }
 
     return float4(shaded + emissive, out_alpha);

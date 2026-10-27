@@ -56,6 +56,12 @@ public:
         return index < mvp_buffers_.size() ? mvp_buffers_[index].RawPtr() : nullptr;
     }
     // 第 i 个物体的 MVP 在缓冲里的字节偏移（配合 `SetBufferOffset` 使用）。
+    // **每项一个 SRB**：ObjectMvp 在建 SRB 时就绑好，逐 draw 只切 SRB —— 不依赖`Set()/`SetBufferOffset() 的逐 draw 改写（实测那条路会残留上一帧的绑定）。
+    [[nodiscard]] Diligent::IShaderResourceBinding* srb_at(std::size_t index) const noexcept
+    {
+        return index < item_srbs_.size() ? item_srbs_[index].RawPtr() : nullptr;
+    }
+
     [[nodiscard]] static std::uint32_t object_mvp_offset(std::uint32_t index) noexcept
     {
         return index * k_shadow_mvp_bytes;
@@ -96,6 +102,7 @@ private:
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pso_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> srb_;
     std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>> mvp_buffers_; // 每 draw item 一块（64B）
+    std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>> item_srbs_; // 与 mvp_buffers_ 一一对应
     Diligent::RefCntAutoPtr<Diligent::IBuffer> matrix_buffer_; // 64B：光视图投影
     Diligent::RefCntAutoPtr<Diligent::IBuffer> params_buffer_; // 16B：texel / bias / enabled / debug
     Diligent::RefCntAutoPtr<Diligent::ISampler> cmp_sampler_;
