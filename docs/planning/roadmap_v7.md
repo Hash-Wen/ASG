@@ -1,5 +1,10 @@
 # ASG 路线图 v7：渲染能力 / 运行时基建 / 质量基建
 
+> ✅ **状态：V7 已收官（2026-10-27）**。能力线（compute / GPU 剔除 / 分层 / 动画·蒙皮·morph / 阴影 /
+> 色调映射 / glTF 往返 R1~R4 / profiler markers）与质量基建（ASAN / fuzzing / 静态分析）全部落地并配门禁。
+> **4 项收尾项推后到 V8 / backlog**（不阻塞 V7 收官）：README quickstart（等 API 对照）、UBSAN/TSAN（等 clang）、
+> glTF 往返 R5 顶点量化（可选）、托管 CI（`D99` 暂缓）。详见 §F 与 `docs/decisions/open_issues.md`。
+
 > **立项**：2026-10-19（`v6` 条件收官后）。**性质**：下一里程碑 —— 把 ASG 从"能力线收口"推进到
 > **"基建级"**：补齐**渲染能力**（compute / GPU-driven / 分层）、**核心能力缺口**（动画 / 蒙皮）、
 > **质量基建**（sanitizers / fuzzing / 静态分析）。**上游依据**：`roadmap_v6.md` 收官结论 +
@@ -27,7 +32,7 @@
 
 | # | 项 | 现状 | 备注 |
 |---|---|---|---|
-| **V7.5** | **动画 / 蒙皮 / morph targets** | ✅ **动画(TRS) 与 蒙皮 已收官（2026-10-22/23）**：解析（T/R/S × STEP/LINEAR/CUBICSPLINE）· 求值器 · **动画随模型进场景图**（AnimationGroup）· 写出+往返 · 播放控制（ONCE/REPEAT/往返）· 蒙皮（JOINTS_0/WEIGHTS_0、SkeletonData 挂节点、CPU LBS + 矩阵自由 SSBO、skinned PSO、绑定姿态恒等门）。⏳ **morph targets 未做**（读/写两侧都没有）。原评估：✅ **评估页已出（2026-10-19 = planning/animation.md）**：现状 = **完全零支持**（`joint`/`skeleton`/glTF `skins`/`animations`/`targets` 全仓 0 命中）；三条支线 **C animation(TRS) → B skinning → A morph**，全做 ≈ **3~4 周**；**待拍板 `A1`~`A6`** | **唯一的真能力缺口**；且是阴影（`D105`）/ `V6.7` 位通道的**前置** |
+| **V7.5** | **动画 / 蒙皮 / morph targets** | ✅ **全部收官（2026-10-22/23）**：解析（T/R/S × STEP/LINEAR/CUBICSPLINE）· 求值器 · **动画随模型进场景图**（AnimationGroup）· 写出+往返 · 播放控制（ONCE/REPEAT/往返）· 蒙皮（JOINTS_0/WEIGHTS_0、SkeletonData 挂节点、CPU LBS + 矩阵自由 SSBO、skinned PSO、绑定姿态恒等门）· **morph targets**（解析 → `apply_morph` CPU 展开 → `apply_morph_weights` 权重通道 → 权重变化时稳定指针+revision 重展开 → `gpu_morph_*` 门禁）。详见 `planning/animation.md` / `planning/morph.md` | 阴影（`D105`）/ 位通道的**前置**，已解锁并落地 |
 
 ### B.3 质量基建（低成本、高价值）
 
@@ -35,7 +40,7 @@
 |---|---|---|---|
 | **V7.6** | **Sanitizers（ASAN / UBSAN / TSAN）** | ✅ **ASAN 已落地（2026-10-19，`C1`）**：`-DASG_SANITIZE=address` + 实测两坑（注解不匹配 / 运行时 DLL）。**UBSAN**：接线已就绪（`CMakeLists.txt:74-77` 的 clang 分支），卡在**本机无 clang 工具链**（2026-10-27 实测）；估计半天~1 天、风险在 vcpkg 重编与预编译 DG 的 ABI 注解。**TSAN**：Windows + MSVC STL 组合下不可用，放弃，改用 stress 判据替代（详见 §F 第 7 条） |
 | **V7.7** | **glTF reader fuzzing** | ✅ **已落地（2026-10-19，`C2`）**：`asg_verification/gltf_fuzz`（便携变异驱动，300 次迭代门禁；2000 次实测无崩溃） | libFuzzer harness；解析不可信文件 |
-| **V7.8** | **静态分析 / profiler markers** | ✅ **静态分析已落地（2026-10-19，`C3`）**：`.clang-tidy` + `nodes` 域 0 warning；⏳ profiler markers 待做（触热路径 + 需 RenderDoc 验证） | clang-tidy（clang 旁路）+ Tracy/RenderDoc markers |
+| **V7.8** | **静态分析 / profiler markers** | ✅ **静态分析已落地（2026-10-19，`C3`）**：`.clang-tidy` + `nodes` 域 0 warning；✅ **profiler markers 已落地（2026-10-27）**：`RenderSettings::gpu_markers` → 帧内 `InsertDebugLabel`（`asg/prep`/`asg/shadow`/`asg/sky`）+ 3 条门禁（⚠️ RenderDoc 抓帧级验证待做，本机未装） | clang-tidy（clang 旁路）+ Tracy/RenderDoc markers |
 | **V7.9** | README quickstart + 截图 | 缺 | 低成本；换机/交接有用 |
 
 ### B.4 远期候选（**不占 V7 档期**）
@@ -72,7 +77,7 @@
 
 ---
 
-## F. 2026-10-23 回写：V7 **剩余硬核项**（只列真缺口，不含低价值清单）
+## F. 2026-10-27 回写：V7 **收口状态**（能力线全部落地；收尾项推后）
 
 | # | 项 | 性质 | 规模 | 是否被阻塞 |
 |---|---|---|---|---|
