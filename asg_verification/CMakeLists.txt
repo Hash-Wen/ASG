@@ -913,6 +913,35 @@ if(BUILD_TESTING)
     add_test(NAME gpu_shadow_gl
              COMMAND $<TARGET_FILE:scene_diff> --scene shadow --backends vk,gl --views 1
                      --shadow-map 1024 --out ${_scene_diff_out}/shadow-gl)
+
+    # **换环境生效性**（`MaterialKey` 含三张 IBL SRV 的判据；见 `decisions/backlog.md` 2026-10-22）。
+    # 判据设计：用 `--scene toycar`（天空不可见）⇒ 两次渲染的差异**只能来自材质 IBL**；
+    # 若 `MaterialKey` 漏了 IBL SRV，材质的 SRB 复用旧纹理 ⇒ 两张图**逐位相同**。
+    # 环境图用仓库内已有的两张贴图（`read_hdr` 走 `stbi_loadf`，PNG 可直接当环境图）。
+    set(_env_a "${CMAKE_CURRENT_SOURCE_DIR}/assets/ToyCar/glTF/ToyCar_basecolor.png")
+    set(_env_b "${CMAKE_CURRENT_SOURCE_DIR}/assets/ToyCar/glTF/Fabric_basecolor.png")
+    add_test(NAME gpu_env_switch
+             COMMAND $<TARGET_FILE:scene_diff> --scene toycar --backends vk --views 1
+                     --env ${_env_a} --env-alt ${_env_b} --env-intensity 1
+                     --out ${_scene_diff_out}/env-switch)
+    add_test(NAME gpu_env_switch_changes
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/env-switch/toycar_vk.png
+                     -B ${_scene_diff_out}/env-switch/toycar_vk_envb.png
+                     -MaxDiff 255 -MinBigPct 1)
+    # 元断言：把"环境 A vs 环境 A"喂给同一比较器必须判失败（防判据退化）。
+    add_test(NAME gpu_env_switch_meta_assert
+             COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                     -File ${CMAKE_CURRENT_SOURCE_DIR}/compare_png.ps1
+                     -A ${_scene_diff_out}/env-switch/toycar_vk.png
+                     -B ${_scene_diff_out}/env-switch/toycar_vk.png
+                     -MaxDiff 255 -MinBigPct 1)
+    set_tests_properties(gpu_env_switch PROPERTIES LABELS gpu TIMEOUT 180)
+    set_tests_properties(gpu_env_switch_changes gpu_env_switch_meta_assert PROPERTIES
+                         LABELS gpu TIMEOUT 120
+                         DEPENDS gpu_env_switch)
+    set_tests_properties(gpu_env_switch_meta_assert PROPERTIES WILL_FAIL TRUE)
     set_tests_properties(gpu_shadow_off gpu_shadow_on gpu_shadow_modern gpu_shadow_gl
                          PROPERTIES LABELS gpu TIMEOUT 180)
     set_tests_properties(gpu_shadow_changes PROPERTIES
@@ -1391,7 +1420,8 @@ set(_asg_fast_tests
     gpu_backface_diff gpu_backface_identity
     gpu_unlit_off gpu_unlit_on gpu_unlit_changes
     gpu_shadow_off gpu_shadow_on gpu_shadow_changes gpu_shadow_modern gpu_shadow_gl
-    gpu_shadow_meta_assert)
+    gpu_shadow_meta_assert
+    gpu_env_switch gpu_env_switch_changes gpu_env_switch_meta_assert)
 foreach(_t IN LISTS _asg_fast_tests)
     if(TEST ${_t})
         # 保留原有 `gpu` 标签（`-L gpu` 全量口径不受影响），额外加 `fast`

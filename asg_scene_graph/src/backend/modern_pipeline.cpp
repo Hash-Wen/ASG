@@ -874,6 +874,36 @@ void ModernPipeline::draw_sky(Diligent::IDeviceContext* ctx, const asg::mat4& vi
         }
     }
 
+    // 环境图换了 ⇒ `g_sky_tex` 要绑**新** SRV；DG 禁止给"已提交过"的 MUTABLE 变量改绑
+    //（实测：换环境后第一次 `CommitShaderResources` 就断言 `VerifyResourceBinding`，
+    // 文案是 "Non-null texture view ... already bound to mutable shader variable 'g_sky_tex'"）。
+    // ⇒ 直接**重建 SRB**（一个全屏三角形，代价可忽略）。
+    if (sky_srb_ && sky_srv_key_ != static_cast<const void*>(sky_srv))
+    {
+        sky_srb_.Release();
+    }
+    sky_srv_key_ = static_cast<const void*>(sky_srv);
+    if (!sky_srb_)
+    {
+        sky_pso_->CreateShaderResourceBinding(&sky_srb_, true);
+        if (!sky_srb_)
+        {
+            asg::error("[modern] sky CreateShaderResourceBinding failed (env switch)");
+            sky_unavailable_ = true;
+            return;
+        }
+        if (auto* params_var = sky_srb_->GetVariableByName(Diligent::SHADER_TYPE_VERTEX,
+                                                           shader_contract::k_sky_params))
+        {
+            params_var->Set(sky_params_buffer_);
+        }
+        if (auto* sky_sampler_var = sky_srb_->GetVariableByName(Diligent::SHADER_TYPE_PIXEL,
+                                                                shader_contract::k_sky_sampler))
+        {
+            sky_sampler_var->Set(sampler(nullptr));
+        }
+    }
+
     // ---------- 每帧：写逆矩阵 + 绑源图 + Draw(3) ----------
     {
         Diligent::MapHelper<float> mapped(ctx, sky_params_buffer_, Diligent::MAP_WRITE,
@@ -915,7 +945,24 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         return nullptr;
     }
     // key 含 pso：SRB 由 PSO 创建，不同 shader 的 PSO 不得共用同一 SRB（否则跨 PSO 错绑）。
-    const MaterialKey key{pso, base_srv, emissive_srv, mr_srv, occlusion_srv, normal_srv, sampler};
+    // 换环境（IBL 三张 SRV 变指针）⇒ **清空材质 SRB 缓存**，由本帧预热按新图重建。
+    // 只允许在预热期做：录制期建 SRB 会触发 DG 的 `assert(pass == Prewarm)` /
+    // `VerifyResourceBinding`（实测：换环境后第一次 commit 就断言）。
+    if (pass == Pass::Prewarm)
+    {
+        const std::array<const void*, 3> current_ibl{ibl_irradiance_srv, ibl_prefiltered_srv,
+                                                     ibl_brdf_srv};
+        if (current_ibl != ibl_key_)
+        {
+            material_srbs_.clear();
+            ibl_key_ = current_ibl;
+        }
+    }
+
+    // key 含三张 IBL SRV（纵深防御：即使缓存未及时清空，也不会复用旧环境的 SRB）。
+    const MaterialKey key{pso,          base_srv,     emissive_srv, mr_srv,
+                          occlusion_srv, normal_srv,   sampler,      ibl_irradiance_srv,
+                          ibl_prefiltered_srv, ibl_brdf_srv};
     // 录制期（worker 线程）只查缓存，不插入 —— 缓存写入集中在主线程预热阶段（见 ModernPath）。
     auto cached = material_srbs_.find(key);
     if (cached == material_srbs_.end())

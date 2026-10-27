@@ -20,6 +20,22 @@
 
 **修法**：把三张 IBL SRV 纳入 `MaterialKey`（或检测指针变化时重绑）。
 
+**状态**：✅ **已修（2026-10-27）**。实际修法与验证过程中另发现**同源的第二个 bug**：
+
+1. `MaterialKey` 扩到 **10 元**（加入 irradiance / prefiltered / BRDF LUT 三张 SRV）；
+2. **换环境时清空 `material_srbs_`**（`ibl_key_` 记录上一组 IBL 指针）：只把 SRV 加进键还不够 ——
+   新键在**录制期**才首次命中就会在录制期建 SRB，直接撞 `assert(pass == Prewarm)` / DG 的
+   `VerifyResourceBinding`。清空后由本帧预热重建，顺带避免环境反复切换导致缓存无限增长；
+3. **天空 SRB 也必须重建**：`g_sky_tex` 是 MUTABLE，DG 不允许给"已提交过"的变量改绑新纹理
+   ⇒ 换环境后第一次 `CommitShaderResources` 就断言
+   （`Non-null texture view ... already bound to mutable shader variable 'g_sky_tex'`）。
+   现按 `sky_srv_key_` 变化 `Release()` 后重建。
+
+**判据**（`gpu_env_switch` / `_changes` / `_meta_assert`）：
+用 `--scene toycar`（**天空不可见**）+ `--env A --env-alt B`，同一进程内换环境各渲一张；
+两张图**必须不同**（实测 max=245 / 98.35% 像素）。选 toycar 是为了**排除天空**这条干扰：
+天空变了也会让两张图不同，那样判据就测不出材质 SRB 的复用。元断言 = "环境 A vs 环境 A 必须判失败"。
+
 ---
 
 ## 2026-10-22：GL 与三端在**掠射视角**的 IBL 差异（`gpu_two_textures` view1，14.5%）—— **已解决**

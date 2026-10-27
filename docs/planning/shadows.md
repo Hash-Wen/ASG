@@ -254,7 +254,7 @@ ERROR: [dg] Unable to find function stub for g_shadow_map.SampleCmpLevelZero(3 a
 ### 12-3 日常门禁口径（已固化，供查阅）
 
 ```powershell
-ctest --test-dir .build -C Debug -L fast    # 16 条，约 100 秒：结构性判据
+ctest --test-dir .build -C Debug -L fast    # 19 条，约 115 秒：结构性判据
 ctest --test-dir .build -C Debug -L gpu     # 全量（138 条），提交前跑
 ```
 

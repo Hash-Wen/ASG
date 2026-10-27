@@ -268,6 +268,8 @@ private:
     // 因为整帧只有这一遍、且与材质无关。见 draw_sky 的注释。
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> sky_pso_;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> sky_srb_;
+    // 天空 SRB 当前绑的环境图（换环境后 DG 不允许给已提交的 MUTABLE 变量改绑 ⇒ 必须重建 SRB）。
+    const void* sky_srv_key_ = nullptr;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> sky_params_buffer_;
     bool sky_unavailable_ = false; // 建失败 → 只报一次，之后静默跳过（不每帧刷屏）
     // 槽位通道：per 录制路径 → per 块（每块 64KB；块 0 在 create 时建，其余按需补）。
@@ -282,11 +284,20 @@ private:
     Diligent::RefCntAutoPtr<Diligent::ISampler> default_sampler_;
 
     // per-material SRB 缓存：key = (**PSO**, base SRV, emissive SRV, mr SRV, occlusion SRV,
-    // normal SRV, sampler)，值是**每路径一个** SRB。
+    // normal SRV, sampler, **ibl irradiance/prefiltered/brdf SRV**)，值是**每路径一个** SRB。
     // PSO 进键是必须的：SRB 由 PSO 创建，缺该维度会让不同 shader 复用同一 SRB（跨 PSO 错绑）。
+    // ⚠️ **三张 IBL SRV 必须进键**（`backlog.md` 2026-10-22）：它们是**每帧传入**的指针，
+    // 而 SRB 只在新建时 `Set` 一次 ⇒ 换环境图（`bake_if_changed` 重新烘焙出**新** SRV）之后，
+    // 所有已建 SRB 仍绑**旧纹理** ⇒ 画面还是旧环境、且"替换 LUT 再对拍"这类实验默认失真。
     using MaterialKey = std::tuple<const void*, const void*, const void*, const void*, const void*,
-                                   const void*, const void*>;
+                                   const void*, const void*, const void*, const void*, const void*>;
     std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
+
+    // 上一次用的三张 IBL SRV（换环境 ⇒ `IblCache` 重新烘焙出**新**指针）。
+    // 变化时**清空 `material_srbs_`**：SRB 的创建只允许发生在预热期（`assert(pass==Prewarm)`），
+    // 若靠"新 key 在录制期发现未命中"就会在录制期建 SRB ⇒ DG 断言（实测 `VerifyResourceBinding`）。
+    // 清空后本帧预热会按新 IBL 重建；同时避免环境反复切换导致缓存无限增长。
+    std::array<const void*, 3> ibl_key_{nullptr, nullptr, nullptr};
 };
 
 } // namespace backend

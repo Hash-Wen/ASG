@@ -215,6 +215,9 @@ struct Options
     // v5 G3：HDR 环境图（等距柱状）路径 —— 挂到场景的环境光上，作 IBL 的环境来源。
     // 空 = 用 backend 程序生成的渐变天空（零资产也能跑）。
     std::string env_path;
+    // `--env-alt <path>`：**同一进程内**换环境再渲染一张（`*_envb.png`），
+    // 用于验证"换环境生效"——即 `MaterialKey` 必须含三张 IBL SRV（见 backlog 2026-10-22）。
+    std::string env_alt_path;
     // 环境强度 = `AmbientLight::intensity`（**同时是 IBL 的强度旋钮**，见 state/light.h）。
     // 默认 **0.2** 是**对拍场景的既定值**（保平行光为主光、四端可比）——**改默认会动既有验收的
     // 画面**，故新入口只作显式覆盖：看 HDR 效果 / 换不同亮度的资产时用 `--env-intensity 1`。
@@ -479,6 +482,12 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
     {
         // HDR 环境图（等距柱状，`.hdr`）。解码在**库内**（`asg::read_hdr`，见 io/image_file.h）。
         opts.env_path = *value;
+    }
+    if (const auto value = command_line.value({"--env-alt"}))
+    {
+        // 第二张环境图：先按 `--env` 渲染，再在同一进程里换成这张再渲染一次。
+        // 两次必须**不同**（否则说明 SRB 仍绑旧环境 ⇒ `MaterialKey` 漏了 IBL SRV）。
+        opts.env_alt_path = *value;
     }
     if (const auto value = command_line.value({"--env-intensity"}))
     {
@@ -2508,6 +2517,23 @@ int main(int argc, char* argv[])
         }
     }
 
+    // `--env-alt`：第二张环境图（同一进程内换环境用；加载失败则不启用该实验）。
+    asg::ref_ptr<asg::Image> environment_alt;
+    if (!opts.env_alt_path.empty())
+    {
+        environment_alt = asg::read_hdr(asg::Path{opts.env_alt_path});
+        if (environment_alt)
+        {
+            asg::info("[scene_diff] env-alt '{}' loaded ({}x{})", opts.env_alt_path,
+                      environment_alt->width(), environment_alt->height());
+        }
+        else
+        {
+            asg::warn("[scene_diff] --env-alt '{}' could not be loaded; skip env-switch check",
+                      opts.env_alt_path);
+        }
+    }
+
     // 同一 View 供所有后端共享：场景 / 相机 / 光照一致是像素可比的前提。
     auto view = asg::View::create(setup.camera, setup.scene);
     attach_lights(*view, environment, opts.env_intensity, opts.dir_intensity);
@@ -2791,6 +2817,47 @@ int main(int argc, char* argv[])
             continue;
         }
         asg::info("[scene_diff] {} rendered -> {}", tag, file.string());
+
+        // `--env-alt`：**同一进程内**把环境换成第二张图再渲染一次（只做视角 0），
+        // 产物 `<scene>_<tag><suffix>_envb.png`。判据：它与主图**必须不同**
+        //（相同 ⇒ SRB 仍绑旧 IBL 纹理 ⇒ `MaterialKey` 漏了 IBL SRV）。
+        if (environment_alt && vi == 0)
+        {
+            asg::ref_ptr<asg::AmbientLight> ambient_light;
+            for (const auto& child : view->children())
+            {
+                if (auto* ambient = dynamic_cast<asg::AmbientLight*>(child.get()))
+                {
+                    ambient_light = ambient;
+                    break;
+                }
+            }
+            if (ambient_light)
+            {
+                const auto saved_env = ambient_light->environment_image;
+                ambient_light->environment_image = environment_alt;
+                asg::ref_ptr<asg::Image> alt_image;
+                for (int frame = 0; frame < main_frames; ++frame)
+                {
+                    alt_image = engine.render_to_image(view);
+                    if (!alt_image)
+                    {
+                        break;
+                    }
+                }
+                ambient_light->environment_image = saved_env; // 还原，避免影响后续视角
+                if (alt_image)
+                {
+                    const asg::Path alt_file = out_dir / asg::Path(std::string(opts.scene) + "_" +
+                                                                   tag + view_suffix + "_envb.png");
+                    if (asg::write_png(*alt_image, alt_file))
+                    {
+                        asg::info("[scene_diff] {} rendered (env-alt) -> {}", tag, alt_file.string());
+                    }
+                }
+            }
+        }
+
         const double content = report_image_stats(tag, *image);
         if (content < opts.min_content)
         {
