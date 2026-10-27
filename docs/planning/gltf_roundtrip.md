@@ -57,9 +57,9 @@ read(A) → write(B) → read(C)
 
 | 批 | 内容 | 判据 |
 |---|---|---|
-| **R1** | **蒙皮写出**（`skins[]` + `JOINTS_0/WEIGHTS_0`） | CesiumMan 往返后**仍能蒙皮**（复用 `gpu_skin_bind_pose` / `gpu_skin_animates`） |
-| **R2** | **`matrix` → TRS**（能被动画驱动的节点写 TRS） | 往返后**动画仍可驱动**（现有一条 `[roundtrip]` 单测已覆盖一半） |
-| **R3** | **warn 归零**：把 `write_gltf` 的每条 warn 分类为"必须修 / 可接受（白名单+理由）" | 用 InterpolationTest / CesiumMan / ToyCar 三份资产跑，warn 数进断言 |
+| **R1** | ~~**蒙皮写出**（`skins[]` + `JOINTS_0/WEIGHTS_0`）~~ ✅ **已完成** | CesiumMan 往返后**仍能蒙皮**（复用 `gpu_skin_bind_pose` / `gpu_skin_animates`） |
+| **R2** | ~~**`matrix` → TRS**~~ ✅ **已完成**（分解 + 重新组合比对，超容差才退回 `matrix`，`gltf_builder_scene.cpp:66-127`） | 往返后**动画仍可驱动** |
+| **R3** | ~~**warn 归零**~~ ✅ **已完成（2026-10-27）**：`tests/io/roundtrip_warn_test.cpp` 两条用例 —— ①全部资产往返**零未归类告警**；②自造探针场景**确实触发**三条规范边界告警并命中白名单（证明白名单不是装饰） | `[io][roundtrip][warn]` 两条用例 |
 | **R4** | 材质扩展对等（`KHR_texture_transform` / `sheen` / `emissive_strength` 双向） | 逐字段往返相等 |
 | **R5** | 顶点格式保真（量化/归一化） | 可选；当前"解量化成 float"语义无损，只是文件变大 |
 
@@ -76,3 +76,20 @@ gpu_rt_<asset>  :  read → write → read，跑 §1 的三类断言（结构 / 
 - **不追求与输入逐字节一致**（节点编排/accessor 复用本来就不同）；
 - **不做 `morph`**（读侧也没有，属能力缺口，不属往返缺口）；
 - **不引入压缩写出**（`meshopt`/`draco`）：解压后 dense 写出语义无损，属体积优化。
+
+## 6. R3 回写：`write_gltf` 的 28 条告警分类（2026-10-27）
+
+判据落地为 `tests/io/roundtrip_warn_test.cpp`（两条用例，tag `[io][roundtrip][warn]`）：
+**全部资产零未归类告警** + **探针场景确实触发并命中白名单**（防"白名单空转"的假绿）。
+
+| 类别 | 例子（行号为 2026-10-27 快照） | 处置 |
+|---|---|---|
+| **调用方前置条件**（属"用错了"，报警正确） | 根对象不是 Node（core:51/59）、空数据/非法元素宽（core:195/205/220）、几何缺位置（scene:502） | **不修**：写器应当拒绝而不是猜 |
+| **glTF 规范边界**（无对应概念） | 自定义 shader（assets:251）、采样器 `wrapR` 与 U 不同（assets:185）、各向异性（assets:191）、2.1 `box` 零尺寸轴（scene:398）、相机非对称透视（scene:781） | **白名单 + 理由**（已在测试里登记前三条；其余按需增补） |
+| **能力缺口（真丢信息，值得后续做）** | `KHR_texture_transform` **未写出**（读侧支持、写侧无落点）；`InstancingNode` 无损写出失败（scene:313/454/476）；贴图文件写失败（assets:89） | **登记为后续项**，不放进白名单 |
+
+**R4 现状**：`KHR_materials_sheen`（两张贴图 + 因子）与 `KHR_materials_emissive_strength` **已写出**；
+缺口只剩 **`KHR_texture_transform`** 与实例化的无损往返 —— 这两条是 R4 的实际剩余范围。
+
+**R1/R2 的实现位置**（供复核）：蒙皮 `gltf_builder_anim.cpp:37..95`（`pending_skins_` → `skins[]` + IBM）、
+`JOINTS_0/WEIGHTS_0` 在 `gltf_builder_scene.cpp:555..575`；TRS 在 `gltf_builder_scene.cpp:66..127`。
