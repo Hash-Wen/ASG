@@ -154,6 +154,7 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     {
         return 1.0;
     }
+
     // 法线方向偏移：沿法线推一点，压掉自阴影（acne）—— 比纯深度 bias 稳。
     const float3 biased_pos = world_pos + normal * (g_shadow_params.y * 4.0);
     const float4 light_clip = mul(g_light_view_proj, float4(biased_pos, 1.0));
@@ -191,7 +192,7 @@ float asg_shadow_factor(float3 world_pos, float3 normal)
     {
         [unroll] for (int dx = -1; dx <= 1; ++dx)
         {
-            const float2 offset = float2(dx, dy) * texel;
+            const float2 offset = float2(dx, dy) * texel * g_shadow_depth.z;
             sum += g_shadow_map.SampleCmpLevelZero(g_shadow_map_sampler, uv + offset, depth);
         }
     }
@@ -400,10 +401,12 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float4 clip = mul(float4(biased, 1.0), g_light_view_proj);
         const float3 ndc = clip.xyz / clip.w;
         const float2 uv = ndc.xy * 0.5 + 0.5;
-        // **投影自检**：把光空间 NDC 直接画出来（不受 bias / 深度换算影响）。
-        //   R = ndc.x * 0.5 + 0.5   G = ndc.y * 0.5 + 0.5   B = ndc.z
-        // 地板应呈**平滑渐变**、B 约 0.2~0.8；若 B 恒 0 或恒 1，说明投影/深度换算坏了。
-        return float4(saturate(ndc.x * 0.5 + 0.5), saturate(ndc.y * 0.5 + 0.5), saturate(ndc.z), 1.0);
+        // 系数可视化：R = 阴影系数（黑=全遮、白=全亮），G = 单点 cmp(ref)，B = 是否在视锥内
+        const float factor = asg_shadow_factor(ps_input.world, nrm);
+        const float lit_single = g_shadow_map.SampleCmpLevelZero(
+            g_shadow_map_sampler, uv, saturate(ndc.z * g_shadow_depth.x + g_shadow_depth.y
+                                               - g_shadow_params.y));
+        return float4(factor, lit_single, 1.0, 1.0);
     }
 
     return float4(shaded + emissive, out_alpha);

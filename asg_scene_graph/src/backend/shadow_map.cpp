@@ -236,12 +236,11 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
             values[i] = 0.125f;
         }
     }
-    // GL 的 NDC z ∈ [-1,1]，深度缓冲存的是 (z+1)/2 ⇒ 采样侧要把 ref 做同样换算。
-    // 其它后端（D3D11 / D3D12 / VK）的深度本身就是 [0,1]。
-    const bool is_gl = mvp_buffer_device_ != nullptr
-                       && mvp_buffer_device_->GetDeviceInfo().IsGLDevice();
-    values[20] = is_gl ? 0.5f : 1.0f; // z_scale
-    values[21] = is_gl ? 0.5f : 0.0f; // z_offset
+    // 实验：强制恒等换算（验证"ref 约等于真实深度的一半"是否来自这里）。
+    values[20] = 1.0f; // z_scale
+    values[21] = 0.0f; // z_offset
+    // PCF spread: 1 = normal 3x3, 0 = single tap (diagnostic).
+    values[22] = 1.0f; // PCF spread (1 = 3x3)
 
     context->UpdateBuffer(params_buffer_, 0, 8u * sizeof(float), values + 16,
                           RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
