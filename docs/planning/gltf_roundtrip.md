@@ -60,7 +60,7 @@ read(A) → write(B) → read(C)
 | **R1** | ~~**蒙皮写出**（`skins[]` + `JOINTS_0/WEIGHTS_0`）~~ ✅ **已完成** | CesiumMan 往返后**仍能蒙皮**（复用 `gpu_skin_bind_pose` / `gpu_skin_animates`） |
 | **R2** | ~~**`matrix` → TRS**~~ ✅ **已完成**（分解 + 重新组合比对，超容差才退回 `matrix`，`gltf_builder_scene.cpp:66-127`） | 往返后**动画仍可驱动** |
 | **R3** | ~~**warn 归零**~~ ✅ **已完成（2026-10-27）**：`tests/io/roundtrip_warn_test.cpp` 两条用例 —— ①全部资产往返**零未归类告警**；②自造探针场景**确实触发**三条规范边界告警并命中白名单（证明白名单不是装饰） | `[io][roundtrip][warn]` 两条用例 |
-| **R4** | 材质扩展对等（`KHR_texture_transform` / `sheen` / `emissive_strength` 双向） | 逐字段往返相等 |
+| **R4** | ~~材质扩展对等~~ 🟡 **大部分完成（2026-10-27）**：`KHR_texture_transform`（7 通道）/ `sheen` / `emissive_strength` 写侧早已实现，本次补上**逐字段往返判据**（`tests/io/roundtrip_material_test.cpp`，19 断言）。**剩余**：实例化的无损往返（`InstancingNode`，见 §2-A/§6） | 逐字段往返相等 ✅；实例化待做 |
 | **R5** | 顶点格式保真（量化/归一化） | 可选；当前"解量化成 float"语义无损，只是文件变大 |
 
 ## 4. 门禁形态（建议）
@@ -93,3 +93,16 @@ gpu_rt_<asset>  :  read → write → read，跑 §1 的三类断言（结构 / 
 
 **R1/R2 的实现位置**（供复核）：蒙皮 `gltf_builder_anim.cpp:37..95`（`pending_skins_` → `skins[]` + IBM）、
 `JOINTS_0/WEIGHTS_0` 在 `gltf_builder_scene.cpp:555..575`；TRS 在 `gltf_builder_scene.cpp:66..127`。
+### 6-1. R4 判据回写（2026-10-27）
+
+`tests/io/roundtrip_material_test.cpp`（tag `[io][roundtrip][material]`）：
+
+- 7 个通道各写一份**互不相同**的 `KHR_texture_transform`（offset / rotation / scale / texCoord 全不同）
+  ⇒ 回读逐字段相等。用同一组值测不出"通道串位"这类复制粘贴错误，**故刻意取不同值**；
+- 同时断言文件文本里**确实出现**三个扩展名 —— 否则"内存里有值、文件没写"会被误判成通过；
+- `KHR_materials_sheen`（颜色/粗糙度因子）与 `KHR_materials_emissive_strength` 一并断言。
+
+**副作用观察（写进这里免得以后误判）**：读侧把"每通道变换"折成**唯一一条 UV 的有效变换**（`TT1` A 路线），
+当 7 个通道**互不相同**时会 warn「各通道变换不一致或需要多套 UV ⇒ 该变换已忽略（UV 保持原样）」。
+数据层字段仍然完整保留（本用例验证的就是数据层），但**渲染不生效** —— 这是既定设计边界，
+不是往返缺陷；要真正支持逐通道变换需要多套 UV 通道（`TEXCOORD_1`），属独立能力项。
