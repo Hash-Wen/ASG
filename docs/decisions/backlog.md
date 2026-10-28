@@ -275,9 +275,9 @@ GL（现代路径）是**分明硬边**。**几何、材质、贴图、UV 全对
 
 ---
 
-## 2026-10-20：`DrawItem` 容量策略（**即将填满**：240 B / 槽 256 B）
+## 2026-10-20：`DrawItem` 容量策略（**即将填满**：256 B / 槽 256 B）
 
-**事实**：`k_draw_item_payload_size = 240`、`k_draw_item_slot_size = 256`。
+**事实**：`k_draw_item_payload_size = 256`、`k_draw_item_slot_size = 256`（权威源 `draw_item.h:98`；本条原记 240，`M6-b` 贴图 slice 后已涨满，2026-10-28 更正）。
 `M6-b` 把 3 个贴图 slice 放进 `DrawItem` 后 = **252 B**，只剩 4 B。
 
 **后续确定要放的**（合计约 +50 ~ +150 B，**必然超 256**）：蒙皮关节 SSBO 基址/数量（~8 B）·

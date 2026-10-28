@@ -1,7 +1,7 @@
 # ASG 路线图 v8（候选清单，草案）
 
 > **立项**：2026-10-27（V7 收官后）。**性质**：候选清单，**未排期**。
-> **方向（用户拍板，五条主线 + 交付面 + CI）**：
+> **方向（用户拍板，七条主线 + 交付面 + CI/开源基建）**：
 > ① node 域对齐 × glTF 2.1 结构 —— VSG 特有 node（如 `PagedLOD`）与 2.1 新增结构（如内置 `shapes`）
 >   两个面补齐，且**必须融合**（每新增一个 asset 都得同时回答"它在 glTF 里怎么落"）；
 > ② glTF 2.1 **材质侧**（`clearcoat`/`ior`/`specular`）提为与结构侧同级（B 拍板）；
@@ -23,7 +23,7 @@
 | **一 · VSG node 对齐** | `PagedLOD`、`Switch`/`CullGroup`/`CullNode`/`RegionOfInterest`、`LOD`、变换族（`Transform`/`AbsoluteTransform`/`CoordinateFrame`） | `target_format_mapping.md` §11.1/§11.9、LOD 无标准对应 |
 | **二 · glTF 2.1 展开（结构 + 材质）** | 结构：内置 `shapes`（box/sphere/capsule/cylinder/plane）、External Assets、`files` 打包；材质：`clearcoat`/`ior`/`specular`（2.1 合规必需） | §11.5 Shapes、§11.1~§11.3、§11.10 |
 | **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | §B.5 |
-| **四 · 已知 bug 清零** | `open_issues.md` §1 的 4 条（GL 整体颜色、`gpu_rg_*` 偶发、GL stub 日志、msaa 1px） | §B.7 |
+| **四 · 已知 bug 清零** | `open_issues.md` §1 的**真 bug**（GL 整体颜色、`gpu_rg_*` 偶发、msaa 1px；**不含** GL stub 日志噪音——那是"已知非缺陷"） | §B.7 |
 | **五 · 性能 / 容量** | `DrawItem` 容量（即将填满）、场景级材质合并 | §B.8 |
 | **六 · 工具类评估** | 评估项目该提供哪些**工具程序**（`asg-viewer` 浏览工具、资产转换器、profiler 集成等）；`U-3` 收编为其中一项 | §B.10 |
 | **七 · Linux 支持扫描** | Windows-only 现状扫描：跨平台改造的**评估页**（不直接动手），也是 Linux CI / devcontainer 的前置 | §B.11 |
@@ -39,9 +39,11 @@
 | L1-3 | `create_cylinder` → `shapes[] cylinder` | ❌ 无 | 同上 |
 | L1-4 | `create_plane` → `shapes[] plane` | ❌ 无 | 同上 |
 
-> 基准：`create_box` → `shapes[] box` 已落地（`build_box_shape`，按尺寸三元组去重）。
-> **动手前先搞清 box 是"靠什么被识别成 shape 而非普通 mesh"**（节点类型标记？还是尺寸去重旁路？），
-> 这决定 `create_sphere` 等怎么接同一机制。
+> ⚠️ **基准机制更正（2026-10-28 对抗审查）**：`create_box` 的几何**尚未**收敛为 `shapes[]` ——
+> `build_box_shape`（按尺寸三元组去重）只在**节点级 `boundingVolume`** 路径被调用（`gltf_builder_scene.cpp:358-382`），
+> 与 `create_box` 的 24 顶点 mesh 输出无关（`target_format_mapping.md` §2.7 明写"Geometry 仍走 mesh 分离数组"）。
+> 所以 L1 的"融合"有两层：①几何侧把 `create_*` 的 mesh 收敛成 `shapes[]` 类型（新机制）；②包围体侧沿用已有 AABB→shape。
+> **动手前先定 ①的机制**（`create_sphere` 产出 shape 引用还是 mesh？写器靠什么识别），这决定 L1-1~L1-4 怎么接。
 
 ### B.2 Layer 2 —— 声明式可见性 / LOD 的 glTF 落点（**先出评估页，不是代码**）
 
@@ -86,9 +88,9 @@
 
 | # | 项 | 现状（2026-10-27 实况） | 目标 / 判据 |
 |---|---|---|---|
-| H-1 | **头文件方法注释补全 → 可生成 CHM 文档** | 注释**覆盖不均**（`animation_player.h` 48 行 Doxygen 注释、`camera.h` 仅 2 行）；**无 `Doxyfile`** | 逐头文件补 `///`/`/** */` 到"能生成文档"；加 `Doxyfile`（`GENERATE_HTMLHELP=YES` 出 `.chm`）；判据 = Doxygen 生成 **0 warning** |
+| H-1 | **头文件方法注释补全 → 可生成 CHM 文档** | 注释**覆盖不均**（`animation_player.h` 有 ~48 行 Doxygen 注释；`camera.h` 仅普通 `//` 注释 ~30 行、**Doxygen 文档注释 0 条**）；**无 `Doxyfile`** | 逐头文件补 `///`/`/** */` 到"能生成文档"；加 `Doxyfile`（`GENERATE_HTMLHELP=YES` 出 `.chm`）；判据 = Doxygen 生成 **0 warning** |
 | H-2 | **example 示例规划补全（往全功能做）** | 5 个示例（checker_texture / data_bridge_demo / instancing / model_viewer / viewer），定位都是"验收示例" | 每个示例覆盖**一个能力主题**（阴影 / 动画·蒙皮 / morph / 色调映射 / 实例化 / 环境·IBL / 多后端对比），往"全功能"补；**与 U-2 合并设计**（U-2 定角色，H-2 补全） |
-| H-3 | **简单补全桥（`asg_data_bridge`）** | 只有 `read_model`（assimp 导入 OBJ 等）；有**已知 UV bug**（`model.cpp:108` 的"半边黑"，女性头部资产）；无写侧 | 补格式覆盖 + 材质映射（贴图/sampler 默认）+ 修已知 UV bug；判据 = 常见格式（OBJ/FBX/PLY/STL）读入 + 渲染对拍 |
+| H-3 | **简单补全桥（`asg_data_bridge`）** | 只有 `read_model`（assimp 导入 OBJ 等）；无写侧（⚠️ "半边黑" UV bug **已于 v7 C25 修复**并四端验收，见 CHANGELOG；`model.cpp:108` 的"已知未解"注释是陈旧注释，待清） | 补格式覆盖 + 材质映射（贴图/sampler 默认）；判据 = 常见格式（OBJ/FBX/PLY/STL）读入 + 渲染对拍 |
 
 > **三条主线之外**，H-1~H-3 是"工程/交付面"：不做内核能力，但决定"交付像不像产品"。
 > H-2 与 U-2、H-3 与主线二（glTF 2.1 外部资产）有重叠，排期时合并设计，不做两套。
@@ -101,8 +103,10 @@
 |---|---|---|---|
 | K-1 | GL 与三端**整体颜色/明暗**差异（掠射 IBL 已解决，整体差仍属"跨实现档"） | 用户肉眼 + 实测 | 专项定位（属性折入 / 采样路径），需 GL 单端探针 |
 | K-2 | `gpu_rg_*` **并行跑偶发失败**（GPU 争用） | 单跑通过 | 属测试环境，非产品代码；改测试编排或标记"不可并行" |
-| K-3 | GL 端 `SampleCmpLevelZero` stub 日志噪音 | `shadows.md` §12-1 | 两套比较拆两个 shader 文件（源级分叉） |
-| K-4 | `gpu_msaa_diff_toycar` VK vs D3D12 **1 像素 max=5** | 实测（与阴影无关） | 定位 MSAA 跨端 LSB 差，或固化阈值 |
+| K-3 | `gpu_msaa_diff_toycar` VK vs D3D12 **1 像素 max=5** | 实测（与阴影无关） | 定位 MSAA 跨端 LSB 差，或固化阈值 |
+
+> ⚠️ **不在此列**：GL 端 `SampleCmpLevelZero` stub 日志噪音属**已知非缺陷（暂缓）**（`open_issues.md` §4），
+> 不纳入"bug 清零"—— 它不影响渲染，"两套比较拆两个 shader 文件"是清理项，不是 bug。
 
 ### B.8 性能 / 容量（主线五，C 拍板）
 
@@ -110,7 +114,7 @@
 
 | # | 项 | 现状 | 处置 |
 |---|---|---|---|
-| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B，纯赚）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）** |
+| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256，权威源 `draw_item.h:98`） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B：但需 shader 侧从 world 现算法线变换，非"零改动纯赚"，须配四端对拍回归判据）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）** |
 | P-2 | 场景级材质合并（`material_switches` 有数据支撑） | `backlog.md` 2026-10-22 | 待排期 |
 
 ### B.9 托管 CI + 开源/上手基建（**最后一档**：D 拍板 CI 提上来放最后；开源/上手基建与 CI 同档）
@@ -162,5 +166,5 @@
 ## D. 依赖与前置
 
 - L1 依赖：`build_box_shape` 的识别机制（先查清）；`create_*` 的顶点生成（`geometry_builder`）。
-- L2 依赖：L2-3 的架构决策先行（变换族并存/收敛）；L2-1/L2-2 与 `audit/state` 透明排序**合并设计**（`Layer`/`DepthSorted` 是同一件事的两侧）。
+- L2 依赖：L2-3 的架构决策先行（变换族并存/收敛）；L2-1/L2-2 与 `Layer`/`DepthSorted` **合并设计**（透明排序已收官，真正待合并的是这两个节点类型，见 `nodes_todo_list.md` P2-2）。
 - L3 依赖：真正出现"跨文件 / 延迟加载"消费者；`External` 形态重写评估（§11.3）。

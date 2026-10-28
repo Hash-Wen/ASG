@@ -105,9 +105,9 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool
     Assimp::Importer importer;
     // `PreTransformVertices`：把节点变换烘焙进顶点 ⇒ 不需要在 asg 侧重建矩阵节点层级
     //（本桥只承诺"读进来能画对"，不承诺保留原始层级；层级需求出现时再改）。
-    // ⚠️ 已知未解：部分网格（female02 的 `FrontColorNoCullingID_*` 组）经 assimp 后 UV 变成 ±100 量级，
-    //    而原始 OBJ 的 `vt` 全在 [0,1] ⇒ 那些网格采样到纹理边角 ⇒ 整片平色（"半边黑"）。
-    //    实测与 `PreTransformVertices` **无关**（去掉它只是把网格按节点复制成 15 份，坏 UV 照样存在）。
+    // ✅ 已解（v7 `C25`，2026-10-20）："半边黑"是**复制出来的双面/不剔除网格没带 `vt`**，
+    //    assimp 给垃圾 UV（±100）⇒ 整片平色。修复 = 按顶点位置从同名兄弟网格**继承 UV**（见下方"UV 继承表"）。
+    //    与 `PreTransformVertices` **无关**（去掉它只是把网格按节点复制成 15 份，坏 UV 照样存在）。
     //    保留 `PreTransformVertices` 是为了**烘焙节点变换**（否则多节点模型位置会错）。
     unsigned int flags = aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_GenSmoothNormals
                          | aiProcess_PreTransformVertices;
