@@ -1,22 +1,28 @@
-# ASG 路线图 v8：node 域对齐 × glTF 2.1 结构（候选清单，草案）
+# ASG 路线图 v8（候选清单，草案）
 
 > **立项**：2026-10-27（V7 收官后）。**性质**：候选清单，**未排期**。
-> **方向（用户拍板，三条主线）**：
+> **方向（用户拍板，五条主线 + 交付面 + CI）**：
 > ① node 域对齐 × glTF 2.1 结构 —— VSG 特有 node（如 `PagedLOD`）与 2.1 新增结构（如内置 `shapes`）
 >   两个面补齐，且**必须融合**（每新增一个 asset 都得同时回答"它在 glTF 里怎么落"）；
-> ② **顶层可用性审核（产品形态）** —— 顶层 Viewer 使用方式、自带 demo 示例、默认 Viewer 浏览工具。
+> ② glTF 2.1 **材质侧**（`clearcoat`/`ior`/`specular`）提为与结构侧同级（B 拍板）；
+> ③ 顶层可用性审核（产品形态）；
+> ④ **已知 bug 清零**（A 拍板：已经是 bug，必须处理）；
+> ⑤ **性能 / 容量**（C 拍板：`DrawItem` 即将填满等）；
+> ⑥ **CI**（D 拍板：提上来，**放最后**）。
 >
 > **口径不变**：机制给机制、不给策略（无消费者不补）；**评估 → 拍板 → 动手**；
 > 门禁 = 判据。上游依据：`nodes_todo_list.md`（草案）、`target_format_mapping.md` §11、
-> `backlog.md` 2026-10-19（分层/场景数据库）、`api_ergonomics.md`（顶层易用性）。
+> `backlog.md` 2026-10-19/20（分层/场景数据库/DrawItem 容量）、`api_ergonomics.md`、`open_issues.md`。
 
-## A. 三条主线（用户明确）
+## A. 五条主线（用户明确）
 
-| 面 | 内容 | 对应 glTF 2.1 落点（`target_format_mapping.md` §11） |
+| 面 | 内容 | 对应落点 |
 |---|---|---|
-| **一 · VSG node 对齐** | `PagedLOD`、`Switch`/`CullGroup`/`CullNode`/`RegionOfInterest`、`LOD`、变换族（`Transform`/`AbsoluteTransform`/`CoordinateFrame`） | §11.1 External Assets、§11.9 `KHR_node_visibility`、LOD 无标准对应 |
-| **二 · glTF 2.1 结构实现** | 内置 `shapes`（box/sphere/capsule/cylinder/plane）、External Assets、`files` 打包 | §11.5 Shapes、§11.1/§11.2/§11.3 |
-| **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | 见 §B.5（与本表一/二同属 V8，独立评估） |
+| **一 · VSG node 对齐** | `PagedLOD`、`Switch`/`CullGroup`/`CullNode`/`RegionOfInterest`、`LOD`、变换族（`Transform`/`AbsoluteTransform`/`CoordinateFrame`） | `target_format_mapping.md` §11.1/§11.9、LOD 无标准对应 |
+| **二 · glTF 2.1 展开（结构 + 材质）** | 结构：内置 `shapes`（box/sphere/capsule/cylinder/plane）、External Assets、`files` 打包；材质：`clearcoat`/`ior`/`specular`（2.1 合规必需） | §11.5 Shapes、§11.1~§11.3、§11.10 |
+| **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | §B.5 |
+| **四 · 已知 bug 清零** | `open_issues.md` §1 的 4 条（GL 整体颜色、`gpu_rg_*` 偶发、GL stub 日志、msaa 1px） | §B.7 |
+| **五 · 性能 / 容量** | `DrawItem` 容量（即将填满）、场景级材质合并 | §B.8 |
 
 ## B. 候选清单（按依赖分层，未排期）
 
@@ -54,7 +60,7 @@
 |---|---|
 | 场景数据库（OSGB 组织形式）——与 L3 的 `PagedLOD`/分页 VFS **强相关**，评估页待出 | `roadmap_v7.md` §B.4、`backlog.md` 2026-10-19 |
 | V7 收尾 4 项（README quickstart / UBSAN·TSAN / glTF R5 / 托管 CI） | `roadmap_v7.md` §F |
-| glTF 2.1 材质 clearcoat/ior/specular | `target_format_mapping.md` §11.10、`state_todo_list.md` P2-2 |
+| ~~glTF 2.1 材质 clearcoat/ior/specular~~ | 已**提升到主线二**（B 拍板），此处仅登记不再单列 |
 
 ### B.5 顶层可用性审核（产品形态，主线三）
 
@@ -82,6 +88,31 @@
 
 > **三条主线之外**，H-1~H-3 是"工程/交付面"：不做内核能力，但决定"交付像不像产品"。
 > H-2 与 U-2、H-3 与主线二（glTF 2.1 外部资产）有重叠，排期时合并设计，不做两套。
+
+### B.7 已知 bug 清零（主线四，A 拍板）
+
+> 用户拍板："已经是 bug，肯定要处理"。来源 `open_issues.md` §1。
+
+| # | 项 | 现状 | 处置建议 |
+|---|---|---|---|
+| K-1 | GL 与三端**整体颜色/明暗**差异（掠射 IBL 已解决，整体差仍属"跨实现档"） | 用户肉眼 + 实测 | 专项定位（属性折入 / 采样路径），需 GL 单端探针 |
+| K-2 | `gpu_rg_*` **并行跑偶发失败**（GPU 争用） | 单跑通过 | 属测试环境，非产品代码；改测试编排或标记"不可并行" |
+| K-3 | GL 端 `SampleCmpLevelZero` stub 日志噪音 | `shadows.md` §12-1 | 两套比较拆两个 shader 文件（源级分叉） |
+| K-4 | `gpu_msaa_diff_toycar` VK vs D3D12 **1 像素 max=5** | 实测（与阴影无关） | 定位 MSAA 跨端 LSB 差，或固化阈值 |
+
+### B.8 性能 / 容量（主线五，C 拍板）
+
+> 用户拍板"可以"。来源 `backlog.md` 2026-10-20（DrawItem 容量）+ 2026-10-22（材质合并）。
+
+| # | 项 | 现状 | 处置 |
+|---|---|---|---|
+| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B，纯赚）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）** |
+| P-2 | 场景级材质合并（`material_switches` 有数据支撑） | `backlog.md` 2026-10-22 | 待排期 |
+
+### B.9 托管 CI（D 拍板：提上来，**放最后**）
+
+> 位置：V8 的**最后一项**。做法建议：自托管 GPU runner（本机）→ `.github/workflows`；
+> 能同时缓解"零 CI"与"GPU 门禁只能人工跑"两件事。见 `roadmap_v7.md` §F 第 8 条。
 
 ## C. 融合原则（**验收口径，写死**）
 
