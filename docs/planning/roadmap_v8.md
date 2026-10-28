@@ -9,13 +9,14 @@
 > ④ **已知 bug 清零**（A 拍板：已经是 bug，必须处理）；
 > ⑤ **性能 / 容量**（C 拍板：`DrawItem` 即将填满等）；
 > ⑥ **CI + 开源/上手基建**（最后一档）：托管 CI（D 拍板）、开发者上手（bootstrap/devcontainer）、
->   社区协作（CONTRIBUTING/模板/CODE_OF_CONDUCT）、版本发布（semver/release）—— 四者同档，见 §B.9。
+>   社区协作（CONTRIBUTING/模板/CODE_OF_CONDUCT）、版本发布（semver/release）—— 四者同档，见 §B.9；
+> ⑦ **工具类评估**（主线六）＋ ⑧ **Linux 支持扫描**（主线七）。
 >
 > **口径不变**：机制给机制、不给策略（无消费者不补）；**评估 → 拍板 → 动手**；
 > 门禁 = 判据。上游依据：`nodes_todo_list.md`（草案）、`target_format_mapping.md` §11、
 > `backlog.md` 2026-10-19/20（分层/场景数据库/DrawItem 容量）、`api_ergonomics.md`、`open_issues.md`。
 
-## A. 五条主线（用户明确）
+## A. 七条主线（用户明确）
 
 | 面 | 内容 | 对应落点 |
 |---|---|---|
@@ -24,6 +25,8 @@
 | **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | §B.5 |
 | **四 · 已知 bug 清零** | `open_issues.md` §1 的 4 条（GL 整体颜色、`gpu_rg_*` 偶发、GL stub 日志、msaa 1px） | §B.7 |
 | **五 · 性能 / 容量** | `DrawItem` 容量（即将填满）、场景级材质合并 | §B.8 |
+| **六 · 工具类评估** | 评估项目该提供哪些**工具程序**（`asg-viewer` 浏览工具、资产转换器、profiler 集成等）；`U-3` 收编为其中一项 | §B.10 |
+| **七 · Linux 支持扫描** | Windows-only 现状扫描：跨平台改造的**评估页**（不直接动手），也是 Linux CI / devcontainer 的前置 | §B.11 |
 
 ## B. 候选清单（按依赖分层，未排期）
 
@@ -122,6 +125,31 @@
 | O-1 | **开发者上手基建** | `bootstrap`/`devcontainer`/`Dockerfile` 全无；Diligent 是**显式外部 install**（对新人最不友好） | 一键 bootstrap 脚本（Windows/Linux）+ `devcontainer.json` + Diligent 安装步骤；判据 = 新机器能"三条命令跑起来" |
 | O-2 | **社区协作基建** | `CONTRIBUTING.md` ❌、`CODE_OF_CONDUCT.md` ❌、PR/issue 模板 ❌（`CHANGELOG.md` ✅） | `CONTRIBUTING.md` + PR/issue 模板 + `CODE_OF_CONDUCT` + 版本/兼容声明；纯模板文件，**半天可落地** |
 | O-3 | **版本 / 发布策略** | 无 semver / API 稳定性承诺 / release 自动化 | `public API` 边界定义 + semver 政策 + release artifact/changelog 自动化（依赖 CI 的 release 流水线，故**排在 C-1 之后**） |
+
+### B.10 工具类评估（主线六）
+
+> **定位**：评估"项目该提供哪些**工具程序**"，把零散的 `asg-viewer`（U-3）、示例（H-2）、桥（H-3）
+> 收口成一张"工具生态"清单。**产出是评估结论，不是代码**（对齐"评估→拍板→动手"）。
+> ⚠️ 依赖约束同 U-3：动手改造要等 API 对照基准（`api_ergonomics.md` §5）。
+
+| # | 候选工具 | 现状 | 待评估 |
+|---|---|---|---|
+| T-1 | **`asg-viewer` 浏览工具**（= U-3） | `model_viewer` 最接近（`-m`/`<model.gltf>`/`-q`），但定位是示例 | 升级/收敛成默认浏览工具，对标 DG `GLTFViewer` |
+| T-2 | **资产转换器**（`asg-convert`：glTF↔其它格式） | 桥 `read_model` 只有读、无写 | 是否需要"转出"工具？还是只做"读入 + 库内往返" |
+| T-3 | **profiler 集成** | 已接 `gpu_markers`（`InsertDebugLabel`），但本机无 RenderDoc | 是否加 RenderDoc 启动脚本 / 说明，让 markers 真正可用 |
+| T-4 | 其它（shader 打包器、场景打包器等） | 无 | 按需评估，不预设 |
+
+### B.11 Linux 支持扫描（主线七）
+
+> **定位**：**扫描评估页**（不直接动手跨平台）。当前 Windows-only；目标是产出"离 Linux 可编还差哪几步"的
+> 精确清单 + 工作量估计。它是 **Linux CI**（§B.9 C-1）与 **devcontainer**（§B.9 O-1）的前置。
+
+| # | 扫描项 | 现状 | 待确认 |
+|---|---|---|---|
+| L-1 | **构建工具链** | CMake 工程 + vcpkg manifest；MSVC 专有开关（`/utf-8`、`/permissive-`、`/W4`）在 `CMakeLists.txt` 里 | 哪些开关要按编译器分支（gcc/clang 对应项） |
+| L-2 | **第三方依赖** | Diligent（预编译 MSVC 产物）、vcpkg（Catch2/rapidjson/stb/assimp/glfw） | Diligent 是否有 Linux 产物；vcpkg triplet 切换 |
+| L-3 | **平台相关代码** | `Window`/`WindowTraits`（GLFW?）、文件路径、DLL 加载 | 有无 `#ifdef _WIN32` 硬编码、`dllexport` 语义（`ASG_API`） |
+| L-4 | **GPU 后端** | 四端可用；Linux 上 D3D11/12 不可用 | 只剩 VK/GL；门禁口径怎么在 Linux 收窄 |
 
 ## C. 融合原则（**验收口径，写死**）
 
