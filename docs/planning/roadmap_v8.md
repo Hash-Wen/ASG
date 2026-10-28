@@ -91,6 +91,7 @@
 | H-1 | **头文件方法注释补全 → 可生成 CHM 文档** | 注释**覆盖不均**（`animation_player.h` 有 ~48 行 Doxygen 注释；`camera.h` 仅普通 `//` 注释 ~30 行、**Doxygen 文档注释 0 条**）；**无 `Doxyfile`** | 逐头文件补 `///`/`/** */` 到"能生成文档"；加 `Doxyfile`（`GENERATE_HTMLHELP=YES` 出 `.chm`）；判据 = Doxygen 生成 **0 warning** |
 | H-2 | **example 示例规划补全（往全功能做）** | 5 个示例（checker_texture / data_bridge_demo / instancing / model_viewer / viewer），定位都是"验收示例" | 每个示例覆盖**一个能力主题**（阴影 / 动画·蒙皮 / morph / 色调映射 / 实例化 / 环境·IBL / 多后端对比），往"全功能"补；**与 U-2 合并设计**（U-2 定角色，H-2 补全） |
 | H-3 | **简单补全桥（`asg_data_bridge`）** | 只有 `read_model`（assimp 导入 OBJ 等）；无写侧（⚠️ "半边黑" UV bug **已于 v7 C25 修复**并四端验收，见 CHANGELOG；`model.cpp:108` 的"已知未解"注释是陈旧注释，待清） | 补格式覆盖 + 材质映射（贴图/sampler 默认）；判据 = 常见格式（OBJ/FBX/PLY/STL）读入 + 渲染对拍 |
+| H-4 | **文档单一维护源治理（防漂移）** | 对抗审查（2026-10-28）已连续 3 次抓到"把已收官写成待做"（morph / DG GL bug / UV bug）＋数值三处两值（payload 240/256）——根因都是"事实多写、无权威源、收官不回写" | ①**权威源约定**：代码 = "现状"唯一权威，`backlog` = 已拍板决策、`open_issues` = 遗留问题、`roadmap` = 排期；其余文档**引用不复制**数值/状态；②**回写纪律**：每个能力项收官，必须回写所有引用它的文档（CHANGELOG → backlog → open_issues → roadmap，一条链）；③（可选）给 `backlog.md`/`open_issues.md` 加"状态字段"并让 `doc_code_refs` 类检查延伸覆盖"状态标记 vs 代码"的一致性 |
 
 > **三条主线之外**，H-1~H-3 是"工程/交付面"：不做内核能力，但决定"交付像不像产品"。
 > H-2 与 U-2、H-3 与主线二（glTF 2.1 外部资产）有重叠，排期时合并设计，不做两套。
