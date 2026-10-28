@@ -8,7 +8,8 @@
 > ③ 顶层可用性审核（产品形态）；
 > ④ **已知 bug 清零**（A 拍板：已经是 bug，必须处理）；
 > ⑤ **性能 / 容量**（C 拍板：`DrawItem` 即将填满等）；
-> ⑥ **CI**（D 拍板：提上来，**放最后**）。
+> ⑥ **CI + 开源/上手基建**（最后一档）：托管 CI（D 拍板）、开发者上手（bootstrap/devcontainer）、
+>   社区协作（CONTRIBUTING/模板/CODE_OF_CONDUCT）、版本发布（semver/release）—— 四者同档，见 §B.9。
 >
 > **口径不变**：机制给机制、不给策略（无消费者不补）；**评估 → 拍板 → 动手**；
 > 门禁 = 判据。上游依据：`nodes_todo_list.md`（草案）、`target_format_mapping.md` §11、
@@ -109,10 +110,18 @@
 | P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B，纯赚）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）** |
 | P-2 | 场景级材质合并（`material_switches` 有数据支撑） | `backlog.md` 2026-10-22 | 待排期 |
 
-### B.9 托管 CI（D 拍板：提上来，**放最后**）
+### B.9 托管 CI + 开源/上手基建（**最后一档**：D 拍板 CI 提上来放最后；开源/上手基建与 CI 同档）
 
-> 位置：V8 的**最后一项**。做法建议：自托管 GPU runner（本机）→ `.github/workflows`；
-> 能同时缓解"零 CI"与"GPU 门禁只能人工跑"两件事。见 `roadmap_v7.md` §F 第 8 条。
+> 用户拍板：CI 提上来放最后；GitHub Copilot 外部评审的"开发者上手 / 社区协作 / 版本发布"三块
+> **与 CI 同档**（都是"交付/协作基建"，不做内核，但决定"别人能不能跑起来、能不能参与"）。
+> 触发依据：外部评审"开源社区友好性 6.5 = 最短板"。
+
+| # | 项 | 现状（2026-10-28 实况） | 目标 / 判据 |
+|---|---|---|---|
+| C-1 | **托管 CI** | `.github` ❌（零 CI） | 自托管 GPU runner（本机）→ `.github/workflows`；分层：PR 轻量 / 主分支 / 夜间 / ASAN·UBSAN。见 `roadmap_v7.md` §F 第 8 条 |
+| O-1 | **开发者上手基建** | `bootstrap`/`devcontainer`/`Dockerfile` 全无；Diligent 是**显式外部 install**（对新人最不友好） | 一键 bootstrap 脚本（Windows/Linux）+ `devcontainer.json` + Diligent 安装步骤；判据 = 新机器能"三条命令跑起来" |
+| O-2 | **社区协作基建** | `CONTRIBUTING.md` ❌、`CODE_OF_CONDUCT.md` ❌、PR/issue 模板 ❌（`CHANGELOG.md` ✅） | `CONTRIBUTING.md` + PR/issue 模板 + `CODE_OF_CONDUCT` + 版本/兼容声明；纯模板文件，**半天可落地** |
+| O-3 | **版本 / 发布策略** | 无 semver / API 稳定性承诺 / release 自动化 | `public API` 边界定义 + semver 政策 + release artifact/changelog 自动化（依赖 CI 的 release 流水线，故**排在 C-1 之后**） |
 
 ## C. 融合原则（**验收口径，写死**）
 
