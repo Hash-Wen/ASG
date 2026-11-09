@@ -1,9 +1,389 @@
 # 远期想法 / Backlog
 
 > 这里只记录"方向性想法"（可能永远不实施），不做排期与步骤细化。
-> 规划状态以 `docs/planning/roadmap_v6.md` 为准（**现行**：质量 / 能力线，`decisions.md` **D100**）——
+> 规划状态以 `docs/planning/roadmap_v8.md` 为准（**现行**：候选清单，已在落地 C1~C5；v7 已收官 2026-10-27）——
 > `roadmap_v4.md` 已收官（2026-09-12）、`roadmap_v5.md` **已条件收官**（2026-10-09；G5 拆仓 ⏸ 暂缓 = **D98**，
 > 其余未开工项已移交 v6）；本文件避免把未成熟想法写进 roadmap。
+
+---
+
+## 2026-11-05：**CMake 预设重构（开源前 P0）** —— 设计已定，待实施
+
+**现状问题**（`CMakePresets.json` 只有 1 个 `default`）：
+`binaryDir` 固定 `.build`；`testPresets.configuration` 写死 `Debug`（无法测 Release）；
+`ASG_BUILD_*` 全 `true`（只想编库的人也被迫编 155 条 GPU 验证）。
+
+**设计（2026-11-05 定，**不要**用「每 preset 独立目录」）**：
+
+| 关键决策 | 理由 |
+|---|---|
+| **Debug / Release 共用一个目录** | `Visual Studio 17 2022` 是**多配置生成器**，`.build/bin/{Debug,Release}` 天然共存，`--config` 决定 |
+| **`binaryDir` 不带 `${presetName}`** | `msvc` 直接落 `.build`，**不破坏现有构建产物** |
+| **只 4 个 configurePreset** | 日常只需 `msvc`；其余按需创建、用完可删 |
+| **`"version": 5`** | = CMake 3.24；**不能写 6**（3.24/3.28 用户会报 `Unsupported version`） |
+
+| configurePreset | 目录 | 何时用 | 增量 |
+|---|---|---|---|
+| **`msvc`** | `.build` | **日常（唯一必需）** | 2.8 GB |
+| `msvc-full` | `.build-full` | 跑 GPU 四端对拍（`ASG_BUILD_VERIFICATION=ON`） | +3 GB（可删） |
+| `asan` | `.build-asan` | 查内存错误 | +3 GB（可删） |
+| `clang-cl` | `.build-clang` | 需要 UBSAN/TSAN | +3 GB（可删） |
+
+`buildPresets`：`debug` / `release`（都指 `msvc`）+ `full-debug`（指 `msvc-full`）。
+
+**顺带收益**：`msvc` 不编 `asg_verification` ⇒ 编译时间与磁盘都下降。
+
+**状态**：⬜ 设计已定，**待实施**（用户 2026-11-05「明天再改」）。
+
+---
+
+## 2026-11-05：**跨平台 / 非 MSVC 工具链的结论**（已拍板：开源前 MSVC-only）
+
+**决策**：开源前**不**做 `clang-cl`，**不**做 MinGW；编译器保持 **MSVC**。
+
+**依据（2026-11-05 评审 + 实测）**：
+
+- **Diligent 是 MSVC 编译的静态库**：`DiligentCore.lib` **1.48 GB** + 少量 2 KB 导入库 + 后端 DLL（混装）。
+  实测 `asgd.dll` = **49.7 MB** 且 `bin/` 内无 `GraphicsEngine*.dll` ⇒ **Diligent 静态链入，当前无 DLL 依赖问题**。
+- **MinGW 原理上不可行**：MSVC 静态库与 Itanium ABI 在**名称修饰 / 异常模型 / STL 布局**三重不兼容
+  ⇒ 必须用 MinGW 自编 Diligent，而**上游从未验证 Windows + MinGW**。成本 1~3 周且可能失败，
+  长期维护 每人月 10~20%（第二套 triplet / 库名 / GPU 基线 / issue 面）。
+- **clang-cl 可行且便宜**（同 ABI / 同 triplet / ≈1 个 preset + 半天），但它**不是跨平台方案**
+  （仍只产出 Windows 二进制）。真实收益是 **UBSAN / TSAN**（`ASG_SANITIZE` 的 clang 分支一直缺工具链，
+  见 `roadmap` V7.6 与 `open_issues` §3-4）与**诊断质量**。
+
+**重新考虑的触发条件**：
+
+| 工具链 | 触发 |
+|---|---|
+| **clang-cl** | 需要 UBSAN/TSAN，或模板报错影响效率 ⇒ **半天可加** |
+| **MinGW** | 出现明确的「不装 VS」用户群诉求，或要进 MSYS2 生态 |
+| **Linux** | `roadmap` §B.11（评估页尚未出） |
+
+**状态**：✅ 决策已定（2026-11-05），无待办。
+
+---
+
+## 2026-11-05：**`AnimationManager` 应提升为 `Viewer` 的成员实例**（用户定方向，待 viewer 优化）
+
+**现状：两处临时落点**
+
+| 位置 | 形态 | 问题 |
+|---|---|---|
+| `viewer.cpp::run()` | **局部变量** | 只服务单视图 `asg::show`；播放状态活不过 `run()` 的作用域，外部无法 `play()/stop()` |
+| `model_viewer/main.cpp` | **文件级 `g_anim_manager`** | 多窗口 / 多模型下的临时解；示例层不该承担框架职责 |
+
+**目标形态（用户 2026-11-05 明确）**：**一个 `AnimationManager` 实例挂在 `Viewer` 上**
+—— viewer 进程一份，可跨帧持有播放状态、可被外部 `play()/stop()/切 clip`、可被多个 `View` 共享。
+
+**阻塞点**：`viewer.h` 是**公共头**，不能 include `animation_player.h`
+（后者 include 了 `nodes/*.h`，会污染公共依赖）⇒ 需 **PIMPL**
+（`struct AnimationState; std::unique_ptr<AnimationState> anim_;`）或前置声明 + 可选依赖。
+
+**验收**：`Viewer::play_animation(group, clip)` / `stop_animation()` / `animation_time()` 可用；
+`model_viewer` 能删掉 `g_anim_manager` 那段（现在已加注释指向这里）。
+
+**状态**：⬜ 未实施（2026-11-05 记录，**待 viewer 优化时一起做**）。
+
+---
+
+## 2026-11-04：**OSGB 深化清单**（已评估，暂不实施 —— 不阻塞 V8 收尾）
+
+**现状**：解析 / 贴图（含图集 edge-extend）/ 材质 / 两级 `PagedLOD`（像素模式）/ 线程池调度 / 视锥剔除 / 目录模式全部可用；
+57 瓦片整景 9180 帧不崩，画面与 `osgviewer` 基本一致。
+
+**每条都带「触发条件」——没触发就不动。**
+
+### A. 整景懒加载（**唯一质变项**）
+
+- **现状**：`osgb_probe::load_tile_directory` 一次性 `read_osgb` 所有根瓦片 ⇒ 925 瓦片（黄陵 `Data`）要等几分钟、吃几 GB；视野外的也在加载。
+- **方案**：把每个根瓦片包成一个 `PagedLOD`（`filename` 指向它自己的 `.osgb`，`bound` 用瓦片包围盒），交给 `DatabasePager` 按距离加载 ⇒ 目录**秒开**、按需长出来。
+- **触发条件**：下一份数据 **> 200 瓦片**。
+- **改动面**：`osgb_probe/main.cpp` 的一个函数（架构复用现有 `PagedLOD` + `DatabasePager`，不需要新机制）。
+
+### B. 兼容性（换数据才中招，每条 < 1 天）
+
+| 项 | 现状 | 触发条件 |
+|---|---|---|
+| `DrawArrays` / `DrawArrayLengths` | `osgb.cpp:587` 返回 `indices = nullptr`；非索引几何能否画出**取决于后端**（需实测） | 遇到非索引导出的瓦片 |
+| `IMAGE_INLINE_DATA` | **零支持**（代码里无 `imageDecision` 分支） | 贴图是原始像素而非编码文件（某些 CC 导出配置） |
+| `Matrix` 轴系共轭 | 顶点做了 Z-up→Y-up，但 `MatrixTransform::matrix` 没做 `R·M·R⁻¹` | 带**非单位**矩阵的瓦片 ⇒ 整棵子树错位 |
+| `Switch` / `Billboard` / `Sequence` | 兜底成空 `Group`（保住子树、不表达语义） | 瓦片里真有这些节点 |
+
+### C. 性能（要有数据支撑再做）
+
+| 项 | 收益 |
+|---|---|
+| **L2 文件缓存**（卸载后保留已解码的 subgraph） | 来回拖拽时省掉「重读 + 重解码 + 重 edge-extend」 |
+| **卸载改按内存预算**（现按「30 帧宽限」） | 大场景内存可控 |
+
+### D. 暂不做（无触发条件）
+
+- **ECEF / 大地坐标**：当前两份数据是局部 ENU（几百米），float 够用；见本文件 2026-11-01 条目。
+- **测区元数据**（`metadata.xml` / SRS）：无消费者。
+
+**状态**：⬜ 已评估、未实施（2026-11-04）。
+
+---
+
+## 2026-11-04：**`osgb_probe` 是诊断工具，不是正式示例** —— 需要拆分（未开工）
+
+**用户指出的问题**：`osgb_probe` 只是个占位测试，不能当成对外示例。
+
+**现状**：它同时承担了两件事——
+1. **诊断**（`--stats` / `--dump-cull` / `--dump-order` / `--crash-test` / `--limit` / `--no-texture` / dump 场景树）；
+2. **「唯一能看 OSGB 的入口」**（拖动/缩放浏览）。
+
+两种用途混在一个二进制里：对外示例不该有 `--crash-test`，而诊断工具不该是唯一入口。
+
+**定位（写死）**：
+- `osgb_probe` = **诊断探针**（名字里就是 probe），可以继续堆调试开关，**不对普通用户宣传**；
+- 正式示例 = 新的 `osgb_viewer` / 最终并入 `asg-viewer`（`roadmap_v8` **U-3 / T-1**）。
+
+**分步计划**：
+1. **近期**：新增 `osgb_viewer` 作为正式示例——命令行只有 `<path>`（文件 / 瓦片目录 / `Data` 目录）+ 可选 `--stats`；
+   交互 = 拖动 / 缩放 / Esc；**默认零诊断输出**。
+2. **中期**：并入 `asg-viewer`（U-3）——统一入口，`--backend` 切四端，glTF 与 OSGB 同一套操作。
+
+**正式示例的验收标准**（避免又变成"验收示例"）：
+- 新用户三条命令内跑起来：`build` → `osgb_viewer <Data目录>` → 拖动可见；
+- 默认输出**只有**必要的启动信息（边界、相机），不刷 `[cull]` / `[stats]` / `[tiles]`；
+- 诊断开关全部默认关闭，且不与主流程耦合（关掉不影响渲染路径）。
+
+**注意**：`U-3` 的动手依赖「API 对照基准」（`api_ergonomics.md` §5，用户拍板"要有对照再动"）——
+所以**第 1 步（`osgb_viewer`）可以做**，**第 2 步（并入 `asg-viewer`）要等对照数据**。
+
+**状态**：⬜ 未开工（2026-11-04 记录）。
+
+---
+
+## 2026-11-04：**改 `nodes/*.h` 的成员布局后必须 clean 重编** —— 已踩（已解决）
+
+**现象**：`LOD::bound` 从 `dsphere`（32B 值）改成 `ref_ptr<Bound>`（8B 指针）后，增量构建通过、回归全绿，
+但整景渲染 **14 秒必崩**（访问违例，无规律）。
+
+**dump 证据**（`cdb -z crash_*.dmp -y <pdb目录> -c ".ecxr; kb"`）：
+```
+asgd!asg::Bound::valid+0xf        movsd xmm0,[rax+28h]     ← radius 在 +0x28，偏移对
+asgd!asg::LOD::select_child+0xb8
+asgd!asg::DatabasePager::update+0x2b2
+rax = 0x4026001AB3FDC760          ← 一个 double（≈11.0）被当成 Bound* 解引用
+```
+
+**根因**：某个 TU 仍按**旧布局**编译（`dsphere` 32B），写进去的 8 字节被新代码当指针读。
+典型的 ODR / 陈旧 `.obj` —— **不是逻辑 bug，所以单看代码查不出来**。
+
+**解法**：`cmake --build .build --target osgb_probe --config Debug --clean-first`（183 秒）后，
+25 秒压测不崩、无新 dump。
+
+**纪律**：改 `include/asg/nodes/*.h` 的**成员类型或顺序**（不只是加函数 / 注释）后，
+一律 clean 重编 —— 增量构建对「内联函数里被折叠的成员偏移」依赖跟踪不可靠。
+
+**顺带落地**：`osgb_probe` 内置崩溃转储（`crash_dump.{h,cpp}`，`--dump-dir` / `--no-dump` / `--crash-test`），
+抓 SEH / `std::terminate` / purecall / CRT 参数错误四类；dmp 用 cdb 一条命令就能拿到 asg 侧调用栈。
+
+---
+
+## 2026-11-04：**包围体统一（Bound 体系）+ CPU 视锥剔除** —— 分两段，第一段在工
+
+**背景**：`LOD::bound` 是孤立的 `dsphere` 字段；`Shape` 与它平行、互不引用；`scene_collect` **没有 CPU 视锥剔除**（只有掩码 + GPU 实例剔除），视野外瓦片照旧提交 draw。整景模式（925 瓦片）放大这一问题。
+
+**目标分层（用户拍板）**：
+- `maths/`（`dsphere` / `dbox` / `dplane`）= **值类型计算原语，全部保留**（`SphereBound` 内部就用 `dsphere`）；
+- `nodes/` 的 **`Bound`** = **对外唯一包围体表示**（节点字段 / `ComputeBounds` 返回 / 剔除依据）；
+- `Shape` = **只做 glTF 2.1 往返**（局部空间、声明式），不参与运行时剔除；
+- **CPU 剔除是节点级**（`LOD` / `Mesh`），三角面级交 GPU（`Geometry` 不覆写）。
+
+**第一段（Bound 体系 + LOD 迁移）—— ✅ 已完成（2026-11-04）**
+- [x] `nodes/bound.h/.cpp`：`Bound : Object`（基类带 `center`/`radius`，OSG 式）+ `SphereBound` + `BoxBound`
+- [x] `LOD::bound`：`dsphere` → `ref_ptr<Bound>`（`nullptr`/`!valid()` ⇒ `select_child` 返回 -1，安全失败）
+- [x] `osgb.cpp`：`setCenter`/`setRadius` **暂存**到 `lod_bound_center_/radius_`（两条命令顺序不保证），`finish()` 统一材料化 `SphereBound`
+- [x] `database_pager.cpp` 的 `priority`、`osgb_probe` 的 dump、`lod_test` / `database_pager_test` 同步
+- [x] **序列化不改格式**：`LOD::read/write` 仍用 `bound_center_x/y/z` + `bound_radius` 四个标量，`read` 时材料化 `SphereBound`（`radius < 0` ⇒ `nullptr`）
+- [x] 验收：两份 OSGB（高李庄 `Tile_+000_+001` / 黄陵 `Tile_+005_+018`）dump 与迁移前**逐字段一致**；回归 **669/165/2284/84 全过**
+
+**第二段（Frustum + 剔除）—— 待第一段验收后**
+- [ ] `maths/frustum.h`：**从 `modern_path.cpp:1028-1045` 抽出**（Reverse-Z + NDC z∈[0,1]，`dplane[6]`），GPU `CullParams` 与 CPU 共用同一函数（**不要另写 Gribb-Hartmann**）
+- [ ] `ComputeBounds`：公有成员 `dbox bounds` → `ref_ptr<Bound> bound`（内部仍用 `dbox` 累加）
+- [ ] `scene_collect`：`LOD` 分支**先剔除再 `select_child`**，用 `parent_world` 变换 `Bound`（`osgb.cpp:472-474` 确实会产出 `MatrixTransform`）
+- [ ] `ASG_DUMP_CULL=1`：`visited` / `culled(lod,mesh)` / `draw_items.size()`
+
+**已知遗留（不做会忘）**
+- [ ] **阴影趟冲突**：全仓库只有一次 `collect`（`record_traversal.cpp:371`），阴影趟复用 `input.draw_items`；剔除后阴影「缺投射者 + `prepare_shadow_params` 范围随视锥抖动」。开阴影（`shadow_map_size_ > 0`）前必须为阴影趟做独立 collect，且 extent 不依赖可见集
+- [ ] `BoxBound` 落盘会退化成球（LOD 序列化走 4 个标量）——需要时再评估是否改格式
+- [ ] `Mesh` 联合球剔除（OSGB 不产 `Mesh`，第二段暂不做）
+- [ ] `dsphere{}` 默认 `radius = -1`（`valid() == false`），`SphereBound` 构造须校验有效性
+
+**状态**：🔨 第一段实施中（2026-11-04 起）。
+
+---
+
+## 2026-11-01：**大坐标浮点精度（ECEF / 相机相对化）** —— 触发条件待定，稍后讨论
+
+**位置**：OSGB 倾斜摄影显示（`asg_data_bridge` 读 `.osgb`）。
+
+**问题**：asg 变换链路**全 float**（`MatrixTransform::matrix` / `Camera` eye·view / `scene_collect.world` 均 `mat4`）。ENU/投影坐标（测区 ≤ 几百 km）float 精度 0.06mm~6mm，够用；但 **ECEF 地心坐标**（±千万级）float 精度 ~0.6m ⇒ 顶点抖动/裂缝。
+
+**结论（2026-11-01，用户拍板「稍后讨论」）**：**暂不动**。触发条件 = 真遇到 ECEF 大坐标数据且实测抖动。届时**优先试「场景根平移偏移」**（读入时减测区中心、把场景搬到原点附近，float 照用），其次才评估全链路 float→double（`MatrixTransform`→`dmat4`、`Camera`→`dvec3`、`scene_collect`→`dmat4`、GPU 相机相对化）。
+
+**状态**：⬜ 未排期（稍后讨论）。
+
+---
+
+## 2026-11-01：**OSGB 倾斜摄影显示 —— 两个待修问题**（黄陵瓦片，2026-11-02 继续）
+
+**位置**：`asg_data_bridge/src/osgb.cpp`（贴图映射）、`database_pager.cpp` / `scene_collect.h`（LOD 切换）。
+
+**问题 1：贴图局部区域错乱**（黄陵瓦片，中间区域出现**黑色 + 青色三角形碎片**）。
+
+**根因（2026-11-02 定位）**：OSG 里**多个 Geometry 常共享同一个 `osg::Material`**，而贴图挂在
+**每个 Geometry 自己的 StateSet** 上。`osgb.cpp` 的 `finish()` 直接往共享 Material 写
+`base_color_image`，且只在 `nullptr` 时写 ⇒ **第一个几何的图「赢」**，其余几何全部贴错图。
+⇒ 修复：每个 Geometry 用**独立 Material 副本**（复制颜色/unlit/double_sided 等，贴图各自设置）。
+
+**问题 2：LOD 切换跳变**（从「最模糊」直接跳到「最清晰」）。
+
+**根因（2026-11-02 定位）**：`LOD::select_child` 用「相机到包围球**球心**」的距离。倾斜摄影单块
+瓦片半径上百米，站在建筑旁「到球心」仍有几十米 ⇒ 永远判不到近处，只能停在粗模。
+⇒ 修复：距离模式改用「到包围球**表面**」的距离（像素占比模式仍用球心距离，两者语义不同）。
+
+**顺带确立的数据认知**（两份数据实测一致，黄陵 / 高李庄）：
+- 所有层级的 `bound.center` / `bound.radius` **完全相同**（是「整块瓦片」的 bound，不是子区域）；
+- `range_max = radius × 2^k`（k = 从根往下的深度）⇒ **range 编码的是层级序号，不是距离阈值**；
+- `RangeMode` 恒为 0（`DISTANCE_FROM_EYE_POINT`）；
+- 标准 `osgviewer` 打开这类文件**不会逐级下钻**（`CullVisitor` 只在 `child == nullptr` 时加载
+  `filename`，而 OSGB 把「本地几何 + filename」塞在同一级）⇒ ContextCapture 用自己的 Viewer 驱动。
+
+**状态**：✅ 已修（2026-11-02）。遗留：拖拽时 LOD 切换仍有轻微跳动（硬切换，无过渡动画）。
+
+### 2026-11-04：**OSGB 的 PagedLOD 真实结构（用 `osgconv` 定死）**
+
+**用 `osgconv` 把 `.osgb` 转成 `.osgt`，一次性看清了真实结构**（此前全是猜测）：
+
+```
+osg::PagedLOD {
+  RangeMode PIXEL_SIZE_ON_SCREEN        ← 不是距离模式！
+  RangeList 2 { [0, 32.171] [32.171, 1e+30] }
+  RangeDataList 2 { ""  "Tile_+000_+001_L16_0.osgb" }
+  Children 1 { osg::Geode { ... } }     ← 只有本地几何，占 range[0]
+}
+```
+
+**这是标准的两级 `PagedLOD`**：
+- `range[0] = [0, R]` → `children[0]`（本地几何），`RangeDataList[0] = ""`；
+- `range[1] = [R, 1e30]` → `children[1]` 不存在，`RangeDataList[1] = "L16"` ⇒ `needToLoadChild` → 请求加载。
+
+**由此修正了三处长期误解**：
+
+| 之前的误解 | 真相 |
+|---|---|
+| 「本地几何 + filename 塞在同一级，需要拆级」 | **数据本来就是两级**，不需要拆级（已删掉 `split_external_level` 调用） |
+| 「`RangeMode` 是距离模式」 | **`PIXEL_SIZE_ON_SCREEN`**。用距离解释会「越远加载越细」（实测反了） |
+| 「每个 PagedLOD 只有 1 个 filename」 | **2 个**，第 0 个是空串。`setFileName` 的索引必须按 `IRArg::UINT` 读（只读 `.i` 恒 0，会把 `['', 'L16']` 读成 `['L16']`） |
+
+**`generic-osgb` 的两个已知偏差**（以 `.osgt` 为准，代码里做了兜底）：
+1. `RangeMode` 解析成 0（实际是 1）⇒ `osgb.cpp::finish()` 里**强制**设为 `PixelSizeOnScreen`；
+2. `RangeDataList` 的空项语义需要按索引严格存储（已修 `setFileName` 的双判）。
+
+**官方 `examples`（vsg / opengl / threejs）都不处理 `RangeMode`**，只处理 `setFileName` / `setRange` / `setCenter` / `setRadius` / `setDatabasePath`，且都用 `uArg(args, 0)`（`unsigned int`）按索引存进 `std::map` —— 与本次修复方向一致。
+
+**验证方法（以后再遇到解析分歧时）**：
+```powershell
+osgconv.exe <file>.osgb out.osgt    # 然后搜 RangeList / RangeDataList / RangeMode
+```
+
+**状态**：✅ 已修（2026-11-04），画面与 osgviewer 基本一致。
+
+### 2026-11-02：**帧率掉到 10 FPS —— 卸载抖动**（已修）
+
+**现象**：拉近到最细层后稳定 10 FPS；日志 `lods` 在 `114 → 1 → 43 → 57 → 1` 之间反复。
+
+**根因**：卸载循环的判据 `i == selected` 在 `selected < 0`（相机超出**所有** range）时**恒不成立**
+⇒ 所有「带 filename 的外部级」在宽限期后全被清空 ⇒ 整棵子树消失 ⇒ 相机拉回来又全部重载
+（每轮重传几十张贴图）。`selected = -1` 不是「不需要数据」，只是「暂时离开视野」。
+
+**修复**：
+1. `selected < 0` 时**完全不卸载**（卸载只发生在「切到另一级」时）；
+2. 宽限期 3 帧 → 30 帧（避免来回拖拽时抖动）；
+3. 同步更新 `database_pager_test.cpp` 的断言（原测试断言的正是旧行为）。
+
+**顺带修的**：
+- `scene_collect` 里临时加的 `[lod]` 诊断每帧打几千行 `printf`，**本身就把帧率打到 10 以下**（已删）；
+- 按 VSG 补的 3 项：`priority` 降序提交（OSG 同款相对位置公式）、`request_status` O(1) 去重、
+  失败指数退避（`8 << attempts`，上限 256 帧）。
+
+**状态**：✅ 已修（2026-11-02），帧率回到 200。
+
+### 2026-11-02：**OSGB 目录模式（整片测区一起加载）—— 两个待修**
+
+**位置**：`asg_examples/osgb_probe/main.cpp`（`load_tile_directory`）。
+
+**已实现**：传 `Data` 目录自动扫描 `Tile_*/Tile_*.osgb`，逐个 `read_osgb` 后合并成一个 `Group`；
+`--limit N` 限制加载数量；路径用 `Path::wstring()` 传递（`string()` 会转 ANSI，中文路径会乱码导致读不到）。
+
+**问题 1：整体很糊、拉近只有一部分清晰**
+根因已实测定位：每个瓦片的 `PagedLOD` **确实拆级了**（`ranges=2`、`files='L16_0u.osgb' ''`），
+但目录模式**跳过了 `lod_limit` clamp** ⇒ 相机初始 `dist=241`（按整景包围盒算），
+远超所有瓦片的 `range max`（≤50.85）⇒ `select_child` 全部返回 -1 ⇒ 全部 fallback 到粗模。
+**修复方向**：目录模式按「典型瓦片半径」算初始距离，或 clamp 到「所有瓦片中有界 range 的最大值 × 0.9」。
+
+**问题 2：LOD 加载慢**
+925 个根瓦片一次性全加载，且每张贴图都要 edge-extend（512×512 ≈ 30ms）。
+**修复方向**：把每个瓦片包成一个 `PagedLOD`（filename 指向它自己的 `.osgb`），交给 `DatabasePager`
+按距离懒加载；或先按「相机周围 N×N 网格」只加载邻近瓦片。
+
+**状态**：⬜ 未修（2026-11-03 继续）。
+
+### 第二轮对抗审查（2026-11-02，27 条：5 HIGH / 17 MEDIUM / 5 LOW）
+
+**已修**：ADV-004 —— `create_object` 对未映射的**节点类**（`Switch` / `PositionAttitudeTransform` /
+`AutoTransform` / `Billboard` / `Sequence` / `ProxyNode` …）兜底成空 `Group`（原来返回 `nullptr`，
+`addChild` 会把**整棵子树**静默丢掉），并 `warn` 一次。
+
+**HIGH 未修（当前两份数据不触发，但换资产/换布局会中招）**：
+
+| id | 问题 | 为什么现在不能单点修 |
+|---|---|---|
+| ADV-001 | `setFileName` 的级索引是 `unsigned int`（`.u`），代码读 `.i`（恒 0） | **与 ADV-002 是同一个结构问题**：`setFileName(i)` / `setRange(i)` 用「级索引」，而 `add_child_to` 用「addChild 序号」。当前数据恰好 `i==0` 且每个 PagedLOD 只有一个 filename，所以掩盖了错位；单独修 ADV-001 会立刻让现有数据的 filename 落空（已实测验证）。 |
+| ADV-002 | `setRange` 丢弃 `args[0]`（级索引），且「只有 filename、没有 child」的级不会被建出来 | 同上。需要引入「级槽位」概念：`reserve_level(i)` + `set_child(i, …)`，让 `children/ranges/filenames` 按**级索引**而非 addChild 序号对齐；同时支持「只有 filename 的空级」。 |
+| ADV-003 | `DrawArrays` / `DrawArrayLengths` 完全不支持（`primFirst/primCount/primLengths` 零引用） | 需要一个 `build_indices_from_arrays()` 分支（按 `first/count` 或 `lengths` 生成索引，并对 `DrawArrayLengths` 按 run 独立展开，参考 `vsg_scene_builder.h:809-832`）。 |
+| ADV-005 | `imageDecision` 未读 → `IMAGE_INLINE_DATA`（`pixelData` 是原始像素而非编码文件）静默无贴图 | 需要实现 `makeInlineImage`（`dataType`/`pixelFormat` → RGBA8，参考 `vsg_scene_builder.h:1059-1081`）。 |
+
+**MEDIUM 里最值得先做的三条**：
+- **ADV-012**：`extend_image_padding` 缺 `filled == 0` 早退 ⇒ 大 padding 图会**跑满 64 轮全图扫描**
+  （每张图、每个瓦片都跑一遍；主瓦片还在主线程上）；
+- **ADV-017**：`scene_collect` 的 fallback 取「**第一个非空 child**」（= 最细级），应改为取「**粗模级**」
+  （否则该退回粗模时仍画细模，还让细模迟迟不卸载）；
+- **ADV-027**：`Matrix` 没做 Z-up→Y-up 共轭（顶点做了 `R`，矩阵没做 `R·M·R⁻¹`）⇒ 带非单位
+  `MatrixTransform` 的瓦片会整体错位。
+
+---
+
+## 2026-11-01：**AGENTS.md §2「当前阶段」历史快照漂移** —— 重述（桥出局→已回归、roadmap_v6→v8）
+
+**位置**：`AGENTS.md` §2「当前阶段」（约 L40 超长段）+ §3 目录结构（L55-56 `asg_data_bridge` 占位、L65 `roadmap_v6.md（现行）`）+ 本文件 L4「roadmap_v6 现行」。
+
+**问题**：这些位置嵌着 v4/v5/v6 里程碑历史快照，已漂移：
+1. `v6 C64「桥出局」`（2026-10-12）→ 数据桥**已回归**（2026-10-20 口径，负责 `.obj` via assimp）；
+2. `roadmap_v6.md（现行）` → **v7 已收官（2026-10-27）、v8 在落地**；
+3. gpu CTest「93 条」等 v4/v5 逐项增量，属里程碑级历史，宜压缩或归档。
+
+**状态**：✅ 已处理（2026-11-01 重述 §2 + 目录结构 + 本文件 L4）。
+
+---
+
+## 2026-10-31：**材质/贴图「值去重」** —— 工具范畴，核心库不做（`Mesh` 层设计评估产出）
+
+**位置**：`Mesh` 层设计讨论（引入 `Mesh` 聚合多 primitive，每 primitive 独立 material）。
+
+**问题**：用户手动 `Material::create()` 10000 次（值相同但**对象不同**）时不会自动合并——`ref_ptr` 只做"对象共享"（多个引用指向同一对象），不做"值去重"（相同值的不同对象合并）。
+
+**判断**：这是**工具/资产管线范畴**（导入工具、优化器），不是核心库职责：
+1. **语义风险**：值相同的两个 Material 可能是用户**故意分开**的（后面要单独改其中一个），自动合并破坏意图；
+2. **性能成本**：值比较去重要逐字段比（PBR 参数 + 多个贴图引用），放渲染热路径/读写核心不合适。
+   对比：glTF 的 `materials[]` 去重本质是"索引引用"（作者决定哪些共用一个），asg 用 `ref_ptr` 对象共享天然对齐；读侧 `build_material` 按索引缓存、写侧按对象指针去重，已自动复用。
+
+**状态**：⬜ 未排期（记备，等"资产导入/优化工具"出现时再议）。
 
 ---
 
@@ -1247,6 +1627,78 @@ FX 的 IBL 全链路（建 `PBR_Renderer` → BRDF LUT → cube RT → `Precompu
 - **已知边界**：判据只能说"有一块肉眼可见的差异"，**不能定位成因**（仍需看 PNG）；门限在 1280×720 上校准。
 - **旁证（已按实测更新）**：t1mr 的 365~613 px 成片差异正是「GL 端贴图无 mip」边界（2026-09-14 条）——
   同日补上 GL 的 mip 链后 **`maxblob` 613 → 0**、`over` 0.2609% → **0.0000%** ⇒ 余量如预期拉大。
+
+---
+
+## 2026-11-08：`DiligentFX` 暂留，**稳定后再评估移除**（⚠️ 待评估 ・ 用户拍板「先用着，后面稳定了就考虑干掉」）
+
+**现状（实测，非估计）**：
+- 全项目**只有一个翻译单元** include FX：`src/backend/ibl_cache.cpp` 的 `<PBR/interface/PBR_Renderer.hpp>`
+  （头在 `ibl_cache.h` 被 `struct Impl` + 前向声明藏住，不外泄）。
+- 只用 **4 个 API**：`PBR_Renderer` 构造（`InitSignature=false`，不建材质签名）、`CreateIrradianceCube`、
+  `CreatePrefilteredEnvMap`、`PrecomputeCubemaps`。逐像素采样全在**自研 shader**（`asg_pbr` / `record*.hlsl`）。
+- 构建代价：`DiligentFX.lib` **Debug 123.5 MB / Release 46.3 MB**；同期 DG Debug 安装库合计约 790 MB
+  （`DiligentCore.lib` 495 MB + `SPIRV-Tools-opt` 160 MB + `glslang` 60 MB + …）⇒ **FX 约占 16% 的构建产物，换 3 个烘焙函数**。
+- 头文件体量：33 个 / 7,859 行。`DiligentTools` **确认零使用**（不参与，勿拉）。
+
+**三条出口（按代价从低到高）**：
+- **A 只支持固定内置环境** ⇒ 三张图**全部离线烘焙成资产**（BRDF LUT 本就与环境无关；irradiance/prefiltered 只依赖那张固定 HDR）⇒ 运行时零烘焙，`ibl_cache` 的烘焙段与 FX 依赖**一起删**，无需自研。
+- **B 需支持任意 HDRI** ⇒ 自研 3 个烘焙 PS（BRDF LUT ~40 行 / irradiance ~30 行 / prefiltered GGX importance sampling ~60 行）+
+  约 350~450 行 C++（cubemap RT、逐面·逐 mip 视图）。自研可改用 **compute**（FX 为了四端兼容走逐面渲染）。
+- **C 暂留** ⇒ 只把 FX 与 Core 一样**钉死 commit**（不追 master），不做其他动作。
+
+**触发条件（任一满足即重新评估，不是现在做）**：
+1. 采用 **FetchContent/`add_subdirectory` 嵌入**，希望把「Core + FX 两个仓」收敛成「Core 一个仓」，并省掉一次 123 MB 编译；
+2. 需要 **compute 版烘焙**（更快、更好调、便于对拍）；
+3. FX 在 master 上发生破坏性 API 变更（届时是自研的**充分理由**，而不是被动救火）；
+4. 产品形态定为「只支持固定内置环境」⇒ 直接走 A，跳过自研。
+
+**不可省的一步（自研的真实成本）**：FX 这一路是 **四端 6/6 已实测** 的现成资产
+（`docs/verification/diligentfx_ibl.md`）。自研后必须重做对拍：BRDF LUT 的数值精度、prefiltered 的
+importance-sampling 噪声容限（不能沿用像素级 `max` 判据，应看均值/能量守恒）。
+
+**本次未做**：未改任何代码 / CMake；FX 保持现状。
+
+---
+
+## 2026-11-09：**DG 源码化（FetchContent）已尝试 → 回退**（保留 install 产物方案）
+
+**目标**：用 `FetchContent(DiligentCore)` 替代"手工 build install + `DILIGENT_INSTALL_DIR`"，
+以消除四条痛点：无 vcpkg 端口 / 无 release tag / 20 条手写库路径 / 人肉复制
+`nvapi64`+`volk`+`xxhash`。
+
+**改动面**（已全部回退）：根 `CMakeLists.txt` 的三级路径回退、库仓必填校验、
+`src/CMakeLists.txt` 的 include + 45 行手写库路径、新增 `asg_scene_graph/cmake/diligent.cmake`。
+
+**卡点（硬失败，generate 阶段）**：
+```
+CMake Error at .../vcpkg.cmake:684 (_add_library):
+  Target "absl_strings" links to itself.
+  → _deps/abseil-cpp-src/CMake/AbseilHelpers.cmake:259 (add_library)
+```
+根因：`DiligentCore/ThirdParty/CMakeLists.txt:160` **无条件** `add_subdirectory(abseil-cpp)`，
+而 abseil 的 `absl_cc_library` 在 vcpkg 重定义的 `add_library`（`z_vcpkg_function_arguments`
+重解析参数）下产生自引用。
+
+**试过且无效的绕法**（勿重复）：
+1. `-DVCPKG_APPLOCAL_DEPS=OFF` —— wrapper 仍生效；
+2. 在 `FetchContent_MakeAvailable` 前把 `add_library` 覆盖成 `_add_library(${ARGV})` 直转 —— 仍报错；
+3. `-DCMAKE_TOOLCHAIN_FILE=""`（preset 会覆盖该值；另开目录不带 preset 亦失败）。
+
+**顺带确认的两条事实**（将来重开时有用）：
+- DG 的 `ThirdParty/`（glslang / SPIRV-Tools / SPIRV-Cross / volk / xxHash / **dawn**）在本地
+  `DiligentEngine/Source_latest/DiligentCore/ThirdParty` 是**齐全的** ⇒ 源码化本身**可零联网**
+  （用 `-DFETCHCONTENT_SOURCE_DIR_DILIGENTCORE=<本地源码>`）。
+- SPIRV-Tools 的 `find_host_package(Python3 REQUIRED)` 是**无条件**的 ⇒ 源码化必须提供 Python3；
+  本机可用 `E:\Miniconda3\python.exe`（3.13.11），configure 时传 `-DPython3_EXECUTABLE=...`。
+- `DILIGENT_NO_*` 开关应在项目侧以**不 FORCE**的方式给默认值（如
+  `if(NOT DEFINED X) set(X ... CACHE BOOL "")`），保证外部 `-D` 可覆盖。
+
+**重开条件（任一）**：DG 修掉 abseil 与 `add_library` wrapper 的冲突；或 vcpkg 修 wrapper；
+或改用不引入 abseil 的 DG 版本（需核 `ThirdParty/CMakeLists.txt` 的 abseil 是否变成条件引入）。
+
+**本次保留的成果**：IBL 烘焙已**自研**（2026-11-08），`DiligentFX` 依赖与 `DiligentFX.lib`
+链接已删除 —— 与本节回退无关，仍生效。
 - **✅ 收口（2026-09-15 同日）**：本判据的**校准正例**（female02 那块头发 blob，`maxblob` 1417~4341）被证明是
   **真 bug 的产物**（GL 采样器丢失寻址模式 → `troubleshooting/gl_backend.md` §8.16），修后 female02
   `maxblob → 0` ⇒ 判据**失去正例**（只剩回归保护：退化成恒真也无人报警）。⇒ 补**已知答案正例**：

@@ -21,21 +21,18 @@
 #
 # install 布局按组件分目录：
 #   <DIR>/include/DiligentCore/           头文件（其下即 Graphics/Common/Platforms/Primitives）
-#   <DIR>/include/DiligentFX/             IBL 预计算（backend/ibl_cache 用；D89）
-#   <DIR>/include/DiligentTools/          暂不集成
 #   <DIR>/lib/DiligentCore/<配置>/        引擎核心 + 各后端 + 第三方静态库
-#   <DIR>/lib/DiligentFX/<配置>/          DiligentFX.lib（两配置同名，无 d 后缀）
+#   （DiligentFX / DiligentTools **均不再需要**：IBL 烘焙已自研，见 backend/ibl_cache）
 #
 # 注意：各图形后端不合并进 DiligentCore.lib，而是独立产出
 #   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
+#
+# ⚠️ 2026-11-09：曾改为 FetchContent 源码化，因 DG 内置 abseil 与 vcpkg 的 add_library
+# wrapper 冲突（`absl_strings links to itself`）而**回退**，详见根 CMakeLists.txt 同处注释。
 # ---------------------------------------------------------------------------
 # ⚠️ **已停用相对默认值**（V5.1.4 / V5.1.1）：值由**库仓顶层**校验（空 / 不存在 ⇒ 明确 FATAL，
 # 见 asg_scene_graph/CMakeLists.txt）——伞仓以同名 CACHE 变量传入，独立构建由 -D 或 presets 提供。
-# 此处只声明缓存变量（供 `-DDILIGENT_INSTALL_DIR=` 与 IDE 缓存界面可见），**不给默认路径**：
-# 给了就等于把"库依赖相邻目录布局"重新种回来（正是本仓待拆的耦合之一）。
-# 历史：该默认值曾锚 `${CMAKE_SOURCE_DIR}/../.github_codes/...`（= 伞仓根的上跳）——
-# 独立仓里 `CMAKE_SOURCE_DIR` 是**库自己**，那条路径不存在；且它会让 V5.1.1 审计报 R1/R2。
 set(DILIGENT_INSTALL_DIR "" CACHE PATH
     "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
 
@@ -53,6 +50,7 @@ add_library(asg SHARED
     core/metadata.cpp
     core/object.cpp
     core/objects.cpp
+    core/observable.cpp
     core/status.cpp
     core/visitor.cpp
     io/convert_utf.cpp
@@ -96,6 +94,12 @@ add_library(asg SHARED
     nodes/instancing_node.cpp
     nodes/geometry.cpp
     nodes/geometry_builder.cpp
+    nodes/shape.cpp
+    nodes/mesh.cpp
+    nodes/morph.cpp
+    nodes/bound.cpp
+    nodes/lod.cpp
+    nodes/paged_lod.cpp
     nodes/compute_bounds.cpp
     state/image.cpp
     state/sampler.cpp
@@ -110,6 +114,7 @@ add_library(asg SHARED
     app/window.cpp
     app/viewer.cpp
     app/quickstart.cpp
+    app/database_pager.cpp
     backend/render_engine.cpp
     backend/record_traversal.cpp
     backend/render_path.cpp
@@ -182,12 +187,12 @@ target_include_directories(asg
 # Diligent 头文件（PRIVATE，不泄漏给使用方）。
 # DG 头文件按组件分层（master / v2.5.6 同布局），需指到 DiligentCore 子目录，
 # 其下才是 Graphics/Common/... 。
+# **SYSTEM**：第三方头必须标记为系统头（MSVC ⇒ `/external:I`）——
+#   否则 Diligent 内部的 C4100（未引用形参）等警告会全部算进本工程的构建输出，
+#   把真正属于 asg 的警告淹没掉。与根 CMakeLists 的 `/external:W0` 配合 ⇒ 第三方零噪音。
 target_include_directories(asg
-    PRIVATE
+    SYSTEM PRIVATE
         ${DILIGENT_INSTALL_DIR}/include/DiligentCore
-        # DiligentFX（IBL 预计算，backend/ibl_cache；D89）：头文件在 include/DiligentFX 下，
-        # 故 #include 写作 "PBR/interface/PBR_Renderer.hpp"（FX 头内部用相对路径引 Core）。
-        ${DILIGENT_INSTALL_DIR}/include/DiligentFX
 )
 
 # ---------------------------------------------------------------------------
@@ -271,12 +276,10 @@ target_link_libraries(asg PRIVATE KTX::ktx)
 #   - 后端库名含 64 位标识 + 配置后缀：Debug 为 _64d，Release 为 _64r；
 #   - glslang / SPIRV-Cross 系列 Debug 带 d 后缀、Release 不带；
 #   - SPIRV-Tools / glew-static 两配置同名；
-#   - nvapi64 / volk / xxhash：v2.5.6 曾并入后端库、无需单独链接；当前 **master 基线
-#     重新单独产出，须显式链接**（见列表末尾）；
-#   - 使用方无需定义 DILIGENT_*_SHARED 宏（未定义即静态链接路径）。
+#   - nvapi64 / volk / xxhash：master 基线**单独产出，须显式链接**（见列表末尾）；
+#   - 使用方无需定义 DILIGENT_*_SHARED 宏（未定义即静态链接路径）；
+#   - **DiligentFX 已不再链接**（2026-11-08：IBL 烘焙改自研，见 backend/ibl_cache.cpp）。
 set(DILIGENT_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/$<CONFIG>")
-# DiligentFX 独立成目录（lib/DiligentFX/<配置>/），且两配置同名（**无 d 后缀**）。
-set(DILIGENT_FX_LIB_DIR "${DILIGENT_INSTALL_DIR}/lib/DiligentFX/$<CONFIG>")
 
 target_link_libraries(asg
     PRIVATE
@@ -306,21 +309,13 @@ target_link_libraries(asg
         "${DILIGENT_LIB_DIR}/SPIRV-Tools-opt.lib"
         "${DILIGENT_LIB_DIR}/glew-static.lib"
 
-        # master 分支需额外链接（v2.5.6 曾并入后端库故之前未链）：
-        #   - volk/xxhash：master 重新单独产出（Vulkan 后端引用）
-        #   - nvapi64：master D3D11/D3D12 后端引用 NvAPI_*（NVIDIA 供应商库，由构建
-        #     FetchContent 拉取，已手动复制进 install lib/DiligentCore/{Debug,Release}）
-        # SuperResolution(FX) 不链。
+        # master 基线单独产出、须显式链接的三个：
+        #   - volk/xxhash：Vulkan 后端引用
+        #   - nvapi64：D3D11/D3D12 后端引用 NvAPI_*（由 DG 构建 FetchContent 拉取，
+        #     已手动复制进 install lib/DiligentCore/{Debug,Release}）
         "${DILIGENT_LIB_DIR}/volk.lib"
         "${DILIGENT_LIB_DIR}/xxhash.lib"
         "${DILIGENT_LIB_DIR}/nvapi64.lib"
-
-        # DiligentFX（D89）：IBL 预计算（BRDF LUT / irradiance / prefiltered env cube）。
-        # 只用到 PBR_Renderer 的**烘焙**能力；其 3 个预计算 PS 编在本库内（shaders_inc/*.fhx.h），
-        # 故**无运行时 shader 资产依赖**。链接面：只有 Core（含 GraphicsTools）—— 不需要
-        # DiligentTools（已核，见 decisions.md D89「已核前置」）。
-        # 实测四端 6/6 可跑（verification/diligentfx_ibl.md）；本库**不加** SuperResolution。
-        "${DILIGENT_FX_LIB_DIR}/DiligentFX.lib"
 )
 
 # Diligent 平台宏：之前由 Diligent-PublicBuildSettings 传播，install 后需自补

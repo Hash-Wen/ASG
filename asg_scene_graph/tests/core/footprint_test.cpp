@@ -58,6 +58,10 @@ TEST_CASE("core 体积账：元数据只让资产对象付一个指针", "[core]
     // 本行是那条增量的常驻台账（改大小必须改这里，且必须说清为什么）。
     REQUIRE(sizeof(asg::Node) == sizeof(asg::Asset) + sizeof(asg::Mask));
 
+    // D93 第二例（2026-10-29）：观察者钩子从 `Object` 下移 `ObservableObject` ⇒
+    // `Object` 只剩 vptr + ref_count_（2 个指针），不再为"每个对象"多付 hook 指针。
+    REQUIRE(sizeof(asg::Object) == 2 * sizeof(void*));
+
     // 台账（每次运行都打印；数字即验收记录）。
     WARN("体积账（x64 Debug）：Object="
          << sizeof(asg::Object) << "B | Asset=" << sizeof(asg::Asset) << "B | Node=" << sizeof(asg::Node)

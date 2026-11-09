@@ -10,6 +10,8 @@
 namespace asg
 {
 
+class ObservableObject; // friend 声明用：观察者能力已从 Object 下移到 ObservableObject
+
 // ---------------------------------------------------------------------------
 // ObserverHook（原名 `Auxiliary`；2026-09-18，M3 改名）
 //
@@ -66,7 +68,7 @@ protected:
     // 断开宿主关联（供观察者清除失效引用）。
     void reset_connected_object();
 
-    friend class Object;
+    friend class ObservableObject;
 
 private:
     mutable std::atomic<std::size_t> ref_count_{0};

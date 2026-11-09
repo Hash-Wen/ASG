@@ -730,6 +730,16 @@ if(BUILD_TESTING)
     endif()
 
     set_tests_properties(${_gpu_tests} PROPERTIES LABELS gpu TIMEOUT 600)
+
+    # v8 `K-2`（`open_issues.md` §1-2）：**多后端同时占卡会互相干扰** ⇒ 整组并行跑偶发红、
+    # 单条跑必绿（实测 `gpu_rg_*` 尤其明显：四端 × 多线程，峰值显存/队列压力叠加）。
+    # 处置 = 用 CTest 的 `RESOURCE_LOCK` 把本组串行化（同一把锁 = 互斥）。
+    # 代价：整组墙钟时间变长（原来并行 ≈600 s）。想吃满卡再开并行用：
+    #   cmake -DASG_GPU_TESTS_PARALLEL=ON …
+    option(ASG_GPU_TESTS_PARALLEL "Allow GPU verification tests to run in parallel (may flake: GPU contention)" OFF)
+    if(NOT ASG_GPU_TESTS_PARALLEL AND _gpu_tests)
+        set_tests_properties(${_gpu_tests} PROPERTIES RESOURCE_LOCK asg_gpu_device)
+    endif()
     # WILL_FAIL 元断言清单：`gpu_blob_criterion` 依赖 toycar 场景 ⇒ 与资产一起注册/一起设属性
     #（`set_tests_properties` 对不存在的用例名行为不稳，故显式构造清单）。
         # v7 `V7.3`：**绘制顺序门禁** —— 断言「不透明全在透明之前 / 段内 bin 单调 / 同 bin 透明远→近」。

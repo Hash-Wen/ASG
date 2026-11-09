@@ -3,6 +3,7 @@
 #include <asg/io/file_system.h>
 
 #include <cctype>
+#include <cstdint>
 #include <cwctype>
 #include <list>
 #include <type_traits>
@@ -386,6 +387,126 @@ Path remove_extension(const Path& path)
         return path.substr(0, dot);
     else
         return {};
+}
+
+Path filename(const Path& path)
+{
+    if (trailing_relative_path(path)) return {};
+
+    const auto slash = path.find_last_of(Path::separators);
+    return (slash != Path::npos) ? path.substr(slash + 1) : path;
+}
+
+bool is_remote(const Path& path)
+{
+    // 快速否定：本地路径（Windows 盘符 / POSIX 普通路径）不含 ':' 以外的协议记号，
+    // 但盘符也含 ':'，所以先按 ':' 粗筛，避免每次都为 Path 做一次 UTF-8 转换。
+    // 用 find_first_of(char)：Path 没有暴露 basic_string 的 find(value_type) 重载。
+    if (path.find_first_of(':') == Path::npos) return false;
+
+    // 大小写不敏感地找 "://"。转成 UTF-8 视图比较：协议头只含 ASCII，
+    // 因此非 ASCII 字节天然不匹配这些字符，不会被误判。
+    const std::string utf8 = path.string();
+    const auto pos = utf8.find("://");
+    if (pos == std::string::npos || pos == 0) return false;
+
+    // scheme 只允许 ALPHA / DIGIT / '+' / '-' / '.'（RFC 3986 §3.1）。
+    // "C:/x" 的 ':' 后面不是 "//"，已在上面排除；这里再兜住 "a b://x" 之类。
+    for (std::size_t i = 0; i < pos; ++i)
+    {
+        const unsigned char c = static_cast<unsigned char>(utf8[i]);
+        if (!(std::isalnum(c) || c == '+' || c == '-' || c == '.')) return false;
+    }
+    return true;
+}
+
+bool is_relative(const Path& path)
+{
+    if (path.empty()) return true;
+
+    // 以分隔符开头 ⇒ 绝对（POSIX 根 "/" 或 Windows UNC "\\server"）。
+    const auto first = path[0];
+    if (first == Path::preferred_separator || first == Path::alternate_separator) return false;
+
+#if defined(_MSC_VER) || defined(__MINGW32__)
+    // 盘符 "C:" / "C:/" / "C:\\" ⇒ 绝对。只认字母 + 冒号，避免把 "a:b" 当盘符。
+    if (path.size() >= 2 && path[1] == static_cast<Path::value_type>(L':'))
+    {
+        const auto c = path[0];
+        if ((c >= static_cast<Path::value_type>(L'A') && c <= static_cast<Path::value_type>(L'Z')) ||
+            (c >= static_cast<Path::value_type>(L'a') && c <= static_cast<Path::value_type>(L'z')))
+        {
+            return false;
+        }
+    }
+#endif
+    return true;
+}
+
+bool is_valid(const Path& path)
+{
+    if (path.empty()) return false;
+
+    // 1) 控制字符（U+0000..U+001F）一律非法。
+    using unsigned_value_type = std::make_unsigned_t<Path::value_type>;
+    for (Path::size_type i = 0; i < path.size(); ++i)
+    {
+        const auto code = static_cast<std::uint32_t>(static_cast<unsigned_value_type>(path[i]));
+        if (code < 0x20u) return false;
+    }
+
+    // 2) 远程路径（URL）只做上述宽松检查：URL 里的 ':' '/' '?' 都是合法字符，
+    //    不能套用本地文件名的规则，否则会把所有 URL 判成非法。
+    if (is_remote(path)) return true;
+
+#if defined(_MSC_VER) || defined(__MINGW32__)
+    // 3) Windows 本地路径：非法字符 + 冒号只允许出现在盘符位置（下标 1）。
+    const std::wstring wide = path.wstring();
+    for (std::size_t i = 0; i < wide.size(); ++i)
+    {
+        switch (wide[i])
+        {
+        case L'<': case L'>': case L'"': case L'|': case L'?': case L'*':
+            return false;
+        case L':':
+            // 冒号只允许盘符：下标 1、下标 0 是字母、且后面是分隔符或结尾
+            //（"C:" / "C:\\" / "C:/" 合法；"a:b" / "a:bb" 是 NTFS ADS 流名，非法）。
+            if (i != 1u) return false;
+            if (!((wide[0] >= L'A' && wide[0] <= L'Z') || (wide[0] >= L'a' && wide[0] <= L'z')))
+                return false;
+            if (wide.size() > 2u && wide[2] != L'\\' && wide[2] != L'/')
+                return false;
+            break;
+        default:
+            break;
+        }
+    }
+
+    // 4) 保留设备名：看主名（最后一个分隔符之后、第一个 '.' 之前）。
+    //    Windows 对保留名与扩展名无关，"aux" / "aux.txt" / "aux.tar.gz" 都命中。
+    const Path base = filename(path);
+    if (!base.empty())
+    {
+        std::wstring name = base.wstring();
+        const auto dot = name.find_first_of(L'.');
+        if (dot != std::wstring::npos)
+        {
+            name.resize(dot); // 主名 = 第一个 '.' 之前（"aux.tar.gz" → "aux"）
+        }
+        for (auto& ch : name) ch = static_cast<wchar_t>(std::towupper(ch));
+
+        static const wchar_t* const kReserved[] = {
+            L"CON", L"PRN", L"AUX", L"NUL",
+            L"COM1", L"COM2", L"COM3", L"COM4", L"COM5", L"COM6", L"COM7", L"COM8", L"COM9",
+            L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5", L"LPT6", L"LPT7", L"LPT8", L"LPT9",
+        };
+        for (const wchar_t* reserved : kReserved)
+        {
+            if (name == reserved) return false;
+        }
+    }
+#endif
+    return true;
 }
 
 } // namespace asg

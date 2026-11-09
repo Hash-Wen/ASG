@@ -144,13 +144,6 @@ public:
     virtual void read(Input& input) { (void)input; }
     virtual void write(Output& output) const { (void)output; }
 
-    // --- 附加数据（ObserverHook）与元数据 ------------------------------------
-    // 获取或创建附加对象（首次调用创建并持有一份引用）。
-    ObserverHook* get_or_create_observer_hook();
-    // 获取已有附加对象，未创建时为 nullptr。
-    ObserverHook* observer_hook() noexcept { return observer_hook_; }
-    const ObserverHook* observer_hook() const noexcept { return observer_hook_; }
-
     // --- 元数据（extras）只读入口（D93，2026-09-18）---------------------------
     // **对象上是空的；只有 `Asset` 派生类型（= 会被写出到 glTF 的资产对象）覆写它。**
     // 默认返回 nullptr = 本类型不携带 extras。
@@ -175,12 +168,9 @@ protected:
     // 引用计数归零后的删除协商钩子（见 unref）：默认直接删除；观察者机制
     // （ObserverHook）可经 signal_connected_object_to_be_deleted 拦截此路径。
     virtual void _attempt_delete() const noexcept;
-    // 替换断链钩子（供内部使用）。
-    void set_observer_hook(ObserverHook* observer_hook);
 
 private:
     mutable std::atomic<std::size_t> ref_count_{0};
-    ObserverHook* observer_hook_{nullptr};
     // 元数据容器**不在本类**（D93）：只有 `Asset` 派生（会被写出到 glTF 的资产对象）
     // 才持有它（`unique_ptr<Metadata>`）⇒ 数据载体（`Value<T>` / `Array<T>` / `Data`）
     // 一个字节都不付。见 `asset.h` 与 `metadata.h`。

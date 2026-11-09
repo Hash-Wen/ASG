@@ -20,13 +20,13 @@
 **拆仓（`roadmap_v5` 的 G5）已决定暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：五个仓以
 **目录**形态共存于同一仓，由 `add_subdirectory` 组装（**不上 `FetchContent`**、不建五仓远端）。子仓化成果
 （各自 CMake / presets / `vcpkg.json` / 包配置 / README / LICENSE）**保留为增益**：库仓 / 示例 /
-验证仓**均已可独立构建**，库仓可安装并被 `find_package` 消费（数据桥**已摘除**、只剩占位 —— `C64`，2026-10-12）。**重启条件**：出现第一个外部消费者 /
+验证仓**均已可独立构建**，库仓可安装并被 `find_package` 消费（数据桥**已回归** —— 负责 `.obj` via assimp，2026-10-20）。**重启条件**：出现第一个外部消费者 /
 第二个长期协作者 / 需库仓独立发行。
 
 | 目录 | 角色 | 状态（2026-09-29） |
 |---|---|---|
 | `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（干净探针 `EXIT=0`；门禁见其 `README.md`） |
-| `asg_data_bridge/` | 数据桥（模型 / 图片 → `asg` 纯数据，对齐 `vsgXchange`） | ⚠️ **占位仓（v6 `C64`「桥出局」，2026-10-12）**：实现**已整体摘除**，只剩 `README.md` + 不产出 target 的 `CMakeLists.txt`；能力去向与重启条件见 `docs/decisions/backlog.md` |
+| `asg_data_bridge/` | 数据桥（模型 → `asg` 纯数据，对齐 `vsgXchange`） | ✅ **已回归（2026-10-20）**：负责 ASG 主线不支持的格式（`.obj` via assimp，递归 `aiNode` 聚合 `Mesh`）；图像解码走主线 `asg::read_image_file` |
 | `asg_examples/` | 面向使用方的演示（三例：`viewer` / `checker_texture` / `model_viewer`；均为窗口程序） | ✅ **已可独立构建**（V5.3.1，2026-10-08：双形态 + `CMakePresets.json` + `vcpkg.json`；四后端起窗冒烟 ✓） |
 | `asg_verification/` | **质量保障资产**（对拍 / 基准 / 排障 / 探针；注册全部 `gpu` 门禁；自带 `assets/{ToyCar,FlightHelmet}`） | ✅ **已可独立构建**（V5.6，2026-09-29：自带 CMake / presets / `vcpkg.json`，独立 configure → build `EXIT=0`） |
 | `cmake/` · `docs/` | 构建胶片 / 文档 | 随总集 |
@@ -38,7 +38,7 @@
 - **glTF 现状**（D90：目标格式 = glTF 2.1，双档输出）：写侧 `{Compat, External/Binary/Embedded}`、
   `{Native, External}`（2.1：`shapes` / 节点 `boundingVolume` / 稳定身份）与 `{Native, Binary}`
   （2.1 JSON 装进 **GLB v2** 容器）；  **纹理**（`images` / `samplers` / `textures` + 旁路 PNG）；**节点可见性** `KHR_node_visibility`（写 + 读，C43）；
-  读侧自身往返；**灯** `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；
+  读侧自身往返（**多 primitive → `Mesh`**、**`shapes[]`/`boundingVolume` 读回重建 `Geometry::shape`** —— `Shape` 已拆 `Asset` 纯参数、引入 `Mesh` 物体层，`D110`）；**灯** `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；
   外部判据 = **官方 Khronos 校验器**（**11 条** external 用例）。逐条对应表见
   [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
 - **材质线已做（2026-10-09 ~ 10-12）**：半透明（`alphaMode` MASK + BLEND + 透明队列排序）· **法线贴图**
@@ -52,7 +52,7 @@
 - **门禁**：`ctest --preset default -LE gpu` ⇒ **20/20**（单测 **5** 组 + **11** 条官校 external + **2 项只读审计**
   （跨仓耦合 / 资产入库）+ 文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒
   找不到时 **9/9**）；GPU 组（`-L gpu`，**46 条**）需本机 GPU 环境（**全量 66**）。
-- 规划见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md)（**现行**：质量 / 能力线）·
+- 规划见 [docs/planning/roadmap_v8.md](docs/planning/roadmap_v8.md)（**现行**：候选清单，已在落地）·
   [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（**已条件收官**；G5 详案保留为重启原案）与
   [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
@@ -105,8 +105,7 @@ asg_project/                    # 总集（工作副本目录名；五仓以目�
 │   ├── cmake/                  #   包配置模板 + 外部校验脚本
 │   ├── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
 │   └── LICENSE · README.md     #   仓许可（MIT）+ 仓内最短构建 / 消费路径
-├── asg_data_bridge/            # 数据桥 —— ⚠️ **占位仓（v6 C64「桥出局」，2026-10-12）**：实现已整体摘除，
-│                               #   只剩 README + 不产出 target 的 CMakeLists（重启条件见 decisions/backlog.md）
+├── asg_data_bridge/            # 数据桥 —— ✅ **已回归（2026-10-20）**：负责 .obj via assimp（递归 aiNode → Mesh）
 ├── asg_examples/               # 示例（三例；自带双形态 CMake / presets / vcpkg.json / README / LICENSE）✅ 可独立构建
 ├── asg_verification/           # ★ **第 5 仓**：质量保障资产（6 个目标 + gpu 门禁注册 + 自带 assets/）；独立化 ✅ V5.6
 ├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / check_doc_links / consumer_template）
@@ -161,8 +160,8 @@ ctest  --preset default -C Debug -LE gpu        # 只跑非 GPU 那几组（doc 
 - `-D` 优先于 preset，但**会留在 `.build/CMakeCache.txt` 里** ⇒ 想回到全量要显式传 `=ON`
   （或 `cmake --preset default --fresh` 重新配置）。
 
-> v6 `C64`（2026-10-12）起**数据桥已整体摘除**（桥仓只剩占位）⇒ 原先的 `-DASG_BUILD_DATA_BRIDGE=OFF`
-> 开关不存在了；模型加载统一走库内原生 glTF 读器，`scene_diff` / `model_viewer` **只吃 glTF**。
+> v6 `C64`（2026-10-12）曾整体摘除数据桥，**2026-10-20 已回归**（负责 `.obj` via assimp，无条件
+> `add_subdirectory`、无开关）；模型加载：`.gltf/.glb` 走库内原生 glTF 读器，`.obj` 走桥。
 
 `CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain。**机器相关
 路径走环境变量（不入库）**：配置前先设 `VCPKG_ROOT=<你的 vcpkg 根>`（`CMAKE_TOOLCHAIN_FILE` →

@@ -24,6 +24,8 @@
 #include <asg/nodes/group.h>
 #include <asg/nodes/instancing_node.h> // 读侧双轨产出的 `InstancingNode` ⇒ 直接写出本扩展
 #include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/mesh.h>
+#include <asg/nodes/shape.h>
 #include <asg/state/light.h> // `KHR_lights_punctual` 的落点（directional / point / spot）
 #include <asg/state/material.h>
 
@@ -102,6 +104,13 @@ constexpr const char* kUnlitExtension = "KHR_materials_unlit";
 // 故"默认不写"（与 `unlit` / `emissive_strength` 同款纪律）。⚠️ 本批只做**数据层**（读/写/往返保真），
 // 着色层尚未接入（着色层要动 4 份 PS 与 `MaterialKey`，单独立批）。
 constexpr const char* kSheenExtension = "KHR_materials_sheen";
+// `KHR_materials_clearcoat` / `KHR_materials_ior` / `KHR_materials_specular`（v8 主线二，2026-11-05）：
+// 与 `sheen` 同档 —— **只做数据层（读/写/往返保真）**，着色层未接。
+// 三者都「默认不写」（规范默认 = 无效果）：clearcoatFactor=0、ior=1.5、specularFactor=1 +
+// specularColorFactor=(1,1,1)。
+constexpr const char* kClearcoatExtension = "KHR_materials_clearcoat";
+constexpr const char* kIorExtension = "KHR_materials_ior";
+constexpr const char* kSpecularExtension = "KHR_materials_specular";
 // `KHR_texture_transform`（v7 往返 R4b）：挂在 **textureInfo** 上（不是材质级），逐通道一份。
 constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
 
@@ -329,6 +338,25 @@ inline bool node_local_box(const Node& node, dbox& out)
         return out.valid();
     }
 
+    if (const auto* mesh = dynamic_cast<const Mesh*>(&node); mesh != nullptr)
+    {
+        // Mesh（v8 拆分）：遍历 primitives 算并集（与 Group 遍历 children 同口径）。
+        for (const auto& primitive : mesh->primitives())
+        {
+            if (primitive == nullptr)
+            {
+                continue;
+            }
+            ComputeBounds visitor;
+            primitive->accept(visitor);
+            if (visitor.bounds.valid())
+            {
+                out.add(visitor.bounds);
+            }
+        }
+        return out.valid();
+    }
+
     const auto* group = dynamic_cast<const Group*>(&node);
     if (group == nullptr)
     {
@@ -365,6 +393,18 @@ inline bool is_identity(const mat4& m)
     }
     return true;
 }
+
+// `shapes[]` 去重键：类型 + 至多 3 个参数（sphere 用 p[0]；plane 用 p[0],p[1]；
+// box/capsule/cylinder 用全 3）。与 `build_shape` 的写出参数一一对应。
+struct ShapeKey
+{
+    ShapeType type;
+    float p[3];
+    bool operator==(const ShapeKey& rhs) const noexcept
+    {
+        return type == rhs.type && p[0] == rhs.p[0] && p[1] == rhs.p[1] && p[2] == rhs.p[2];
+    }
+};
 
 
 class Builder
@@ -450,6 +490,10 @@ private:
     void write_animations(const Node& root);
     // 返回 meshes 索引；-1 = 无法导出（已 warn）。
     int build_mesh(const Geometry& geometry);
+    // v8 拆分：Mesh 的多 primitive 版本（一个 mesh 含多个 primitive）。
+    int build_mesh(const Mesh& mesh);
+    // 建单个 primitive 的 JSON（不含 push meshes）；成功返回 true 并填 out。
+    bool build_primitive(const Geometry& geometry, rapidjson::Value& out);
     // 返回 materials 索引（按 `Material*` 去重）。
     int build_material(const Material& material);
     // 返回 images 索引（按 `Image*` 去重）。承载形态随容器：
@@ -471,8 +515,11 @@ private:
     // 返回 accessors 索引（按 `Data*` + target 去重）；-1 = 数据不受支持（已 warn）。
     int build_accessor(const Data& data, bool indices);
     int add_buffer_view(std::size_t offset, std::size_t length, int target);
-    // 顶层 `shapes[]` 索引（按 box 尺寸三元组去重）。
+    // 顶层 `shapes[]` 索引（按 `ShapeKey` 去重）。
     // 2.1 的 `boundingVolume` **不含几何**（`shape` 索引 + TRS）⇒ 几何必须落在 `shapes[]`。
+    // `build_shape`：按 `Shape` 的具体类型写 box/sphere/capsule/cylinder/plane（roadmap_v8 B.1 L1）。
+    int build_shape(const Shape& shape);
+    // box 尺寸三元组（AABB→box 路径复用；Shape 的 box 分支经 `build_shape` 分派）。
     int build_box_shape(const float size[3]);
     // `extensions.KHR_lights_punctual.lights[]` 索引（按灯的**自身参数**去重 —— 位置/朝向属
     // 节点本地 TRS、不属灯资源 ⇒ 同参数、不同位置的灯**共享**一条资源）。-1 = 无法表达（已 warn）。
@@ -497,7 +544,7 @@ private:
     std::vector<std::uint8_t> bin_;
     std::vector<AccessorKey> accessors_;
     std::vector<MeshKey> meshes_;
-    std::vector<std::array<float, 3>> shapes_; // 去重键：box 尺寸三元组
+    std::vector<ShapeKey> shapes_; // 去重键：类型 + 至多 3 参数
     // 去重键：{类型码, r, g, b, intensity, 内锥, 外锥}（类型码 0=平行 1=点 2=聚光）
     std::vector<std::array<float, 7>> lights_;
     std::vector<std::array<float, 4>> cameras_; // 去重键：{yfov, aspectRatio, znear, zfar}
@@ -535,6 +582,10 @@ private:
     bool unlit_used_ = false;             // 有材质写了 `KHR_materials_unlit` ⇒ 同上
     bool texture_transform_used_ = false; // 有 textureInfo 写了 `KHR_texture_transform` ⇒ 同上
     bool sheen_used_ = false;             // 有材质写了 `KHR_materials_sheen` ⇒ 同上
+    // v8 主线二（2026-11-05）：clearcoat / ior / specular 的 `extensionsUsed` 声明标志。
+    bool clearcoat_used_ = false;
+    bool ior_used_ = false;
+    bool specular_used_ = false;
 
     // 写一个 textureInfo：`index` + 非恒等时附 `KHR_texture_transform`（v7 往返 R4b）。
     // 抽出来是因为**五处**（baseColor / metallicRoughness / emissive / occlusion / normal）写法相同。

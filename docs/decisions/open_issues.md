@@ -11,9 +11,10 @@
 | # | 问题 | 证据 | 出处 | 状态 |
 |---|---|---|---|---|
 | 1 | `gpu_msaa_diff_toycar`：VK vs D3D12 在 MSAA 4× 下有 **1 像素 max=5** 差 | 用"摘掉阴影衰减"的 shader 对照跑，读数一字不差 ⇒ 与阴影无关 | 实测（无专条） | 🔴 未修 |
-| 2 | `gpu_rg_*` **并行跑偶发失败**，单独跑通过 | GPU 争用（多后端同时占卡） | 实测；`shadows.md` §12-3 注明"不含 rg_*" | 🔴 未修（属测试环境，非产品代码） |
+| 2 | ~~`gpu_rg_*` **并行跑偶发失败**，单独跑通过~~ | GPU 争用（多后端同时占卡） | 实测；`shadows.md` §12-3 注明"不含 rg_*" | ✅ **已处置（2026-11-04）**：`asg_verification/CMakeLists.txt` 给整个 `gpu` 组加 `RESOURCE_LOCK asg_gpu_device`（CTest 互斥 ⇒ 组内串行）；要吃满卡用 `-DASG_GPU_TESTS_PARALLEL=ON` 恢复并行（已知会偶发）。属测试编排，非产品代码 |
 | 3 | GL 端一条 `SampleCmpLevelZero` stub 日志噪音 | DG HLSL→GLSL 转换器对函数体内 `#if` 不生效 ⇒ `#else` 分支也被扫到 | `shadows.md` §12-1 | 🔵 不影响渲染，待"两套比较拆两个 shader 文件" |
-| 4 | GL 与三端**整体颜色/明暗**差异（掠射视角 IBL 曾达 14.5%，部分已解决） | 用户肉眼 + `gpu_two_textures` view1 实测 | `backlog.md` 2026-10-22（掠射已解决；整体差异属"跨实现档"既有口径） | 🔴 部分解决 |
+| 4 | ~~GL 与三端**整体颜色/明暗**差异~~（历史：掠射视角 IBL 曾达 14.5%） | ✅ **2026-11-04 实测无差异**：`gpu_two_textures`（vk,gl × 3 视角）与 `gpu_rg_materials_t0`（四端 × 3 视角）均 `max=1 / mean=0.000 / over(8)=0.0000%`；四端 `mean rgb` **逐位相同**（如视角0 全为 `(171.28, 184.69, 205.84)`） | `backlog.md` 2026-10-22 | ✅ **当前无差异**。⚠️ 覆盖范围 = `materials` / `two_quad` 两场景 × 3 环绕视角；**没有**专门的「掠射视角 IBL」场景，若将来复现需另建该场景再验 |
+| 5 | ~~**`DatabasePager::loading_` 裸指针 key 的 UAF**~~（`std::map<const PagedLOD*, std::future<...>>` 的 key 是裸指针，PagedLOD 在加载期间被销毁 ⇒ `merge_completed()` 解引用悬空指针） | — | 2026-10-29 发现 | ✅ **已修（2026-11-04）**：分页调度重构为「线程池 + 队列」后，`loading_`（`std::map<const PagedLOD*, future>`）**整个删除**，取而代之的 `LoadTask` / `LoadResult` 的 `lod` 字段都是 `ref_ptr<PagedLOD>`（强引用）⇒ 不存在「key 悬垂」的路径。**注**：原计划是「单开工单、不随布局改造顺手改」，实际是随分页重构消除的（重构替换了该数据结构本身），已在 `CHANGELOG` 记录 |
 
 ## 2. 待做能力项（V7 收尾 + V8 候选）
 
@@ -34,7 +35,7 @@
 
 | # | 项 | 状态 |
 |---|---|---|
-| 1 | **零 CI**（无 `.github`） | ⚪ 未做；建议自托管 GPU runner（本机），见 `roadmap_v7.md` §F 第 8 条 |
+| 1 | ~~**零 CI**（无 `.github`）~~ | ✅ **workflow 已落地（2026-11-05）**：`.github/workflows/ci.yml` —— 自托管 `[self-hosted, windows, x64, gpu]`，两层门禁（CPU 单元测试五组 → `ctest -L gpu` 四端对拍），失败时上传 `.dmp` 与测试产物；`concurrency` 取消同分支旧任务（GPU 是独占资源）。**托管 runner 不可行**（无 GPU + 无 Diligent install，配置期硬依赖 `DILIGENT_INSTALL_DIR`）。⚠️ **尚未实跑**：需在自托管机器上用 `workflow_dispatch` 触发一次确认 |
 | 2 | **Windows-only**（未验证其它平台） | ⚪ 未动 |
 | 3 | **文档漂移** | ✅ 本轮已治：`doc_code_refs` 硬门 + `INDEX.md` + 归档标记（293→0 悬空） |
 | 4 | **UBSAN/TSAN** 被 clang 工具链阻塞（本机无 clang） | ⚪ 接线已就绪，触发条件与风险点见 `roadmap_v7.md` §B/§F 第 7 条 |

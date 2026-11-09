@@ -8,8 +8,8 @@
 > `cmake/consumer_template/` 固化。✅ **V5.3.3 已收口（2026-10-09）**：四后端出窗**人眼抽验**完成（`viewer` / `checker_texture` /
 > `model_viewer -q` 均无异常；细节见 `CHANGELOG` **C45**）。⚠️ 运行须知：默认资产按 **CWD** 解析
 > ⇒ **须在 exe 目录下运行**。
-> ⚠️ **v6 `C64`（2026-10-12）**：数据桥整体摘除 ⇒ 示例 `data_bridge_demo` **已删除**；`model_viewer`
-> 改为**只吃 glTF**（默认资产 = 同仓 `model_viewer/assets/box.gltf`）。
+> ✅ **数据桥已回归（2026-10-20）**：`model_viewer` 支持 **`.gltf/.glb`（库内原生读器）+ `.obj`（桥，assimp）** 双格式
+> （默认资产 = 同仓 `model_viewer/assets/box.gltf`）。
 
 ## 示例
 
@@ -43,7 +43,7 @@ cmake --preset default                                   # 独立配置（→ as
 cmake --build --preset default --config Debug            # → .build/bin/Debug/*.exe
 ```
 
-`ASG_PREFIX_PATH` 必须能 `find_package(asg)`（上面那条 `cmake --install` 装好库包；数据桥已摘除，无需它）。
+`ASG_PREFIX_PATH` 必须能 `find_package(asg)`（上面那条 `cmake --install` 装好库包；`.obj` 需另 `find_package(asg_data_bridge)`）。
 **资产自带**：`model_viewer/assets/box.gltf` 随本仓，构建时拷到运行目录；**零跨仓路径**（V5.2.4 定案）。
 
 ## 依赖

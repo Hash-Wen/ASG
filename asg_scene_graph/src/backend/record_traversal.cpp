@@ -352,11 +352,44 @@ bool RecordTraversal::record(const ref_ptr<View>& view)
     //（单线程与并行共用同一列表；MatrixTransform 局部矩阵在收集期累乘成世界矩阵）。
     // 实例化（v6 `V6.5` 步 2/3）：`InstancingNode` 的落法由**路径能力**决定 —— 不支持一次提交画
     // N 实例的路径在这里就**展开**成 N 个绘制项（步 3 起四端均支持 ⇒ 展开档只留给对拍基线）。
+    // v8 B.3：LOD 选级上下文（有 camera + LookAt 才启用；否则收集器退化遍历，与接入前逐位不变）。
+    backend::LodContext lod_context{};
+    const backend::LodContext* lod_ptr = nullptr;
+    // 视锥必须在本作用域内存活到 `collect_draw_items` 返回（`lod_context` 只存指针）。
+    asg::dfrustum frustum{};
+    if (const auto& camera = view->camera(); camera && camera->view_matrix())
+    {
+        if (const auto* look_at = camera->view_matrix()->cast<asg::LookAt>())
+        {
+            lod_context.eye = asg::dvec3{static_cast<double>(look_at->eye.x), static_cast<double>(look_at->eye.y),
+                                         static_cast<double>(look_at->eye.z)};
+            lod_context.screen_height =
+                static_cast<double>(camera->viewport().height > 0 ? camera->viewport().height : 1080);
+            lod_context.fov_y = static_cast<double>(camera->fovy());
+            // CPU 视锥剔除：与 GPU 剔除共用同一份提取（Reverse-Z + ZeroToOne）。
+            // ⚠️ 只给主 pass 传。阴影趟复用本帧 `draw_items` ⇒ 开阴影（`shadow_map_size > 0`）
+            //    前必须改成独立采集，否则视野外的投射者会丢。
+            frustum = asg::dfrustum::from_view_proj(input.view_proj);
+            lod_context.frustum = &frustum;
+            lod_ptr = &lod_context;
+        }
+    }
     std::vector<backend::DrawGeometry> draw_items;
-    backend::collect_draw_items(*view, draw_items, mask_all, !impl_->path->supports_instancing());
+    backend::collect_draw_items(*view, draw_items, mask_all, !impl_->path->supports_instancing(), lod_ptr);
     // v6 批次 1 步骤 2：透明项排到末尾并按远→近排序（不透明项保持原序 ⇒ 既有场景逐位不变）。
     sort_transparent_to_back(*view, draw_items);
     dump_draw_order(*view, draw_items); // v7 `V7.3` 顺序探针（`ASG_DUMP_DRAW_ORDER=1` 时生效）
+    // v8 视锥剔除探针（`ASG_DUMP_CULL=1`）：剔除是否真的生效，只看这一个数字。
+    // ⚠️ 每 60 帧打印一次 —— 每帧 `printf` 是同步 I/O，单这一项就能把帧率打到 10（有过先例）。
+    if (std::getenv("ASG_DUMP_CULL") != nullptr)
+    {
+        static std::uint64_t cull_frame = 0;
+        if (++cull_frame % 60 == 0)
+        {
+            std::printf("[cull] frame=%llu items=%zu culled_lod=%zu\n",
+                        static_cast<unsigned long long>(cull_frame), draw_items.size(), lod_context.culled_lod);
+        }
+    }
     input.draw_items = &draw_items;
 
     return impl_->path->render_frame(*view, input);

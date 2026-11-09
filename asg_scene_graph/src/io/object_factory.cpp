@@ -8,6 +8,11 @@
 #include <asg/nodes/group.h>
 #include <asg/nodes/instancing_node.h>
 #include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/morph.h>
+#include <asg/nodes/lod.h>
+#include <asg/nodes/mesh.h>
+#include <asg/nodes/paged_lod.h>
+#include <asg/nodes/shape.h>
 
 namespace asg
 {
@@ -32,6 +37,7 @@ ObjectFactory::ObjectFactory()
     add<Object>();
     add<Group>();
     add<Geometry>();
+    add<Mesh>();
     add<External>();
     add<Objects>();
     add<Vec3Array>();
@@ -43,6 +49,19 @@ ObjectFactory::ObjectFactory()
     // 只补了 Group/Geometry，`MatrixTransform` 一直是个洞）。
     add<MatrixTransform>();
     add<InstancingNode>();
+    // v7 `V7.5`：morph 数据（`Geometry::morph`）也要能按类名从流里重建（否则
+    // ascii/binary round-trip 遇到 morph 直接失败）。
+    add<MorphData>();
+    // v8 B.3：分页 LOD（PagedLOD 派生自 LOD）也要能按类名从流里重建。
+    add<LOD>();
+    add<PagedLOD>();
+    // 形状参数（2026-10-31 mesh_design：Shape 拆成 Asset 纯参数 ⇒ 参与 io round-trip，
+    // 必须按类名重建，否则 Geometry::shape 读回失败）。
+    add<BoxShape>();
+    add<SphereShape>();
+    add<CapsuleShape>();
+    add<CylinderShape>();
+    add<PlaneShape>();
 
     // 元数据值域（D92 / M4）：**值域全集**（`Value` 家族）。与 `Vec3Array` 同理属
     // "公共数据面" ⇒ 默认注册，避免每个消费方各自注册 19 个值类型（那是陷阱不是自由）。

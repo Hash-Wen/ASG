@@ -36,6 +36,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
 #
 # 不再提供"相对本仓"的默认值 —— 库仓搬走后没有"相邻目录"可言（roadmap_v5 §4.2 ② 的断裂点）。
 # 伞仓以同名 CACHE 变量传入；CI / 使用方须显式 `-DDILIGENT_INSTALL_DIR=<...>`。
+#
+# ⚠️ 2026-11-09：曾改为 FetchContent 源码化，因 DG 内置 abseil 与 vcpkg 的 `add_library`
+# wrapper 冲突（`absl_strings links to itself`）而**回退**，详见根 `CMakeLists.txt` 同处注释。
 # ---------------------------------------------------------------------------
 if(NOT DILIGENT_INSTALL_DIR)
     message(FATAL_ERROR

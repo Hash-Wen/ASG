@@ -35,7 +35,9 @@
 #include "geometry_codec.h" // Draco / meshopt 几何解压（库内部；第三方头隔离在那里）
 #include "image_codec.h"   // 图片字节 → `Image`（与写侧同一份实现）
 #include <asg/nodes/geometry.h>
+#include <asg/nodes/mesh.h> // v8 拆分：多 primitive mesh 读成 Mesh
 #include <asg/nodes/morph.h> // v7 V7.5 P1: MorphData
+#include <asg/nodes/shape.h> // v8 拆分：读 shapes[]/boundingVolume 重建 Shape 参数
 #include <asg/nodes/group.h>
 #include <asg/maths/quat.h>       // 灯节点 `rotation` ⇒ 灯方向（旋转本地 −Z）；节点 TRS 的旋转
 #include <asg/maths/transform.h>  // 节点 TRS ⇒ 局部矩阵（`translate` / `rotate` / `scale`）
@@ -118,6 +120,10 @@ constexpr const char* kMeshoptExtension = "EXT_meshopt_compression";
 constexpr const char* kUnlitExtension = "KHR_materials_unlit";
 constexpr const char* kTextureTransformExtension = "KHR_texture_transform";
 constexpr const char* kSheenExtension = "KHR_materials_sheen";
+// v8 主线二（2026-11-05）：clearcoat / ior / specular —— 与 sheen 同档（数据无损读入，着色未接）。
+constexpr const char* kClearcoatExtension = "KHR_materials_clearcoat";
+constexpr const char* kIorExtension = "KHR_materials_ior";
+constexpr const char* kSpecularExtension = "KHR_materials_specular";
 
 // 图片容器扩展（`EXT_texture_webp`；归属见 `decisions.md` **D102** —— 判据 = **本体能否承载**，
 // 2026-10-16 修订 ⇒ 归库本体）：
@@ -161,6 +167,9 @@ constexpr const char* kSupportedExtensions[] = {kLightsExtension,
                                                 kUnlitExtension,
                                                 kTextureTransformExtension,
                                                 kSheenExtension,
+                                                kClearcoatExtension,
+                                                kIorExtension,
+                                                kSpecularExtension,
                                                 kTextureWebpExtension,
                                                 kTextureBasisuExtension,
                                                 kInstancingExtension};
@@ -528,6 +537,8 @@ private:
     // `meshes[i]` ⇒ 单 primitive 时直接是 `Geometry`（写出器唯一形态，节点树与往返不变）；
     // 多 primitive（G7）时包一层 `Group`（`Geometry` 是叶子 ⇒ 挂不了兄弟）。
     ref_ptr<Node> build_mesh(rapidjson::SizeType index);
+    // `shapes[index]` ⇒ `Shape` 派生（glTF 2.1 五种包围体参数；坏索引 / 未知 type ⇒ nullptr）。
+    ref_ptr<Shape> build_shape(rapidjson::SizeType index);
     ref_ptr<Material> build_material(rapidjson::SizeType index);
     // `images[index]` ⇒ `Image`（三种承载：外部 `uri` 文件 / 图片自己的 data URI /
     // `bufferView` + `mimeType`（**必填**，实测缺它校验器报 2 error））；坏索引 / 解码失败 ⇒ nullptr。
@@ -566,6 +577,7 @@ private:
     std::vector<ref_ptr<Node>> nodes_;
     std::vector<ref_ptr<Light>> lights_; // 灯模板（索引与文件里 `lights[]` 一一对应）
     std::vector<ref_ptr<Camera>> cameras_; // 相机模板（索引与文件里 `cameras[]` 一一对应）
+    std::vector<ref_ptr<Shape>> shapes_; // 包围体参数（索引与文件里 `shapes[]` 一一对应）
     // 纹理三件套的缓存（索引与文件里的 `images[]` / `samplers[]` 一一对应）——
     // 与灯 / 相机同一手法；`textures[]` 只是 `{source, sampler}` 的组合，不单独缓存。
     std::vector<ref_ptr<Image>> images_;
@@ -640,6 +652,17 @@ bool subtree_has_custom_shader(const Node& node)
     if (const auto* geometry = node.cast<const Geometry>())
     {
         return geometry->material != nullptr && !geometry->material->shader.empty();
+    }
+    if (const auto* mesh = node.cast<const Mesh>())
+    {
+        // v8 拆分：Mesh 包裹 primitive，下钻每个 primitive。
+        for (const auto& primitive : mesh->primitives())
+        {
+            if (primitive != nullptr && subtree_has_custom_shader(*primitive))
+            {
+                return true;
+            }
+        }
     }
     if (const auto* group = node.cast<const Group>())
     {
@@ -1544,6 +1567,119 @@ ref_ptr<Sampler> Reader::sampler_at(rapidjson::SizeType index)
     return sampler;
 }
 
+ref_ptr<Shape> Reader::build_shape(rapidjson::SizeType index)
+{
+    if (index < shapes_.size() && shapes_[index] != nullptr)
+    {
+        return shapes_[index];
+    }
+    if (!doc_.HasMember("shapes") || index >= doc_["shapes"].Size())
+    {
+        warn("read_gltf: shape 索引 {} 越界", index);
+        return nullptr;
+    }
+    const rapidjson::Value& value = doc_["shapes"][index];
+    if (!value.HasMember("type") || !value["type"].IsString())
+    {
+        warn("read_gltf: shapes[{}] 缺 type", index);
+        return nullptr;
+    }
+    const std::string type = value["type"].GetString();
+
+    ref_ptr<Shape> shape;
+    if (type == "box")
+    {
+        auto box = BoxShape::create();
+        if (value.HasMember("box") && value["box"].IsObject() && value["box"].HasMember("size"))
+        {
+            const rapidjson::Value& size = value["box"]["size"];
+            if (size.IsArray() && size.Size() >= 3u && size[0].IsNumber() && size[1].IsNumber()
+                && size[2].IsNumber())
+            {
+                box->size = vec3(size[0].GetFloat(), size[1].GetFloat(), size[2].GetFloat());
+            }
+        }
+        shape = box;
+    }
+    else if (type == "sphere")
+    {
+        auto sphere = SphereShape::create();
+        if (value.HasMember("sphere") && value["sphere"].IsObject() && value["sphere"].HasMember("radius")
+            && value["sphere"]["radius"].IsNumber())
+        {
+            sphere->radius = value["sphere"]["radius"].GetFloat();
+        }
+        shape = sphere;
+    }
+    else if (type == "capsule")
+    {
+        auto capsule = CapsuleShape::create();
+        if (value.HasMember("capsule") && value["capsule"].IsObject())
+        {
+            const rapidjson::Value& c = value["capsule"];
+            if (c.HasMember("height") && c["height"].IsNumber())
+            {
+                capsule->height = c["height"].GetFloat();
+            }
+            if (c.HasMember("radiusBottom") && c["radiusBottom"].IsNumber())
+            {
+                capsule->radius_bottom = c["radiusBottom"].GetFloat();
+            }
+            if (c.HasMember("radiusTop") && c["radiusTop"].IsNumber())
+            {
+                capsule->radius_top = c["radiusTop"].GetFloat();
+            }
+        }
+        shape = capsule;
+    }
+    else if (type == "cylinder")
+    {
+        auto cylinder = CylinderShape::create();
+        if (value.HasMember("cylinder") && value["cylinder"].IsObject())
+        {
+            const rapidjson::Value& c = value["cylinder"];
+            if (c.HasMember("height") && c["height"].IsNumber())
+            {
+                cylinder->height = c["height"].GetFloat();
+            }
+            if (c.HasMember("radiusBottom") && c["radiusBottom"].IsNumber())
+            {
+                cylinder->radius_bottom = c["radiusBottom"].GetFloat();
+            }
+            if (c.HasMember("radiusTop") && c["radiusTop"].IsNumber())
+            {
+                cylinder->radius_top = c["radiusTop"].GetFloat();
+            }
+        }
+        shape = cylinder;
+    }
+    else if (type == "plane")
+    {
+        auto plane = PlaneShape::create();
+        if (value.HasMember("plane") && value["plane"].IsObject())
+        {
+            const rapidjson::Value& p = value["plane"];
+            if (p.HasMember("sizeX") && p["sizeX"].IsNumber())
+            {
+                plane->size_x = p["sizeX"].GetFloat();
+            }
+            if (p.HasMember("sizeZ") && p["sizeZ"].IsNumber())
+            {
+                plane->size_z = p["sizeZ"].GetFloat();
+            }
+        }
+        shape = plane;
+    }
+    else
+    {
+        warn("read_gltf: shapes[{}] 的 type '{}' 未知 ⇒ 已忽略", index, type);
+        return nullptr;
+    }
+
+    shapes_[index] = shape;
+    return shape;
+}
+
 ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
 {
     if (index < materials_.size() && materials_[index] != nullptr)
@@ -1884,6 +2020,77 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
             material->sheen_color_transform = read_transform(sheen, "sheenColorTexture");
             material->sheen_roughness_transform = read_transform(sheen, "sheenRoughnessTexture");
         }
+        // v8 主线二（2026-11-05）：`KHR_materials_clearcoat` —— 清漆层（数据承载，着色未接）。
+        // 规范默认 clearcoatFactor = 0、clearcoatRoughnessFactor = 0 ⇒ 缺键时保持默认即可。
+        if (extensions.HasMember(kClearcoatExtension) && extensions[kClearcoatExtension].IsObject())
+        {
+            const rapidjson::Value& coat = extensions[kClearcoatExtension];
+            if (coat.HasMember("clearcoatFactor") && coat["clearcoatFactor"].IsNumber())
+            {
+                material->clearcoat_factor = static_cast<float>(coat["clearcoatFactor"].GetDouble());
+            }
+            if (coat.HasMember("clearcoatRoughnessFactor") && coat["clearcoatRoughnessFactor"].IsNumber())
+            {
+                material->clearcoat_roughness_factor =
+                    static_cast<float>(coat["clearcoatRoughnessFactor"].GetDouble());
+            }
+            if (coat.HasMember("clearcoatTexture"))
+            {
+                material->clearcoat_image = texture_image(coat["clearcoatTexture"], "clearcoatTexture");
+            }
+            if (coat.HasMember("clearcoatRoughnessTexture"))
+            {
+                material->clearcoat_roughness_image =
+                    texture_image(coat["clearcoatRoughnessTexture"], "clearcoatRoughnessTexture");
+            }
+            if (coat.HasMember("clearcoatNormalTexture"))
+            {
+                material->clearcoat_normal_image =
+                    texture_image(coat["clearcoatNormalTexture"], "clearcoatNormalTexture");
+            }
+            material->clearcoat_transform = read_transform(coat, "clearcoatTexture");
+            material->clearcoat_roughness_transform = read_transform(coat, "clearcoatRoughnessTexture");
+            material->clearcoat_normal_transform = read_transform(coat, "clearcoatNormalTexture");
+        }
+        // `KHR_materials_ior`：折射率。规范默认 1.5 ⇒ 缺键时保持默认。
+        if (extensions.HasMember(kIorExtension) && extensions[kIorExtension].IsObject())
+        {
+            const rapidjson::Value& ior_ext = extensions[kIorExtension];
+            if (ior_ext.HasMember("ior") && ior_ext["ior"].IsNumber())
+            {
+                material->ior = static_cast<float>(ior_ext["ior"].GetDouble());
+            }
+        }
+        // `KHR_materials_specular`：电介质镜面强度 / 色相。规范默认
+        // specularFactor = 1、specularColorFactor = (1,1,1) ⇒ 缺键时保持默认。
+        if (extensions.HasMember(kSpecularExtension) && extensions[kSpecularExtension].IsObject())
+        {
+            const rapidjson::Value& spec = extensions[kSpecularExtension];
+            if (spec.HasMember("specularFactor") && spec["specularFactor"].IsNumber())
+            {
+                material->specular_factor = static_cast<float>(spec["specularFactor"].GetDouble());
+            }
+            if (spec.HasMember("specularColorFactor") && spec["specularColorFactor"].IsArray()
+                && spec["specularColorFactor"].Size() == 3u)
+            {
+                auto* out = reinterpret_cast<float*>(&material->specular_color_factor);
+                for (rapidjson::SizeType i = 0; i < 3u; ++i)
+                {
+                    out[i] = static_cast<float>(spec["specularColorFactor"][i].GetDouble());
+                }
+            }
+            if (spec.HasMember("specularTexture"))
+            {
+                material->specular_image = texture_image(spec["specularTexture"], "specularTexture");
+            }
+            if (spec.HasMember("specularColorTexture"))
+            {
+                material->specular_color_image =
+                    texture_image(spec["specularColorTexture"], "specularColorTexture");
+            }
+            material->specular_transform = read_transform(spec, "specularTexture");
+            material->specular_color_transform = read_transform(spec, "specularColorTexture");
+        }
     }
 
     // 本引擎几何只有**一套** `tex_coord_array`，shader 里所有贴图共用同一个 `uv` ⇒ 要求
@@ -1892,7 +2099,12 @@ ref_ptr<Material> Reader::build_material(rapidjson::SizeType index)
         material->base_color_transform.tex_coord != 0u || material->emissive_transform.tex_coord != 0u
         || material->metallic_roughness_transform.tex_coord != 0u || material->occlusion_transform.tex_coord != 0u
         || material->normal_transform.tex_coord != 0u || material->sheen_color_transform.tex_coord != 0u
-        || material->sheen_roughness_transform.tex_coord != 0u;
+        || material->sheen_roughness_transform.tex_coord != 0u
+        // v8 主线二（2026-11-05）：clearcoat / specular 的新通道同样要计入（否则不提示）。
+        || material->clearcoat_transform.tex_coord != 0u
+        || material->clearcoat_roughness_transform.tex_coord != 0u
+        || material->clearcoat_normal_transform.tex_coord != 0u
+        || material->specular_transform.tex_coord != 0u || material->specular_color_transform.tex_coord != 0u;
     if (needs_extra_tex_coord)
     {
         warn("read_gltf: materials[{}] 有通道要求 TEXCOORD_1+ 的 UV 集，而本引擎几何只有一套 UV"
@@ -2511,31 +2723,24 @@ ref_ptr<Node> Reader::build_mesh(rapidjson::SizeType index)
         return nullptr;
     }
 
-    // ⚠️ 对称约定：写出器把**几何**的 extras 挂在 `mesh` 上（不是 node）⇒ 只有"1 mesh ↔ 1 geometry"
-    //    才有 1:1 落点；多 primitive 下**无落点**（不猜挂在哪个 primitive 上）⇒ 提示一次并丢弃。
-    if (primitive_count == 1u)
-    {
-        apply_extras(*geometries[0], mesh);
-    }
-    else if (mesh.HasMember("extras"))
-    {
-        warn("read_gltf: mesh {} 有 {} 个 primitive，其 `extras` 无 1:1 落点 ⇒ 已忽略", index,
-             primitive_count);
-    }
-
+    // ⚠️ 对称约定：写出器把**几何**的 extras 挂在 `mesh` 上（不是 node）。单 primitive ⇒ 1:1 落
+    // geometry；多 primitive ⇒ 挂到 Mesh（物体节点，Asset），不再丢弃。
     ref_ptr<Node> result;
     if (primitive_count == 1u)
     {
+        apply_extras(*geometries[0], mesh);
         result = geometries[0];
     }
     else
     {
-        auto group = Group::create();
+        // v8 拆分：多 primitive → Mesh（物体节点），而非 Group 拆散。
+        auto mesh_node = Mesh::create();
         for (const ref_ptr<Geometry>& geometry : geometries)
         {
-            group->add_child(geometry);
+            mesh_node->add_primitive(geometry);
         }
-        result = group;
+        apply_extras(*mesh_node, mesh);
+        result = mesh_node;
     }
     meshes_[index] = result;
     return result;
@@ -2967,7 +3172,18 @@ ref_ptr<Node> Reader::build_node(rapidjson::SizeType index)
     }
     else if (value.HasMember("mesh"))
     {
-        if (auto geometry = build_mesh(value["mesh"].GetUint()); geometry != nullptr && instances.count > 0u)
+        auto geometry = build_mesh(value["mesh"].GetUint());
+        // v8 拆分：读 boundingVolume.shape → 挂 Geometry::shape（glTF 2.1 包围体参数）。
+        // 仅单 primitive（Geometry）有落点；多 primitive（Mesh）的 node 级包围体暂无落点（Mesh 无 shape 字段）。
+        if (geometry != nullptr && value.HasMember("boundingVolume") && value["boundingVolume"].IsObject()
+            && value["boundingVolume"].HasMember("shape") && value["boundingVolume"]["shape"].IsUint())
+        {
+            if (auto* g = geometry->cast<Geometry>(); g != nullptr)
+            {
+                g->shape = build_shape(value["boundingVolume"]["shape"].GetUint());
+            }
+        }
+        if (geometry != nullptr && instances.count > 0u)
         {
             // 纯几何叶子 + 实例化：节点本身 = 产出的实例节点（`InstancingNode` 或 `Group` 包 N 个 MT）。
             // ⚠️ 若该节点**还有 children**，则包一层 `Group` 让实例与 children **平级**（children 不被
@@ -3173,6 +3389,10 @@ ref_ptr<Object> Reader::build()
     if (doc_.HasMember("materials") && doc_["materials"].IsArray())
     {
         materials_.assign(doc_["materials"].Size(), nullptr);
+    }
+    if (doc_.HasMember("shapes") && doc_["shapes"].IsArray())
+    {
+        shapes_.assign(doc_["shapes"].Size(), nullptr);
     }
 
     if (node_count == 0u)

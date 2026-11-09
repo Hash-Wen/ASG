@@ -20,6 +20,8 @@
 #include <asg/io/path.h>
 #include <asg/nodes/node.h>
 
+#include <string>
+
 namespace asg::db
 {
 
@@ -34,5 +36,19 @@ namespace asg::db
 //   传 false 用于**验证后端是否真的按 PSO 剔除背面**（开放面片 + 背面视角下应当看不见）。
 [[nodiscard]] ASG_DB_API ref_ptr<Node> read_model(const Path& filename, bool flip_uv = true,
                                                   int only_mesh = -1, bool double_sided = true);
+
+// OSGB 探针（v8 B.3 解析层）：用 generic-osgb（零 OSG 依赖）读 `.osgb/.osgt`，
+// 返回**对象类名统计**（IR 视图），用于验证"文件能读、类子集有哪些"。
+// 这是调试入口，不是 `read_osgb`（后者要写 `AsgSceneBuilder` 映射，后续）。
+[[nodiscard]] ASG_DB_API std::string debug_osgb(const Path& filename);
+
+// OSGB 读取（v8 B.3 解析层）：用 generic-osgb 读 `.osgb/.osgt`，经 `AsgSceneBuilder`
+// 把 `SceneIR` 映射成 asg 场景图（`Geometry` / `Group` / `MatrixTransform` / `LOD` /
+// `PagedLOD` / `Material`）。
+// 首期覆盖：几何（顶点/法线/颜色/UV + 索引）、树（Geode/Group/MatrixTransform）、
+// LOD/PagedLOD（range/分页文件名）、基础材质（diffuse→base_color、emission→emissive）。
+// 暂不做：贴图（Image/Texture2D/StateSet）与高级材质（specular/shininess）。
+// 失败（打不开 / 无对象）⇒ 空 ref_ptr 并 warn。
+[[nodiscard]] ASG_DB_API ref_ptr<Node> read_osgb(const Path& filename);
 
 } // namespace asg::db

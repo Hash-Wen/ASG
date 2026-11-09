@@ -29,11 +29,24 @@ void Group::add_child(ref_ptr<Node> child)
     children_.push_back(std::move(child));
 }
 
+void Group::set_child(std::size_t index, ref_ptr<Node> child)
+{
+    if (index < children_.size())
+    {
+        children_[index] = std::move(child);
+    }
+}
+
 void Group::traverse(Visitor& visitor)
 {
     for (auto& child : children_)
     {
-        child->accept(visitor);
+        // ⚠️ 空占位合法：`PagedLOD` 的"待加载"级就是 nullptr（`DatabasePager` 回填前），
+        // 遍历时必须跳过，否则空指针崩溃（`visitor` 侧 `accept` 不做判空）。
+        if (child != nullptr)
+        {
+            child->accept(visitor);
+        }
     }
 }
 
@@ -41,7 +54,10 @@ void Group::traverse(ConstVisitor& visitor) const
 {
     for (auto& child : children_)
     {
-        child->accept(visitor);
+        if (child != nullptr)
+        {
+            child->accept(visitor);
+        }
     }
 }
 

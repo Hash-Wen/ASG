@@ -42,7 +42,7 @@ if(NOT TARGET asg::scenegraph)
     find_package(asg CONFIG REQUIRED)
 endif()
 # 数据桥已整体摘除（v6「桥出局」，2026-10-12）：`asg_data_bridge/` 只剩占位仓、不再产出任何 target。
-# 依赖它的示例（原 `data_bridge_demo`）已删；`model_viewer` 改为**只吃 glTF**（库内原生 `GltfReaderWriter`）。
+# `model_viewer` 支持 `.gltf/.glb`（库内原生读器）+ `.obj`（桥，assimp）。
 
 # ---------------------------------------------------------------------------
 # shader 契约资产部署：`asg_deploy_shaders()` 的**等价物**（伞仓那个函数本目录拿不到）。
@@ -100,6 +100,27 @@ add_executable(viewer
 target_link_libraries(viewer PRIVATE asg::scenegraph)
 asg_examples_deploy_shaders(viewer)
 asg_examples_copy_runtime(viewer)
+
+# v8 B.3：LOD 演示（近高细分 / 远低细分，滚轮缩放观察切换）。
+add_executable(lod_viewer
+    lod_viewer/main.cpp
+)
+target_link_libraries(lod_viewer PRIVATE asg::scenegraph)
+asg_examples_deploy_shaders(lod_viewer)
+asg_examples_copy_runtime(lod_viewer)
+
+# v8 B.3：OSGB 探针（读 .osgb 打印类名统计，验证 generic-osgb 能读）。
+add_executable(osgb_probe
+    osgb_probe/main.cpp
+    osgb_probe/crash_dump.cpp
+)
+target_link_libraries(osgb_probe PRIVATE asg::scenegraph asg_data_bridge)
+if(WIN32)
+    # 崩溃转储（MiniDumpWriteDump）。
+    target_link_libraries(osgb_probe PRIVATE dbghelp)
+endif()
+asg_examples_deploy_shaders(osgb_probe)
+asg_examples_copy_runtime(osgb_probe)
 
 # C5 棋盘格贴图：程序化生成 Array2D<ubvec4> 棋盘格 → Image → create_box 贴图 → 渲染。
 # 验证「顶点 → 纹理 → 采样」端到端链路与 UV 方向。渲染后端由 -m 指定（默认 OpenGL）。

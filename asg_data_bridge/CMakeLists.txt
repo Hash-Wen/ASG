@@ -13,8 +13,30 @@
 
 find_package(assimp CONFIG REQUIRED)
 
+# ---------------------------------------------------------------------------
+# generic-osgb（王锐，OSGB 格式创始人）—— 零 OSG 依赖的 .osgb 读取层（MIT）。
+# FetchContent 把源码拉到 `.build/_deps/`（**不进本仓 git**），增量构建不会每次重编。
+# ⚠️ 静态库里的 wrapper 注册器（`RegisterWrapperProxy` 静态对象）必须 whole-archive
+#    强链，否则链接器按"未引用"丢弃 ⇒ `loadRewrappers()` 空 ⇒ 读文件静默失败。
+# ---------------------------------------------------------------------------
+include(FetchContent)
+# generic-osgb 的 `project(osgVerseGenericWrappers)` **未声明 LANGUAGES**（默认 C + CXX），
+# 主项目 `project(asg LANGUAGES CXX)` 只启用 CXX ⇒ CMake 生成阶段报
+# "No known features for C compiler"。这里显式启用 C（MSVC 自带 cl.exe，零成本）。
+enable_language(C)
+
+# 目录名用 `generic_osgb_v2`：之前失败的 `generic_osgb-src` 删不掉（Windows 占用），
+# 换名避免与残留目录冲突（target 名仍是 generic-osgb 自己的 `osgVerseGenericReserializer`）。
+FetchContent_Declare(generic_osgb_v2
+    GIT_REPOSITORY https://gitee.com/xarray/generic-osgb.git
+    GIT_TAG        master
+)
+FetchContent_MakeAvailable(generic_osgb_v2)
+
 add_library(asg_data_bridge SHARED
     src/model.cpp
+    src/osgb.cpp
+    src/osgb_reader_writer.cpp
 )
 
 # 桥自己的导出宏（见 include/asg/db/export.h）：
@@ -30,4 +52,13 @@ target_include_directories(asg_data_bridge
 target_link_libraries(asg_data_bridge
     PUBLIC asg::scenegraph
     PRIVATE assimp::assimp
+    PRIVATE osgVerseGenericReserializer
 )
+
+# whole-archive：保住 generic-osgb 的静态注册器（见上方注释）。
+if(MSVC)
+    target_link_options(asg_data_bridge PRIVATE /WHOLEARCHIVE:osgVerseGenericReserializer)
+else()
+    target_link_options(asg_data_bridge PRIVATE
+        -Wl,--whole-archive "$<TARGET_FILE:osgVerseGenericReserializer>" -Wl,--no-whole-archive)
+endif()

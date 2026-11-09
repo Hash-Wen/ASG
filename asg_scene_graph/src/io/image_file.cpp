@@ -86,6 +86,11 @@ ref_ptr<Image> read_image_file(const Path& filename)
     return detail::decode_image(bytes.data(), bytes.size(), filename.string().c_str());
 }
 
+ref_ptr<Image> decode_image(const void* bytes, std::size_t size, const char* what)
+{
+    return detail::decode_image(bytes, size, what);
+}
+
 bool write_png(const Image& image, const Path& filename)
 {
     if (image.data == nullptr)

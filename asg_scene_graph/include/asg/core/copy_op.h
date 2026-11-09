@@ -75,7 +75,7 @@ public:
 // 克隆操作参数，参考 vsg::CopyOp 设计。默认是"不克隆"（duplicate_ 为空），
 // 使用方显式创建 Duplicate 映射表并赋值后，clone() 才会真正复制对象：
 //     CopyOp copyop;
-//     copyop.duplicate_ = Duplicate::create();
+//     copyop.duplicate_ = ref_ptr<Duplicate>(new Duplicate); // Duplicate 非 Inherit ⇒ 无 create
 //     auto copy = original->clone(copyop);
 //
 // operator() 为克隆动作本身：对 ref_ptr<T> 返回克隆（或原对象），对容器

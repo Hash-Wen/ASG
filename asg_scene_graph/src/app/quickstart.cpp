@@ -47,6 +47,13 @@ int show(ref_ptr<Node> scene, const QuickstartOptions& options)
     viewer->window_traits().backend = options.backend;
     viewer->set_view(view);
 
+    // 注入上层注册的读插件（如 OSGB ReaderWriter）到分页调度器，
+    // 使 PagedLOD 瓦片能按扩展名分发到对应插件。
+    for (const auto& reader_writer : options.reader_writers)
+    {
+        viewer->database_pager().options()->add(reader_writer);
+    }
+
     // 这两个处理器是"**窗口基本可用**"的前提：少了 Esc 关不掉、少了 Trackball 转不动。
     // quickstart 的意义就是它们默认就在，而不是让每个新用户各踩一次。
     if (options.add_close_handler)
@@ -56,6 +63,15 @@ int show(ref_ptr<Node> scene, const QuickstartOptions& options)
     if (options.add_trackball)
     {
         viewer->add_event_handler(Trackball::create(camera));
+    }
+
+    // 每帧动画推进（默认开；对拍 / 截图时关）。
+    viewer->set_play_animations(options.play_animations);
+
+    // 每帧回调（运行时诊断统计等）：上层给就给，没给就不装。
+    if (options.per_frame)
+    {
+        viewer->set_frame_callback(options.per_frame);
     }
 
     viewer->run();

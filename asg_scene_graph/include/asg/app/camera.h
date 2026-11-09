@@ -77,6 +77,9 @@ public:
     // 当前 aspect（从未 `set_perspective` 过则为默认 1.0）。
     float aspect_ratio() const noexcept { return aspect_; }
 
+    // 垂直视场角（弧度；从未 `set_perspective` 过则为 0）。DatabasePager 选级需要。
+    float fovy() const noexcept { return fovy_; }
+
     // 便捷构造：以 LookAt 策略设置视图矩阵（eye/center/up，复用 maths::lookAt）。
     void set_look_at(const vec3& eye, const vec3& center, const vec3& up) noexcept;
 

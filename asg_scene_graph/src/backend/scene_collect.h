@@ -26,12 +26,16 @@
 #include <asg/app/view.h>
 #include <asg/core/mask.h>
 #include <asg/core/visitor.h>
+#include <asg/maths/frustum.h> // CPU 视锥剔除（与 GPU 剔除共用同一份平面提取）
 #include <asg/maths/mat4.h>
 #include <asg/maths/transform.h> // 实例矩阵合成（translate/rotate/scale + length(quat)）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
 #include <asg/nodes/instancing_node.h>
+#include <asg/nodes/lod.h> // v8 B.3：LOD 收集期按距离选级
+#include <asg/nodes/paged_lod.h> // fallback 需要 filenames 判断「本地几何级」
 #include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/mesh.h>
 #include <asg/state/light.h>
 
 #include "gpu_cull.h" // v7 V7.2：GPU 剔除载荷（`DrawGeometry::gpu_cull`）
@@ -72,6 +76,18 @@ public:
         if (handler)
         {
             handler(geometry, user);
+        }
+    }
+
+    // Mesh（v8 拆分）：遍历 primitives，让 handler 收到每个 Geometry。
+    void apply(Mesh& mesh) override
+    {
+        for (const auto& primitive : mesh.primitives())
+        {
+            if (primitive)
+            {
+                primitive->accept(*this);
+            }
         }
     }
 };
@@ -166,6 +182,51 @@ inline asg::vec3 sort_origin(const DrawGeometry& item)
     return item.world * ((mn + mx) * 0.5f);
 }
 
+// LOD 选级上下文（相机 eye / 视口高 / 垂直 fov）。传 nullptr ⇒ 收集器不选级（遍历全部子节点，
+// 与接入前逐位不变）；非空 ⇒ 按 `LOD::select_child` 只递归选中的子节点。
+struct LodContext
+{
+    asg::dvec3 eye{};
+    double screen_height = 0.0;
+    double fov_y = 0.0;
+
+    // CPU 视锥剔除（可为 nullptr ⇒ 不剔除，逐位不变）。
+    // ⚠️ **只给主 pass 传**。阴影趟复用主 pass 的 `draw_items`（全仓库只有一次 collect），
+    //    一旦主 pass 剔除，视野外的投射者就没了 —— 开阴影（`shadow_map_size > 0`）前必须先
+    //    为阴影趟做独立采集，否则影子会在视野边界被截断。
+    const asg::dfrustum* frustum = nullptr;
+
+    // 诊断计数（`ASG_DUMP_CULL=1` 时由 `record_traversal` 打印）：本帧被视锥剔掉的 LOD 子树数。
+    // `mutable` 是因为收集器全程持 `const LodContext*`；每帧上下文是栈上新建 ⇒ 天然归零。
+    mutable std::size_t culled_lod = 0;
+};
+
+// 局部空间包围球 → 世界空间（球心做点变换，半径乘**最大轴缩放**：均匀缩放是精确值，
+// 非均匀缩放取最大值保证保守）。
+inline asg::dsphere to_world_sphere(const asg::mat4& world, const asg::dvec3& center, double radius) noexcept
+{
+    asg::dsphere out;
+    out.center = asg::dvec3{
+        static_cast<double>(world.value[0][0]) * center.x + static_cast<double>(world.value[1][0]) * center.y +
+            static_cast<double>(world.value[2][0]) * center.z + static_cast<double>(world.value[3][0]),
+        static_cast<double>(world.value[0][1]) * center.x + static_cast<double>(world.value[1][1]) * center.y +
+            static_cast<double>(world.value[2][1]) * center.z + static_cast<double>(world.value[3][1]),
+        static_cast<double>(world.value[0][2]) * center.x + static_cast<double>(world.value[1][2]) * center.y +
+            static_cast<double>(world.value[2][2]) * center.z + static_cast<double>(world.value[3][2])};
+
+    const double sx = std::sqrt(static_cast<double>(world.value[0][0]) * world.value[0][0] +
+                                static_cast<double>(world.value[0][1]) * world.value[0][1] +
+                                static_cast<double>(world.value[0][2]) * world.value[0][2]);
+    const double sy = std::sqrt(static_cast<double>(world.value[1][0]) * world.value[1][0] +
+                                static_cast<double>(world.value[1][1]) * world.value[1][1] +
+                                static_cast<double>(world.value[1][2]) * world.value[1][2]);
+    const double sz = std::sqrt(static_cast<double>(world.value[2][0]) * world.value[2][0] +
+                                static_cast<double>(world.value[2][1]) * world.value[2][1] +
+                                static_cast<double>(world.value[2][2]) * world.value[2][2]);
+    out.radius = radius * std::max(sx, std::max(sy, sz));
+    return out;
+}
+
 // 递归访问子树的内部实现（矩阵栈：进入 MT 左乘其局部矩阵，Group 透传）。
 // `traversal_mask` = **已收窄**的可见性掩码（沿途累乘 `& child->mask()`，语义与
 // `core/inherit.h` 的掩码门同式）。手工递归未经 accept ⇒ 掩码门在此自行施加。
@@ -174,7 +235,12 @@ inline asg::vec3 sort_origin(const DrawGeometry& item)
 // 默认参数**只在这里**给（定义处不再重复，否则重载解析会歧义 C2668）。
 inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
                                   std::vector<DrawGeometry>& out, bool expand_instancing,
-                                  RenderBinState state = {});
+                                  RenderBinState state = {}, const LodContext* lod = nullptr);
+
+// 处理单个子节点（按具体类型分派）。LOD 分支会用它递归处理"选中的子节点"。
+inline void collect_draw_node(const Node& node, const asg::mat4& parent_world, Mask traversal_mask,
+                              std::vector<DrawGeometry>& out, bool expand_instancing,
+                              RenderBinState state, const LodContext* lod);
 
 // 实例节点（`InstancingNode`）的两种落法 —— 由**消费者能力**决定，收集层不改语义：
 //   · `expand_instancing = false`（现代三端，步 2）：该子树的每个几何收成**一个**绘制项并带上
@@ -186,7 +252,7 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
 // 逐实例数据"一致）；嵌套 `InstancingNode` **不组合**（内层覆盖外层，同 VSG 的禁嵌套）。
 inline void collect_instancing(const InstancingNode& node, const asg::mat4& parent_world, Mask traversal_mask,
                                std::vector<DrawGeometry>& out, bool expand_instancing,
-                               RenderBinState state = {})
+                               RenderBinState state = {}, const LodContext* lod = nullptr)
 {
     const std::uint32_t count = node.instance_count();
     if (count == 0u)
@@ -197,7 +263,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
     if (!expand_instancing)
     {
         const std::size_t begin = out.size();
-        collect_draw_children(node, parent_world, traversal_mask, out, false, state);
+        collect_draw_children(node, parent_world, traversal_mask, out, false, state, lod);
         for (std::size_t i = begin; i < out.size(); ++i)
         {
             out[i].instancing = &node;
@@ -209,7 +275,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
 
     // 展开档：先按"父级世界矩阵"收一份，再按逐实例 TRS 复制 N 份（实例在**内层** ⇒ 右乘）。
     std::vector<DrawGeometry> inner;
-    collect_draw_children(node, parent_world, traversal_mask, inner, true, state);
+    collect_draw_children(node, parent_world, traversal_mask, inner, true, state, lod);
     for (std::uint32_t instance = 0; instance < count; ++instance)
     {
         const asg::mat4 local = instance_matrix(node, instance);
@@ -225,7 +291,7 @@ inline void collect_instancing(const InstancingNode& node, const asg::mat4& pare
 
 inline void collect_draw_children(const Group& group, const asg::mat4& parent_world, Mask traversal_mask,
                                   std::vector<DrawGeometry>& out, bool expand_instancing,
-                                  RenderBinState state)
+                                  RenderBinState state, const LodContext* lod)
 {
     // v7 `V7.3`：本 Group 若声明了 bin ⇒ **整棵子树整体覆盖**（内层覆盖外层，同 VSG `Layer`）。
     // 按值传递 ⇒ 不需要显式栈；`InstancingNode` 两次进入本函数也不会漏弹。
@@ -249,33 +315,119 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
         {
             continue; // 递归前剪枝：该节点及其整棵子树都不进绘制项
         }
-        const Mask child_mask = traversal_mask & child->mask();
-        if (const auto* mt = child->cast<const MatrixTransform>())
+        collect_draw_node(*child, parent_world, traversal_mask & child->mask(), out, expand_instancing, state, lod);
+    }
+}
+
+// 单个子节点的类型分派（for 循环与 LOD 选中分支共用）。
+inline void collect_draw_node(const Node& node, const asg::mat4& parent_world, Mask traversal_mask,
+                              std::vector<DrawGeometry>& out, bool expand_instancing,
+                              RenderBinState state, const LodContext* lod)
+{
+    if (const auto* mt = node.cast<const MatrixTransform>())
+    {
+        const asg::mat4 child_world = parent_world * mt->matrix;
+        collect_draw_children(*mt, child_world, traversal_mask, out, expand_instancing, state, lod);
+    }
+    else if (const auto* instancing = node.cast<const InstancingNode>())
+    {
+        // ⚠️ 顺序在 `Group` **之前**：`InstancingNode` 也是 `Group` 派生
+        //（与 `MatrixTransform` 同为"先具体、后基类"的判定次序）。
+        // ⚠️ 必须转发 `state`：否则 `InstancingNode` 子树里的几何拿不到 `skin`（评审抓到的真 bug）。
+        collect_instancing(*instancing, parent_world, traversal_mask, out, expand_instancing, state, lod);
+    }
+    else if (const auto* lod_node = node.cast<const LOD>())
+    {
+        // v8 B.3：LOD 收集期选级。有相机上下文 ⇒ 只递归选中的子节点；否则退化遍历全部
+        //（与接入前逐位不变）。
+        if (lod != nullptr)
         {
-            const asg::mat4 child_world = parent_world * mt->matrix;
-            collect_draw_children(*mt, child_world, child_mask, out, expand_instancing, state);
-        }
-        else if (const auto* instancing = child->cast<const InstancingNode>())
-        {
-            // ⚠️ 顺序在 `Group` **之前**：`InstancingNode` 也是 `Group` 派生
-            //（与 `MatrixTransform` 同为"先具体、后基类"的判定次序）。
-            // ⚠️ 必须转发 `state`：否则 `InstancingNode` 子树里的几何拿不到 `skin`（评审抓到的真 bug）。
-            collect_instancing(*instancing, parent_world, child_mask, out, expand_instancing, state);
-        }
-        else if (const auto* inner_group = child->cast<const Group>())
-        {
-            collect_draw_children(*inner_group, parent_world, child_mask, out, expand_instancing, state);
-        }
-        else if (const auto* geometry = child->cast<const Geometry>())
-        {
-            if (geometry->vertex_array && geometry->vertex_array->data_available())
+            // ① 视锥剔除（**先于 select_child**：省一次 `std::tan`，也省掉整棵子树的递归）。
+            //    `Bound` 是**局部空间** ⇒ 必须用 `parent_world` 变换后再测（否则带
+            //    `MatrixTransform` 的瓦片会被整块误剔）。`frustum == nullptr` ⇒ 不剔除。
+            if (lod->frustum != nullptr && lod_node->bound != nullptr && lod_node->bound->valid())
             {
-                out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value,
-                   state.skeleton});
+                if (!lod->frustum->intersects(
+                        to_world_sphere(parent_world, lod_node->bound->center, lod_node->bound->radius)))
+                {
+                    ++lod->culled_lod;
+                    return; // 整个 LOD 子树在视野外
+                }
+            }
+
+            const int selected = lod_node->select_child(lod->eye, lod->screen_height, lod->fov_y);
+            const auto& lod_children = lod_node->children();
+            if (selected >= 0 && static_cast<std::size_t>(selected) < lod_children.size() && lod_children[selected])
+            {
+                collect_draw_node(*lod_children[selected], parent_world, traversal_mask, out, expand_instancing, state,
+                                  lod);
+            }
+            else
+            {
+                // 选中级为空（异步加载中）或无选中级 ⇒ 兜底，避免黑屏。
+                // ⚠️ 必须优先取「**本地几何级**」（`filenames[i]` 为空）而不是「第一个非空 child」：
+                //    PagedLOD 拆级后 index 0 是「外部细瓦片」（可能尚未加载），index 1 才是本地粗模。
+                //    取第一个非空会在「该退回粗模时仍画细模」，并让细模因被绘制而迟迟不卸载。
+                const auto* paged = lod_node->cast<const PagedLOD>();
+                std::size_t fallback = lod_children.size();
+                if (paged != nullptr)
+                {
+                    for (std::size_t i = 0; i < lod_children.size(); ++i)
+                    {
+                        if (lod_children[i] && (i >= paged->filenames.size() || paged->filenames[i].empty()))
+                        {
+                            fallback = i; // 本地几何级（无外部文件）优先
+                        }
+                    }
+                }
+                if (fallback >= lod_children.size())
+                {
+                    for (std::size_t i = 0; i < lod_children.size(); ++i)
+                    {
+                        if (lod_children[i])
+                        {
+                            fallback = i; // 退而求其次：任意一个非空级
+                            break;
+                        }
+                    }
+                }
+                if (fallback < lod_children.size())
+                {
+                    collect_draw_node(*lod_children[fallback], parent_world, traversal_mask, out, expand_instancing,
+                                      state, lod);
+                }
             }
         }
-        // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。
+        else
+        {
+            collect_draw_children(*lod_node, parent_world, traversal_mask, out, expand_instancing, state, lod);
+        }
     }
+    else if (const auto* inner_group = node.cast<const Group>())
+    {
+        collect_draw_children(*inner_group, parent_world, traversal_mask, out, expand_instancing, state, lod);
+    }
+    else if (const auto* mesh = node.cast<const Mesh>())
+    {
+        // Mesh（v8 拆分）：遍历 primitives，每个 primitive（Geometry）各收一个绘制项。
+        // primitive 无独立变换，共享 Mesh 的父级世界矩阵。
+        for (const auto& primitive : mesh->primitives())
+        {
+            if (primitive)
+            {
+                collect_draw_node(*primitive, parent_world, traversal_mask, out, expand_instancing, state, lod);
+            }
+        }
+    }
+    else if (const auto* geometry = node.cast<const Geometry>())
+    {
+        if (geometry->vertex_array && geometry->vertex_array->data_available())
+        {
+            out.push_back({const_cast<Geometry*>(geometry), parent_world, nullptr, nullptr, state.bin, state.value,
+                           state.skeleton});
+        }
+    }
+    // 其他节点类型（如 Camera/Event 等按需扩展）：当前忽略。
 }
 
 // 收集全部可绘制项（Geometry + 世界矩阵）。View 本身是 Group 派生，identity 起步。
@@ -286,10 +438,10 @@ inline void collect_draw_children(const Group& group, const asg::mat4& parent_wo
 // `RenderPath::supports_instancing()` 传；步 3 起四端均支持 ⇒ 展开档只剩"对拍基线"用途）；
 // 默认 `false` = 支持实例化（不收窄既有调用方语义）。
 inline void collect_draw_items(View& view, std::vector<DrawGeometry>& out, Mask traversal_mask = mask_all,
-                               bool expand_instancing = false)
+                               bool expand_instancing = false, const LodContext* lod = nullptr)
 {
     out.clear();
-    collect_draw_children(view, asg::mat4{}, traversal_mask & view.mask(), out, expand_instancing);
+    collect_draw_children(view, asg::mat4{}, traversal_mask & view.mask(), out, expand_instancing, {}, lod);
 }
 
 // ---------------------------------------------------------------------------

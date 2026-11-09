@@ -24,12 +24,19 @@
 #include <asg/app/view.h>
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/io/reader_writer.h>
 #include <asg/maths/vec3.h>
 #include <asg/export.h>
 #include <asg/nodes/node.h>
 
+#include <cstdint>
+#include <functional>
+#include <vector>
+
 namespace asg
 {
+
+class Viewer;
 
 struct QuickstartOptions
 {
@@ -55,6 +62,20 @@ struct QuickstartOptions
     // 默认事件处理器：Esc 关闭 / 鼠标轨道。关掉 ⇒ 窗口**关不掉**（自己接处理器时用）。
     bool add_close_handler = true;
     bool add_trackball = true;
+
+    // 追加的读插件（如 OSGB ReaderWriter）：show 会注入到 Viewer 的 DatabasePager 的
+    // IoOptions，使分页瓦片能按扩展名分发到对应插件（库本体不依赖桥，由上层注册）。
+    std::vector<ref_ptr<ReaderWriter>> reader_writers;
+
+    // 是否每帧推进动画（写 `MatrixTransform::matrix`）。默认 **true**：
+    // 带 `AnimationGroup` 的模型（glTF）打开就播；无动画的场景（OSGB 等）零影响。
+    // 对拍 / 截图时置 false（动画必须固定时间点才可复现）。
+    bool play_animations = true;
+
+    // 每帧回调（可为空）：`show()` 会把它接到 `Viewer::set_frame_callback`。
+    // 用途：运行时诊断统计（PagedLOD 已加载/待加载、in_flight、fps…）。
+    // 见 `Viewer::set_frame_callback` 的约束（回调里不要改场景图）。
+    std::function<void(Viewer&, std::uint64_t)> per_frame;
 };
 
 // 一行跑起来：建相机 → 挂灯光 → 开窗口 → 跑主循环，直到窗口关闭。

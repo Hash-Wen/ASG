@@ -23,8 +23,12 @@
 | 4 | 场景**没有默认灯光**，不加灯就是黑的（示例里看不出为什么） | `quickstart` 之前各示例各自手写 ambient+directional | ✅ 本轮默认灯光 |
 | 5 | `Viewer::set_view` 两个重载（`view` / `camera+scene`），且**只有 `View` 能挂灯** | `viewer.h:41/44` | 🟡 文档未点明；建议 `set_view(camera, scene, lights)` 便捷重载 |
 | 6 | 每加一个能力都要碰 `RenderSettings` + `DgContext` + `ModernPath` + `ModernPipeline` 四层 | 本轮 `gpu_markers` / `tonemap` 各改 5~6 个文件 | ⬜ 属架构（参数下行通道缺统一入口），非本轮范围 |
-| 7 | 数组/几何构造偏底层（`Vec3Array::create({...})`、索引手写绕序） | 各示例 `build_scene()` | ⬜ `create_box/quad` 已有；缺 `create_grid/plane/uv_sphere` |
+| 7 | 数组/几何构造偏底层（`Vec3Array::create({...})`、索引手写绕序） | 各示例 `build_scene()` | ⬜ `create_box/quad` 已有；`create_sphere/capsule/cylinder/plane` 已落地（L1，2026-10-28）；缺 `create_grid/uv_sphere` |
 | 8 | 错误反馈是 `warn` 日志，**没有返回值语义**（如 `write_gltf` 只能说 true/false） | `gltf.h:191` | ⬜ 需要 `Result<T>` 化（io 域已有 `Result`，渲染侧没有） |
+| 9 | `create_box`/`create_sphere` 是**自由函数，不能带位姿创建**——指定位置要手包 `MatrixTransform::create(translate(...))` 一层 | 本会话 L1 `create_sphere` 用法 | ⬜ 加带位姿重载（如 `create_box(box, position)`）；注：变换/几何分离本身是**对齐 VSG/OSG 的正当结构**（共享/实例化），只补"糖"不改结构 |
+| 10 | 只有统一 `MatrixTransform`，无 OSG 风格**语义化变换节点**（`PositionAttitudeTransform::setPosition`） | 对比 OSG 典型写法 | ⬜ 属便捷层，评估后再定是否补 |
+| 11 | `asg::show` 相机是**写死默认值**（eye/center 固定），不自动适配场景物体 | `quickstart.h:40-41`；`model_viewer` 的"AABB→包围球→自动适配"（约 30 行）未进 show | ⬜ 把包围球自动适配收进 quickstart 默认 |
+| 12 | **无"显示模式"切换**（带贴图 / 纯面片 / 纯网格·线框 / 纯顶点·点）——这类"怎么看"的状态没有统一入口 | 本会话 `lod_viewer` 讨论 | ⬜ **全局 + Group 可继承**（照 `Group::set_render_bin`/`set_skeleton` 的"子树继承、内层覆盖外层"）：`RenderMode` 枚举 + `RenderState` 继承 + `DrawGeometry` 传递 + PSO 接 `FillMode`/`g_shaded`/点图元。**设计已评估，往后放**。平台注意：D3D11/12 的 `FillMode` **无 POINT**（纯顶点须走点图元 topology），Vulkan 线框需 `fillModeNonSolid` 特性 |
 
 ## 3. 本轮已落地：`asg::app/quickstart.h`
 

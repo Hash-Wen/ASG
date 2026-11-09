@@ -35,7 +35,9 @@
 #include <asg/core/metadata.h> // 场景里给资产挂元数据 ⇒ 需容器完整类型
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/geometry_builder.h>
+#include <asg/nodes/shape.h> // create_* 返回 Shape 派生（ref_ptr 析构需完整类型）
 #include <asg/nodes/group.h>
+#include <asg/nodes/mesh.h>
 #include <asg/maths/transform.h> // `inverse(mat4)`：相机世界矩阵的判据
 #include <asg/core/array2d.h> // 纹理测试：UBVec4Array2D（2×2 RGBA8 贴图）
 #include <asg/nodes/instancing_node.h>
@@ -428,6 +430,117 @@ TEST_CASE("io/gltf.h {Native,External}：asset.version=2.1 + 身份落 extras / 
     cleanup(temp_path("asg_gltf_native.bin"));
     cleanup(compat_path);
     cleanup(temp_path("asg_gltf_native_compat.bin"));
+}
+
+TEST_CASE("io/gltf.h {Native,External}：Shape 叶子落精确 boundingVolume（sphere/capsule/cylinder/plane）", "[io][gltf][shape]")
+{
+    // L1（roadmap_v8 B.1）：`create_*` 产出 `Shape` 派生 ⇒ 写 2.1 时 boundingVolume 落**对应** shape，
+    // 而非一律 AABB→box。关键判据：`plane` 无体积（AABB 某轴尺寸 0，box 会拒绝），却能用 plane shape 表达。
+    const auto path = temp_path("asg_gltf_shapes.gltf");
+    std::filesystem::remove(path);
+
+    auto scene = asg::Group::create();
+    scene->add_child(asg::create_sphere(1.0f));          // radius=1
+    scene->add_child(asg::create_capsule(0.5f, 1.0f));   // height=1, radiusBottom/Top=0.5
+    scene->add_child(asg::create_cylinder(0.5f, 2.0f));  // height=2, radiusBottom/Top=0.5
+    scene->add_child(asg::create_plane(2.0f, 3.0f));     // sizeX=2, sizeZ=3（法线 +Y，无体积）
+
+    asg::GltfWriteOptions options;
+    options.profile = asg::GltfProfile::Native;
+    REQUIRE(asg::write_gltf(scene, path.string(), options));
+
+    const rapidjson::Document doc = parse_file(path);
+    // 4 个 Shape 叶子各一个 shape + 根 Group 的 AABB→box 一个 = 5。
+    REQUIRE(doc["shapes"].Size() == 5u);
+
+    // --- 1. 四种 shape 资源（字段名对齐 glTF 2.1 shape schema）----------------
+    REQUIRE(std::string(doc["shapes"][0]["type"].GetString()) == "sphere");
+    REQUIRE(doc["shapes"][0]["sphere"]["radius"].GetDouble() == 1.0);
+
+    REQUIRE(std::string(doc["shapes"][1]["type"].GetString()) == "capsule");
+    REQUIRE(doc["shapes"][1]["capsule"]["height"].GetDouble() == 1.0);
+    REQUIRE(doc["shapes"][1]["capsule"]["radiusBottom"].GetDouble() == 0.5);
+    REQUIRE(doc["shapes"][1]["capsule"]["radiusTop"].GetDouble() == 0.5);
+
+    REQUIRE(std::string(doc["shapes"][2]["type"].GetString()) == "cylinder");
+    REQUIRE(doc["shapes"][2]["cylinder"]["height"].GetDouble() == 2.0);
+    REQUIRE(doc["shapes"][2]["cylinder"]["radiusBottom"].GetDouble() == 0.5);
+    REQUIRE(doc["shapes"][2]["cylinder"]["radiusTop"].GetDouble() == 0.5);
+
+    REQUIRE(std::string(doc["shapes"][3]["type"].GetString()) == "plane");
+    REQUIRE(doc["shapes"][3]["plane"]["sizeX"].GetDouble() == 2.0);
+    REQUIRE(doc["shapes"][3]["plane"]["sizeZ"].GetDouble() == 3.0);
+
+    // 根 Group 的 boundingVolume 仍是 AABB→box（非 Shape 路径，沿用旧逻辑）。
+    REQUIRE(std::string(doc["shapes"][4]["type"].GetString()) == "box");
+
+    // --- 2. 四个几何叶子的 boundingVolume 各引用对应 shape（居中 ⇒ 无 translation）---
+    // nodes[0]=根 Group；nodes[1..4]=sphere/capsule/cylinder/plane。
+    const rapidjson::SizeType leaf_shape[4] = {0u, 1u, 2u, 3u};
+    for (rapidjson::SizeType i = 0; i < 4u; ++i)
+    {
+        const auto& volume = doc["nodes"][i + 1]["boundingVolume"];
+        REQUIRE(volume.IsObject());
+        REQUIRE(volume["shape"].GetInt() == static_cast<int>(leaf_shape[i]));
+        REQUIRE_FALSE(volume.HasMember("translation"));
+    }
+    // 根 Group 引用 box（shapes[4]）。
+    REQUIRE(doc["nodes"][0]["boundingVolume"]["shape"].GetInt() == 4);
+
+    cleanup(path);
+    cleanup(temp_path("asg_gltf_shapes.bin"));
+}
+
+TEST_CASE("io/gltf.h {Native}：boundingVolume 读回重建 Geometry::shape（round-trip 保真）", "[io][gltf][shape]")
+{
+    const auto path = temp_path("asg_gltf_shape_roundtrip.gltf");
+    std::filesystem::remove(path);
+
+    auto scene = asg::Group::create();
+    scene->add_child(asg::create_sphere(2.0f)); // radius=2
+
+    asg::GltfWriteOptions options;
+    options.profile = asg::GltfProfile::Native;
+    REQUIRE(asg::write_gltf(scene, path.string(), options));
+
+    // 读回：sphere 的 boundingVolume.shape → geometry->shape = SphereShape{radius=2}。
+    const auto root = asg::read_gltf(path.string()).cast<asg::Group>();
+    REQUIRE(root != nullptr);
+    REQUIRE(root->children().size() == 1u);
+    const auto geom = root->children()[0].cast<asg::Geometry>();
+    REQUIRE(geom != nullptr);
+    REQUIRE(geom->shape != nullptr);
+    REQUIRE(geom->shape->shape_type() == asg::ShapeType::Sphere);
+    const auto* sphere = dynamic_cast<const asg::SphereShape*>(geom->shape.get());
+    REQUIRE(sphere != nullptr);
+    REQUIRE(sphere->radius == 2.0f);
+
+    cleanup(path);
+    cleanup(temp_path("asg_gltf_shape_roundtrip.bin"));
+}
+
+TEST_CASE("io/gltf.h {Native}：Mesh 写多 primitive mesh（一个 mesh 含多个 primitive）", "[io][gltf][mesh]")
+{
+    const auto path = temp_path("asg_gltf_mesh.gltf");
+    std::filesystem::remove(path);
+
+    auto scene = asg::Group::create();
+    auto mesh = asg::Mesh::create();
+    mesh->add_primitive(asg::create_sphere(1.0f)); // radius=1
+    mesh->add_primitive(asg::create_box());        // 默认 [-0.5,0.5]^3
+    scene->add_child(mesh);
+
+    asg::GltfWriteOptions options;
+    options.profile = asg::GltfProfile::Native;
+    REQUIRE(asg::write_gltf(scene, path.string(), options));
+
+    const rapidjson::Document doc = parse_file(path);
+    // 一个 Mesh → 一个 mesh（含 2 个 primitive），而非拆成 2 个单 primitive mesh。
+    REQUIRE(doc["meshes"].Size() == 1u);
+    REQUIRE(doc["meshes"][0]["primitives"].Size() == 2u);
+
+    cleanup(path);
+    cleanup(temp_path("asg_gltf_mesh.bin"));
 }
 
 TEST_CASE("io/gltf.h {Native,Binary}：GLB v2 容器 + 2.1 JSON / 往返 / 确定性", "[io][gltf]")
@@ -1693,13 +1806,16 @@ TEST_CASE("io/gltf.h 灯：KHR_lights_punctual（资源 + 节点 TRS + extension
     REQUIRE(read_sun2->intensity == 2.0f);
 
     // --- fail-closed：`extensionsRequired` 含不支持的扩展 ⇒ **拒绝读取**（规范语义）----
+    // ⚠️ 反面例子**不能选已支持的扩展**：`KHR_materials_clearcoat` 于 2026-11-05 进了白名单
+    //    （v8 主线二），此前的用例正是用它 ⇒ 已改成仍未实现的 `KHR_materials_transmission`。
+    //    **换例子时先确认它不在 `kSupportedExtensions` 里**（否则同样会静默变成恒假）。
     const auto required_path = temp_path("asg_gltf_required.gltf");
     {
         std::ofstream out(required_path, std::ios::binary | std::ios::trunc);
         REQUIRE(out.good());
         out << R"({"asset":{"version":"2.0"},)"
-               R"("extensionsUsed":["KHR_materials_clearcoat"],)"
-               R"("extensionsRequired":["KHR_materials_clearcoat"],)"
+               R"("extensionsUsed":["KHR_materials_transmission"],)"
+               R"("extensionsRequired":["KHR_materials_transmission"],)"
                R"("scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"Empty"}]})";
     }
     REQUIRE(asg::read_gltf(required_path.string()) == nullptr);
@@ -2770,16 +2886,16 @@ TEST_CASE("io/gltf.h 读侧缺口：多 buffer / 多 primitive", "[io][gltf]")
     REQUIRE(root != nullptr);
     REQUIRE(root->children().size() == 2u);
 
-    // 多 primitive ⇒ 一层 `Group` 包住两个 `Geometry`，顺序与文件一致
-    const auto multi = root->children()[0].cast<asg::Group>();
+    // 多 primitive ⇒ 一个 `Mesh` 含两个 `Geometry`（primitive），顺序与文件一致
+    const auto multi = root->children()[0].cast<asg::Mesh>();
     REQUIRE(multi != nullptr);
-    REQUIRE(multi->children().size() == 2u);
-    const auto first = multi->children()[0].cast<asg::Geometry>();
+    REQUIRE(multi->primitives().size() == 2u);
+    const auto first = multi->primitives()[0].cast<asg::Geometry>();
     REQUIRE(first != nullptr);
     const auto first_positions = first->vertex_array.cast<asg::Vec3Array>();
     REQUIRE(first_positions != nullptr);
     REQUIRE((*first_positions)[1].x == 1.0f); // 来自 buffer 0（三角形 A）
-    const auto second = multi->children()[1].cast<asg::Geometry>();
+    const auto second = multi->primitives()[1].cast<asg::Geometry>();
     REQUIRE(second != nullptr);
     const auto second_positions = second->vertex_array.cast<asg::Vec3Array>();
     REQUIRE(second_positions != nullptr);

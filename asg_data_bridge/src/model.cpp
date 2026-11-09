@@ -18,6 +18,7 @@
 #include <asg/maths/vec4.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/mesh.h> // v8 拆分：多材质物体聚合为 Mesh
 #include <asg/state/material.h>
 #include <asg/state/sampler.h>
 
@@ -27,6 +28,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -124,7 +126,6 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool
     }
 
     const std::string model_dir = directory_of(file_name);
-    auto root = Group::create();
     std::size_t built = 0;
 
     // ⚠️ **必须给 sampler**（默认 `AddressMode::Repeat`，见 `state/sampler.h:44-46`）：
@@ -185,16 +186,17 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool
         }
     }
 
-    for (std::uint32_t m = 0; m < scene->mNumMeshes; ++m)
+    // 构建单个 aiMesh → Geometry（含 UV 继承 + 材质）。失败（无顶点/无 UV）返回 nullptr。
+    auto build_geometry = [&](std::uint32_t mesh_index) -> ref_ptr<Geometry>
     {
-        if (only_mesh >= 0 && static_cast<int>(m) != only_mesh)
+        if (only_mesh >= 0 && static_cast<int>(mesh_index) != only_mesh)
         {
-            continue; // 调试：只导入第 N 个网格
+            return nullptr; // 调试：只导入第 N 个网格
         }
-        const aiMesh* mesh = scene->mMeshes[m];
+        const aiMesh* mesh = scene->mMeshes[mesh_index];
         if (mesh == nullptr || mesh->mNumVertices == 0)
         {
-            continue;
+            return nullptr;
         }
         // ⚠️ 有效性闸门：OBJ 里"**没有 `vt`**"的面（female02 的 `FrontColorNoCullingID_*` 副本组）
         // 经 assimp 后会带出**垃圾 UV**（±100），且 `HasTextureCoords(0)` 仍返回 true ⇒ 若照单全收，
@@ -233,7 +235,7 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool
             // 命中率 ≥ 阈值才采用继承（低于阈值 ⇒ 不绑贴图，保留几何）。
             use_texture = static_cast<float>(hits)
                           >= k_inherit_min_ratio * static_cast<float>(mesh->mNumVertices);
-            info("[db] 网格 {}: UV 非法 ⇒ 继承 UV（{}/{} 命中，use_texture={}）", m, hits,
+            info("[db] 网格 {}: UV 非法 ⇒ 继承 UV（{}/{} 命中，use_texture={}）", mesh_index, hits,
                  mesh->mNumVertices, use_texture ? "yes" : "no");
         }
 
@@ -341,16 +343,83 @@ ref_ptr<Node> read_model(const Path& filename, bool flip_uv, int only_mesh, bool
             }
             info("[db]   mesh {}: verts={} faces={} uv={} range=u[{:.3f},{:.3f}] v[{:.3f},{:.3f}] nrm={} mat='{}' "
                  "tex='{}' image={}",
-                 m, mesh->mNumVertices, mesh->mNumFaces, mesh->HasTextureCoords(0) ? "yes" : "NO", u_min, u_max,
+                 mesh_index, mesh->mNumVertices, mesh->mNumFaces, mesh->HasTextureCoords(0) ? "yes" : "NO", u_min, u_max,
                  v_min, v_max, mesh->HasNormals() ? "yes" : "NO", name, tex,
                  material->base_color_image != nullptr ? "loaded" : "MISSING");
         }
 
-        root->add_child(geometry);
         ++built;
-    }
+        return geometry;
+    };
 
-    if (built == 0)
+    // v8 拆分：递归 aiNode 树，一个 aiNode 的多个 aiMesh → 一个 Mesh（多 primitive 聚合）。
+    // 单 mesh 无子 ⇒ 直接 Geometry（自身往返形态不变）；多 mesh ⇒ Mesh；有子节点 ⇒ Group。
+    std::function<ref_ptr<Node>(const aiNode*)> build_node = [&](const aiNode* node) -> ref_ptr<Node>
+    {
+        if (node == nullptr)
+        {
+            return nullptr;
+        }
+        std::vector<ref_ptr<Geometry>> primitives;
+        for (std::uint32_t m = 0; m < node->mNumMeshes; ++m)
+        {
+            if (node->mMeshes[m] >= scene->mNumMeshes)
+            {
+                continue;
+            }
+            if (auto geometry = build_geometry(node->mMeshes[m]); geometry != nullptr)
+            {
+                primitives.push_back(geometry);
+            }
+        }
+        std::vector<ref_ptr<Node>> children;
+        for (std::uint32_t c = 0; c < node->mNumChildren; ++c)
+        {
+            if (auto child = build_node(node->mChildren[c]); child != nullptr)
+            {
+                children.push_back(child);
+            }
+        }
+        if (primitives.empty() && children.empty())
+        {
+            return nullptr;
+        }
+        if (primitives.size() == 1u && children.empty())
+        {
+            return primitives[0]; // 单 mesh 无子 ⇒ Geometry
+        }
+        if (primitives.size() > 1u && children.empty())
+        {
+            auto mesh_node = Mesh::create();
+            for (auto& p : primitives)
+            {
+                mesh_node->add_primitive(p);
+            }
+            return mesh_node; // 多 mesh 无子 ⇒ Mesh（聚合多材质部分）
+        }
+        auto group = Group::create();
+        if (primitives.size() == 1u)
+        {
+            group->add_child(primitives[0]);
+        }
+        else if (primitives.size() > 1u)
+        {
+            auto mesh_node = Mesh::create();
+            for (auto& p : primitives)
+            {
+                mesh_node->add_primitive(p);
+            }
+            group->add_child(mesh_node);
+        }
+        for (auto& c : children)
+        {
+            group->add_child(c);
+        }
+        return group;
+    };
+
+    auto root = build_node(scene->mRootNode);
+    if (root == nullptr)
     {
         warn("read_model: '{}' 没有可用网格", file_name);
         return {};

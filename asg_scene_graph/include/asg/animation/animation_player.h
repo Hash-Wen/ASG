@@ -18,6 +18,7 @@
 // 求值器要写 `MatrixTransform::matrix` ⇒ 需要完整类型（本头只被 .cpp 包含，不进 `io/gltf.h`）。
 #include <asg/nodes/geometry.h> // v7 V7.5 P3b: 权重写回几何
 #include <asg/nodes/matrix_transform.h>
+#include <asg/nodes/mesh.h> // v8 拆分：Mesh 包裹 primitive 时下钻
 #include <asg/nodes/morph.h>
 #include <asg/maths/transform.h>
 
@@ -163,6 +164,17 @@ inline std::size_t apply_morph_weights(Node& node, const std::vector<float>& wei
         {
             geometry->morph->current_weights = weights;
             ++written;
+        }
+    }
+    if (auto* mesh = node.cast<Mesh>())
+    {
+        // v8 拆分：Mesh 包裹 primitive，下钻每个 primitive。
+        for (const auto& primitive : mesh->primitives())
+        {
+            if (primitive != nullptr)
+            {
+                written += apply_morph_weights(*primitive, weights);
+            }
         }
     }
     if (auto* group = node.cast<Group>())

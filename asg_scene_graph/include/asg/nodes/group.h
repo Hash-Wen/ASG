@@ -47,6 +47,9 @@ public:
     // 的隐式向上转型。
     void add_child(ref_ptr<Node> child);
 
+    // 替换第 index 个子节点（越界忽略）。PagedLOD 异步加载完成后回填用。
+    void set_child(std::size_t index, ref_ptr<Node> child);
+
     // 子节点只读访问（getter，snake_case，不加 get_ 前缀）。
     const Children& children() const noexcept { return children_; }
 

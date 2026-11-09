@@ -171,6 +171,37 @@ public:
     ref_ptr<Image> sheen_roughness_image;
     TextureTransform sheen_color_transform;
     TextureTransform sheen_roughness_transform;
+
+    // ---- glTF 2.1 材质扩展：clearcoat / ior / specular（2026-11-05，v8 主线二）---------
+    // ⚠️ **本批只做「读取 + 数据承载 + glTF 往返」**，**着色层尚未接入**（与上面的 `sheen` 同档）。
+    //    意义：声明这些扩展的真实资产（车漆 / 玻璃 / 覆膜）不再被丢弃信息，往返可验；
+    //    接着色层时的落点：`backend/material_util.h` 取值 → per-draw 槽 / 顶点折入 → PS。
+    //
+    // J. `KHR_materials_clearcoat` —— 清漆层（车漆、清漆木器、覆膜）。
+    //    规范默认 `clearcoatFactor = 0`（= 无清漆层）、`clearcoatRoughnessFactor = 0`。
+    //    ⚠️ 贴图通道的规范语义：`clearcoatTexture` 取 **R**、`clearcoatRoughnessTexture` 取 **G**、
+    //       `clearcoatNormalTexture` 是**独立法线**（清漆层自己的微表面，不叠加到基材法线）。
+    float clearcoat_factor = 0.0f;
+    float clearcoat_roughness_factor = 0.0f;
+    ref_ptr<Image> clearcoat_image;
+    ref_ptr<Image> clearcoat_roughness_image;
+    ref_ptr<Image> clearcoat_normal_image;
+    TextureTransform clearcoat_transform;
+    TextureTransform clearcoat_roughness_transform;
+    TextureTransform clearcoat_normal_transform;
+    // K. `KHR_materials_ior` —— 折射率。**规范默认 1.5**（玻璃），取值 [1.0, ∞)。
+    //    可见效果依赖 `KHR_materials_specular` / `KHR_materials_transmission`；
+    //    本引擎当前两者都不着色 ⇒ 本字段纯数据承载。
+    float ior = 1.5f;
+    // L. `KHR_materials_specular` —— 电介质镜面反射的强度与色相。
+    //    规范默认 `specularFactor = 1.0`、`specularColorFactor = (1,1,1)`（= 不改变基线 BRDF）。
+    //    ⚠️ 贴图通道：`specularTexture` 取 **A**（强度）、`specularColorTexture` 取 **RGB**。
+    float specular_factor = 1.0f;
+    vec3 specular_color_factor{1.0f, 1.0f, 1.0f};
+    ref_ptr<Image> specular_image;
+    ref_ptr<Image> specular_color_image;
+    TextureTransform specular_transform;
+    TextureTransform specular_color_transform;
     // 自定义着色程序（v4 F.4b-2，T2a）：**文件名，相对 shaders/**（如 "user/toon.hlsl"）；
     // 空 = 使用 asg 内置材质。该文件**只写 PS**（VS 由 asg 固定提供），且必须满足
     // docs/reference/shader_contract.md 的契约——缺符号会在加载期被校验器拒绝。

@@ -7,6 +7,7 @@
 #include <asg/nodes/instancing_node.h>
 #include <asg/nodes/matrix_transform.h>
 #include <asg/nodes/node.h>
+#include <asg/nodes/shape.h> // v8 拆分：shape 参数算盒
 
 #include <cstdint>
 #include <cstring>
@@ -39,6 +40,55 @@ mat4 instance_local_matrix(const InstancingNode& node, std::uint32_t index)
         }
     }
     return translate(translation) * rotate(rotation) * scale(scaling);
+}
+
+// v8 拆分：形状参数 → 局部 AABB（glTF 2.1 包围体参数）。
+// box=size(±center)、sphere=±radius、capsule/cylinder=height+两端半径、plane=sizeX/Z(零厚度)。
+dbox shape_local_bounds(const Shape& shape)
+{
+    dbox out;
+    switch (shape.shape_type())
+    {
+    case ShapeType::Box:
+    {
+        const auto& box = static_cast<const BoxShape&>(shape);
+        const vec3 half = box.size * 0.5f;
+        out.add(dvec3(box.center.x - half.x, box.center.y - half.y, box.center.z - half.z));
+        out.add(dvec3(box.center.x + half.x, box.center.y + half.y, box.center.z + half.z));
+        break;
+    }
+    case ShapeType::Sphere:
+    {
+        const auto& sphere = static_cast<const SphereShape&>(shape);
+        out.add(dvec3(-sphere.radius, -sphere.radius, -sphere.radius));
+        out.add(dvec3(sphere.radius, sphere.radius, sphere.radius));
+        break;
+    }
+    case ShapeType::Capsule:
+    {
+        const auto& c = static_cast<const CapsuleShape&>(shape);
+        const float r = c.radius_bottom > c.radius_top ? c.radius_bottom : c.radius_top;
+        out.add(dvec3(-r, -c.height * 0.5f - c.radius_bottom, -r));
+        out.add(dvec3(r, c.height * 0.5f + c.radius_top, r));
+        break;
+    }
+    case ShapeType::Cylinder:
+    {
+        const auto& c = static_cast<const CylinderShape&>(shape);
+        const float r = c.radius_bottom > c.radius_top ? c.radius_bottom : c.radius_top;
+        out.add(dvec3(-r, -c.height * 0.5f, -r));
+        out.add(dvec3(r, c.height * 0.5f, r));
+        break;
+    }
+    case ShapeType::Plane:
+    {
+        const auto& p = static_cast<const PlaneShape&>(shape);
+        out.add(dvec3(-p.size_x * 0.5f, 0.0, -p.size_z * 0.5f));
+        out.add(dvec3(p.size_x * 0.5f, 0.0, p.size_z * 0.5f));
+        break;
+    }
+    }
+    return out;
 }
 } // namespace
 
@@ -81,6 +131,35 @@ void ComputeBounds::apply(const Node& node)
 
 void ComputeBounds::apply(const Geometry& geometry)
 {
+    // v8 拆分：shape 参数优先（作者显式声明的包围体；与顶点 AABB 可能不一致）。
+    if (geometry.shape != nullptr)
+    {
+        const dbox local = shape_local_bounds(*geometry.shape);
+        if (local.valid())
+        {
+            const mat4* world = matrix_stack_.empty() ? nullptr : &matrix_stack_.back();
+            if (world == nullptr)
+            {
+                bounds.add(local);
+            }
+            else
+            {
+                // 局部盒 8 角点变换到世界空间（与顶点逐点变换同口径）。
+                dbox world_box;
+                for (int c = 0; c < 8; ++c)
+                {
+                    const vec3 corner(
+                        static_cast<float>(local.min.x) + ((c & 1) ? static_cast<float>(local.max.x - local.min.x) : 0.0f),
+                        static_cast<float>(local.min.y) + ((c & 2) ? static_cast<float>(local.max.y - local.min.y) : 0.0f),
+                        static_cast<float>(local.min.z) + ((c & 4) ? static_cast<float>(local.max.z - local.min.z) : 0.0f));
+                    world_box.add((*world) * corner);
+                }
+                bounds.add(world_box);
+            }
+        }
+        return;
+    }
+
     const Data* positions = geometry.vertex_array.get();
     if (positions == nullptr || !positions->data_available())
     {

@@ -2,6 +2,7 @@
 
 #include <asg/io/input.h>
 #include <asg/io/output.h>
+#include <asg/nodes/shape.h> // Shape 完整类型：read_object<Shape> / shape 字段序列化
 
 #include <utility>
 
@@ -55,11 +56,18 @@ Geometry::Geometry(const Geometry& rhs, const CopyOp& copyop)
       color_array(copyop(rhs.color_array)),
       normal_array(copyop(rhs.normal_array)),
       indices(copyop(rhs.indices)),
+      joints_array(copyop(rhs.joints_array)),
+      weights_array(copyop(rhs.weights_array)),
+      morph(copyop(rhs.morph)),
+      receive_shadow(rhs.receive_shadow),
       image(copyop(rhs.image)),
       sampler(copyop(rhs.sampler)),
-      material(copyop(rhs.material))
+      material(copyop(rhs.material)),
+      shape(copyop(rhs.shape))
 {
 }
+
+Geometry::Geometry() = default;
 
 Geometry::~Geometry()
 {
@@ -68,6 +76,29 @@ Geometry::~Geometry()
 ref_ptr<Object> Geometry::clone(const CopyOp& copyop) const
 {
     return Geometry::create(*this, copyop);
+}
+
+Geometry& Geometry::operator=(const Geometry& rhs)
+{
+    if (this != &rhs)
+    {
+        // 基类赋值（Node → Asset → Object；ref_count 不拷贝，由各基类 operator= 保证）。
+        Node::operator=(rhs);
+        vertex_array = rhs.vertex_array;
+        tex_coord_array = rhs.tex_coord_array;
+        color_array = rhs.color_array;
+        normal_array = rhs.normal_array;
+        indices = rhs.indices;
+        joints_array = rhs.joints_array;
+        weights_array = rhs.weights_array;
+        morph = rhs.morph;
+        receive_shadow = rhs.receive_shadow;
+        image = rhs.image;
+        sampler = rhs.sampler;
+        material = rhs.material;
+        shape = rhs.shape; // 此处 Shape 完整（本 TU include shape.h）
+    }
+    return *this;
 }
 
 void Geometry::assign(ref_ptr<Data> vertices)
@@ -92,11 +123,19 @@ void Geometry::read(Input& input)
     normal_array = input.read_object<Data>("normal_array");
     indices = input.read_object<Data>("indices");
 
+    // v7 `V7.5` 蒙皮 / morph / 阴影（与拷贝构造同步：漏了会导致 ascii/binary 往返丢数据）。
+    joints_array = input.read_object<Data>("joints_array");
+    weights_array = input.read_object<Data>("weights_array");
+    morph = input.read_object<MorphData>("morph");
+    input.read_value<bool>("receive_shadow", receive_shadow);
+
     // C4 纹理挂载：image/sampler 同样是对象引用读写（可为空）。
     image = input.read_object<Image>("image");
     sampler = input.read_object<Sampler>("sampler");
     // E.3 材质挂载：可为空（回退 image/sampler）。
     material = input.read_object<Material>("material");
+    // 形状参数（glTF 2.1 boundingVolume）：可为空（无形状声明 ⇒ AABB 兜底）。
+    shape = input.read_object<Shape>("shape");
 }
 
 void Geometry::write(Output& output) const
@@ -109,9 +148,16 @@ void Geometry::write(Output& output) const
     output.write_object("normal_array", normal_array.get());
     output.write_object("indices", indices.get());
 
+    // v7 `V7.5` 蒙皮 / morph / 阴影（与 read 对称）。
+    output.write_object("joints_array", joints_array.get());
+    output.write_object("weights_array", weights_array.get());
+    output.write_object("morph", morph.get());
+    output.write_value<bool>("receive_shadow", receive_shadow);
+
     output.write_object("image", image.get());
     output.write_object("sampler", sampler.get());
     output.write_object("material", material.get());
+    output.write_object("shape", shape.get());
 }
 
 int Geometry::compare(const Object& rhs) const
@@ -143,6 +189,22 @@ int Geometry::compare(const Object& rhs) const
     {
         return r;
     }
+    if (int r = compare_data(joints_array, other.joints_array); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_data(weights_array, other.weights_array); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_object(morph, other.morph); r != 0)
+    {
+        return r;
+    }
+    if (receive_shadow != other.receive_shadow)
+    {
+        return receive_shadow ? 1 : -1;
+    }
     if (int r = compare_object(image, other.image); r != 0)
     {
         return r;
@@ -152,6 +214,10 @@ int Geometry::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_object(material, other.material); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_object(shape, other.shape); r != 0)
     {
         return r;
     }

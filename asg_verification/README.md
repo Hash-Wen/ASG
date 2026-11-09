@@ -11,8 +11,8 @@ DG 能力探针。6 个目标**全部服务于 CTest 的 `gpu` 组**（其中 **
 > build **EXIT=0**，6 个目标全产出；`ctest -N` 注册 **31** 条 `gpu` 用例 —— 31 是**当时**值，现为 **45** 条）。
 > **资产**：**本仓自带** `assets/{ToyCar,FlightHelmet}`（**V5.2.4 定案，2026-10-08**；两者均为 **glTF**）
 > —— 零跨仓路径，`repo_coupling_audit` 豁免**已清零**；见下「独立构建」的资产段。
-> ⚠️ **v6 `C64`（2026-10-12）**：数据桥整体摘除 ⇒ 本仓**不再依赖** `asg_data_bridge`；`scene_diff`
-> **只吃 glTF**（HDR 读入 / PNG 落盘改走库内 `asg::read_hdr` / `asg::write_png`）；原 `female02`（`.obj`）
+> ⚠️ **数据桥已回归（2026-10-20，负责 `.obj`）**：但本仓对拍/验证**只吃 glTF**（`ToyCar`/`FlightHelmet`），
+> **仍不依赖** `asg_data_bridge`；HDR 读入 / PNG 落盘走库内 `asg::read_hdr` / `asg::write_png`；原 `female02`（`.obj`）
 > 随 `gpu_uv_tiled` 注销而移出。
 
 ## 目标
@@ -51,7 +51,7 @@ material_diff
 ## 独立构建（第 5 仓形态）
 
 ```bash
-# 前置：先构建 + 安装 asg（本仓按 find_package 消费其安装产物；数据桥已摘除，无需它）。
+# 前置：先构建 + 安装 asg（本仓按 find_package 消费其安装产物；只吃 glTF，无需数据桥）。
 # 机器相关路径走环境变量（不入库）：
 $env:VCPKG_ROOT           = "<vcpkg 根>"                  # 需含 scripts/buildsystems/vcpkg.cmake
 $env:ASG_PREFIX_PATH      = "<asg 的 install 前缀>"
@@ -64,7 +64,7 @@ ctest  --preset default -C Debug -L gpu          # 45 条（需 GPU）
 ```
 
 - **双形态**：总集内 `add_subdirectory(asg_verification)` ⇒ `asg::scenegraph` 已由库仓定义，**直接复用**；
-  独立构建时才走 `find_package(asg)`（数据桥已摘除，不再有第二个包）。
+  独立构建时才走 `find_package(asg)`（本仓只吃 glTF，不依赖数据桥）。
 - **shader 部署**：用 `ASG_SHADER_SOURCE_DIR`（总集 / 源码树）或 `asg_SHADER_DIR`（asg 包暴露）的**等价物**
   —— 本仓自带 `asg_verification_deploy_shaders()`（见 `CMakeLists.txt`），**不依赖**伞仓的 `asg_deploy_shaders()`。
 - **资产（D97 + V5.2.4 口径）**：**默认资产 = `ToyCar`**（Khronos 样本，**CC0**；baseColor+MR+emissive

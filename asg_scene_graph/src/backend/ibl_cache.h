@@ -17,11 +17,17 @@
 // 于是"每像素上千次卷积"变成"每像素 3 次纹理查找"。**预计算不产生任何逐像素着色。**
 //
 // ---------------------------------------------------------------------------
-// DiligentFX 的角色：**仅止于烘焙**（这是 D89 划的界）
+// 烘焙实现：**自研**（v8，2026-11-08；替代原 DiligentFX `PBR_Renderer::PrecomputeCubemaps`）
 // ---------------------------------------------------------------------------
-// 本组件借 FX 的 `PBR_Renderer::PrecomputeCubemaps` 完成烘焙（3 个预计算 PS **编在
-// `DiligentFX.lib` 内**，故无运行时 shader 资产依赖）。构造时 `InitSignature=false`
-// ⇒ **不建任何材质签名**，FX 不参与我们的 SRB 布局、不碰我们的着色路径。
+// 为什么自研：`DiligentFX/CMakeLists.txt` 从源码构建时**硬性依赖 DiligentTools**
+//（`if(NOT DILIGENT_TOOLS_FOUND) FATAL_ERROR` + `PUBLIC Diligent-AssetLoader/TextureLoader/Imgui`），
+// 而 asg 只需要它的 3 个烘焙函数。自研后 DG 依赖面收缩到 **DiligentCore 一个仓库**（可整体
+// FetchContent），见 `docs/decisions/backlog.md` 2026-11-08 条。
+//
+// 三个烘焙 PS（`resources/shaders/asg_ibl_*.hlsl`，数学从 FX 逐式移植：
+// `ComputeIrradianceMap.psh` / `PrefilterEnvMap.psh` / Karis split-sum）+ 一个全屏三角形 VS。
+// **逐面逐 mip 渲染**（不建 compute / 不用 GS / 不用 `SV_RenderTargetArrayIndex`）—— 与 FX
+// 同一手法，也是四端（含 GL）都能跑的原因：cube 的 RTV 按「面 + mip」切片。
 //
 // **运行时逐像素采样由自研 shader 完成**（`asg_pbr` / `record.hlsl` / `record_ps_gl.hlsl` /
 // `asg_abi*.hlsli`）——三张图对本组件而言只是**数据**，就像 texconv 烘出来的三张 dds。
@@ -170,6 +176,24 @@ private:
     // 建 1×1 黑色兜底（cube ×2 + 2D ×1），懒建一次。失败只记 last_error_（不再递归兜底）。
     bool ensure_fallbacks();
 
+    // ---------------------------------------------------------------------
+    // 自研烘焙（v8）：三条 PSO（BRDF / irradiance / prefilter）+ 一个 DYNAMIC cbuffer
+    // ---------------------------------------------------------------------
+    // 懒建一次；失败置 `bake_unavailable_`（后续 bake 直接返回 Failed，不再反复重试刷日志）。
+    bool ensure_bake_pipelines();
+
+    // 跑一遍全屏三角形（w×h 的渲染目标）。`face` / `roughness` 写进 cbuffer 的
+    // `g_ibl_bake`；`env_params` 取自成员 `env_*`。
+    bool draw_bake_pass(Diligent::ITextureView* rtv, Diligent::IPipelineState* pso,
+                        Diligent::IShaderResourceBinding* srb, bool bind_env, float face, float roughness,
+                        Diligent::Uint32 width, Diligent::Uint32 height);
+
+    // BRDF LUT（与环境无关，2D RGBA16F）。
+    bool bake_brdf(Cached& out);
+    // cube（irradiance 或 prefiltered）：逐面（prefiltered 再逐 mip）渲染。
+    bool bake_cube(Cached& out, const char* name, Diligent::Uint32 dim, Diligent::Uint32 mip_levels,
+                   bool prefilter);
+
     Diligent::IRenderDevice* device_ = nullptr;
     Diligent::IDeviceContext* context_ = nullptr;
     std::unique_ptr<Impl> impl_;
@@ -185,6 +209,14 @@ private:
     Cached fallback_prefiltered_;
     Cached fallback_brdf_;
     Diligent::Uint32 prefiltered_mip_count_ = 0;
+
+    // 自研烘焙（v8）：当前环境源图的尺寸/mip 数 → 烘焙 cbuffer 的 `g_ibl_env_params`。
+    Diligent::Uint32 env_width_ = 0;
+    Diligent::Uint32 env_height_ = 0;
+    Diligent::Uint32 env_mip_count_ = 1;
+    // 烘焙管线懒建失败后置真：后续 bake 直接返回 Failed（不反复重试刷日志）。
+    bool bake_unavailable_ = false;
+
     std::string last_error_;
 
     // 环境来源与变更检测（v5 G3：环境图可在运行期更换 —— 换了就自动重烘一次）。

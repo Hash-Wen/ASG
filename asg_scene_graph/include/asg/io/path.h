@@ -292,4 +292,25 @@ extern ASG_API bool trailing_relative_path(const Path& path);
 // 去掉扩展名，如 "path/file.png" -> "path/file"；无扩展名时原样返回。
 extern ASG_API Path remove_extension(const Path& path);
 
+// 返回**含**扩展名的纯文件名（basename），如 "path/file.vsgb" -> "file.vsgb"。
+// 与 `simple_filename`（stem，不含扩展名）互补；无分隔符时原样返回。
+extern ASG_API Path filename(const Path& path);
+
+// 是否远程路径：含 RFC 3986 的 scheme + "://"（http/https/ftp/file ...），大小写不敏感。
+// "://" 之前的 scheme 只允许字母/数字/`+`/`-`/`.`，因此 "C:/x" 这类盘符路径不会被误判。
+extern ASG_API bool is_remote(const Path& path);
+
+// 是否相对路径（不含盘符、不以分隔符开头、非 UNC）。空路径视为相对。
+extern ASG_API bool is_relative(const Path& path);
+
+// 路径合法性（**纯词法，不访问文件系统**）：
+//   - 空路径 ⇒ false；
+//   - 含控制字符（U+0000..U+001F）⇒ false；
+//   - 远程路径（is_remote）只做上述两条宽松检查（URL 里 `?` `:` 合法）；
+//   - Windows 本地路径：含 `< > " | ? *`、或 `:` 不在盘符位置（下标 1）⇒ false；
+//   - Windows 本地路径：文件名 stem 命中保留设备名（CON/PRN/AUX/NUL/COM1-9/LPT1-9，
+//     大小写不敏感，`CON.txt` 同样命中）⇒ false。
+// 不检查长度：现代 Windows 已支持长路径，按 260 硬判会误伤合法长路径。
+extern ASG_API bool is_valid(const Path& path);
+
 } // namespace asg

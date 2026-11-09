@@ -4,7 +4,7 @@
 > **与相邻文档的分工**：
 > - **本页** = 现状清单（支持 / 暂不支持 / 边界）；
 > - `planning/target_format_mapping.md` = 能力映射与分期（逐项 1/2/3 期 + 深坑评估）—— **细节以它为准**；
-> - `planning/roadmap_v6.md` = 排期；`decisions/backlog.md` = 未决项与**触发条件**；
+> - `planning/roadmap_v8.md` = 排期；`decisions/backlog.md` = 未决项与**触发条件**；
 > - `decisions/decisions.md` **`D102`**（⚠️ 2026-10-16 修订）= 扩展**归属判据**（默认归库本体）。
 > **快照日期**：2026-10-16（源码 = 现行 `HEAD`；Khronos 注册表 = 同日联网核）。
 > **图例**：✅ 已支持｜🟡 部分 / 有前提｜❌ 不支持
@@ -135,19 +135,20 @@
 
 ---
 
-## 4. 「用了桥（assimp）之后能支持什么」——**目前的答案是：不能**
+## 4. 「用了桥（assimp）之后能支持什么」——**已回归，支持 `.obj`（2026-10-20）**
 
 两条口径必须分开（`decisions.md` `D102`，2026-10-16 修订）：
 
-1. **glTF 扩展一律归库本体**（默认），不看是否 Ratified —— 所以**不存在"某个 glTF 扩展靠桥来支持"的情况**；桥重启也**不会**替你实现扩展。
-2. 桥的地盘只剩**非 glTF 格式的多格式解析**：
+1. **glTF 扩展一律归库本体**（默认），不看是否 Ratified —— 所以**不存在"某个 glTF 扩展靠桥来支持"的情况**；桥也**不会**替你实现扩展。
+2. 桥的地盘 = **非 glTF 格式的多格式解析**（`.obj` 起步）：
 
-| 能力 | 现状 | 恢复条件 |
+| 能力 | 现状 | 备注 |
 |---|---|---|
-| `.obj` / `.fbx` / `.dae` / `.3ds` / `.ply` / `.stl` 导入 | ❌ **桥已整体摘除**（`C64`，只剩占位仓、不产出 target） | 重启桥：见 `decisions/backlog.md`「2026-10-12：数据桥**已摘除**（`C64`）」的前置条 |
-| 模型加载的正路 | ✅ 库内原生 `GltfReaderWriter`（**只吃 glTF**） | — |
+| `.obj` 导入 | ✅ 桥（assimp，递归 `aiNode` 聚合 `Mesh`，`D110`） | `asg::db::read_model` |
+| `.fbx` / `.dae` / `.3ds` / `.ply` / `.stl` | 🟡 未落地（assimp 支持，桥暂只承诺 `.obj`） | 见 backlog |
+| 模型加载的正路 | `.gltf/.glb` → 库内原生读器；`.obj` → 桥 | — |
 
-> 即：**要新增格式 = 要么扩库内读器（glTF 家族），要么重启桥（非 glTF）**；扩展本身永远在库里做。
+> 即：**要新增格式 = 要么扩库内读器（glTF 家族），要么扩桥（非 glTF）**；扩展本身永远在库里做。
 
 ---
 
@@ -175,7 +176,7 @@
 | 想要的东西 | 去哪 |
 |---|---|
 | 逐项能力映射 / 分期 / 深坑 | `planning/target_format_mapping.md` |
-| 排期与批次 | `planning/roadmap_v6.md`（`V6.8` 2.1 合规三件 / `V6.9` 材质贴图 / `V6.10` 容器 / `V6.11` 读侧补强） |
+| 排期与批次 | `planning/roadmap_v8.md`（现行） |
 | 未决项与触发条件 | `decisions/backlog.md` |
 | 扩展归属判据 | `decisions/decisions.md` **`D102`**（2026-10-16 修订） |
 | 单扩展评估页 | `planning/texture_webp.md` · `texture_basisu.md` · `texture_transform.md` · `normal_ao.md` · `instancing.md` · `gltf_export_modes.md` |

@@ -187,6 +187,13 @@ inline constexpr const char* k_visible_indices = "g_visible";
 // v7 `V7.5`：蒙皮 VS 的关节矩阵 SSBO（矩阵自由布局：每关节 4 个 float4 = 4 行）。
 inline constexpr const char* k_joint_matrices = "g_joints";
 
+// v8（2026-11-08）：**IBL 烘焙**（自研，替代 DiligentFX 的 3 个预计算 PS）。
+// 烘焙是"离线一次性"的一遍，不是材质着色 —— 单独一档契约，理由同 sky：
+// 否则会拿材质的 required 名单去要求它，必然校验失败。
+inline constexpr const char* k_ibl_bake_params = "IblBakeParams";   // cbuffer（面索引/粗糙度/尺寸/采样数）
+inline constexpr const char* k_ibl_env_tex = "g_ibl_env";           // 环境源图（等距柱状 HDR）
+inline constexpr const char* k_ibl_env_sampler = "g_ibl_env_sampler";
+
 enum class Stage
 {
     vertex,
@@ -198,6 +205,12 @@ enum class Stage
     sky_pixel,
     // v7 `V7.1`：compute 阶段（`[numthreads]` + `SV_DispatchThreadID`；无 VS/PS、无材质面）。
     compute,
+    // v8（2026-11-08）：**IBL 烘焙**两档（自研烘焙 shader）。
+    //   VS：全屏三角形，**零资源**（方向由 PS 按面索引重建）；
+    //   PS：`IblBakeParams` 必含；环境源图**仅 irradiance/prefilter 声明**
+    //       （BRDF LUT 不需要环境 ⇒ 不能进 required，否则它会被误判失败）。
+    ibl_bake_vertex,
+    ibl_bake_pixel,
 };
 
 } // namespace shader_contract

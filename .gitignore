@@ -84,3 +84,6 @@ Thumbs.db
 
 # AI 助手的本地记忆/会话目录（不属于工程）
 .workbuddy/
+
+# CMake 用户本地覆盖（机器相关路径，不入库）
+CMakeUserPresets.json

@@ -114,6 +114,8 @@ observer_ptr           observer_ptr.h   ref_ptr<Auxiliary> auxiliary_    ← 观
    > ✅ **实测（2026-09-18，MSVC x64 Debug，`tests/core/footprint_test.cpp` 常驻台账；glibc 侧待补）**：
    > `Object=24B` · **`Asset=32B`（+8B = 一个指针）** · `Node=32B` · `Group=64B` · `Material=168B` ·
    > **`Value<int>=56B`（不变）** · `Vec3Array=72B` · **`Metadata=104B`（`map` 24B + **`std::mutex` 80B**）**。
+   > ⚠️ **v8 C3（2026-10-29）更新**：观察者钩子已从 `Object` 下移到 `ObservableObject` ⇒ `Object` **24→16B**；
+   > 且上述 `Asset=32B` 是 D95（uuid）之前的旧数。现测：`Asset=40B` · `Node=48B` · `Group=96B` · `Material=416B`。
    > ⇒ **"内嵌容器"的真实代价 = +104B × 每个对象**（含每个元数据值 ⇒ `Value<int>` 会 56→160B，**+186%**），
    > **比本文件早先估算（+24B）高 4 倍** ⇒ D93"挂载点下移"由实测强力支持（差 **13 倍**）。
 2. **A 留着一个必然再犯的坑**：只要观察者存在就必然存在元数据容器 ⇒ 落盘时**无法用"有没有元数据对象"判断"要不要写 extras"**，正是 §4 要治的病。

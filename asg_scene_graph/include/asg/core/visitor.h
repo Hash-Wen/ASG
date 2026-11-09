@@ -20,6 +20,7 @@ class Asset;
 class Node;
 class Group;
 class Geometry;
+class Mesh;
 class Camera;
 class View;
 class Window;
@@ -100,6 +101,7 @@ public:
     virtual void apply(Node&);
     virtual void apply(Group&);
     virtual void apply(Geometry&);
+    virtual void apply(Mesh&);
     virtual void apply(Camera&);
     virtual void apply(View&);
     virtual void apply(Window&);

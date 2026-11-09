@@ -8,7 +8,6 @@
 
 #include <typeindex>
 
-#include <asg/core/observer_hook.h>
 #include <asg/core/const_visitor.h>
 #include <asg/core/copy_op.h>
 #include <asg/core/metadata.h>
@@ -37,13 +36,9 @@ ref_ptr<Object> Object::create_if(bool flag)
 
 Object::~Object()
 {
-    // 释放宿主对断链钩子的持有引用；若引用计数随之归零，ObserverHook 自删。
     // 元数据容器不在此释放（D93）：它由 `Asset` 用 `unique_ptr` 独占持有，随 Asset
-    // 子对象自动析构 —— 不再需要"宿主 unref 一次"这套计数仪式。
-    if (observer_hook_)
-    {
-        observer_hook_->unref();
-    }
+    // 子对象自动析构。观察者钩子已迁到 `ObservableObject`（见 core/observable.h），
+    // `Object` 自身不再持有任何附加数据。
 }
 
 Object::Object(const Object& rhs) : Object(rhs, CopyOp{})
@@ -147,41 +142,9 @@ ref_ptr<Object> Object::clone() const
 
 void Object::_attempt_delete() const noexcept
 {
-    // 附加对象存在时先协商：观察者（observer_ptr 等）若在竞态下重新拉起宿主
-    // 引用，则放弃删除保安全（见 ObserverHook::signal_connected_object_to_be_deleted）。
-    if (observer_hook_ == nullptr || observer_hook_->signal_connected_object_to_be_deleted())
-    {
-        delete this;
-    }
-}
-
-ObserverHook* Object::get_or_create_observer_hook()
-{
-    // 裸 new 属于侵入式引用计数的受控构造点（紧跟 ref() 由宿主持有），
-    // 非业务裸 new 禁区（与 Inherit::create 同理）。
-    if (observer_hook_ == nullptr)
-    {
-        observer_hook_ = new ObserverHook(this);
-        observer_hook_->ref();
-    }
-    return observer_hook_;
-}
-
-void Object::set_observer_hook(ObserverHook* observer_hook)
-{
-    if (observer_hook_ == observer_hook)
-    {
-        return;
-    }
-    if (observer_hook_)
-    {
-        observer_hook_->unref();
-    }
-    observer_hook_ = observer_hook;
-    if (observer_hook_)
-    {
-        observer_hook_->ref();
-    }
+    // 观察者协商已迁到 `ObservableObject::_attempt_delete`（见 core/observable.h）；
+    // `Object` 自身无钩子 ⇒ 直接删除（与"无观察者"时逐位一致）。
+    delete this;
 }
 
 } // namespace asg

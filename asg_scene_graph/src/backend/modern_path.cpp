@@ -7,10 +7,12 @@
 #include <asg/app/view.h>
 #include <asg/backend/shadow_math.h> // v7 阴影 `S2b-2`：`shadow_view_proj()`
 #include <asg/io/logger.h>
+#include <asg/maths/frustum.h> // 视锥提取（GPU 剔除与 CPU 剔除共用同一份）
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/matrix_transform.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -1025,24 +1027,10 @@ void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const 
         return;
     }
 
-    // 视锥平面（Reverse-Z + ZeroToOne：-w<=x<=w、-w<=y<=w、0<=z<=w）。行向量组合法（Gribb-Hartmann）。
-    const asg::mat4& m = view_proj;
-    const auto row = [&m](int r) {
-        return asg::vec4{m.value[0][r], m.value[1][r], m.value[2][r], m.value[3][r]};
-    };
-    const asg::vec4 r0 = row(0), r1 = row(1), r2 = row(2), r3 = row(3);
-    asg::vec4 planes[6] = {r3 + r0, r3 - r0, r3 + r1, r3 - r1, r3 - r2, r2};
-    for (asg::vec4& p : planes)
-    {
-        const float len = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-        if (len > 1e-8f)
-        {
-            p.x /= len;
-            p.y /= len;
-            p.z /= len;
-            p.w /= len;
-        }
-    }
+    // 视锥平面：与 CPU 剔除**共用同一份提取**（`maths/frustum.h`）。
+    // 约定写死 Reverse-Z + ZeroToOne（近平面 = r2、远平面 = r3 - r2）——
+    // 别再在这里另写一份，否则 GPU 与 CPU 的视锥会分叉。
+    const std::array<asg::vec4, 6> planes = asg::dfrustum::from_view_proj(view_proj).to_vec4();
 
     for (const DrawGeometry& item : items)
     {

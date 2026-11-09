@@ -246,6 +246,13 @@ int Builder::build_material(const Material& material)
     // v7 往返 R4c：`KHR_materials_sheen` 的两张可选贴图（数据层，着色层未接入）。
     const int sheen_color_texture = texture_of(material.sheen_color_image, true);
     const int sheen_roughness_texture = texture_of(material.sheen_roughness_image, false);
+    // v8 主线二（2026-11-05）：clearcoat / specular 的贴图通道（**数据层**，着色未接）。
+    // sRGB 口径：只有**颜色**类贴图走 sRGB；强度 / 粗糙度 / 法线都是线性数据。
+    const int clearcoat_texture = texture_of(material.clearcoat_image, false);                    // R = 强度
+    const int clearcoat_roughness_texture = texture_of(material.clearcoat_roughness_image, false); // G
+    const int clearcoat_normal_texture = texture_of(material.clearcoat_normal_image, false);
+    const int specular_texture = texture_of(material.specular_image, false);            // A = 强度
+    const int specular_color_texture = texture_of(material.specular_color_image, true); // RGB = 颜色
     if (!warned_shader_ && !material.shader.empty())
     {
         warn("write_gltf: 自定义 shader '{}' 在 glTF 无落点（首期忽略）", material.shader);
@@ -449,6 +456,101 @@ int Builder::build_material(const Material& material)
             material_extensions(value).AddMember(rapidjson::Value(kSheenExtension, alloc()), sheen,
                                                  alloc());
             sheen_used_ = true;
+        }
+    }
+    // v8 主线二（2026-11-05）：`KHR_materials_clearcoat`（**数据层**，着色未接）。
+    // 规范默认 clearcoatFactor = 0、clearcoatRoughnessFactor = 0 ⇒ **全默认不写该扩展**。
+    {
+        const bool has_factor = material.clearcoat_factor != 0.0f || material.clearcoat_roughness_factor != 0.0f;
+        if (has_factor || clearcoat_texture >= 0 || clearcoat_roughness_texture >= 0
+            || clearcoat_normal_texture >= 0)
+        {
+            rapidjson::Value coat(rapidjson::kObjectType);
+            if (material.clearcoat_factor != 0.0f)
+            {
+                coat.AddMember("clearcoatFactor",
+                               rapidjson::Value(static_cast<double>(material.clearcoat_factor)), alloc());
+            }
+            if (material.clearcoat_roughness_factor != 0.0f)
+            {
+                coat.AddMember("clearcoatRoughnessFactor",
+                               rapidjson::Value(static_cast<double>(material.clearcoat_roughness_factor)),
+                               alloc());
+            }
+            if (clearcoat_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, clearcoat_texture, material.clearcoat_transform);
+                coat.AddMember("clearcoatTexture", info, alloc());
+            }
+            if (clearcoat_roughness_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, clearcoat_roughness_texture,
+                                        material.clearcoat_roughness_transform);
+                coat.AddMember("clearcoatRoughnessTexture", info, alloc());
+            }
+            if (clearcoat_normal_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, clearcoat_normal_texture,
+                                        material.clearcoat_normal_transform);
+                coat.AddMember("clearcoatNormalTexture", info, alloc());
+            }
+            material_extensions(value).AddMember(rapidjson::Value(kClearcoatExtension, alloc()), coat,
+                                                 alloc());
+            clearcoat_used_ = true;
+        }
+    }
+    // `KHR_materials_ior`：规范默认 1.5 ⇒ **等于默认不写**（写了不改变行为，只会污染产物）。
+    if (material.ior != 1.5f)
+    {
+        rapidjson::Value ior_value(rapidjson::kObjectType);
+        ior_value.AddMember("ior", rapidjson::Value(static_cast<double>(material.ior)), alloc());
+        material_extensions(value).AddMember(rapidjson::Value(kIorExtension, alloc()), ior_value, alloc());
+        ior_used_ = true;
+    }
+    // `KHR_materials_specular`：规范默认 specularFactor = 1、specularColorFactor = (1,1,1)
+    // ⇒ **全默认不写**。
+    {
+        const bool has_color = material.specular_color_factor.x != 1.0f
+                               || material.specular_color_factor.y != 1.0f
+                               || material.specular_color_factor.z != 1.0f;
+        if (material.specular_factor != 1.0f || has_color || specular_texture >= 0
+            || specular_color_texture >= 0)
+        {
+            rapidjson::Value spec(rapidjson::kObjectType);
+            if (material.specular_factor != 1.0f)
+            {
+                spec.AddMember("specularFactor",
+                               rapidjson::Value(static_cast<double>(material.specular_factor)), alloc());
+            }
+            if (has_color)
+            {
+                rapidjson::Value color(rapidjson::kArrayType);
+                color.PushBack(rapidjson::Value(static_cast<double>(material.specular_color_factor.x)),
+                               alloc());
+                color.PushBack(rapidjson::Value(static_cast<double>(material.specular_color_factor.y)),
+                               alloc());
+                color.PushBack(rapidjson::Value(static_cast<double>(material.specular_color_factor.z)),
+                               alloc());
+                spec.AddMember("specularColorFactor", color, alloc());
+            }
+            if (specular_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, specular_texture, material.specular_transform);
+                spec.AddMember("specularTexture", info, alloc());
+            }
+            if (specular_color_texture >= 0)
+            {
+                rapidjson::Value info(rapidjson::kObjectType);
+                apply_texture_transform(info, specular_color_texture, material.specular_color_transform);
+                spec.AddMember("specularColorTexture", info, alloc());
+            }
+            material_extensions(value).AddMember(rapidjson::Value(kSpecularExtension, alloc()), spec,
+                                                 alloc());
+            specular_used_ = true;
         }
     }
     add_extras(value, material);

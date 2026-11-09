@@ -23,7 +23,7 @@
 ref_ptr<asg::Node> model = asg::db::read_model(path, /*flip_uv=*/true, /*only_mesh=*/-1);
 ```
 
-产物与 glTF 读器同构：`Group` + 每个 assimp mesh 一个 `Geometry`（挂 `Material`）⇒ 渲染路径零改动。
+产物与 glTF 读器同构（2026-11-01 起递归 `aiNode`）：单 mesh 节点 ⇒ `Geometry`；多 mesh 节点 ⇒ `Mesh`（聚合多材质部分）；有子节点 ⇒ `Group`。每个 `Geometry` 挂 `Material` ⇒ 渲染路径零改动。
 
 ## 导入选项
 

@@ -1,37 +1,78 @@
 {
-  "version": 3,
+  "version": 5,
+  "cmakeMinimumRequired": { "major": 3, "minor": 24, "patch": 0 },
+
   "configurePresets": [
     {
-      "name": "default",
-      "displayName": "Default Config",
-      "description": "Windows + vcpkg (manifest mode)。机器相关项走环境变量（不入库）：VCPKG_ROOT（vcpkg 根，必设）；DILIGENT_INSTALL_DIR（Diligent install 产物，可选 —— 未设时总集按「环境变量 → 仓根相邻布局默认 → 报错」取值，见顶层 CMakeLists）。三个 `ASG_BUILD_*` 开关显式写死为 true：preset 只管自己列出的 cache 变量，不列就会残留旧值 ⇒ 想少建用命令行覆盖即可，如 `-DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF`（= 只建库本体，实测最快）。",
-      "generator": "Visual Studio 17 2022",
-      "architecture": "x64",
-      "binaryDir": "${sourceDir}/.build",
+      "name": "base",
+      "hidden": true,
+      "description": "公共项。机器相关路径走环境变量（不入库）：VCPKG_ROOT 必设；DILIGENT_INSTALL_DIR 可选（未设时顶层 CMakeLists 回退到仓根相邻布局）。",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install",
-        "ASG_BUILD_EXAMPLES": true,
-        "ASG_BUILD_VERIFICATION": true,
-        "ASG_BUILD_TESTS": true
+        "ASG_BUILD_TESTS": "ON",
+        "ASG_BUILD_EXAMPLES": "ON",
+        "ASG_BUILD_VERIFICATION": "OFF"
       }
+    },
+
+    {
+      "name": "msvc",
+      "displayName": "MSVC x64（日常：库 + 单测 + 示例）",
+      "description": "默认路径。Visual Studio 多配置生成器 ⇒ Debug 与 Release 共用 .build 目录（--config 决定），不需要两个目录。不编 asg_verification（四端对拍）；要跑对拍用 msvc-full。",
+      "inherits": "base",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/.build"
+    },
+
+    {
+      "name": "msvc-full",
+      "displayName": "MSVC x64 + asg_verification（需要 GPU）",
+      "description": "额外编 asg_verification（四端逐像素对拍）。独立目录 .build-full，用完可整个删掉回收空间。",
+      "inherits": "msvc",
+      "binaryDir": "${sourceDir}/.build-full",
+      "cacheVariables": { "ASG_BUILD_VERIFICATION": "ON" }
     }
   ],
+
   "buildPresets": [
     {
-      "name": "default",
-      "configurePreset": "default"
+      "name": "debug",
+      "displayName": "Debug（msvc）",
+      "configurePreset": "msvc",
+      "configuration": "Debug"
+    },
+    {
+      "name": "release",
+      "displayName": "Release（msvc）",
+      "configurePreset": "msvc",
+      "configuration": "Release"
+    },
+    {
+      "name": "full-debug",
+      "displayName": "Debug（msvc-full，含四端对拍）",
+      "configurePreset": "msvc-full",
+      "configuration": "Debug"
     }
   ],
+
   "testPresets": [
     {
-      "name": "default",
-      "configurePreset": "default",
+      "name": "debug",
+      "displayName": "测试（msvc / Debug）",
+      "configurePreset": "msvc",
       "configuration": "Debug",
-      "output": {
-        "outputOnFailure": true
-      }
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "full-debug",
+      "displayName": "测试（msvc-full / Debug，含 gpu 标签）",
+      "description": "gpu 组自带 RESOURCE_LOCK asg_gpu_device ⇒ CTest 内部串行，不会同时占卡。",
+      "configurePreset": "msvc-full",
+      "configuration": "Debug",
+      "output": { "outputOnFailure": true }
     }
   ]
 }

@@ -10,7 +10,157 @@
 > - DG 资源数组支持度 → `docs/verification/dg_resource_arrays.md`
 > - 后端踩坑 / 能力边界（含历史归档 §8.11）→ `docs/troubleshooting/gl_backend.md`
 > - 决策（D 编号）/ 未排期项 → `docs/decisions/decisions.md`、`docs/decisions/backlog.md`
-> - shader 契约 → `docs/reference/shader_contract.md`；里程碑状态 → `docs/planning/roadmap_v6.md`（**现行**）+ `roadmap_v5.md`（已收官）
+> - shader 契约 → `docs/reference/shader_contract.md`；里程碑状态 → `docs/planning/roadmap_v8.md`（**现行**）+ `roadmap_v6.md`/`roadmap_v5.md`（已收官）
+
+---
+
+## [v8 C8] glTF 2.1 材质侧：`KHR_materials_clearcoat` / `ior` / `specular`（**数据层**）
+
+**日期**：2026-11-05 ｜ **性质**：**数据 / io**（`state/Material` + glTF 读写）｜ **验证**：✅ 全量 **669 / 165 / 2313 / 95 / 180**；新增往返用例（默认不写 / 非默认写出 + `extensionsUsed` / 读回数值一致）。
+
+- **新增字段**（`state/material.h`）：`clearcoat_factor` / `clearcoat_roughness_factor` + 3 张贴图 + 3 个 `TextureTransform`；`ior`（**规范默认 1.5**）；`specular_factor` / `specular_color_factor` + 2 张贴图 + 2 个 `TextureTransform`。
+- **`.asg` 序列化**：**一律末尾追加**，格式零破坏 —— `Input::read(name, ...)` 是 `if (!match_property_name(name)) return;`，旧文件读不到新键时字段保持默认值 ⇒ **不需要版本号**。
+- **glTF 读侧**（`gltf_read.cpp`）：三个扩展进 `kSupportedExtensions` 白名单（不登记的话，声明 `extensionsRequired` 的资产会被**整份拒读**），并按规范解析（含 `read_transform` 的 UV 变换）。
+- **glTF 写侧**（`gltf_builder_assets.cpp`）：**全默认不写**（规范默认 = 无效果，写了只会污染产物）；进 `extensionsUsed` 时**按字母序**（`clearcoat` < `emissive_strength` < `ior` < `sheen` < `specular` < `unlit`）。
+- **⚠️ 着色层未接**（与 `sheen` 同档）：本批只保证「读得回来 + 往返无损」，**画面逐位不变**。
+- **顺手修的两处「测试前提失效」**：
+  1. `gltf_test.cpp` 的 fail-closed 用例原本拿 `KHR_materials_clearcoat` 当「不支持的扩展」反例 —— 它进白名单后该断言变成**恒假**（测试红）⇒ 换成仍未实现的 `KHR_materials_transmission`，并加注释：「换例子前先查 `kSupportedExtensions`」。
+  2. `animation_drive_test.cpp` 用 `asg::read` 依赖**全局 ReaderWriter 注册**，单独跑 `[app]` 组时无人注册 ⇒ 读失败（`[animation]` 组能过是因为同文件别的用例先注册了）⇒ 改用 `read_gltf` 直接调，**不依赖注册状态**。
+- **细节**：`docs/decisions/backlog.md` 2026-11-05 条目。
+
+---
+
+## [v8 C7] 包围体统一（`Bound` 体系）+ CPU 视锥剔除 + 诊断基建
+
+**日期**：2026-11-04 ｜ **性质**：**架构 + 性能 + 工程**（`nodes` 公共接口 / `backend` 收集链路 / 示例诊断面）｜ **验证**：✅ 全量 **669 / 165 / 2284 / 84**；OSGB 整景 57 瓦片 **9180 帧无崩溃**；四端对拍 GL vs VK `max=1 / mean=0.000`（`mean rgb` 逐位相同）。
+
+- **包围体统一**：新增 `nodes/bound.h` —— `Bound : Object`（**球视图在基类**，`center`/`radius`，对齐 OSG 的 `BoundingVolume`）+ `SphereBound` / `BoxBound`；`LOD::bound` 从 `dsphere`（值）迁到 `ref_ptr<Bound>`。`maths/` 的 `dsphere`/`dbox`/`dplane` **保留为计算原语**（`SphereBound` 内部就用 `dsphere`），`Shape` 保持「只做 glTF 往返」⇒ 三者分工写死在 `bound.h` 头注释。
+- **序列化零变更**：`LOD::read/write` 仍是 `bound_center_x/y/z` + `bound_radius` 四个标量，`read` 时材料化 `SphereBound`（`radius < 0` ⇒ `nullptr`）⇒ 既有 `.asg` 与 golden 全部通过。
+- **CPU 视锥剔除**：新增 `maths/frustum.h` —— `dfrustum::from_view_proj()` 写死 **Reverse-Z + NDC z∈[0,1]**（近平面 `r2`、远平面 `r3-r2`，**不是**教科书的 `r3+r2`）；`modern_path` 的 GPU 剔除改为复用同一份提取（删除本地副本，两边不会分叉）；`scene_collect` 的 `LOD` 分支**先剔除再 `select_child`**（省一次 `std::tan`），`Bound` 是局部空间 ⇒ 用 `parent_world` 变换（球心点变换 + 半径乘最大轴缩放）。
+- **诊断基建**：① 崩溃转储 `crash_dump.{h,cpp}`（SEH / `std::terminate` / purecall / CRT 参数错误四类 → `.dmp`，`--dump-dir` / `--no-dump` / `--crash-test`）；② `Viewer::set_frame_callback` + `QuickstartOptions::per_frame`；③ `osgb_probe --stats [N]` / `--dump-cull` / `--dump-order`（**对外只有命令行**，DLL 侧开关由 `_putenv_s` 桥接）。
+- **`Viewer::run` 支持每帧动画**（§B.0 D-1）：`AnimationManager` **绑定一次** + 每帧 `tick(dt)`，位置在 `render_frame` **之前** —— 收集期 `collect_transform_worlds` 累乘的就是 `MatrixTransform::matrix`，所以**蒙皮关节与 TRS 天然同源**；`QuickstartOptions::play_animations` 可关（对拍/截图要固定时间点）。**无 `AnimationGroup` 的场景（OSGB 等）零影响**（建不出轨 ⇒ 每帧直接跳过；实测 12 s 短跑 `paged`/`items` 与接入前一致）。判据 = `tests/app/animation_drive_test.cpp`（固定时间点姿态必须不同 / `tick` 建轨并持续推进）。
+  ⚠️ **纠正一条外部审计的误判**：2026-10-31 审计称「`apply_animation` 零处被调用」——不准确，`model_viewer/main.cpp:344` **每帧都在 tick**（v7 V7.5 起可播）。真实缺口只是 `Viewer::run`（`asg::show` 路径）不解 tick，本次补上。
+- **测试编排**：`gpu` 组加 CTest `RESOURCE_LOCK asg_gpu_device`（处置 K-2 的 GPU 争用偶发红）；`-DASG_GPU_TESTS_PARALLEL=ON` 可恢复并行。
+- **闭环的旧账**：`open_issues` §1-5（`loading_` 裸指针 key 的 UAF）随分页线程池重构消除；§1-4（GL 与三端色差）实测 `max=1 / mean=0.000` 且 `mean rgb` 逐位相同 ⇒ 关闭；K-1 / K-2 在 `roadmap_v8` 标为已闭环。
+- **⚠️ 踩过的坑（必须记住）**：`nodes/*.h` 的**成员类型或顺序**变更后，增量构建**不可靠**（内联函数里折进了成员偏移）⇒ 表现为「编译过、回归绿、运行 14 秒必崩」，dump 显示 `Bound*` 被写成 double。**改布局一律 `--clean-first` 重编。**
+- **细节**：`docs/decisions/backlog.md` 2026-11-04 三条（Bound 分层 / clean 重编 / **OSGB 深化清单**）。
+
+---
+
+## [v8 C6] OSGB 倾斜摄影全链路打通 + `DatabasePager` 线程池化
+
+**日期**：2026-11-04 ｜ **性质**：**功能 + 性能**（`asg_data_bridge` 解析层落地；`app` 分页调度重构）｜ **验证**：✅ 全量 **669 / 165 / 2284 / 84**（`[core]` / `[nodes]` / `[io]` / `[app]`）；两份 OSGB（高李庄 `Tile_+001_+001`、黄陵 `Tile_+005_+018`）实测画面与 `osgviewer` 基本一致。
+
+- **解析层（`asg_data_bridge`）**：`.osgb` → generic-osgb 的 IR → `osgb.cpp::AsgSceneBuilder` → asg 场景图。几何/法线/UV/索引、内嵌 JPEG 贴图、材质（每 Geometry 独立副本）、`PagedLOD` 分页全部打通。
+- **关键数据结构**（用 `osgconv` 的 `.osgt` 定死，此前靠猜）：`ranges = [[0,R],[R,1e30]]`、`children = [本地几何, nullptr]`、`RangeDataList = ["", "L16.osgb"]`、`RangeMode = PIXEL_SIZE_ON_SCREEN`。**不需要拆级**——数据本来就是标准两级（旧「拆级」代码已删）。
+- **`generic-osgb` 两处偏差（已兜底）**：`RangeMode` 解析成 0（强制 `PixelSizeOnScreen`）；`RangeDataList` 空项需按 `IRArg::UINT` 索引严格存储。
+- **贴图**：图集 padding（实测 59% 纯黑）做 **edge-extend**，避免 mip 链把黑平均进有效纹素（原「黑三角」根因）。
+- **`DatabasePager` 线程池化**：`std::async`（每次新建线程）→ **固定 `std::jthread` 池** + `deque<LoadTask>` + `condition_variable_any`（C++20 `stop_token` 版 `wait`）+ `deque<LoadResult>`。新增 `set_num_threads()` / `set_max_in_flight()` / `in_flight()`。
+- **取消 / 暂停（解耦）**：`cancel_request(s)` / `cancel_all()` 只标记在途任务（结果丢弃，不碰场景图）；`set_paused()` 停止加载与卸载但保持已有节点、仍刷新计时。
+- **验收**：拉近逐级细化到最细层、拉远退回粗模、无黑三角、无「卸载→重载」抖动（此前 114→1→43 抖动导致 200→10 FPS）。
+- **细节**：`docs/decisions/backlog.md` 2026-11-02/04 条目；`docs/planning/paged_lod.md`。
+
+---
+
+## [v8 C5] 树结构对齐 glTF 2.1 —— `Shape` 拆 `Asset` 纯参数 + 引入 `Mesh` 层
+
+**日期**：2026-11-01 ｜ **性质**：**架构改造** ｜ **验证**：✅ 全量 **213 用例 / 15596 断言**（`[nodes]` 165 / `[io]` 2284 / `[core]` 669；`asg_data_bridge` 编译通过）。
+
+- **动机**：旧 `Shape : Inherit<Geometry, Shape>` 把"包围体参数"和"渲染几何"混在一个类里，偏离 glTF 2.1（`shapes[]` 只服务 `boundingVolume`，node 无 `shape` 字段）；且无"物体层"，多材质 OBJ/glTF 读入被按材质拆散（用户痛点）。
+- **核心改动**（7 步，见 `docs/planning/mesh_design.md` + `decisions.md` **D110**）：
+  1. **`Shape` 拆成 `Asset` 纯参数**（五派生只留参数 + 覆写 `read/write/compare` 参与 io round-trip）；
+  2. **`Geometry` 保持 `Node`**（符合 OSG/VSG 惯例）+ 加 `ref_ptr<Shape> shape` 字段；
+  3. **新增 `Mesh` 层**（`Inherit<Node, Mesh>`，含多个 primitive）—— 对齐 glTF `mesh` 多 primitive + Unity/UE/Godot/assimp；
+  4. **写器**：`build_mesh` 抽 `build_primitive` 支持多 primitive；`build_shape` 从 `geometry->shape` 读；`node_local_box`/`build_node` 下钻 Mesh；
+  5. **读器**：多 primitive → `Mesh`；读 `shapes[]`/`boundingVolume` 重建 `Geometry::shape`；`subtree_has_custom_shader` 下钻 Mesh；
+  6. **数据桥**：`model.cpp` 递归 `aiNode`，一个 aiNode 的多 aiMesh → 一个 `Mesh`；
+  7. **`compute_bounds`** 按 shape 参数算盒（优先于顶点 AABB）；`apply_morph_weights` 下钻 Mesh。
+- **关键编译坑**：`ref_ptr<Shape>` 前向声明不够——`Geometry` 的默认构造/`operator=` 需 out-of-line（否则 `C2338/C2027`）。
+- **测试**：`shape_test` 重写；新增 `mesh_test`（2 用例）；`gltf_test` 加多 primitive round-trip + shape round-trip（2 用例）。
+
+---
+
+## [v8 C4] 路径词法工具补齐 —— `filename` / `is_remote` / `is_relative` / `is_valid`
+
+**日期**：2026-10-31 ｜ **性质**：**API 补充**（纯词法，不访问文件系统）｜ **验证**：✅ 已通过（`asg_tests "[io][path]"`，49 断言；含 `is_valid` 盘符判定 + 保留名主名两处修正）。
+
+- **动机**：`asg::Path` 已有 `file_path`/`file_extension`/`simple_filename`/`remove_extension`/`lexically_normal`/`type`，
+  但缺三个"这一类问题"必需的谓词 + 一个 basename：
+  1. **`filename`**：`simple_filename` 返回的是 **stem**（不含扩展名），缺"含扩展名的 basename"；
+  2. **`is_remote`**：`PagedLOD.database_path` 可能是 `http(s)://`/`file://`，此前无判定入口；
+  3. **`is_relative`**：区分"相对路径"/"盘符/根/UNC"（资源查找、子瓦片相对解析要用）；
+  4. **`is_valid`**：空路径、控制字符、Windows 非法字符、保留设备名——此前全靠调用点各自 `if`。
+- **实现要点（`src/io/path.cpp`）**：
+  - `is_remote` 只认 **RFC 3986 scheme + `://`**（scheme 限 `alnum`/`+`/`-`/`.`）⇒ `C:/x`、`a:b` 不会被误判；
+    先 `find_first_of(':')` 粗筛，避免每次为 `Path` 做 UTF-8 转换（`Path` 未暴露 `find(char)`）。
+  - `is_valid`：远程路径只查"非空 + 无控制字符"（URL 的 `?`/`:` 合法）；Windows 本地路径再查
+    `< > " | ? *`、`:` 仅允许盘符位（下标 1 且下标 0 是字母）、保留设备名（`CON`/`con.txt`/`COM1`…）。
+    **不检查长度**（现代 Windows 支持长路径，按 260 硬判会误伤）。
+- **测试**：新增 `tests/io/path_test.cpp`（4 个 TEST_CASE：`filename` / `is_remote` / `is_relative` / `is_valid`；
+  含中文 UTF-8 字节序列、`CONSOLE`/`COM10` 反向用例）。
+- **未做（有意）**：不建 `asg/util` 域——评估结论是"先把 `Path` 工具补齐，域等第二个工具族出现再谈"。
+
+---
+
+## [v8 C3] D93 第二例 —— 观察者能力从 `Object` 下移到 `ObservableObject`（`Object` 24→16B）
+
+**日期**：2026-10-29 ｜ **性质**：**架构改造**（门禁：`[core][observer_ptr]` 21 断言 / `[core][footprint]` `Object=16B` / `[core]` 669 断言 / `[nodes]` 149 断言）。
+
+- **解决了什么**（这是改造的动机）：
+  1. **每个 `Object` 都背一个 8B 的 `ObserverHook*`**，但 45 个派生类型里**只有 `Window`** 有消费者（`observer_ptr`）⇒ 其余 44 个白付；
+  2. **"谁能被观察"没有类型表达**：能力在根类 ⇒ 误观察 `Data`/`Value`/`Geometry` 会**静默 new 一个 hook**（含 `std::mutex`，约 80B + 堆分配），不报错；
+  3. **"惰性创建"自相矛盾**：`window_event.h` 构造即建 hook ⇒ 惰性对唯一真实消费者从未兑现；
+  4. **死 API `set_observer_hook`**：零调用，且只换指针不改 `connected_object_`（"能编、能跑、语义错"）。
+- **做法（D93 同款"挂载点下移"，`Asset` 之后的第二例）**：新增 `core/observable.h`/`.cpp` 的
+  `ObservableObject : Inherit<Object, ObservableObject>`，把 `get_or_create_observer_hook` / `_attempt_delete`
+  （协商逐行不动）/ `~ObservableObject` 原样搬过去；`Object` 删成员 + 3 访问器 + `set_observer_hook`；
+  `Window : Inherit<ObservableObject, Window>`；`observer_hook.h` 的 `friend` 改指 `ObservableObject`。
+- **⚠️ 拷贝构造**：`observer_hook_{nullptr}`（**绝不复制**，否则 clone 双 unref、双释放），注释钉住。
+- **体积账（实测）**：`Object=16B`（-8B/-33%）· `Asset=40` · `Node=48` · `Group=96` · `Material=416`。
+- **测试**：`observer_ptr_test` 宿主改 `ObservableObject` + **负向契约**（`!is_base_of_v<ObservableObject, Geometry>`；
+  MSVC 下 `requires` 对"成员不存在"是硬错误，不能直接探测）；`footprint_test` 加 `REQUIRE(sizeof(Object) == 2*sizeof(void*))`。
+
+---
+
+## [v8 C2] `V8.B.3` 机制层 —— `LOD` / `PagedLOD` / `DatabasePager`（OSGB 对接前置）
+
+**日期**：2026-10-29 ｜ **性质**：**功能（机制层）**（门禁：`[nodes][lod]` 5 断言 / `[nodes][paged_lod]` 6 断言；全量 `[nodes]` 149 断言）。
+
+- **背景**：用户拍板"`PagedLOD`/`External` 现在要实现，下一步对接 OSGB"。参考 `osg::LOD`/`osg::PagedLOD`/
+  `osgDB::DatabasePager`（OSGB 原生体系），**不抄 VSG 的 2 级简化**（OSGB 是多级瓦片树）。
+- **`nodes/lod.h`**：多级 `[min,max] range` + `bound(dsphere)` + `CenterMode`/`RangeMode`（距离 / 屏幕像素），
+  `select_child()` 选至多一个（收集期调用）。`Group` 派生。
+- **`nodes/paged_lod.h`**：`LOD` 派生 + 每级 `filename`（与 children/ranges 并行）+ `database_path` +
+  `children_that_cannot_expire` + 帧号超时卸载 + 运行时状态（`request_status`/`pending`）。
+- **`app/database_pager.{h,cpp}`**：每帧收集 `PagedLOD` → 选级 → **异步** `asg::read` 加载（`std::async`）→
+  合并/超时卸载（主线程）。
+- **配套**：`Group::set_child`（原"暂缓项"，PagedLOD 回填需要）；`ObjectFactory` 注册 `LOD`/`PagedLOD`；
+  `collect_draw_children` 接 **LOD 选级**（`LodContext` 从 `record_traversal` 传，按相机距离只收选中子节点；
+  传 nullptr 时退化遍历全部 ⇒ 既有场景逐位不变）；`asg_examples/lod_viewer` 演示（滚轮缩放观察高/低分辨率切换）。
+- **设计**：`planning/paged_lod.md`。**下一步**：OSGB ReaderWriter（`asg::read("x.osgb")`，OSG 二进制解析）。
+
+---
+
+## [v8 C1] `V8.B.1` L1 —— 内置形状 `Shapes` 补全（`Shape` 继承 `Geometry`）+ `Geometry` 丢成员修复
+
+**日期**：2026-10-28 ｜ **性质**：**功能（L1）+ 缺陷修复**（门禁：`[nodes][shape]` 40 断言 / `[nodes][geometry]` 19 断言 / `[io][gltf][shape]` 31 断言）。
+
+- **机制（用户拍板）**：新增 `Shape : Inherit<Geometry, Shape>`（抽象）+ 五派生
+  `BoxShape`/`SphereShape`/`CapsuleShape`/`CylinderShape`/`PlaneShape`，参数对齐 glTF 2.1 字段
+  （`capsule`/`cylinder` = `height + 双端半径`，`plane` = `sizeX/sizeZ`）。`Shape` 是 `Geometry` 派生 ⇒
+  **可渲染、backend 零改动**。详见 `docs/planning/shapes.md`。
+- **`create_*`**：`create_sphere`（经纬球）/`create_capsule`（双半球 + 圆柱）/`create_cylinder`（侧面 + 顶底盘）/
+  `create_plane`（4 顶点），均产 `Shape` 派生（`nodes/geometry_builder`）。
+- **写器**：`build_shape`（`{Native,*}`）按 `dynamic_cast<const Shape*>` 落**精确** `boundingVolume`
+  （sphere 落 sphere，而非一律 AABB→box；平面无体积也能落 `plane`）；`build_box_shape` 去重键泛化为 `ShapeKey`。
+- **⚠️ 口径修正（联网核实）**：glTF 2.1 的 `shapes[]` **只服务 `boundingVolume`**（node 无 `shape` 字段，不能作
+  渲染几何）⇒ 旧表述"几何侧收敛成 shapes[]"作废，渲染 mesh 仍走 `node.mesh`。
+- **缺陷修复（同一根因：v7 新成员未同步特殊成员函数）**：
+  `Geometry` 的**拷贝构造 / `compare` / `read` / `write`** 漏 `joints_array`/`weights_array`/`morph`/
+  `receive_shadow` ⇒ `clone` 静默丢蒙皮/morph/阴影、ascii/binary 往返丢数据。已全部补齐；
+  `MorphData` 补 `clone`（深拷贝）/`compare`/`read`/`write` + `ObjectFactory` 注册（新建 `src/nodes/morph.cpp`）。
+- **验收**：`[nodes][shape]`、`[nodes][geometry]`、`[io][gltf][shape]` 全过；全量 `[nodes]` 138 / `[io]` 2222 /
+  `[core]` 668 断言全绿（无回归）。
 
 ---
 

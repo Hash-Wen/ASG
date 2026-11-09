@@ -15,6 +15,7 @@
 // 本阶段（P1）只做**读入 + 校验**：渲染侧尚未消费（`W1` 的告警会说明"已读入但渲染未支持"）。
 
 #include <asg/core/array.h>
+#include <asg/core/copy_op.h>
 #include <asg/core/inherit.h>
 #include <asg/core/object.h>
 #include <asg/export.h>
@@ -55,8 +56,92 @@ public:
 
     static ref_ptr<MorphData> create() { return ref_ptr<MorphData>(new MorphData); }
 
+    MorphData() = default;
+
+    // 拷贝构造（配合 CopyOp 克隆）：position_deltas 深拷贝（各 Vec3Array 经 clone），
+    // 两个权重表按值复制。
+    MorphData(const MorphData& rhs, const CopyOp& copyop = {})
+        : Inherit<Object, MorphData>(rhs, copyop),
+          position_deltas(copyop(rhs.position_deltas)),
+          default_weights(rhs.default_weights),
+          current_weights(rhs.current_weights)
+    {
+    }
+
+    // 克隆自身（深拷贝，保证 `Geometry::morph` 的 clone 语义完整 —— Object 默认 clone 是浅拷贝）。
+    ref_ptr<Object> clone(const CopyOp& copyop) const override
+    {
+        return ref_ptr<MorphData>(new MorphData(*this, copyop));
+    }
+
+    // 三态内容比较（定义见类外 inline，配合 `Geometry::compare` 对 morph 做内容比较）。
+    int compare(const Object& rhs) const override;
+
+    // io 域 ascii/binary 序列化（`Geometry::read/write` 的 `morph` 成员依赖它；
+    // 实现见 `src/nodes/morph.cpp`，避免 header 反向依赖 io 域）。
+    void read(Input& input) override;
+    void write(Output& output) const override;
+
     const char* class_name() const noexcept override { return "MorphData"; }
 };
+
+// float 向量三态比较（`MorphData::compare` 用）。
+inline int compare_float_vector(const std::vector<float>& lhs, const std::vector<float>& rhs)
+{
+    if (lhs.size() != rhs.size())
+    {
+        return lhs.size() < rhs.size() ? -1 : 1;
+    }
+    for (std::size_t i = 0; i < lhs.size(); ++i)
+    {
+        if (lhs[i] != rhs[i])
+        {
+            return lhs[i] < rhs[i] ? -1 : 1;
+        }
+    }
+    return 0;
+}
+
+inline int MorphData::compare(const Object& rhs) const
+{
+    if (int r = Object::compare(rhs); r != 0)
+    {
+        return r;
+    }
+    const auto& other = static_cast<const MorphData&>(rhs);
+
+    if (position_deltas.size() != other.position_deltas.size())
+    {
+        return position_deltas.size() < other.position_deltas.size() ? -1 : 1;
+    }
+    for (std::size_t i = 0; i < position_deltas.size(); ++i)
+    {
+        const auto& a = position_deltas[i];
+        const auto& b = other.position_deltas[i];
+        if (a == b)
+        {
+            continue;
+        }
+        if (!a)
+        {
+            return -1;
+        }
+        if (!b)
+        {
+            return 1;
+        }
+        if (int r = a->compare(*b); r != 0)
+        {
+            return r;
+        }
+    }
+
+    if (int r = compare_float_vector(default_weights, other.default_weights); r != 0)
+    {
+        return r;
+    }
+    return compare_float_vector(current_weights, other.current_weights);
+}
 
 // 静态权重下的 CPU 展开（v7 `V7.5` P2）：`p = base + Σ wᵢ·Δᵢ`，`wᵢ == 0` 的 target 直接跳过。
 //

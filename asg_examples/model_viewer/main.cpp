@@ -335,6 +335,16 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
 
         // v7 `V7.5`：按墙钟推进播放状态（模式由 `g_playback.mode` 决定，默认 REPEAT）。
         // `tick_animation` = 推进时间 + 求值写回场景图（每帧从静止姿态重算，不累积）。
+        //
+        // ⚠️ **这段是示例层的临时实现，不是目标形态**（2026-11-05 记）：
+        //   · 框架层已有同名能力 —— `Viewer::run()` 每帧 `AnimationManager::tick`
+        //     （`QuickstartOptions::play_animations` 控制），走 `asg::show` 的场景不需要自己写；
+        //   · 本示例用不上它，因为 `model_viewer` 是**多窗口 + 多模型**，自己驱动主循环而不是调
+        //     `Viewer::run()`，`g_anim_manager` 也只能做成文件级全局；
+        //   · **目标形态（用户定的方向，待 viewer 优化时实现）**：把 `AnimationManager` 提成
+        //     `Viewer` 的**成员实例**（一个 viewer 进程一份，而不是每帧栈上新建或示例级全局），
+        //     由 `Viewer` 统一 tick、统一 play/stop/切 clip —— 届时这里整体删除。
+        //   ⇒ 在那之前**先保持现状**（能播、行为正确），只是不要把它当成「标准用法」抄走。
         if (g_anim_bound)
         {
             const auto now = asg::clock::now();

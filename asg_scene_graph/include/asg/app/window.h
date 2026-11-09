@@ -5,6 +5,7 @@
 #include <asg/ui/ui_event.h>
 #include <asg/app/window_traits.h>
 #include <asg/core/inherit.h>
+#include <asg/core/observable.h>
 #include <asg/core/ref_ptr.h>
 #include <asg/nodes/node.h>
 
@@ -28,7 +29,7 @@ struct Impl;
 // RenderEngine 整体封装，故 Window 持有 RenderEngine（一一对应映射）。
 // 窗口创建与事件由 GLFW 负责，图形 API 资源由 RenderEngine（Diligent）负责。
 // ---------------------------------------------------------------------------
-class ASG_API Window : public Inherit<Object, Window>
+class ASG_API Window : public Inherit<ObservableObject, Window>
 {
 public:
     // 静态工厂：创建窗口并初始化渲染后端。traits 缺省为默认参数。

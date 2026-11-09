@@ -3,7 +3,9 @@ cmake_minimum_required(VERSION 3.24)
 project(asg_engine
         VERSION 0.1.0
         DESCRIPTION "ASG — Agnostic Scene Graph（asg_scene_graph）+ data bridge + samples，backed by Diligent Engine."
-        LANGUAGES CXX)
+        # C：数据桥的 generic-osgb（OSGB 读取层）内部 `project()` 未声明 LANGUAGES（默认 C+CXX），
+        # 子目录里的 `enable_language(C)` 不生效 ⇒ 必须在主 project() 启用 C。
+        LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # 全局设置
@@ -15,7 +17,11 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # 统一源文件为 UTF-8：MSVC 默认按本机代码页解读无 BOM 的源文件，中文会乱码；
 # 加 /utf-8 让 MSVC 将源码视为 UTF-8（GCC/Clang 默认即 UTF-8，无需设置）。
 if(MSVC)
-    add_compile_options(/utf-8)
+    # `/utf-8`：源码视为 UTF-8（否则中文注释按本机代码页解读）。
+    # `/external:W0`：**外部头（`/external:I`，即 SYSTEM include）的警告全静音** ——
+    #   第三方库（Diligent / rapidjson / stb）在 MSVC 的 /W3 下会刷出成百条 C4100/C4244，
+    #   把 asg 自身的警告淹没。第三方配 `target_include_directories(... SYSTEM ...)`。
+    add_compile_options(/utf-8 /external:W0)
 endif()
 
 # 统一运行时输出目录：所有 DLL/exe 输出到 bin/<配置>/。
@@ -45,7 +51,7 @@ option(ASG_BUILD_TESTS "Build unit tests" ON)
 # 只要库本体（省编译时间）＝ 命令行覆盖这两个开关，**不需要额外 preset**：
 #     cmake --preset default -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
 # 现存**一套** `default` preset（见 CMakePresets.json；configure / build / test 同名）。
-# 注：数据桥已整体摘除（v6「桥出局」，2026-10-12），原 `ASG_BUILD_DATA_BRIDGE` 开关已删除。
+# 注：数据桥已回归（2026-10-20，负责 .obj via assimp），无条件 `add_subdirectory`（无开关）。
 
 # ---------------------------------------------------------------------------
 # Sanitizers（V7.6）：ASAN / UBSAN / TSAN
@@ -174,6 +180,14 @@ endif()
 # Diligent Engine install 目录（库仓要求**显式必填** ⇒ 伞仓负责给出默认值：仓根相邻布局）
 # ---------------------------------------------------------------------------
 # 取值顺序：-D / cache > 环境变量 DILIGENT_INSTALL_DIR > 仓根相邻布局默认值（本机零配置；CI / 换机建议显式给）
+#
+# ⚠️ **2026-11-09 复核：FetchContent 源码化已尝试并回退**（保留本方案）。原因：DG 的
+# `DiligentCore/ThirdParty/CMakeLists.txt:160` **无条件** `add_subdirectory(abseil-cpp)`，
+# 而 abseil 的 `absl_cc_library` 在 vcpkg toolchain 重定义的 `add_library`（`vcpkg.cmake:684`）
+# 下报 `Target "absl_strings" links to itself`（generate 阶段硬失败）。绕过尝试
+#（`VCPKG_APPLOCAL_DEPS=OFF` / 覆盖 `add_library` / 不用 toolchain）均无效。
+# 结论：等 DG 修这个冲突、或等 vcpkg 修 wrapper，再重新评估。详见
+# `docs/decisions/backlog.md` 2026-11-09 条。
 if(NOT DEFINED DILIGENT_INSTALL_DIR AND DEFINED ENV{DILIGENT_INSTALL_DIR})
     set(DILIGENT_INSTALL_DIR "$ENV{DILIGENT_INSTALL_DIR}"
         CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")

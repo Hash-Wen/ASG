@@ -20,6 +20,8 @@
 #include <asg/io/path.h>
 #include <asg/state/image.h>
 
+#include <cstddef>
+
 namespace asg
 {
 
@@ -34,6 +36,11 @@ namespace asg
 // 与 glTF 内部贴图解码走同一套实现（`io/image_codec.cpp` 的 `decode_image`）⇒ 格式支持一致。
 // 用途：外部格式读器（如数据桥的 OBJ/MTL `map_Kd`）需要按路径读贴图，而 `read_hdr` 只收 `.hdr`。
 [[nodiscard]] extern ASG_API ref_ptr<Image> read_image_file(const Path& filename);
+
+// 从**内存字节**解码图片（PNG / JPEG / WebP / KTX2，按魔数嗅探）→ RGBA8 `Image`。
+// 与 `read_image_file` 同一套实现；用于**内嵌图片**（glTF 的 bufferView / OSGB `Image` 的内嵌 JPEG）。
+// `what` 仅用于失败日志（如文件名或来源描述）；失败 ⇒ 空 `ref_ptr` + warn。
+[[nodiscard]] extern ASG_API ref_ptr<Image> decode_image(const void* bytes, std::size_t size, const char* what);
 
 // 把 RGBA8 `Image`（`Array2D<ubvec4>`）写成 PNG 文件（**覆盖**已存在文件）。
 // 非 RGBA8 / 空数据 / 写盘失败 ⇒ 返回 false 并输出日志（不抛）。

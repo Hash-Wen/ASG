@@ -288,6 +288,22 @@ std::string validate_contract(const std::string& source, shader_contract::Platfo
                      shader_contract::k_emissive_tex,  shader_contract::k_gl_base_tex_array,
                      shader_contract::k_base_sampler,  shader_contract::k_emissive_sampler};
     }
+    else if (stage == Stage::ibl_bake_vertex || stage == Stage::ibl_bake_pixel)
+    {
+        // v8（2026-11-08）：**IBL 烘焙**（自研，替代 DiligentFX 的 3 个预计算 PS）。
+        // 与 sky / compute 同理单列一档 —— 它不是材质着色，拿材质 required 名单去要求必然失败。
+        //   VS：全屏三角形由 `SV_VertexID` 生成 ⇒ **零资源**；
+        //   PS：`IblBakeParams` 必含；环境源图**不进 required**（BRDF LUT 不需要它）。
+        forbidden = {shader_contract::k_draw_item, shader_contract::k_scene_attribs};
+        if (stage == Stage::ibl_bake_vertex)
+        {
+            required = {};
+        }
+        else
+        {
+            required = {shader_contract::k_ibl_bake_params};
+        }
+    }
     else if (platform == Platform::modern)
     {
         if (stage == Stage::vertex)

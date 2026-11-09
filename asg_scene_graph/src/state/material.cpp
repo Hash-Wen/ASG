@@ -159,6 +159,22 @@ Material::Material(const Material& rhs, const CopyOp& copyop)
       sheen_roughness_image(copyop(rhs.sheen_roughness_image)),
       sheen_color_transform(rhs.sheen_color_transform),
       sheen_roughness_transform(rhs.sheen_roughness_transform),
+      // v8 主线二（2026-11-05）：clearcoat / ior / specular —— 数据承载（着色层未接）。
+      clearcoat_factor(rhs.clearcoat_factor),
+      clearcoat_roughness_factor(rhs.clearcoat_roughness_factor),
+      clearcoat_image(copyop(rhs.clearcoat_image)),
+      clearcoat_roughness_image(copyop(rhs.clearcoat_roughness_image)),
+      clearcoat_normal_image(copyop(rhs.clearcoat_normal_image)),
+      clearcoat_transform(rhs.clearcoat_transform),
+      clearcoat_roughness_transform(rhs.clearcoat_roughness_transform),
+      clearcoat_normal_transform(rhs.clearcoat_normal_transform),
+      ior(rhs.ior),
+      specular_factor(rhs.specular_factor),
+      specular_color_factor(rhs.specular_color_factor),
+      specular_image(copyop(rhs.specular_image)),
+      specular_color_image(copyop(rhs.specular_color_image)),
+      specular_transform(rhs.specular_transform),
+      specular_color_transform(rhs.specular_color_transform),
       shader(rhs.shader),
       shader_params(rhs.shader_params)
 {
@@ -241,6 +257,40 @@ void Material::read(Input& input)
     input.read("sheen_roughness_transform", sheen_roughness_transform.offset.x, sheen_roughness_transform.offset.y,
                sheen_roughness_transform.rotation, sheen_roughness_transform.scale.x,
                sheen_roughness_transform.scale.y, sheen_roughness_transform.tex_coord);
+
+    // v8 主线二（2026-11-05）：clearcoat / ior / specular。
+    // ⚠️ **一律追加在末尾** —— `Input::read(name, ...)` 的语义是
+    //    `if (!match_property_name(name)) return;`（`io/input.h:150-154`）⇒ 旧 `.asg` 文件里
+    //    没有这些属性名时**不消费数据、字段保持默认值** ⇒ 向后兼容，不需要版本号。
+    input.read_value<float>("clearcoat_factor", clearcoat_factor);
+    input.read_value<float>("clearcoat_roughness_factor", clearcoat_roughness_factor);
+    clearcoat_image = input.read_object<Image>("clearcoat_image");
+    clearcoat_roughness_image = input.read_object<Image>("clearcoat_roughness_image");
+    clearcoat_normal_image = input.read_object<Image>("clearcoat_normal_image");
+    input.read("clearcoat_transform", clearcoat_transform.offset.x, clearcoat_transform.offset.y,
+               clearcoat_transform.rotation, clearcoat_transform.scale.x, clearcoat_transform.scale.y,
+               clearcoat_transform.tex_coord);
+    input.read("clearcoat_roughness_transform", clearcoat_roughness_transform.offset.x,
+               clearcoat_roughness_transform.offset.y, clearcoat_roughness_transform.rotation,
+               clearcoat_roughness_transform.scale.x, clearcoat_roughness_transform.scale.y,
+               clearcoat_roughness_transform.tex_coord);
+    input.read("clearcoat_normal_transform", clearcoat_normal_transform.offset.x,
+               clearcoat_normal_transform.offset.y, clearcoat_normal_transform.rotation,
+               clearcoat_normal_transform.scale.x, clearcoat_normal_transform.scale.y,
+               clearcoat_normal_transform.tex_coord);
+    input.read_value<float>("ior", ior);
+    input.read_value<float>("specular_factor", specular_factor);
+    input.read("specular_color_factor", specular_color_factor.x, specular_color_factor.y,
+               specular_color_factor.z);
+    specular_image = input.read_object<Image>("specular_image");
+    specular_color_image = input.read_object<Image>("specular_color_image");
+    input.read("specular_transform", specular_transform.offset.x, specular_transform.offset.y,
+               specular_transform.rotation, specular_transform.scale.x, specular_transform.scale.y,
+               specular_transform.tex_coord);
+    input.read("specular_color_transform", specular_color_transform.offset.x,
+               specular_color_transform.offset.y, specular_color_transform.rotation,
+               specular_color_transform.scale.x, specular_color_transform.scale.y,
+               specular_color_transform.tex_coord);
 }
 
 void Material::write(Output& output) const
@@ -298,6 +348,37 @@ void Material::write(Output& output) const
                  sheen_roughness_transform.offset.y, sheen_roughness_transform.rotation,
                  sheen_roughness_transform.scale.x, sheen_roughness_transform.scale.y,
                  sheen_roughness_transform.tex_coord);
+    // v8 主线二（2026-11-05）：clearcoat / ior / specular，与 read 侧**严格同序同名同分量**。
+    // 追加在末尾 ⇒ 旧读者读到未知属性会跳过（`match_property_name` 失配即 return）。
+    output.write_value<float>("clearcoat_factor", clearcoat_factor);
+    output.write_value<float>("clearcoat_roughness_factor", clearcoat_roughness_factor);
+    output.write_object("clearcoat_image", clearcoat_image.get());
+    output.write_object("clearcoat_roughness_image", clearcoat_roughness_image.get());
+    output.write_object("clearcoat_normal_image", clearcoat_normal_image.get());
+    output.write("clearcoat_transform", clearcoat_transform.offset.x, clearcoat_transform.offset.y,
+                 clearcoat_transform.rotation, clearcoat_transform.scale.x, clearcoat_transform.scale.y,
+                 clearcoat_transform.tex_coord);
+    output.write("clearcoat_roughness_transform", clearcoat_roughness_transform.offset.x,
+                 clearcoat_roughness_transform.offset.y, clearcoat_roughness_transform.rotation,
+                 clearcoat_roughness_transform.scale.x, clearcoat_roughness_transform.scale.y,
+                 clearcoat_roughness_transform.tex_coord);
+    output.write("clearcoat_normal_transform", clearcoat_normal_transform.offset.x,
+                 clearcoat_normal_transform.offset.y, clearcoat_normal_transform.rotation,
+                 clearcoat_normal_transform.scale.x, clearcoat_normal_transform.scale.y,
+                 clearcoat_normal_transform.tex_coord);
+    output.write_value<float>("ior", ior);
+    output.write_value<float>("specular_factor", specular_factor);
+    output.write("specular_color_factor", specular_color_factor.x, specular_color_factor.y,
+                 specular_color_factor.z);
+    output.write_object("specular_image", specular_image.get());
+    output.write_object("specular_color_image", specular_color_image.get());
+    output.write("specular_transform", specular_transform.offset.x, specular_transform.offset.y,
+                 specular_transform.rotation, specular_transform.scale.x, specular_transform.scale.y,
+                 specular_transform.tex_coord);
+    output.write("specular_color_transform", specular_color_transform.offset.x,
+                 specular_color_transform.offset.y, specular_color_transform.rotation,
+                 specular_color_transform.scale.x, specular_color_transform.scale.y,
+                 specular_color_transform.tex_coord);
 }
 
 int Material::compare(const Object& rhs) const
@@ -429,6 +510,68 @@ int Material::compare(const Object& rhs) const
         return r;
     }
     if (int r = compare_transform(sheen_roughness_transform, other.sheen_roughness_transform); r != 0)
+    {
+        return r;
+    }
+    // v8 主线二（2026-11-05）：clearcoat / ior / specular 参与比较（同上面理由：漏比 →
+    // 材质去重键相同而参数不同 → 静默错渲染）。顺序与 material.h 的声明顺序一致。
+    if (int r = compare_float(clearcoat_factor, other.clearcoat_factor); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(clearcoat_roughness_factor, other.clearcoat_roughness_factor); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_material_object(clearcoat_image, other.clearcoat_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_material_object(clearcoat_roughness_image, other.clearcoat_roughness_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_material_object(clearcoat_normal_image, other.clearcoat_normal_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_transform(clearcoat_transform, other.clearcoat_transform); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_transform(clearcoat_roughness_transform, other.clearcoat_roughness_transform); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_transform(clearcoat_normal_transform, other.clearcoat_normal_transform); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(ior, other.ior); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_float(specular_factor, other.specular_factor); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_vec3(specular_color_factor, other.specular_color_factor); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_material_object(specular_image, other.specular_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_material_object(specular_color_image, other.specular_color_image); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_transform(specular_transform, other.specular_transform); r != 0)
+    {
+        return r;
+    }
+    if (int r = compare_transform(specular_color_transform, other.specular_color_transform); r != 0)
     {
         return r;
     }

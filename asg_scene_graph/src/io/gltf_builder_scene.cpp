@@ -16,9 +16,10 @@ int Builder::build_node(const Node& node)
     const auto* light = dynamic_cast<const Light*>(&node);
     const auto* camera = dynamic_cast<const Camera*>(&node);
     const auto* instancing = dynamic_cast<const InstancingNode*>(&node);
+    const auto* mesh_node = dynamic_cast<const Mesh*>(&node);
 
     // 不支持的节点类型（自研）：warn + 整棵子树跳过（不静默产出空节点）。
-    if (group == nullptr && geometry == nullptr && light == nullptr && camera == nullptr)
+    if (group == nullptr && geometry == nullptr && mesh_node == nullptr && light == nullptr && camera == nullptr)
     {
         warn("write_gltf: 节点类型 '{}' 暂不支持导出，其子树已跳过", node.class_name());
         return -1;
@@ -250,6 +251,18 @@ int Builder::build_node(const Node& node)
         node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
     }
 
+    // Mesh（v8 拆分）：写一个 mesh（多 primitive）。
+    if (mesh_node != nullptr)
+    {
+        const int mesh = build_mesh(*mesh_node);
+        if (mesh < 0)
+        {
+            doc_["nodes"].PopBack();
+            return -1;
+        }
+        node_at(index).AddMember("mesh", rapidjson::Value(mesh), alloc());
+    }
+
     // 实例化节点（读侧双轨产出的 `InstancingNode`）：逐实例 T/R/S 直接写成本扩展 + `mesh`；
     // 其"子节点"就是被实例化的唯一 mesh（已由扩展引用）⇒ 不再单独写 children。
     // 缺省分量按单位值补齐（规范语义，与读侧展开档一致）；无单几何子 / accessor 建失败 ⇒ 退回
@@ -366,37 +379,62 @@ int Builder::build_node(const Node& node)
     // ⚠️ 子树内没有几何（空组 / 纯变换）⇒ **静默省略**（`boundingVolume` 本就是可选项）。
     if (options_.profile == GltfProfile::Native)
     {
-        dbox local_box;
-        if (node_local_box(node, local_box))
+        // Geometry 的 shape 参数 ⇒ 用其参数落**精确** shape（sphere 落 sphere，而非一律 AABB→box）。
+        const Shape* node_shape = (geometry != nullptr) ? geometry->shape.get() : nullptr;
+        if (node_shape != nullptr)
         {
-            const double size[3] = {local_box.max.x - local_box.min.x,
-                                    local_box.max.y - local_box.min.y,
-                                    local_box.max.z - local_box.min.z};
-            const double center[3] = {(local_box.min.x + local_box.max.x) * 0.5,
-                                      (local_box.min.y + local_box.max.y) * 0.5,
-                                      (local_box.min.z + local_box.max.z) * 0.5};
-            if (size[0] > 0.0 && size[1] > 0.0 && size[2] > 0.0)
+            const int shape_index = build_shape(*node_shape);
+            rapidjson::Value volume(rapidjson::kObjectType);
+            volume.AddMember("shape", rapidjson::Value(shape_index), alloc());
+            // 仅 BoxShape 有可选 `center` 偏移（非居中 box ⇒ translation）；其余 shape 居中。
+            if (node_shape->shape_type() == ShapeType::Box)
             {
-                const float size_f[3] = {static_cast<float>(size[0]), static_cast<float>(size[1]),
-                                         static_cast<float>(size[2])};
-                const int shape = build_box_shape(size_f);
-                rapidjson::Value volume(rapidjson::kObjectType);
-                volume.AddMember("shape", rapidjson::Value(shape), alloc());
-                if (center[0] != 0.0 || center[1] != 0.0 || center[2] != 0.0)
+                const auto& box_shape = static_cast<const BoxShape&>(*node_shape);
+                if (box_shape.center.x != 0.0f || box_shape.center.y != 0.0f || box_shape.center.z != 0.0f)
                 {
                     rapidjson::Value translation(rapidjson::kArrayType);
-                    for (const double value : center)
-                    {
-                        translation.PushBack(rapidjson::Value(value), alloc());
-                    }
+                    translation.PushBack(rapidjson::Value(static_cast<double>(box_shape.center.x)), alloc());
+                    translation.PushBack(rapidjson::Value(static_cast<double>(box_shape.center.y)), alloc());
+                    translation.PushBack(rapidjson::Value(static_cast<double>(box_shape.center.z)), alloc());
                     volume.AddMember("translation", translation, alloc());
                 }
-                node_at(index).AddMember("boundingVolume", volume, alloc());
             }
-            else
+            node_at(index).AddMember("boundingVolume", volume, alloc());
+        }
+        else
+        {
+            dbox local_box;
+            if (node_local_box(node, local_box))
             {
-                warn("write_gltf: 包围体在某个轴上尺寸为 0（平面子树）⇒ 2.1 box 形状要求各轴尺寸 > 0，"
-                     "该节点的 boundingVolume 已跳过");
+                const double size[3] = {local_box.max.x - local_box.min.x,
+                                        local_box.max.y - local_box.min.y,
+                                        local_box.max.z - local_box.min.z};
+                const double center[3] = {(local_box.min.x + local_box.max.x) * 0.5,
+                                          (local_box.min.y + local_box.max.y) * 0.5,
+                                          (local_box.min.z + local_box.max.z) * 0.5};
+                if (size[0] > 0.0 && size[1] > 0.0 && size[2] > 0.0)
+                {
+                    const float size_f[3] = {static_cast<float>(size[0]), static_cast<float>(size[1]),
+                                             static_cast<float>(size[2])};
+                    const int shape = build_box_shape(size_f);
+                    rapidjson::Value volume(rapidjson::kObjectType);
+                    volume.AddMember("shape", rapidjson::Value(shape), alloc());
+                    if (center[0] != 0.0 || center[1] != 0.0 || center[2] != 0.0)
+                    {
+                        rapidjson::Value translation(rapidjson::kArrayType);
+                        for (const double value : center)
+                        {
+                            translation.PushBack(rapidjson::Value(value), alloc());
+                        }
+                        volume.AddMember("translation", translation, alloc());
+                    }
+                    node_at(index).AddMember("boundingVolume", volume, alloc());
+                }
+                else
+                {
+                    warn("write_gltf: 包围体在某个轴上尺寸为 0（平面子树）⇒ 2.1 box 形状要求各轴尺寸 > 0，"
+                         "该节点的 boundingVolume 已跳过");
+                }
             }
         }
     }
@@ -494,34 +532,19 @@ bool Builder::fold_instancing(const Group& group, std::size_t index, std::vector
     return true;
 }
 
-int Builder::build_mesh(const Geometry& geometry)
+bool Builder::build_primitive(const Geometry& geometry, rapidjson::Value& primitive)
 {
     const Data* position = geometry.vertex_array.get();
     if (position == nullptr || position->value_size() != 12)
     {
-        warn("write_gltf: Geometry 缺有效顶点位置数组（需 vec3 / 12 字节），该节点已跳过");
-        return -1;
-    }
-
-    const MeshKey key{position,
-                      geometry.normal_array.get(),
-                      geometry.tex_coord_array.get(),
-                      geometry.color_array.get(),
-                      geometry.indices.get(),
-                      geometry.material.get(),
-                      geometry.morph.get()};
-    for (std::size_t i = 0; i < meshes_.size(); ++i)
-    {
-        if (meshes_[i] == key)
-        {
-            return static_cast<int>(i); // 共享几何 ⇒ 复用同一 mesh
-        }
+        warn("write_gltf: Geometry 缺有效顶点位置数组（需 vec3 / 12 字节），该 primitive 已跳过");
+        return false;
     }
 
     const int position_accessor = build_accessor(*position, false);
     if (position_accessor < 0)
     {
-        return -1;
+        return false;
     }
 
     rapidjson::Value attributes(rapidjson::kObjectType);
@@ -574,7 +597,7 @@ int Builder::build_mesh(const Geometry& geometry)
         }
     }
 
-    rapidjson::Value primitive(rapidjson::kObjectType);
+    primitive.SetObject();
     primitive.AddMember("attributes", attributes, alloc());
     if (const Data* indices = geometry.indices.get(); indices != nullptr)
     {
@@ -618,6 +641,38 @@ int Builder::build_mesh(const Geometry& geometry)
             primitive.AddMember("targets", targets, alloc());
         }
     }
+    return true;
+}
+
+int Builder::build_mesh(const Geometry& geometry)
+{
+    const Data* position = geometry.vertex_array.get();
+    if (position == nullptr || position->value_size() != 12)
+    {
+        warn("write_gltf: Geometry 缺有效顶点位置数组（需 vec3 / 12 字节），该节点已跳过");
+        return -1;
+    }
+
+    const MeshKey key{position,
+                      geometry.normal_array.get(),
+                      geometry.tex_coord_array.get(),
+                      geometry.color_array.get(),
+                      geometry.indices.get(),
+                      geometry.material.get(),
+                      geometry.morph.get()};
+    for (std::size_t i = 0; i < meshes_.size(); ++i)
+    {
+        if (meshes_[i] == key)
+        {
+            return static_cast<int>(i); // 共享几何 ⇒ 复用同一 mesh
+        }
+    }
+
+    rapidjson::Value primitive;
+    if (!build_primitive(geometry, primitive))
+    {
+        return -1;
+    }
 
     rapidjson::Value primitives(rapidjson::kArrayType);
     primitives.PushBack(primitive, alloc());
@@ -625,6 +680,7 @@ int Builder::build_mesh(const Geometry& geometry)
     mesh.AddMember("primitives", primitives, alloc());
 
     // `mesh.weights`：缺省权重（长度必须 == target 数，否则读侧会按全 0 兜底并告警）。
+    const MorphData* morph = geometry.morph.get();
     if (morph != nullptr && !morph->position_deltas.empty()
         && morph->default_weights.size() == morph->position_deltas.size())
     {
@@ -642,9 +698,40 @@ int Builder::build_mesh(const Geometry& geometry)
     return static_cast<int>(doc_["meshes"].Size()) - 1;
 }
 
+int Builder::build_mesh(const Mesh& mesh)
+{
+    // v8 拆分：一个 mesh 含多个 primitive（每个 primitive 一个 Geometry）。**不去重**——
+    // Mesh 是"物体节点"，语义上不可与其它 Mesh 合并；多 primitive 列表去重收益低、易错。
+    rapidjson::Value primitives(rapidjson::kArrayType);
+    for (const auto& primitive : mesh.primitives())
+    {
+        if (primitive == nullptr)
+        {
+            continue;
+        }
+        rapidjson::Value entry;
+        if (build_primitive(*primitive, entry))
+        {
+            primitives.PushBack(entry, alloc());
+        }
+    }
+    if (primitives.Empty())
+    {
+        warn("write_gltf: Mesh 的所有 primitive 都无法导出 ⇒ 该 mesh 已跳过");
+        return -1;
+    }
+
+    rapidjson::Value mesh_obj(rapidjson::kObjectType);
+    mesh_obj.AddMember("primitives", primitives, alloc());
+    add_extras(mesh_obj, mesh);
+
+    array("meshes").PushBack(mesh_obj, alloc());
+    return static_cast<int>(doc_["meshes"].Size()) - 1;
+}
+
 int Builder::build_box_shape(const float size[3])
 {
-    const std::array<float, 3> key{size[0], size[1], size[2]};
+    const ShapeKey key{ShapeType::Box, {size[0], size[1], size[2]}};
     for (std::size_t i = 0; i < shapes_.size(); ++i)
     {
         if (shapes_[i] == key)
@@ -667,6 +754,106 @@ int Builder::build_box_shape(const float size[3])
     shape.AddMember("box", box, alloc());
 
     array("shapes").PushBack(shape, alloc());
+    shapes_.push_back(key);
+    return static_cast<int>(doc_["shapes"].Size()) - 1;
+}
+
+int Builder::build_shape(const Shape& shape)
+{
+    // box 分支委托 build_box_shape（AABB→box 路径与 Shape 路径共用同一写逻辑）。
+    if (shape.shape_type() == ShapeType::Box)
+    {
+        const auto& box_shape = static_cast<const BoxShape&>(shape);
+        const float size[3] = {box_shape.size.x, box_shape.size.y, box_shape.size.z};
+        return build_box_shape(size);
+    }
+
+    // 构造去重键（非 box）。
+    ShapeKey key{};
+    switch (shape.shape_type())
+    {
+    case ShapeType::Sphere:
+    {
+        const auto& s = static_cast<const SphereShape&>(shape);
+        key = ShapeKey{ShapeType::Sphere, {s.radius, 0.0f, 0.0f}};
+        break;
+    }
+    case ShapeType::Capsule:
+    {
+        const auto& s = static_cast<const CapsuleShape&>(shape);
+        key = ShapeKey{ShapeType::Capsule, {s.height, s.radius_bottom, s.radius_top}};
+        break;
+    }
+    case ShapeType::Cylinder:
+    {
+        const auto& s = static_cast<const CylinderShape&>(shape);
+        key = ShapeKey{ShapeType::Cylinder, {s.height, s.radius_bottom, s.radius_top}};
+        break;
+    }
+    case ShapeType::Plane:
+    {
+        const auto& s = static_cast<const PlaneShape&>(shape);
+        key = ShapeKey{ShapeType::Plane, {s.size_x, s.size_z, 0.0f}};
+        break;
+    }
+    case ShapeType::Box:
+        break; // 已在上方返回
+    }
+
+    for (std::size_t i = 0; i < shapes_.size(); ++i)
+    {
+        if (shapes_[i] == key)
+        {
+            return static_cast<int>(i);
+        }
+    }
+
+    // 写资源（字段名对齐 glTF 2.1 shape schema）。
+    rapidjson::Value entry(rapidjson::kObjectType);
+    switch (key.type)
+    {
+    case ShapeType::Sphere:
+    {
+        rapidjson::Value sphere(rapidjson::kObjectType);
+        sphere.AddMember("radius", rapidjson::Value(static_cast<double>(key.p[0])), alloc());
+        entry.AddMember("type", rapidjson::Value("sphere", alloc()), alloc());
+        entry.AddMember("sphere", sphere, alloc());
+        break;
+    }
+    case ShapeType::Capsule:
+    {
+        rapidjson::Value capsule(rapidjson::kObjectType);
+        capsule.AddMember("height", rapidjson::Value(static_cast<double>(key.p[0])), alloc());
+        capsule.AddMember("radiusBottom", rapidjson::Value(static_cast<double>(key.p[1])), alloc());
+        capsule.AddMember("radiusTop", rapidjson::Value(static_cast<double>(key.p[2])), alloc());
+        entry.AddMember("type", rapidjson::Value("capsule", alloc()), alloc());
+        entry.AddMember("capsule", capsule, alloc());
+        break;
+    }
+    case ShapeType::Cylinder:
+    {
+        rapidjson::Value cylinder(rapidjson::kObjectType);
+        cylinder.AddMember("height", rapidjson::Value(static_cast<double>(key.p[0])), alloc());
+        cylinder.AddMember("radiusBottom", rapidjson::Value(static_cast<double>(key.p[1])), alloc());
+        cylinder.AddMember("radiusTop", rapidjson::Value(static_cast<double>(key.p[2])), alloc());
+        entry.AddMember("type", rapidjson::Value("cylinder", alloc()), alloc());
+        entry.AddMember("cylinder", cylinder, alloc());
+        break;
+    }
+    case ShapeType::Plane:
+    {
+        rapidjson::Value plane(rapidjson::kObjectType);
+        plane.AddMember("sizeX", rapidjson::Value(static_cast<double>(key.p[0])), alloc());
+        plane.AddMember("sizeZ", rapidjson::Value(static_cast<double>(key.p[1])), alloc());
+        entry.AddMember("type", rapidjson::Value("plane", alloc()), alloc());
+        entry.AddMember("plane", plane, alloc());
+        break;
+    }
+    case ShapeType::Box:
+        break; // 不可达
+    }
+
+    array("shapes").PushBack(entry, alloc());
     shapes_.push_back(key);
     return static_cast<int>(doc_["shapes"].Size()) - 1;
 }

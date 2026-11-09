@@ -18,7 +18,7 @@
 
 | 目录 | 份数 | 行数 | 状态 | 处置 |
 |---|---|---|---|---|
-| `docs/planning` | 30 | 7,183 | 混合（见下表） | 活跃主战场，逐份核对 |
+| `docs/planning` | 33 | ~7,620 | 混合（见下表） | 活跃主战场，逐份核对 |
 | `docs/decisions` | 3 | 2,281 | `backlog.md` 待核对 / 其余现行 | backlog 逐条标状态 |
 | `docs/reference` | 13 | 2,131 | `shader_contract` 待核对 / vsg_migration 归档候选 | 见下 |
 | `docs/audit` | 12 | 831 | **归档候选**（一次性审计产物，09-25 后再没动） | 移 archive |
@@ -41,6 +41,11 @@
 | `planning/roadmap_v7.md` | ✅ 现行（V7 已收官 2026-10-27） | 2026-10-27 | 每个里程碑 |
 | `planning/roadmap_v8.md` | ✅ 现行（候选清单草案，未排期） | 2026-10-27 | node 域 / glTF 2.1 方向确定时 |
 | `planning/api_ergonomics.md` | ✅ 现行 | 2026-10-27 | API 改动 |
+| `planning/shapes.md` | ⚠️ 已过时（`Shape : Geometry` 被推翻，保留历史；§3 字段表仍有效） | 2026-11-01 | 见 `mesh_design.md` |
+| `planning/mesh_design.md` | ✅ 现行（Shape 拆 Asset + Mesh 层 + 材质选项 A，已实现 **D110**） | 2026-11-01 | Shape/Mesh/Geometry 语义变化时 |
+| `planning/node_alignment.md` | ✅ 现行（B.2 评估页：Switch/LOD/变换族结论 + 触发条件） | 2026-10-28 | node 域对齐方向变化时 |
+| `planning/top_level_ux.md` | ✅ 现行（B.5 审核页：U-1/U-2/U-3 现状 + 差距 + 建议） | 2026-10-28 | 顶层 API / 示例角色变化时 |
+| `planning/paged_lod.md` | ✅ 现行（B.3 实现设计：LOD/PagedLOD/DatabasePager，机制层已落地 v8 C2） | 2026-10-29 | OSGB 对接 / 分页机制变化时 |
 | `planning/roadmap_v5.md` / `v6.md` | ✅ 历史（已收官，**保留**：被 ~30 处决策溯源引用） | — | — |
 | `planning/roadmap_v4.md` | 历史（已豁免） | — | — |
 

@@ -11,6 +11,8 @@
 namespace asg
 {
 
+class Shape; // 前向声明：Geometry::shape 挂形状参数（shape.h），避免头文件循环依赖。
+
 // ---------------------------------------------------------------------------
 // Geometry
 //
@@ -71,11 +73,20 @@ public:
     // material 非空 → backend 以其 base_color_image/sampler/参数为准。
     ref_ptr<Material> material;
 
-    Geometry() = default;
+    // 形状参数（glTF 2.1 `boundingVolume` 引用 `shapes[]`；2026-10-31 `mesh_design.md` 拆分）。
+    // 可选：nullptr = 无形状声明 ⇒ 包围体走顶点 AABB 兜底；非空 ⇒ 写器落精确 `boundingVolume`。
+    ref_ptr<Shape> shape;
+
+    Geometry(); // out-of-line：`ref_ptr<Shape>` 析构在默认构造异常清理路径需完整类型
 
     // 拷贝构造（配合 CopyOp 克隆体系）：数据成员按值复制（纯数据，非对象图
     // 节点，无需逐元素登记克隆映射）。
     Geometry(const Geometry& rhs, const CopyOp& copyop = {});
+
+    // 拷贝赋值（out-of-line：`ref_ptr<Shape>` 的 operator= 需要 Shape 完整类型，
+    // 前向声明不足以在头内实例化隐式 operator= —— 只用前向声明的 TU 会踩
+    // C2338/C2027；实现见 geometry.cpp，那里有 shape.h 完整类型）。
+    Geometry& operator=(const Geometry& rhs);
 
     // 克隆自身（必须覆写，否则 Node::clone 会把 Geometry 切片成 Node）：
     // 经 Inherit::create 用拷贝构造新建。

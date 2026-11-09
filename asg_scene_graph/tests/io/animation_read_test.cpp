@@ -1049,3 +1049,78 @@ TEST_CASE("io/gltf 往返：sheen 因子写出、默认不写、读回一致", "
     REQUIRE(std::fabs(after->material->sheen_color_factor.z - 0.1f) < 1e-6f);
     REQUIRE(std::fabs(after->material->sheen_roughness_factor - 0.4f) < 1e-6f);
 }
+// ---------------------------------------------------------------------------
+// v8 主线二（2026-11-05）：KHR_materials_clearcoat / ior / specular（数据层）
+//
+// 判据三条（与 sheen 同款）：
+//   ① 全默认 ⇒ **三个扩展都不写**（规范默认 = 无效果，写了只会污染产物）；
+//   ② 非默认 ⇒ 写出扩展 + 进 `extensionsUsed`；
+//   ③ 读回数值一致（**往返无损**，这是「数据承载」批次的唯一产出）。
+// ---------------------------------------------------------------------------
+TEST_CASE("io/gltf 往返：clearcoat / ior / specular 写出、默认不写、读回一致", "[io][roundtrip]")
+{
+    const asg::ref_ptr<asg::Object> root =
+        asg::read_gltf(asg::Path(asset_path("CesiumMan/glTF/CesiumMan.gltf")));
+    REQUIRE(root != nullptr);
+    const asg::ref_ptr<asg::Node> scene = root.cast<asg::Node>();
+    REQUIRE(scene != nullptr);
+    const asg::Geometry* geometry = find_first_geometry(*scene);
+    REQUIRE(geometry != nullptr);
+    REQUIRE(geometry->material != nullptr);
+
+    const auto read_text = [](const std::filesystem::path& file) {
+        std::ifstream in(file, std::ios::binary);
+        REQUIRE(in.good());
+        return std::string{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    };
+
+    // ① 全默认（clearcoatFactor=0 / ior=1.5 / specularFactor=1、色=(1,1,1)）⇒ 都不写。
+    const auto default_dst = anim_temp_path("asg_coat_ior_spec_default.gltf");
+    std::filesystem::remove(default_dst);
+    std::filesystem::remove(default_dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, default_dst.string()));
+    {
+        const std::string text = read_text(default_dst);
+        REQUIRE(text.find("KHR_materials_clearcoat") == std::string::npos);
+        REQUIRE(text.find("KHR_materials_ior") == std::string::npos);
+        REQUIRE(text.find("KHR_materials_specular") == std::string::npos);
+    }
+
+    // ② 设非默认 ⇒ 写出三个扩展 + 声明 extensionsUsed。
+    geometry->material->clearcoat_factor = 0.8f;
+    geometry->material->clearcoat_roughness_factor = 0.2f;
+    geometry->material->ior = 1.33f; // 规范默认 1.5 ⇒ 改了才该写
+    geometry->material->specular_factor = 0.6f;
+    geometry->material->specular_color_factor = asg::vec3{0.9f, 0.8f, 0.7f};
+
+    const auto dst = anim_temp_path("asg_coat_ior_spec_roundtrip.gltf");
+    std::filesystem::remove(dst);
+    std::filesystem::remove(dst.string() + ".bin");
+    REQUIRE(asg::write_gltf(root, dst.string()));
+    {
+        const std::string text = read_text(dst);
+        REQUIRE(text.find("KHR_materials_clearcoat") != std::string::npos);
+        REQUIRE(text.find("KHR_materials_ior") != std::string::npos);
+        REQUIRE(text.find("KHR_materials_specular") != std::string::npos);
+        REQUIRE(text.find("clearcoatFactor") != std::string::npos);
+        REQUIRE(text.find("clearcoatRoughnessFactor") != std::string::npos);
+        REQUIRE(text.find("specularColorFactor") != std::string::npos);
+        REQUIRE(text.find("\"extensionsUsed\"") != std::string::npos);
+    }
+
+    // ③ 读回数值一致。
+    const asg::ref_ptr<asg::Object> again = asg::read_gltf(asg::Path(dst.string()));
+    REQUIRE(again != nullptr);
+    const asg::ref_ptr<asg::Node> scene2 = again.cast<asg::Node>();
+    REQUIRE(scene2 != nullptr);
+    const asg::Geometry* after = find_first_geometry(*scene2);
+    REQUIRE(after != nullptr);
+    REQUIRE(after->material != nullptr);
+    REQUIRE(std::fabs(after->material->clearcoat_factor - 0.8f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->clearcoat_roughness_factor - 0.2f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->ior - 1.33f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->specular_factor - 0.6f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->specular_color_factor.x - 0.9f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->specular_color_factor.y - 0.8f) < 1e-6f);
+    REQUIRE(std::fabs(after->material->specular_color_factor.z - 0.7f) < 1e-6f);
+}

@@ -22,6 +22,7 @@
 
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/group.h>
+#include <asg/nodes/mesh.h>
 #include <asg/nodes/node.h>
 
 #include <asg/app/camera.h>
@@ -60,6 +61,7 @@ void Visitor::apply(Node& node) { apply(static_cast<Asset&>(node)); }
 void Visitor::apply(Group& group) { apply(static_cast<Node&>(group)); }
 
 void Visitor::apply(Geometry& geometry) { apply(static_cast<Node&>(geometry)); }
+void Visitor::apply(Mesh& mesh) { apply(static_cast<Node&>(mesh)); }
 
 void Visitor::apply(Camera& camera) { apply(static_cast<Node&>(camera)); }
 
@@ -121,6 +123,7 @@ void ConstVisitor::apply(const Node& node) { apply(static_cast<const Asset&>(nod
 void ConstVisitor::apply(const Group& group) { apply(static_cast<const Node&>(group)); }
 
 void ConstVisitor::apply(const Geometry& geometry) { apply(static_cast<const Node&>(geometry)); }
+void ConstVisitor::apply(const Mesh& mesh) { apply(static_cast<const Node&>(mesh)); }
 
 void ConstVisitor::apply(const Camera& camera) { apply(static_cast<const Node&>(camera)); }
 

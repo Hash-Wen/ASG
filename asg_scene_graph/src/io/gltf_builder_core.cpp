@@ -83,6 +83,7 @@ bool Builder::build(const ref_ptr<Object>& root)
     // 两个第二源扩展**互斥**（`image_codec` 是单值枚举）⇒ `KHR_texture_basisu` 落在 KHR 段末尾
     //（`KHR_node_visibility` < `KHR_texture_basisu`），任一档都不会破坏字母序。
     if (!lights_.empty() || emissive_strength_used_ || sheen_used_ || unlit_used_
+        || clearcoat_used_ || ior_used_ || specular_used_ // v8 主线二（2026-11-05）
         || texture_transform_used_ || visibility_used_ || second_source_used_
         || instancing_used_)
     {
@@ -99,13 +100,26 @@ bool Builder::build(const ref_ptr<Object>& root)
         {
             used.PushBack(rapidjson::Value(kLightsExtension, alloc()), alloc());
         }
+        // v8 主线二（2026-11-05）：字母序 = clearcoat < emissive_strength < ior < sheen < specular < unlit。
+        if (clearcoat_used_)
+        {
+            used.PushBack(rapidjson::Value(kClearcoatExtension, alloc()), alloc());
+        }
         if (emissive_strength_used_)
         {
             used.PushBack(rapidjson::Value(kEmissiveStrengthExtension, alloc()), alloc());
         }
+        if (ior_used_)
+        {
+            used.PushBack(rapidjson::Value(kIorExtension, alloc()), alloc());
+        }
         if (sheen_used_)
         {
-            used.PushBack(rapidjson::Value(kSheenExtension, alloc()), alloc()); // emissive_strength < sheen < unlit
+            used.PushBack(rapidjson::Value(kSheenExtension, alloc()), alloc()); // ior < sheen < specular
+        }
+        if (specular_used_)
+        {
+            used.PushBack(rapidjson::Value(kSpecularExtension, alloc()), alloc()); // sheen < specular < unlit
         }
         if (unlit_used_)
         {
