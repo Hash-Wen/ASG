@@ -83,15 +83,15 @@ namespace
 // E.4 默认光照：环境光 + 平行光（视图级 Light 列表，见 state/light.h）。模型自带
 // glTF 法线（NORMAL 属性），渲染后应有明暗/高光；无法线几何由 backend 兜底 (0,1,0)。
 void attach_default_lights(asg::View& view, const asg::ref_ptr<asg::Image>& environment = {},
-                           float ambient_intensity = 0.1f)
+                           float ambient_intensity = 1.0f)
 {
-    // 对比拉大：低环境光 + 高平行光 → 亮面更亮、暗面更暗（法线随模型导入后
-    // 各朝向面应有连续明暗）。
+    // 环境光 + 平行光。v8（2026-11-10）起默认环境强度 1.0（原 0.1）：
+    // 0.1 会让只靠镜面反射的金属/玻璃（DamagedHelmet 面罩）几乎全黑 —— 那不是 PBR 的问题，
+    // 而是环境项被压到 10%。需要"拉明暗对比"时用 `--env-intensity 0.2` 之类显式指定。
     auto ambient = asg::AmbientLight::create();
     ambient->color = asg::vec3{1.0f, 1.0f, 1.0f};
-    // v5 G3：`intensity` **同时是 IBL 的强度旋钮**（见 state/light.h）。默认 0.1 保留上面那个
-    // 演示意图；**用 `--env` 看 HDR 时建议配 `--env-intensity 1`** —— 0.1 会把环境压到 10%，
-    // 几乎看不出环境反射（金属会显得很暗）。
+    // v5 G3：`intensity` **同时是 IBL 的强度旋钮**（见 state/light.h），与烘焙约定同尺度：
+    // 均匀白环境烘出的 irradiance = 1.0 ⇒ intensity = 1.0 时"环境原值直用"。
     ambient->intensity = ambient_intensity;
     // v5 G3：环境图（IBL 的光源本体）—— 空 → backend 回退程序生成的渐变天空。
     ambient->environment_image = environment;
@@ -516,7 +516,11 @@ int main(int argc, char* argv[])
     // 环境图挂在环境光上，由 backend 首帧烘焙成 IBL 三张图（换图自动重烘）。加载失败不判失败：
     // 退化为程序生成的渐变天空（画面仍可用）。
     asg::ref_ptr<asg::Image> environment;
-    float env_intensity = 0.1f; // 与 attach_default_lights 的既定默认一致（不带 --env 时画面不变）
+    // v8（2026-11-10）：默认环境强度 **0.1 → 1.0**。
+    // 0.1 是 v5 时代为了"低环境光 + 高平行光、拉大明暗对比"定的演示意图；但自研 IBL 之后，
+    // 0.1 会把环境压到 10%，金属/玻璃材质（只靠镜面反射）几乎全黑（DamagedHelmet 面罩即典型）。
+    // 1.0 = 环境按烘焙原值使用，与"均匀白环境 = 1.0"的烘焙约定同尺度。
+    float env_intensity = 1.0f;
     if (env_path)
     {
         environment = asg::read_hdr(asg::Path{*env_path});

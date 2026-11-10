@@ -62,3 +62,40 @@ else()
     target_link_options(asg_data_bridge PRIVATE
         -Wl,--whole-archive "$<TARGET_FILE:osgVerseGenericReserializer>" -Wl,--no-whole-archive)
 endif()
+
+# ---------------------------------------------------------------------------
+# 运行期 DLL 部署（Windows，2026-11-09 补）
+#
+# `assimp::assimp` 是 **PRIVATE** 依赖 ⇒ 它不传播到消费方（`model_viewer` / `osgb_probe` /
+# 任何外部使用者）的链接闭包，`$<TARGET_RUNTIME_DLLS:消费方>` **收集不到** assimp 及其
+# 传递依赖（实测漏：assimp-vc143-mtd + kubazip / poly2tri / pugixml / minizip / zd）。
+# 后果：运行时 `asg_data_bridge.dll` 一加载就 **0xC0000135（STATUS_DLL_NOT_FOUND）**，
+# 且**没有任何可读报错** —— 进程秒退、日志空、退出码看似正常，极难排查。
+#
+# ⇒ 由桥自己把运行期 DLL 拷到输出目录（`bin/<配置>/`），一次解决所有消费方。
+# 注意 `$<TARGET_RUNTIME_DLLS:...>` 只收 **IMPORTED SHARED target**（含其 INTERFACE 传递
+# 闭包）；`osgVerseGenericReserializer` 是静态库，不会出现在这里。
+# ---------------------------------------------------------------------------
+if(WIN32)
+    # ① 直接依赖（assimp 本体等 IMPORTED target）—— 快，但抓不到 assimp 的隐式依赖
+    add_custom_command(TARGET asg_data_bridge POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:asg_data_bridge>
+                $<TARGET_FILE_DIR:asg_data_bridge>
+        COMMAND_EXPAND_LISTS
+    )
+
+    # ② 递归解析 PE 导入表，补齐 assimp 的传递依赖（kubazip / poly2tri / pugixml /
+    #    minizip / zd）—— 它们不是 CMake target，① 抓不到。脚本见
+    #    `cmake/copy_runtime_deps.cmake`（含完整背景说明）。
+    if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
+        add_custom_command(TARGET asg_data_bridge POST_BUILD
+            COMMAND ${CMAKE_COMMAND}
+                    -D "DLL=$<TARGET_FILE:asg_data_bridge>"
+                    -D "OUT=$<TARGET_FILE_DIR:asg_data_bridge>"
+                    -D "SEARCH_DIRS=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/$<IF:$<CONFIG:Debug>,debug,release>/bin"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_runtime_deps.cmake"
+            VERBATIM
+        )
+    endif()
+endif()

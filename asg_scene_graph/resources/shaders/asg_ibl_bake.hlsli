@@ -118,36 +118,44 @@ float GeometrySmith(float n_dot_v, float n_dot_l, float roughness)
 //
 // 面顺序 = D3D/DG 的 `RESOURCE_DIM_TEX_CUBE` 约定：+X, -X, +Y, -Y, +Z, -Z。
 // `ndc` 来自全屏三角形，范围 [-1, 1]，**y 向上**。
+//
+// ⚠️ **符号约定（2026-11-10 修正，勿改回）**：
+//   D3D 的 cube 面公式用的是 `v`（**屏幕向下为正**，v = 2*sc.y - 1）；而这里的 `t = ndc.y`
+//   **向上为正** ⇒ 代入时 `v = -t`。故各面的 y/z 分量与"直接套 t"**符号相反**。
+//   此前把六个面的 t 符号全部写反 ⇒ 烘出的 cube **上下翻转**：程序天空上亮下暗，
+//   翻转后物体反射采到的是**地面**（暗），表现为整体偏暗、玻璃面罩失去通透感。
+//   （checker_texture 有直接光、几何简单 ⇒ 当时看不出来；DamagedHelmet 的面罩靠环境
+//     反射表现，一测即暴露。）
 float3 DirectionFromCubeFace(float face, float2 ndc)
 {
     const float s = ndc.x;
-    const float t = ndc.y;
+    const float t = ndc.y; // 向上为正（D3D 公式里的 v 取负）
     const int f = int(face + 0.5);
 
     float3 dir;
     if (f == 0)
     {
-        dir = float3(1.0, -t, -s); // +X
+        dir = float3(1.0, t, -s); // +X: (1, v_up, -u)
     }
     else if (f == 1)
     {
-        dir = float3(-1.0, -t, s); // -X
+        dir = float3(-1.0, t, s); // -X: (-1, v_up, u)
     }
     else if (f == 2)
     {
-        dir = float3(s, 1.0, t); // +Y
+        dir = float3(s, 1.0, -t); // +Y: (u, 1, -v_up)
     }
     else if (f == 3)
     {
-        dir = float3(s, -1.0, -t); // -Y
+        dir = float3(s, -1.0, t); // -Y: (u, -1, v_up)
     }
     else if (f == 4)
     {
-        dir = float3(s, -t, 1.0); // +Z
+        dir = float3(s, t, 1.0); // +Z: (u, v_up, 1)
     }
     else
     {
-        dir = float3(-s, -t, -1.0); // -Z
+        dir = float3(-s, t, -1.0); // -Z: (-u, v_up, -1)
     }
     return normalize(dir);
 }
