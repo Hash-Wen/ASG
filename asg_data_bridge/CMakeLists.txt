@@ -88,12 +88,18 @@ if(WIN32)
     # ② 递归解析 PE 导入表，补齐 assimp 的传递依赖（kubazip / poly2tri / pugixml /
     #    minizip / zd）—— 它们不是 CMake target，① 抓不到。脚本见
     #    `cmake/copy_runtime_deps.cmake`（含完整背景说明）。
+    #
+    # ⚠️ **路径约定（vcpkg 的布局，别照直觉写）**：
+    #   Debug   → `<triplet>/debug/bin`
+    #   Release → `<triplet>/bin`        ← **没有 `release/` 子目录**！
+    #   早前用 `$<IF:$<CONFIG:Debug>,debug,release>/bin`，Release 展开成不存在的
+    #   `<triplet>/release/bin` ⇒ 一个 DLL 都拷不到 ⇒ Release 运行时 0xC0000135。
     if(DEFINED VCPKG_INSTALLED_DIR AND DEFINED VCPKG_TARGET_TRIPLET)
         add_custom_command(TARGET asg_data_bridge POST_BUILD
             COMMAND ${CMAKE_COMMAND}
                     -D "DLL=$<TARGET_FILE:asg_data_bridge>"
                     -D "OUT=$<TARGET_FILE_DIR:asg_data_bridge>"
-                    -D "SEARCH_DIRS=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/$<IF:$<CONFIG:Debug>,debug,release>/bin"
+                    -D "SEARCH_DIRS=${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/$<$<CONFIG:Debug>:debug/>bin"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_runtime_deps.cmake"
             VERBATIM
         )
