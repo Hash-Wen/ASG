@@ -1,6 +1,7 @@
 # CMake build directories
+# `.build-*/` 通配覆盖临时/变体构建目录（.build-notc / .build-full / .build-ci / .build-clang 等）
 .build/
-.build-asan/
+.build-*/
 /build/
 /cmake-build-*/
 build/
