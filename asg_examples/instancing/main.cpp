@@ -346,7 +346,9 @@ int main(int argc, char* argv[])
 
     // HDR 环境（可选）：挂环境光上，backend 首帧烘焙 IBL；加载失败退化为程序天空。
     asg::ref_ptr<asg::Image> environment;
-    float env_intensity = 0.1f;
+    // v8（2026-11-10）：默认环境强度 0.1 → 1.0（与 model_viewer 的 `attach_default_lights` 同口径）。
+    // 0.1 会把环境压到 10%，只靠镜面反射的金属/玻璃几乎全黑；1.0 = 按烘焙原值使用。
+    float env_intensity = 1.0f;
     if (env_path)
     {
         environment = asg::read_hdr(asg::Path{*env_path});
