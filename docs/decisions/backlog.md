@@ -1699,6 +1699,66 @@ CMake Error at .../vcpkg.cmake:684 (_add_library):
 
 **本次保留的成果**：IBL 烘焙已**自研**（2026-11-08），`DiligentFX` 依赖与 `DiligentFX.lib`
 链接已删除 —— 与本节回退无关，仍生效。
+
+---
+
+## 2026-11-11：v8 收尾决策（DrawItem 扩容路线 + 材质着色线 + CI 推迟 + DG 源码化）
+
+**用户拍板（四条）**：
+1. `DrawItem` **先删 `normal_matrix`**（省 64 B），**再接着色材质线**（`clearcoat` / `ior` / `specular`）；
+2. **v8 就此收尾**（不再新增能力项）；
+3. **CI 推迟到 V9**（`.github/workflows/ci.yml` 已落地但**未实跑**，届时重启）；
+4. **自建 DG Core fork** 走 FetchContent 嵌入（用户安装 GitHub CLI 后自行 fork）——
+   用于绕开上游 abseil 与 vcpkg `add_library` 的冲突（见 2026-11-09 条）。
+
+### DrawItem 实测数字（2026-11-11 核实，权威源 `src/backend/draw_item.h`）
+
+- payload = **256 B / 槽 256 B**；字段实际占用 **58 floats**；
+  **剩余 6 个散落 spare float**（`slices.zw` / `pbr.zw` / `alpha.w` / `surface.w`）—— **不连续**，
+  塞不下一个 `float4`；
+- `static_assert(k_draw_item_material_offset + 4 == k_draw_item_payload_size / sizeof(float))`
+  已在源码里锁死 ⇒ **字节级零剩余**；
+- draw 容量 **16384 / 路径**（256 槽 × 64 块，每块 64 KB = D3D11 cbuffer 硬顶）；
+  压力场景仅 1600 draw ⇒ **容量不是瓶颈**，紧的是**每 draw 载荷**。这两件事勿再混淆。
+
+### 为什么现在必须动
+
+v8 主线② 的材质着色层需要：
+`clearcoat_factor` + `clearcoat_roughness`（2）+ `specular_factor` + `specular_color`（4）+ `ior`（1）
+= **7 floats** > **6 spare** ⇒ **必然溢出**。
+删 `normal_matrix` 可腾 **+16 floats（64 B）**，够装完材质线并留余量。
+
+### 阶梯（勿跳步）
+
+| 阶段 | 触发 | 做法 |
+|---|---|---|
+| **① 删 `normal_matrix`** | **现在** | shader 用 **world 的逆转置**现算法线（⚠️ 非均匀缩放**必须**真逆转置，不能直接取 world 的 3×3）；四端对拍回归 |
+| **② 拆「每 draw / 每材质」两段** | 材质字段继续涨 | 材质段按材质切换绑定一次（不再随 draw 复制） |
+| **③ per-draw 改 storage buffer** | **与 WebGPU 后端一起做** | 不做中间形态（见下） |
+
+### ③ 的关键事实（2026-11-11 核实，含一处**更正**）
+
+- DG **有** `DrawIndexedAttribs::FirstInstanceLocation`（`DeviceContext.h:378`）⇒ 能做到
+  **零 cbuffer、零重绑**：每 draw 设 `FirstInstanceLocation = slot`，shader 用 `SV_InstanceID`
+  索引 `StructuredBuffer<DrawItem>`。
+  ⚠️ **此前"DG 无该字段、必须用小索引 cbuffer"的判断作废**（是名字搜错：它叫
+  `FirstInstanceLocation`，不是 `StartInstanceLocation`）。
+- **WebGPU 默认 limits**（决定"上 WebGPU 后这套还能不能活"）：
+  - `maxUniformBufferBindingSize` = **64 KB** —— 与 D3D11 cbuffer **同限** ⇒ 现有槽位通道搬上去**一样会满**；
+  - `maxStorageBufferBindingSize` = **128 MB** ⇒ storage buffer 才是终局；
+  - 两者的 offset 对齐都是 **256 B** ⇒ 现有 256 B/槽设计**刚好合规**（不用改）。
+- WebGPU 原生有 `drawIndexed(..., firstInstance)` + `@builtin(instance_index)` ⇒
+  「storage buffer + instance_index」是它的标准 per-draw 做法。
+- ⇒ **③ 不为 DrawItem 单独做**，**并入"上 WebGPU"那一次改动**（那时本来就要重验五端，省一轮）。
+
+### SSBO 的定位（防止再次混淆）
+
+它是 `draw_item 容量策略`（2026-10-20 条）四条对策里的**第 ③ 位备选**，**不是既有路线**。
+当前路线 = per-draw uniform 槽；①② 各能顶一次，③ 是终局。
+另外注意：`backlog.md` 2026-09-11 的「槽位通道容量无界化」讲的是**另一个限制**
+（每路径 draw 数 16384，对策 = 分批提交 / 抬块数，**与 SSBO 无关**）。
+
+**状态**：① 待开工；②③ 未排期（③ 绑定 WebGPU 后端）。
 - **✅ 收口（2026-09-15 同日）**：本判据的**校准正例**（female02 那块头发 blob，`maxblob` 1417~4341）被证明是
   **真 bug 的产物**（GL 采样器丢失寻址模式 → `troubleshooting/gl_backend.md` §8.16），修后 female02
   `maxblob → 0` ⇒ 判据**失去正例**（只剩回归保护：退化成恒真也无人报警）。⇒ 补**已知答案正例**：

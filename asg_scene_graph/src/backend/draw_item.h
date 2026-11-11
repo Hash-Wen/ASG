@@ -84,35 +84,42 @@ struct DrawItemData
     float sheen_roughness = 0.0f;
 };
 
-// 现代端 uniform 槽布局：内容 **240B**（15 个 16B 对齐块）→ 槽按 256B 对齐
+// 现代端 uniform 槽布局：内容 **240 B**（15 个 16B 对齐块）→ 槽按 256B 对齐
 //（D3D12 的 ConstantBufferOffsetAlignment = 256；256 为其下限，实际按 device limits 取）。
-// 176 → 192B（F.4 收尾验证实例 +1 个 vec4）→ **208B**（v5 G2 PBR +1 个 vec4）→
-// **224B**（v6 批次 1 半透明 +1 个 vec4）→ **240B**（v6 批次 3 步 1 遮蔽 +1 个 vec4）
-// ⇒ 槽 256B 仍余 **16B**，**槽尺寸与块容量不变**（16384 draw/路径）。
-// ⚠️ 槽容量是硬约束（D3D11 单 cbuffer 64KB = 256×256B）⇒ 只剩 **16B（不足一个 vec4）**：
-//    下次再加 per-draw 字段前必须先按 `verification/uniform_cost.md` 的口径算账 —— 要么改用
-//    更省的通道，要么复现「复用 spare 分量」的既有做法。**v6 批次 3 步 2 即按此复用了
-//    `g_surface.y`（法线强度）**，payload / 槽尺寸**零增长**（zw 仍是 spare）。
-// v7 `M6-b`：payload 240 → **256**（吃掉槽里原本空着的最后 16B：3 个 GL slice + 1 个保留）。
-// ⇒ **槽尺寸 256B 与块容量（16384 draw/路径）都不变**，这是"零成本扩容"的最后一格。
-inline constexpr std::uint32_t k_draw_item_payload_size = 256;
+//
+// 历史：176 → 192（F.4）→ 208（v5 G2 PBR）→ 224（v6 半透明）→ 240（v6 遮蔽）→
+//   **256**（v7 `M6-b`：吃掉最后 16B 放 3 个 GL slice + 1 保留；槽/块容量不变）→
+//   **240**（2026-11-11：`g_normal` 只传 3 列，见下）。
+//
+// ⚠️ 槽容量是硬约束（D3D11 单 cbuffer 64KB = 256×256B）⇒ **payload 一旦超过 256 B，就必须换通道**
+//    （拆两段 / storage buffer，见 `backlog.md` 2026-10-20 与 2026-11-11）。
+// ⚠️ **2026-11-11 变更（腾出 4 floats / 16 B）**：`g_normal` 从 `float4x4`（16 floats）压成
+//    **3 个 `float4`（12 floats，只传前 3 列）** —— 法线变换只用 3×3，第 4 列本来就是 0。
+//    payload 256 → **240 B**（槽仍 256 B ⇒ **块容量与 16384 draw/路径都不变**），腾出 4 floats；
+//    加上原有的 6 个散落 spare ⇒ **共 10 floats 可用**，够 v8 材质着色线
+//    （`clearcoat` 2 + `specular` 4 + `ior` 1 = **7 floats**）。
+//    为什么不干脆整个删掉（省 64 B）：那要在 shader 里对 world 现算 3×3 逆转置，而 GL 后端对
+//    `(float3x3)` 转换 / `inverse()` 的 HLSL→GLSL 转译**不可靠**（v7 `M7` 踩过，见 `record.hlsl`），
+//    且 `g_normal` 被 **5 个 VS** 使用（record / instanced / skinned / ssbo_instanced / user 示例）
+//    ⇒ 风险与收益不成比例。少传一列是"零 shader 语义变化"的解。
+inline constexpr std::uint32_t k_draw_item_payload_size = 240;
 inline constexpr std::uint32_t k_draw_item_slot_size = 256;
 
 // 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
 inline constexpr std::uint32_t k_draw_item_world_offset = 0;       // float4x4 g_world（16）
-inline constexpr std::uint32_t k_draw_item_normal_offset = 16;     // float4x4 g_normal（16）
-inline constexpr std::uint32_t k_draw_item_base_color_offset = 32; // float4   g_base_color
-inline constexpr std::uint32_t k_draw_item_emissive_offset = 36;   // float4   g_emissive
-inline constexpr std::uint32_t k_draw_item_slices_offset = 40;     // float4   g_tex_slices（x/y）
-inline constexpr std::uint32_t k_draw_item_params_offset = 44;     // float4   g_params
-inline constexpr std::uint32_t k_draw_item_pbr_offset = 48;        // float4   g_pbr（x=metallic, y=roughness）
-inline constexpr std::uint32_t k_draw_item_alpha_offset = 52;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
-inline constexpr std::uint32_t k_draw_item_surface_offset = 56;    // float4   g_surface（x=遮蔽强度, y=法线强度；zw 备用）
+inline constexpr std::uint32_t k_draw_item_normal_offset = 16;     // float4 ×3 g_normal0/1/2（12）
+inline constexpr std::uint32_t k_draw_item_base_color_offset = 28; // float4   g_base_color
+inline constexpr std::uint32_t k_draw_item_emissive_offset = 32;   // float4   g_emissive
+inline constexpr std::uint32_t k_draw_item_slices_offset = 36;     // float4   g_tex_slices（x/y）
+inline constexpr std::uint32_t k_draw_item_params_offset = 40;     // float4   g_params
+inline constexpr std::uint32_t k_draw_item_pbr_offset = 44;        // float4   g_pbr（x=metallic, y=roughness）
+inline constexpr std::uint32_t k_draw_item_alpha_offset = 48;      // float4   g_alpha（x=有效 cutoff, y=主色系数 a, z=BLEND 开关）
+inline constexpr std::uint32_t k_draw_item_surface_offset = 52;    // float4   g_surface（x=遮蔽强度, y=法线强度；w 备用）
 // v7 M3（材质着色）：这一格原本是 GL 专用 slice 组（`GlCompatPath` 退役后现代端不读）
-// ⇒ 改作**材质标志位**（`x = unlit`，`yzw` 留给 sheen 等）。占用槽里最后一格 16B。
-inline constexpr std::uint32_t k_draw_item_material_offset = 60;    // float4   g_material_flags（x = unlit，yzw = sheenColor）
-// v7 M4：sheen 粗糙度借 `g_surface.z`（那也是 spare）—— 槽位仍是 256B，零增长。
-inline constexpr std::uint32_t k_draw_item_sheen_roughness_offset = 58; // float g_surface.z（sheen 粗糙度）
+// ⇒ 改作**材质标志位**（`x = unlit`，`yzw` 留给 sheen 等）。
+inline constexpr std::uint32_t k_draw_item_material_offset = 56;    // float4   g_material_flags（x = unlit，yzw = sheenColor）
+// v7 M4：sheen 粗糙度借 `g_surface.z`（那也是 spare）—— 槽位零增长。
+inline constexpr std::uint32_t k_draw_item_sheen_roughness_offset = 54; // float g_surface.z（sheen 粗糙度）
 
 static_assert(k_draw_item_material_offset + 4 == k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
@@ -129,7 +136,9 @@ inline void pack_draw_item(const DrawItemData& data,
         value = 0.0f;
     }
     std::memcpy(payload + k_draw_item_world_offset, data.world.data(), 16 * sizeof(float));
-    std::memcpy(payload + k_draw_item_normal_offset, data.normal_matrix.data(), 16 * sizeof(float));
+    // 法线矩阵**只传前 3 列**（12 floats）：第 4 列恒为 0，法线变换只用 3×3。
+    // `mat4` 是列主序 ⇒ data() 前 12 个 float 正好是前 3 列（见 2026-11-11 变更说明）。
+    std::memcpy(payload + k_draw_item_normal_offset, data.normal_matrix.data(), 12 * sizeof(float));
     std::memcpy(payload + k_draw_item_base_color_offset, data.base_color.value, 4 * sizeof(float));
     std::memcpy(payload + k_draw_item_emissive_offset, data.emissive.value, 4 * sizeof(float));
     payload[k_draw_item_slices_offset] = data.base_slice;

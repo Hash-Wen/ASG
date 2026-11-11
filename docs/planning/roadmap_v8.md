@@ -181,7 +181,7 @@
 
 | # | 项 | 现状 | 处置 |
 |---|---|---|---|
-| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256，权威源 `draw_item.h:98`） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B：但需 shader 侧从 world 现算法线变换，非"零改动纯赚"，须配四端对拍回归判据）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）** |
+| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256，权威源 `draw_item.h:98`） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B：但需 shader 侧从 world 现算法线变换，非"零改动纯赚"，须配四端对拍回归判据）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）**。**2026-11-11 拍板**：v8 收尾顺序 = ① → 接着色材质线（`clearcoat`/`ior`/`specular` 需 +7 float，超出 6 个 spare）；③ **绑定 WebGPU 后端一起做**（`FirstInstanceLocation` 已可用、不做"小索引 cbuffer"中间形态）。实测数字（payload 58/64 floats、draw 容量 16384 非瓶颈）与 WebGPU 的 uniform/storage limits 见 `backlog.md` 同日条 —— **此处只引用不复制** |
 | P-2 | 场景级材质合并（`material_switches` 有数据支撑） | `backlog.md` 2026-10-22 | 待排期 |
 
 ### B.9 托管 CI + 开源/上手基建（**最后一档**：D 拍板 CI 提上来放最后；开源/上手基建与 CI 同档）

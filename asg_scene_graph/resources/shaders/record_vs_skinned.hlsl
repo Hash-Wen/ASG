@@ -25,7 +25,10 @@ cbuffer SceneAttribs
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
-    float4x4 g_normal;     // world 的逆转置
+    // world 的逆转置 —— **只传前 3 列**（2026-11-11：payload 240B）。
+    float4   g_normal0;
+    float4   g_normal1;
+    float4   g_normal2;
     float4   g_base_color; // 材质主色系数（× 顶点色）
     float4   g_emissive;   // 自发光系数
     float4   g_tex_slices; // 现代端不使用（保持槽布局）
@@ -90,7 +93,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.pos = mul(g_mvp, world_pos);
     ps_output.uv  = vs_input.uv;
     ps_output.color  = vs_input.color * g_base_color.rgb;
-    ps_output.normal = mul(g_normal, float4(vs_input.normal, 0.0)).xyz;
+    // 2026-11-11：`g_normal` 拆成 3 列（payload 240B）⇒ 显式列线性组合（与 `mul(mat4, v)` 等价）。
+    ps_output.normal = g_normal0.xyz * vs_input.normal.x + g_normal1.xyz * vs_input.normal.y +
+                       g_normal2.xyz * vs_input.normal.z;
     ps_output.world  = world_pos.xyz;
     ps_output.emissive = g_emissive.rgb;
     ps_output.params = g_params;

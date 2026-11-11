@@ -33,7 +33,10 @@ cbuffer SceneAttribs
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
-    float4x4 g_normal;     // world 的逆转置（法线变换）
+    // world 的逆转置 —— **只传前 3 列**（2026-11-11：payload 240B）
+    float4   g_normal0;
+    float4   g_normal1;
+    float4   g_normal2;
     float4   g_base_color; // 材质主色系数（× 顶点色）
     float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局（176B）与 CPU 侧一致
@@ -61,7 +64,10 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.pos   = mul(g_mvp, world_pos2);
     ps_output.uv    = vs_input.uv;
     ps_output.color = vs_input.color * g_base_color.rgb;
-    ps_output.normal = mul((float3x3)g_normal, vs_input.normal);
+    // 2026-11-11：`g_normal` 拆成 3 列（payload 240B）⇒ 显式列线性组合。
+    // 顺带去掉原 `(float3x3)` 转换（GLSL 不允许 C 风格转换，DG 转译会失败）。
+    ps_output.normal = g_normal0.xyz * vs_input.normal.x + g_normal1.xyz * vs_input.normal.y +
+                       g_normal2.xyz * vs_input.normal.z;
     ps_output.world  = world_pos2.xyz;
     ps_output.emissive = g_emissive.rgb;
     // v7 M3/M4：`AsgPSInput` 新增的材质插值字段**必须由每个 VS 填**（自定义 VS 也不例外），

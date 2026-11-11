@@ -28,7 +28,10 @@ cbuffer SceneAttribs
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
-    float4x4 g_normal;     // world 的逆转置
+    // world 的逆转置 —— **只传前 3 列**（2026-11-11：payload 240B）。
+    float4   g_normal0;
+    float4   g_normal1;
+    float4   g_normal2;
     float4   g_base_color; // 材质主色系数（× 顶点色）
     float4   g_emissive;   // 自发光系数
     float4   g_tex_slices; // 现代端不使用（保持槽布局）
@@ -90,7 +93,9 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
     // 法线：逐实例的逆缩放 + 旋转（`M_i⁻ᵀ` 的方向部分 = R · S⁻¹），再乘父级 `g_normal`。
     // v7 `M7`：同上（逐行点积）。
     const float3 n_ls2 = asg_rotate_by_quat(vs_input.normal / s, rotation);
-    ps_output.normal = mul(g_normal, float4(n_ls2, 0.0)).xyz;
+    // 2026-11-11：`g_normal` 拆成 3 列（payload 240B）⇒ 显式列线性组合（与 `mul(mat4, v)` 等价）。
+    ps_output.normal =
+        g_normal0.xyz * n_ls2.x + g_normal1.xyz * n_ls2.y + g_normal2.xyz * n_ls2.z;
     ps_output.world  = world_pos.xyz;
     ps_output.emissive = g_emissive.rgb;
     ps_output.params = g_params;

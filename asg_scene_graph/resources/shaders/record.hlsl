@@ -34,7 +34,11 @@ cbuffer SceneAttribs
 cbuffer DrawItem
 {
     float4x4 g_world;      // 世界矩阵（列主序）
-    float4x4 g_normal;     // world 的逆转置（法线变换，非均匀缩放安全）
+    // world 的逆转置（法线变换，非均匀缩放安全）—— **只传前 3 列**（2026-11-11：payload 240B）。
+    // 列主序 ⇒ `world⁻ᵀ × n = n.x*col0 + n.y*col1 + n.z*col2`（第 4 列恒 0，无信息）。
+    float4   g_normal0;
+    float4   g_normal1;
+    float4   g_normal2;
     float4   g_base_color; // 材质主色系数（× 顶点色）
     float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
     float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局与 CPU 侧一致
@@ -68,7 +72,11 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.color  = vs_input.color * g_base_color.rgb;
     // v7 `M7`：**不用 `(float3x3)` 转换**（GLSL 不允许 C 风格转换，DG 转译会失败）。
     // 逐行点积等价于 `mul((float3x3)g_normal, n)`，四端一致。
-    ps_output.normal = mul(g_normal, float4(vs_input.normal, 0.0)).xyz;
+    // 2026-11-11：`g_normal` 拆成 3 列（payload 240B）⇒ 显式列线性组合。
+    // 与 `mul(mat4, float4(n, 0))` 数学等价（列主序，第 4 列 × 0），四端逐位一致。
+    ps_output.normal = g_normal0.xyz * vs_input.normal.x
+                     + g_normal1.xyz * vs_input.normal.y
+                     + g_normal2.xyz * vs_input.normal.z;
     ps_output.world  = world_pos.xyz;
     // 走甲：自发光系数随接口传给 PS（nointerpolation → GLSL flat，不参与插值）。
     ps_output.emissive = g_emissive.rgb;
