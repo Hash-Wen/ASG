@@ -901,3 +901,49 @@ cmake --build .build --config Debug            # 不带 --target ⇒ 全部目�
 - 用"改了没变化"直接推出"该项不是原因" —— 先怀疑**实验装置**（SRB 缓存键、绑定时机、编译是否真的完成）；
 - 探针取样太少（"LUT 四端一致"只由 **2 个 texel** 支撑，整表实测差 6.49%）；
 - 在**同一个假设**上反复加探针，而不换视角。
+
+---
+
+### 8.19 自研「全屏三角形」烘焙 shader 漏了 GL 的 NDC-y 翻转 —— IBL 四端不一致（**已修**；2026-11-11）
+
+**现象**：自研 IBL 烘焙（替代 DiligentFX）之后，`scene_diff` 显示**只有 GL 与三端不一致**：
+`vk↔d3d11` / `vk↔d3d12` 均 `max=1`（全绿），而 `vk↔gl` **`max=85`、`mean=0.602`、
+`over(8)=5.3472%`、`maxblob=46283px（5.02%）`** —— 局部成片差异、肉眼可见
+（金属/玻璃的反射方向不对、整体偏亮）。用 `model_viewer --quad` 四窗并排也能看出来。
+
+**根因（一行）**：DG **不统一** D3D 与 GL 的 NDC y 方向（D3D12 / VK 向下，GL 向上）。
+烘焙用的全屏三角形 VS（`resources/shaders/asg_ibl_bake_vs.hlsl`）**没有平台分支**
+⇒ GL 上这个三角形是**上下颠倒**的 ⇒ 烘出的 cube 每个面内容随之颠倒 ⇒ 反射方向错。
+
+DiligentFX 一直有这句（`DiligentFX/Shaders/PBR/private/CubemapFace.vsh:29-31`）：
+
+```hlsl
+#if (defined(GLSL) || defined(GL_ES)) && !defined(VULKAN)
+    Pos.y *= -1.0;
+#endif
+```
+
+**修法**：在自研 VS 里补同样的宏分支。翻转后三角形的屏幕位置与三端一致 ⇒
+插值出来的 `ndc` 也一致 ⇒ 面内容一致。
+
+**验证**：`vk↔gl` 从 `max=85 / over=5.35%` 降到 **`max=1~3 / over(8)=0.0000%`**；
+`scene_diff --scene toycar --views 3` 四端 **PASSED**（`vk↔d3d11/d3d12 max=1`）。
+
+**同案顺手修的两处**（GL 对 float 纹理的 mip 过滤不可靠，同类问题见 §8.12）：
+- 烘焙**固定采源图 mip 0**（去掉按立体角自适应的 `EnvironmentMipForSample`）；
+  噪点改由采样数控制（`k_bake_num_samples` 256 → **512**）。
+  将来接真实 HDR（含太阳亮点）应在 **CPU 侧预过滤**源图，而非 shader 内自适应 mip；
+- cube RTV 写法对齐 FX 的 `ProcessCubemapFaces`：`TextureDim = RESOURCE_DIM_TEX_2D_ARRAY`
+  + 只设 `MostDetailedMip` / `FirstArraySlice` / `NumArraySlices = 1`，
+  **不设** `NumMipLevels` 与 `Format`。
+
+**排查过程中被证伪的方向（勿重复）**：
+- `TextureDim` 改成 cube / 单 mip 视图 —— 无效（RTV 属性诊断显示本来就对）；
+- 运行时强制采 mip 0 / mip 8 —— 无效（每一级内容都不同）；
+- viewport 显式按 mip 尺寸设置 —— 代码本来就正确，与本案无关；
+- **用「窗口截图 + 逐像素差分」当判据 —— 不可靠**：窗口位置不可控（`SetWindowPos` 在有其他窗口
+  交互时失效），两次截图可能拍到完全不同的画面，曾得出 `mean=122/255` 的假差异。
+  **判据只信 `scene_diff` 的 `max / mean / over(8) / maxblob`**。
+
+**通用教训**：任何**自研的、直接写渲染目标的 shader**（全屏三角形 / 逐面逐 mip 烘焙 / 后处理），
+只要 VS 输出 `SV_Position`，就**必须**处理 GL 的 y 方向差异 —— 照抄 FX 对应 VS 的宏分支是最省事的做法。
