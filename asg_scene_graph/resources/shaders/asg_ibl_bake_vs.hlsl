@@ -22,6 +22,17 @@ IblBakeVSOut main(uint vertex_id : SV_VertexID)
 
     IblBakeVSOut o;
     o.pos = float4(ndc, 0.0, 1.0);
+
+    // ⚠️ **GL 上必须翻转 `Pos.y`**（2026-11-11 实测修复，勿删）：
+    // DG **不统一** D3D 与 GL 的 NDC y 方向 —— D3D12/VK 的 y 向下、GL 的 y 向上。
+    // 不翻转的话，这个全屏三角形在 GL 上是**上下颠倒**的 ⇒ 烘出的 cube 每个面内容也颠倒
+    // ⇒ 反射方向错，与三端明显不同（`scene_diff` vk↔gl `max=85~96`、`over(8)≈5%`）。
+    // 依据：DiligentFX 的 `CubemapFace.vsh:29-31` 用的就是这个宏组合（四端实测可用）。
+    // 翻转后三角形的屏幕位置与三端一致 ⇒ 插值的 `ndc` 也一致 ⇒ 面内容一致。
+#if (defined(GLSL) || defined(GL_ES)) && !defined(VULKAN)
+    o.pos.y *= -1.0;
+#endif
+
     o.ndc = ndc;
     return o;
 }

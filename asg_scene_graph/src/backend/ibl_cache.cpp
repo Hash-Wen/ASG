@@ -48,9 +48,14 @@ constexpr Diligent::Uint32 k_irradiance_dim = 64;
 constexpr Diligent::Uint32 k_prefiltered_dim = 256;
 constexpr Diligent::Uint32 k_brdf_lut_dim = 256;
 
-// 烘焙的蒙特卡洛采样数。一次性开销，取 256 是"画质可接受 / 启动 < 1s"的折中：
-// prefiltered 最细 mip 的 256²×6 面共 393k 像素 × 256 采样 ≈ 100M 次纹理采样。
-constexpr Diligent::Uint32 k_bake_num_samples = 256;
+// 烘焙的蒙特卡洛采样数。一次性开销：
+// prefiltered 最细 mip 的 256²×6 面共 393k 像素 × 512 采样 ≈ 200M 次纹理采样
+//（Release 实测约 70~150 ms，Debug 约 400~900 ms）。
+//
+// ⚠️ **2026-11-11：256 → 512**。原因：为了让四端一致，烘焙改为**固定采源图 mip 0**
+//（不再用按立体角自适应的 mip，那个在 GL 上因 float 纹理三线性过滤不可靠而采到偏亮的值）。
+// 失去 mip 降噪后，噪点只能靠采样数压下去 ⇒ 翻倍到 512。
+constexpr Diligent::Uint32 k_bake_num_samples = 512;
 
 // 烘焙 cbuffer（32 字节 = 8 float，与 `asg_ibl_bake.hlsli` 的 `IblBakeParams` 逐字对应）：
 //   g_ibl_bake      = face, roughness, rt_width, rt_height
@@ -442,14 +447,19 @@ bool IblCache::bake_cube(Cached& out, const char* name, Diligent::Uint32 dim, Di
 
         for (Diligent::Uint32 face = 0; face < 6; ++face)
         {
-            // cube 的 RTV：按「面 + mip」切片（2D_ARRAY 视图 + 单 array slice）。
-            Diligent::TextureViewDesc rtv_desc;
-            rtv_desc.Name = name;
-            rtv_desc.ViewType = Diligent::TEXTURE_VIEW_RENDER_TARGET;
-            rtv_desc.TextureDim = Diligent::RESOURCE_DIM_TEX_2D_ARRAY;
-            rtv_desc.Format = k_bake_format;
+            // cube 的 RTV：按「面 + mip」切片。
+            //
+            // ⚠️ **必须照抄 DiligentFX 的 `ProcessCubemapFaces`**
+            //    （`DiligentFX/PBR/src/PBR_Renderer.cpp:275-297`）—— 那是四端实测可用的写法。
+            //    三个关键点（2026-11-11 实测：偏离任一点，GL 的 cube 内容就与三端不同）：
+            //      ① `TextureDim = RESOURCE_DIM_TEX_2D_ARRAY`（**不是** cube、也不留 UNDEFINED）；
+            //      ② **不设** `NumMipLevels`（显式设 1 会改变 DG 各后端的视图路径）；
+            //      ③ **不设** `Format`（跟随纹理格式）。
+            //    症状（偏离时）：GL 与三端的 prefiltered 内容不同，
+            //    `scene_diff` vk↔gl `max=85`、`over(8)=5.35%`；irradiance 只有 1 个 mip ⇒ 查不出来。
+            Diligent::TextureViewDesc rtv_desc{name, Diligent::TEXTURE_VIEW_RENDER_TARGET,
+                                               Diligent::RESOURCE_DIM_TEX_2D_ARRAY};
             rtv_desc.MostDetailedMip = mip;
-            rtv_desc.NumMipLevels = 1;
             rtv_desc.FirstArraySlice = face;
             rtv_desc.NumArraySlices = 1;
 

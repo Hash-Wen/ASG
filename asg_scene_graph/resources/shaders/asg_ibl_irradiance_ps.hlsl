@@ -26,9 +26,13 @@ float3 Irradiance(float3 n)
         const float3 local_dir = SampleDirectionCosineHemisphere(xi);
         const float3 l = normalize(local_dir.x * tangent + local_dir.y * bitangent + local_dir.z * n);
 
-        // 自适应 mip：抑制 HDR 亮点（太阳）在 irradiance 上产生的亮度尖刺。
-        const float pdf = saturate(local_dir.z) / ASG_PI;
-        const float mip = EnvironmentMipForSample(g_ibl_env_params.w, max(pdf, 1e-6), l.y, 0.5);
+        // ⚠️ **固定采源图 mip 0**（2026-11-11 修复跨端分歧，勿改回自适应 mip）：
+        // 原 `EnvironmentMipForSample`（按立体角/采样数自适应）在 **GL 端不可靠** ——
+        // GL 对 float 纹理的三线性 mip 过滤支持不一致（`SampleLevel` 的 mip 插值行为与 D3D/VK 不同），
+        // 结果 GL 采到更亮的值（四端 `-q` 对比肉眼可见的差异）。固定 mip 0 后四端一致。
+        // 程序天空是平滑渐变，不需要 mip 降噪；噪点靠 `k_bake_num_samples` 控制。
+        // 将来接真实 HDR（太阳亮点）时应在 **CPU 侧预过滤**源图，而不是 shader 里自适应 mip。
+        const float mip = 0.0;
 
         irradiance += SampleEnvironment(l, mip);
     }

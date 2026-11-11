@@ -39,9 +39,14 @@ float3 PrefilterEnvMap(float perceptual_roughness, float3 r)
             // 采样 pdf（GGX 法线分布 → 方向 pdf）：pdf = D·NoH / (4·VoH)。
             const float pdf = max(DistributionGGX(n_dot_h, alpha) * n_dot_h / max(4.0 * v_dot_h, 1e-6), 0.0001);
 
-            // alpha == 0（镜面）时不做 mip 自适应，直接采最清晰一级。
-            const float mip =
-                (alpha == 0.0) ? 0.0 : EnvironmentMipForSample(g_ibl_env_params.w, pdf, l.y, 1.0);
+            // ⚠️ **固定采源图 mip 0**（2026-11-11 修复跨端分歧）：
+            // 原实现的 `EnvironmentMipForSample`（按立体角/采样数自适应 mip）在 **GL 端不可靠** ——
+            // GL 对 float 纹理的三线性 mip 过滤支持不一致（`SampleLevel` 的 mip 插值行为与 D3D/VK 不同），
+            // 导致同一份天空在 GL 上采到更亮的值（四端对拍肉眼可见）。实测：把 mip 固定 0 后
+            // **四端明暗一致**（`-q` 对比）。程序天空是平滑渐变，本就不需要 mip 降噪；
+            // 噪点靠采样数（`k_bake_num_samples`）控制。将来接真实 HDR（有太阳亮点）时，
+            // 应在 **CPU 侧预过滤**源图，而不是依赖 shader 的 mip 自适应。
+            const float mip = 0.0;
 
             prefiltered += SampleEnvironment(l, mip) * n_dot_l;
             total_weight += n_dot_l;
