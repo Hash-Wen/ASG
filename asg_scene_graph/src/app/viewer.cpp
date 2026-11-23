@@ -26,7 +26,6 @@ const char* backend_name(RenderEngine::Backend backend)
 {
     switch (backend)
     {
-        case RenderEngine::Backend::D3D11: return "D3D11";
         case RenderEngine::Backend::D3D12: return "D3D12";
         case RenderEngine::Backend::OpenGL: return "OpenGL";
         case RenderEngine::Backend::Vulkan: return "Vulkan";

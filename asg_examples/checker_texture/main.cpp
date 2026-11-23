@@ -5,7 +5,7 @@
 //
 // 渲染后端可选（对齐 DG 官方 -m 参数约定，与 viewer/gl_minimal 一致）：
 //   checker_texture            # 默认 OpenGL
-//   checker_texture -m d3d11 / d3d12 / gl / vk
+//   checker_texture -m d3d12 / gl / vk
 
 #include <asg/app/quickstart.h> // v7 `V7.11`：相机/灯光/Esc/轨道相机 的默认组合
 #include <asg/backend/render_engine.h>
@@ -85,7 +85,7 @@ int main(int argc, char* argv[])
     // 想接更细的控制（自定义处理器、多视图、逐帧回调）→ 照 `quickstart.h` 头注释里的"等价手写"退回底层。
     asg::CommandLine command_line(&argc, argv);
     asg::QuickstartOptions options;
-    // `-m d3d11|d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
+    // `-m d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
     options.backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
                                              asg::RenderEngine::Backend::OpenGL);
     // 相机只给"看哪儿、站哪儿"两个点：单位立方体在原点，略侧视以同时看到两个面。

@@ -25,7 +25,7 @@
 #   （DiligentFX / DiligentTools **均不再需要**：IBL 烘焙已自研，见 backend/ibl_cache）
 #
 # 注意：各图形后端不合并进 DiligentCore.lib，而是独立产出
-#   GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接。
+#   GraphicsEngine{D3D12,OpenGL,Vk}_64<d|r>.lib，需逐个显式链接（D3D11 已移除）。
 # 若迁移 Diligent 路径，修改下面的缓存变量即可，无需改代码。
 #
 # ⚠️ 2026-11-09：曾改为 FetchContent 源码化，因 DG 内置 abseil 与 vcpkg 的 add_library
@@ -287,8 +287,9 @@ target_link_libraries(asg
         "${DILIGENT_LIB_DIR}/DiligentCore.lib"
 
         # 图形后端：不合并进 DiligentCore.lib（v2.5.6 起即如此，master 同）。
-        # RenderEngine 支持四后端运行时切换，故四个后端全部链接。
-        "${DILIGENT_LIB_DIR}/GraphicsEngineD3D11_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+        # RenderEngine 支持三后端运行时切换（D3D12 / OpenGL / Vulkan），故三个后端全部链接。
+        # ⚠️ `GraphicsEngineD3D11` **已移除**（2026-11-23）：见 `backlog.md` 同日条 ——
+        #    D3D11 是唯一不支持 per-draw SSBO 动态 offset 的后端，砍掉以解除 DrawItem 容量约束。
         "${DILIGENT_LIB_DIR}/GraphicsEngineD3D12_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
         "${DILIGENT_LIB_DIR}/GraphicsEngineOpenGL_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
         "${DILIGENT_LIB_DIR}/GraphicsEngineVk_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
@@ -311,7 +312,7 @@ target_link_libraries(asg
 
         # master 基线单独产出、须显式链接的三个：
         #   - volk/xxhash：Vulkan 后端引用
-        #   - nvapi64：D3D11/D3D12 后端引用 NvAPI_*（由 DG 构建 FetchContent 拉取，
+        #   - nvapi64：D3D12 后端引用 NvAPI_*（由 DG 构建 FetchContent 拉取，
         #     已手动复制进 install lib/DiligentCore/{Debug,Release}）
         "${DILIGENT_LIB_DIR}/volk.lib"
         "${DILIGENT_LIB_DIR}/xxhash.lib"

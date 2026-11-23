@@ -24,7 +24,6 @@
 #include "Graphics/GraphicsEngine/interface/RenderDevice.h"
 #include "Graphics/GraphicsEngine/interface/SwapChain.h"
 #include "Graphics/GraphicsEngine/interface/Texture.h"
-#include "Graphics/GraphicsEngineD3D11/interface/EngineFactoryD3D11.h"
 #include "Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
 #include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
 #include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
@@ -306,51 +305,7 @@ struct RenderEngine::Impl
         return actual;
     }
 
-    // 创建 D3D11 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
-    bool create_d3d11(void* window_handle, int width, int height, bool create_swap_chain = true)
-    {
-        auto* factory = GetEngineFactoryD3D11();
-        if (factory == nullptr)
-        {
-            return false;
-        }
-
-        // deferred contexts 必须在引擎创建时经 NumDeferredContexts 预创建并由
-        // ppContexts[] 数组返回（后补 CreateDeferredContext 的 Begin 会阻塞）。
-        // 注意第 3 参是裸 IDeviceContext** 数组，长度须 ≥ NumImmediate+NumDeferred。
-        // NumImmediateContexts 保持默认 0（引擎自动视为 1，pContextInfo 允许为 null）。
-        EngineD3D11CreateInfo engine_ci;
-        engine_ci.NumDeferredContexts = requested_worker_threads;
-        std::vector<IDeviceContext*> ctxs(1u + requested_worker_threads, nullptr);
-        factory->CreateDeviceAndContextsD3D11(engine_ci, &device, ctxs.data());
-        if (!device || !ctxs[0])
-        {
-            return false;
-        }
-        context = ctxs[0];
-        deferred_contexts.clear();
-        for (size_t i = 1; i < ctxs.size(); ++i)
-        {
-            deferred_contexts.emplace_back(ctxs[i]);
-        }
-
-        if (!create_swap_chain)
-        {
-            return true; // 离屏模式：只需设备/上下文，渲染目标由 initialize_offscreen 创建
-        }
-
-        SwapChainDesc sc_desc;
-        sc_desc.Width = static_cast<Uint32>(width);
-        sc_desc.Height = static_cast<Uint32>(height);
-        // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
-        // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
-        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
-        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
-
-        NativeWindow native_window{window_handle};
-        factory->CreateSwapChainD3D11(device, context, sc_desc, FullScreenModeDesc{}, native_window, &swap_chain);
-        return swap_chain != nullptr;
-    }
+    // （D3D11 后端已于 2026-11-23 移除，见 `backlog.md` 同日条与 render_engine.h 的枚举注释。）
 
     // 创建 D3D12 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
     bool create_d3d12(void* window_handle, int width, int height, bool create_swap_chain = true)
@@ -585,7 +540,7 @@ struct RenderEngine::Impl
     //   · 深度靶同采样数建、**不 resolve**（不读深度；MSAA 深度测试本身正确，`P2` 已定论）。
     bool create_window_msaa_targets(int width, int height)
     {
-        const bool is_d3d = (backend == Backend::D3D11 || backend == Backend::D3D12);
+        const bool is_d3d = (backend == Backend::D3D12);
 
         TextureDesc color_desc;
         color_desc.Name = "WindowMsaaColor";
@@ -650,7 +605,6 @@ struct RenderEngine::Impl
         DgContext dg_context{device.RawPtr(), context.RawPtr(), swap_chain.RawPtr(), sync_interval};
         switch (backend)
         {
-            case Backend::D3D11: dg_context.backend_name = "D3D11"; break;
             case Backend::D3D12: dg_context.backend_name = "D3D12"; break;
             case Backend::OpenGL: dg_context.backend_name = "OpenGL"; break;
             case Backend::Vulkan: dg_context.backend_name = "Vulkan"; break;
@@ -718,10 +672,6 @@ RenderEngine::~RenderEngine() = default;
 
 std::optional<RenderEngine::Backend> backend_from_name(std::string_view name)
 {
-    if (name == "d3d11")
-    {
-        return RenderEngine::Backend::D3D11;
-    }
     if (name == "d3d12")
     {
         return RenderEngine::Backend::D3D12;
@@ -816,9 +766,6 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
     bool ok = false;
     switch (impl_->backend)
     {
-        case Backend::D3D11:
-            ok = impl_->create_d3d11(native_window_handle, width, height);
-            break;
         case Backend::Vulkan:
             ok = impl_->create_vulkan(native_window_handle, width, height);
             break;
@@ -946,9 +893,6 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     bool ok = false;
     switch (impl_->backend)
     {
-        case Backend::D3D11:
-            ok = impl_->create_d3d11(nullptr, width, height, /*create_swap_chain=*/false);
-            break;
         case Backend::D3D12:
             ok = impl_->create_d3d12(nullptr, width, height, false);
             break;

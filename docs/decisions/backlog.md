@@ -1759,6 +1759,51 @@ v8 主线② 的材质着色层需要：
 （每路径 draw 数 16384，对策 = 分批提交 / 抬块数，**与 SSBO 无关**）。
 
 **状态**：① 待开工；②③ 未排期（③ 绑定 WebGPU 后端）。
+
+---
+
+## 2026-11-23：**后端组合决策 —— 砍 D3D11 / 留 GL / 上 WebGPU**（用户拍板）
+
+### 决策
+
+| 后端 | 处置 | 理由 |
+|---|---|---|
+| **D3D11** | **砍掉** | 唯一不支持 per-draw SSBO 动态 offset 的后端：DG 的 `ShaderVariableManagerD3D11.hpp:131` 对 structured buffer 直接 `UNSUPPORTED("Dynamic offset may only be set for constant buffers.")`（`SetBufferRange` 亦限 cbuffer）。它是"per-draw 数据必须挤 256 B cbuffer 槽"这条约束的根源 |
+| **OpenGL** | **保留** | 国产化 / 信创 / 老旧平台的唯一现代图形 API（多数国产 GPU 只有 GL/GLES，无 Vulkan）。砍掉 GL 会直接丢失这些场景，而 WebGPU 补不上（Dawn 在 Linux 要 Vulkan） |
+| **WebGPU** | **新增** | 浏览器（Emscripten）与 macOS（Dawn→Metal）的唯一出口；且其 `storage buffer` 128 MB + 原生 `firstInstance` 与 SSBO 路线天然相容 |
+| D3D12 / Vulkan | 保留 | 现有主力 |
+
+**收益**：四端（D3D12 / VK / GL / WebGPU）**全部支持** per-draw SSBO 的动态 offset ⇒
+`DrawItem` 不再受 256 B / 64 KB 约束，可从 cbuffer 槽迁到 structured buffer
+（详见本文件 2026-11-11 条与 2026-10-20 条的 ③）。
+
+**代价**（已逐项评估，见对话记录）：
+- 失去 Win7/8 + 老 GPU（Intel HD3000/4000、GTX 600 及更早）覆盖 —— 均 EOL，Steam 占比 < 1%
+- 失去一个廉价的调试端（D3D11 启动最快、无 PSO 编译停顿）
+- 无 GPU 的软渲染场景**不受影响**（Win10+ 有 D3D12 WARP）
+
+**注意（勿混淆）**：WebGPU 在 Windows 上由 **Dawn → D3D12** 实现，因此
+① 它**不增加** Windows 覆盖（D3D12 已覆盖）；② 它**不能**替代 D3D11 的老机器覆盖；
+③ 它与 D3D12 的对拍独立性低（同源）。
+它真正的价值是 **浏览器 / macOS 出口**，以及 Linux 上的 Dawn→Vulkan 路径。
+
+### 执行顺序（三步，每步独立可验证）
+
+| 步 | 内容 | 判据 |
+|---|---|---|
+| **A. 砍 D3D11** | 删 `Backend::D3D11` 枚举（用编译器报错当改动清单）+ `create_d3d11()` + CMake 链接 + 命令行/示例/verification 的后端列表 | 三端（D3D12/VK/GL）构建通过、单测通过、`scene_diff` 三端全绿 |
+| **B. 接 WebGPU** | ① 在 `DiligentEngine/BUILD` 补 `cmake --install`（拿到 181.8 MB 真库；Dawn 的 `dawn_native.lib`/`dawn_proc.lib` 需手工拷，`DAWN_ENABLE_INSTALL=OFF`）② asg 链接 `GraphicsEngineWebGPU_64<d\|r>.lib` + Dawn 两库 ③ `render_engine.cpp` 加 `Backend::WebGPU` + `GetEngineFactoryWebGPU()` ④ 命令行加 `webgpu` | `model_viewer -m webgpu` 出画面（设备/PSO/shader 转译/IBL 烘焙全链路） |
+| **C. per-draw 转 SSBO** | `DrawItem` 从 cbuffer 槽迁到 `StructuredBuffer<DrawItem>`，每 draw 用 `SetBufferOffset`（四端均支持）或 `FirstInstanceLocation` | `scene_diff` 四端全绿；`DrawItem` 加字段不再受 256 B 限制 |
+
+### 已知风险
+
+- **WebGPU 的能力缺口**（读 DG 源码 `EngineFactoryWebGPU.cpp:360-408` 确认）：
+  `BindlessResources` / `ShaderResourceRuntimeArrays` / **`MultithreadedResourceCreation`** 均 **DISABLED**
+  ⇒ 与 GL 同类的"资源必须主线程建"约束继续存在；`prep_pool` 的 worker 不得建资源。
+- **Dawn 体积**：Release 28.5 MB / Debug 255.9 MB 静态库，链接时间与 asg.dll 体积会显著增加。
+- **DG 的 WebGPU 后端为实验性**：GL 那串坑（`GetDimensions` / NDC y / float mip）可能重演，需按 `gl_backend.md` 的同类经验逐项验证。
+
+**状态**：A 待开工；B、C 未开始。
 - **✅ 收口（2026-09-15 同日）**：本判据的**校准正例**（female02 那块头发 blob，`maxblob` 1417~4341）被证明是
   **真 bug 的产物**（GL 采样器丢失寻址模式 → `troubleshooting/gl_backend.md` §8.16），修后 female02
   `maxblob → 0` ⇒ 判据**失去正例**（只剩回归保护：退化成恒真也无人报警）。⇒ 补**已知答案正例**：

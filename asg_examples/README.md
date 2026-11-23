@@ -15,7 +15,7 @@
 
 | 示例 | 演示内容 | 备注 |
 |---|---|---|
-| `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d11/d3d12/gl/vk`） | 需 GPU |
+| `viewer` | 最小可用 Viewer（窗口 + 场景图 + 多后端 `-m d3d12/gl/vk`） | 需 GPU |
 | `checker_texture` | 程序化棋盘格 → 纹理 → 贴图盒体 | 需 GPU |
 | `model_viewer` | 真实 glTF（贴图 + 法线）+ Trackball 查看 | 需 GPU |
 

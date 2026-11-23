@@ -10,7 +10,7 @@
 //
 // 用法：
 //   instancing                          # 默认 VK，100 万实例，分块剔除
-//   instancing -m d3d12                 # 指定后端（d3d11 / d3d12 / gl / vk）
+//   instancing -m d3d12                 # 指定后端（d3d12 / gl / vk）
 //   instancing --instances 10000000     # 实例数（默认 1,000,000，可到千万）
 //   instancing --tile-size 128          # 分块边长（默认 64：块越大 draw 越少、剔除越粗）
 //   instancing --no-cull                # 关剔除（单 InstancingNode，1 次 draw）
@@ -19,7 +19,7 @@
 //   instancing --msaa 4                 # 4× MSAA
 //   instancing --env sky.hdr            # HDR 环境（等距柱状 2:1）+ --env-intensity N
 //
-// ⚠️ 颜色/多线程/大实例数都是**现代三端**（VK/D3D11/D3D12）的强项：
+// ⚠️ 颜色/多线程/大实例数都是**现代两端**（VK/D3D12）的强项：
 //   · GL 端实例缓冲是 4×3 矩阵整槽、已顶格 16 属性 ⇒ `colors` 被忽略（白色）；多线程上传也不可行
 //     （V6.3 结论）⇒ GL 只展示"大小/位置各异"，颜色与多线程降级。
 

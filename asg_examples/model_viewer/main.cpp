@@ -5,7 +5,7 @@
 // 用法：
 //   model_viewer                          # 默认读 model_viewer_demo/box.gltf（同仓自带）
 //   model_viewer -m d3d12 <model.gltf>    # 指定后端 + 模型路径
-//   model_viewer -q [<model.gltf>]        # 四后端对比：D3D11/D3D12/OpenGL/Vulkan
+//   model_viewer -q [<model.gltf>]        # 三后端对比：D3D12/OpenGL/Vulkan（D3D11 已于 2026-11-23 移除）
 //                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
 //                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
 //   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
@@ -201,7 +201,7 @@ namespace
 // 以下样板已全部删除（`k_value_options` 表 / `parse_model` / `parse_quad` / `parse_threads` /
 // `parse_msaa` / `find_option`）：统一改由 `config::CommandLine` 在 `main` 开头一次读完。
 
-// --quad：单进程开 4 个后端窗口（D3D11/D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
+// --quad：单进程开 3 个后端窗口（D3D12/OpenGL/Vulkan）2×2 拼排，共享同一
 // 场景与相机——任选一个窗口用轨道球/键盘操作 → 四个后端视角同步联动，逐帧对比
 // 跨后端渲染一致性（如 GL 竖纹类差异一眼可见）。任一窗口关闭（X / Esc）即全部退出。
 // 依赖 Window::set_position 的外框坐标拼排语义（与 traits.x/y 的客户区坐标不同）。
@@ -216,8 +216,9 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
         asg::RenderEngine::Backend backend;
         const char* title;
     };
+    // D3D11 已于 2026-11-23 移除（`backlog.md` 同日条）⇒ 现在是**三端** 2×2 拼排
+    //（左上 D3D12 / 右上 OpenGL / 左下 Vulkan；右下空）。
     const WindowSlot slots[] = {
-        {asg::RenderEngine::Backend::D3D11, "D3D11"},
         {asg::RenderEngine::Backend::D3D12, "D3D12"},
         {asg::RenderEngine::Backend::OpenGL, "OpenGL"},
         {asg::RenderEngine::Backend::Vulkan, "Vulkan"},
@@ -248,8 +249,10 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
     constexpr int k_origin_y = 8;
 
     std::vector<QuadWindow> windows;
-    windows.reserve(4);
-    for (size_t i = 0; i < 4; ++i)
+    windows.reserve(std::size(slots));
+    // ⚠️ 用 `std::size(slots)` 而非硬编码 4：砍掉 D3D11 后槽位是 3 个，
+    //    残留的 `i < 4` 会 `slots[3]` **越界读**（实测表现为三窗全不起来、日志只有一行 AABB）。
+    for (size_t i = 0; i < std::size(slots); ++i)
     {
         const std::string base_title = std::string("model_viewer [") + slots[i].title + "]";
         asg::WindowTraits traits;
@@ -380,7 +383,7 @@ int main(int argc, char* argv[])
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**，最后才取位置参数
     // （`positionals()` 的语义，见 `asg/config/command_line.h` 文件头）。
     asg::CommandLine command_line(&argc, argv);
-    // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本示例的既有口径）。
+    // `-m d3d12|gl|vk`（默认 Vulkan = 本示例的既有口径）。
     const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::Vulkan);
     // `--threads N`：worker 线程数（E.1b；默认 0 = 单线程现状，负值按 0）。

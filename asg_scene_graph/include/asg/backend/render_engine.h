@@ -49,9 +49,14 @@ class ASG_API RenderEngine
 {
 public:
     // 可选渲染后端。
+    //
+    // ⚠️ **`D3D11` 已于 2026-11-23 移除**（`backlog.md` 同日条）：
+    //   DG 的 D3D11 后端对 **structured buffer** 不支持动态 offset
+    //   （`ShaderVariableManagerD3D11.hpp:131` → `UNSUPPORTED`），是"per-draw 数据必须挤
+    //   256 B cbuffer 槽"这条约束的根源。移除后四端（D3D12 / Vulkan / OpenGL / WebGPU）
+    //   均支持 per-draw SSBO，`DrawItem` 可迁出 cbuffer。
     enum class Backend
     {
-        D3D11,
         D3D12,
         OpenGL,
         Vulkan,
