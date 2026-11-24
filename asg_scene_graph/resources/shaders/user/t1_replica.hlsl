@@ -30,5 +30,7 @@ float4 asg_material(AsgFragmentIn f)
     // MR = 贴图（G=roughness / B=metallic）× per-draw factor —— 与内置 PS（record.hlsl）同式。
     const float2 mr_tex = asg_sample_mr(f);
     const float2 mr = float2(f.mr.x * mr_tex.y, f.mr.y * mr_tex.x);
-    return float4(asg_pbr(albedo, f.normal_ws, f.world_pos, mr) + emissive, 1.0);
+    // v8：改用 `asg_pbr_full`（完整材质：specular / ior / clearcoat），与内置 PS 逐式一致。
+    return float4(asg_pbr_full(albedo, f.normal_ws, f.world_pos, mr,
+                               f.specular, f.ior, f.clearcoat) + emissive, 1.0);
 }

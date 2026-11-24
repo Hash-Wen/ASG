@@ -161,6 +161,9 @@ inline constexpr const char* k_t1_symbols[] = {
     "asg_sample_emissive", // ABI 函数：自发光贴图采样
     "asg_sample_mr",       // ABI 函数：MR 贴图采样（v5 G2 收尾；G=roughness / B=metallic）
     "asg_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
+    "asg_pbr_full",        // ABI 函数：**完整材质** PBR（v8：含 specular / ior / clearcoat；
+                           //   与内置 PS 逐式一致。参数须传 `f.specular` / `f.ior` / `f.clearcoat`
+                           //   —— 它们是运行时值，传常量会引入 FMA 差异）
     "asg_light",           // ABI 函数：**旧 Blinn-Phong 光照**（v5 G2 起内置已改 PBR，
                            //   本函数保留仅为不破 ABI core 冻结 D82，画面不再与内置一致）
 };

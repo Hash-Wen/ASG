@@ -31,6 +31,14 @@ struct AsgFragmentIn
     // ⚠️ **仅新增数据成员**：既有函数（asg_sample_* / asg_light）的签名与语义不变 ——
     //    ABI core 维持冻结（decisions.md D82），PBR 走**新增**的 asg_pbr()。
     float2 mr;
+    // v8 ②a（KHR_materials_specular + KHR_materials_ior）：电介质镜面强度/色相 + 折射率。
+    // v8 ②b（KHR_materials_clearcoat）：清漆层的强度与粗糙度。
+    // ⚠️ 同一模式（**仅新增数据成员**）：既有 `asg_pbr()` / `asg_light()` / `asg_sample_*()`
+    //    的签名与语义**一个字都不改** ⇒ D82 的"ABI core 冻结"不受影响。
+    //    完整材质（含 specular/ior/clearcoat）走**新增**的 `asg_pbr_full()`。
+    float4 specular;   // x = specularFactor, yzw = specularColorFactor（规范默认 (1,1,1,1)）
+    float  ior;        // 折射率（规范默认 1.5）
+    float2 clearcoat;  // x = clearcoatFactor, y = clearcoatRoughnessFactor（规范默认 0,0）
 };
 
 // ---------------------------------------------------------------------------
@@ -197,6 +205,99 @@ float3 asg_pbr(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr)
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
         shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
+    }
+    return shaded;
+}
+
+// v8（2026-11-24）：**完整材质** PBR —— 在 `asg_pbr` 之上接入
+//   `KHR_materials_specular` / `KHR_materials_ior` / `KHR_materials_clearcoat`。
+//
+// 与 `asg_pbr` 的关系：**并存，旧函数一个字不改**（D82 只允许"新增"，禁止改既有函数的签名/语义）。
+// 与内置 PS（`record.hlsl` 的 PS 区）**逐式一致** ⇒ 仍可用 `scene_diff --scene t1 / t1mr` 的 max=0 判定。
+//
+// ⚠️ **关键前提**：`specular` / `ior` / `clearcoat` 必须是**运行时值**（由包装源
+//    `asg_ps_modern.hlsl` 从 `AsgPSInput` 填入）。若传编译期常量，编译器会**单边常量折叠**
+//    ⇒ 与内置的 FMA 融合方式不同 ⇒ 阴影 PCF 的深度比较差 1ulp ⇒ 对拍出现 `max=5` 的散点
+//    （实测，见 `backlog.md` 2026-11-24 条）。
+float3 asg_pbr_full(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr,
+                    float4 specular, float ior, float2 clearcoat)
+{
+    const float3 nrm = normalize(normal_ws);
+    const float3 view_dir = normalize(g_view_pos.xyz - world_pos);
+
+    const float metallic = saturate(mr.x);
+    const float roughness = clamp(mr.y, 1e-3, 1.0);
+    const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
+    // v8 ②a：F0 由 ior + specular 推出（规范默认 ⇒ 0.04，与 `asg_pbr` 的默认路径逐位一致）。
+    const float3 f0 = asg_f0(albedo, metallic, ior, specular.yzw, specular.x);
+    const float3 diffuse_color = albedo * (1.0 - metallic);
+    const float alpha = roughness * roughness;
+    const float alpha2 = alpha * alpha;
+    const float k = alpha * 0.5;
+
+    float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz);
+
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i >= int(g_light_counts.x)) { break; }
+        const float3 light_dir = normalize(g_dir_light[i].xyz);
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
+        const float3 half_dir = normalize(light_dir + view_dir);
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        // v8 ②b：清漆层（`clearcoat.x == 0` ⇒ 该项数值恒 0，但**表达式保留** ⇒ 与内置同构）。
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, clearcoat.x, clearcoat.y))
+                  * n_dot_l * g_dir_color[i].rgb;
+    }
+    for (int i = 0; i < 8; ++i)
+    {
+        if (i >= int(g_light_counts.y)) { break; }
+        const float3 to_light = g_point_light[i].xyz - world_pos;
+        const float dist2 = max(dot(to_light, to_light),
+                                max(g_point_light[i].w * g_point_light[i].w, 1e-4));
+        const float3 light_dir = normalize(to_light);
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
+        const float3 half_dir = normalize(light_dir + view_dir);
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, clearcoat.x, clearcoat.y))
+                  * n_dot_l * g_point_color[i].rgb / dist2;
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        if (i >= int(g_light_counts.z)) { break; }
+        const float3 to_light = g_spot_light[i].xyz - world_pos;
+        const float dist2 = max(dot(to_light, to_light),
+                                max(g_spot_light[i].w * g_spot_light[i].w, 1e-4));
+        const float3 light_dir = normalize(to_light);
+        const float cos_inner = g_spot_dir[i].w;
+        const float cos_outer = g_spot_color[i].a;
+        const float cos_theta = dot(light_dir, -g_spot_dir[i].xyz);
+        const float cone = saturate((cos_theta - cos_outer) / max(cos_inner - cos_outer, 1e-4));
+        const float n_dot_l = max(dot(nrm, light_dir), 0.0);
+        const float3 half_dir = normalize(light_dir + view_dir);
+        const float n_dot_h = max(dot(nrm, half_dir), 0.0);
+        const float v_dot_h = max(dot(view_dir, half_dir), 0.0);
+        const float d_denom = n_dot_h * n_dot_h * (alpha2 - 1.0) + 1.0;
+        const float d = alpha2 / max(3.14159265 * d_denom * d_denom, 1e-6);
+        const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
+        const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
+        const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, clearcoat.x, clearcoat.y))
+                  * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
     return shaded;
 }

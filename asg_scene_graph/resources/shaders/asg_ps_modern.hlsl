@@ -23,6 +23,12 @@ float4 main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) : SV
     f.emissive  = ps_input.emissive;
     f.params    = ps_input.params;
     f.mr        = ps_input.mr;
+    // v8 ②a/②b：材质扩展参数（与内置 PS 同源 —— 由 VS 经 `AsgPSInput` 传来，都是运行时值）。
+    // ⚠️ 这三行是 `asg_pbr_full()` 与内置 PS「逐位一致」的前提：ABI 侧必须拿到**运行时值**
+    //    （而非编译期常量），否则编译器单边常量折叠 ⇒ FMA 差异 ⇒ `t1mr` 出现 max=5 的散点。
+    f.specular  = ps_input.specular;
+    f.ior       = ps_input.ior;
+    f.clearcoat = ps_input.clearcoat;
     // v6 批次 1（半透明 · MASK 档）：T1 的裁剪判据与内置 PS **同一定义**（glTF：主色贴图 .a ×
     // 主色系数 .a），由 asg 侧施加 —— 用户 shader 既不参与也无需感知（`asg_sample_base` 是 ABI
     // 白名单函数，见 shader_contract.md §4.1）。非 MASK ⇒ cutoff 0 ⇒ 永不触发。

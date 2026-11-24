@@ -176,6 +176,9 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float alpha = roughness * roughness;
     const float alpha2 = alpha * alpha;
     const float k = alpha * 0.5;
+    // v8 ②b：清漆层参数（per-draw **运行时值**；规范默认 0 ⇒ 该项数值为 0）。
+    const float cc_factor = ps_input.clearcoat.x;
+    const float cc_roughness = ps_input.clearcoat.y;
 
     const float occlusion_sample = g_occlusion_tex.Sample(g_occlusion_sampler, ps_input.uv).r;
     float3 shaded = asg_ibl_ambient(nrm, view_dir, f0, diffuse_color, roughness, n_dot_v, g_ambient.xyz)
@@ -194,7 +197,9 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_dir_color[i].rgb;
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                  * n_dot_l * g_dir_color[i].rgb;
     }
     for (int i = 0; i < 8; ++i)
     {
@@ -212,7 +217,9 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_point_color[i].rgb / dist2;
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                  * n_dot_l * g_point_color[i].rgb / dist2;
     }
     for (int i = 0; i < 4; ++i)
     {
@@ -234,7 +241,9 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-        shaded += (diffuse_color + spec) * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
+        shaded += (diffuse_color + spec
+                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                  * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
 
     const float out_alpha = (ps_input.alpha_params.z > 0.5)

@@ -22,6 +22,10 @@ struct AsgFragmentIn
     float4 params;
     // PBR 金属度/粗糙度（CPU 折入顶点属性 ATTRIB8；v5 G2）。仅新增数据成员，既有函数签名不变。
     float2 mr;
+    // v8 ②a/②b：specular / ior / clearcoat —— 同"仅新增数据成员"的模式（既有函数签名不变）。
+    float4 specular;   // x = specularFactor, yzw = specularColorFactor
+    float  ior;        // 折射率（规范默认 1.5）
+    float2 clearcoat;  // x = clearcoatFactor, y = clearcoatRoughnessFactor
     // ⚠️ ABI 内部成员（GL 端专有）：用户**不得**引用——校验器会拒绝用户源里出现 `asg_slices`
     //    （现代端没有这个成员，用户写了会在现代化端编译失败）。
     float3 asg_slices; // .x = 主色 array slice，.y = 自发光 array slice，.z = MR array slice
@@ -110,6 +114,14 @@ float3 asg_light(float3 normal_ws, float3 world_pos)
     }
     return g_ambient.xyz + g_directional.xyz * (lambert + spec);
 }
+
+// ⚠️ v8（2026-11-24）：`asg_pbr_full()`（含 specular / ior / clearcoat）目前**只在
+//    `asg_abi.hlsli` 实现** —— 因为 GL 的 T1 包装源（`asg_ps_gl.hlsl`）**当前未被启用**：
+//    T1 一律以 `Platform::modern` 加载（`modern_pipeline.cpp` 的加载点），
+//    `shader_loader.cpp` 的 `Platform::gl` 分支不生效。
+//    若将来启用 GL 包装源，**必须在此同步实现 `asg_pbr_full`**（签名与 `asg_abi.hlsli` 一致、
+//    三个光源循环同样带 `asg_clearcoat_spec`），否则编译会 fail loud。
+//    另外 `AsgFragmentIn` 的 specular / ior / clearcoat 字段已在本文件同步加好（供包装源填充）。
 
 // PBR 着色（v5 G2）：与内置 GL PS（record_ps_gl.hlsl）**逐式一致** → 逐位对拍判定。
 // 与现代化端 asg_pbr 逐字相同（差异只在"怎么取到纹理/slice"，光照数学与资源无关）。
