@@ -366,6 +366,14 @@ struct RenderEngine::Impl
             return false;
         }
 
+        // ⚠️ 该端 `MultithreadedResourceCreation` 为 DISABLED ⇒ **没有 deferred context**：
+        //    `--threads N` 在此端被忽略（并行录制降级为单线程）。显式告警，避免"以为开了多线程"。
+        if (requested_worker_threads > 0)
+        {
+            asg::warn("[webgpu] --threads {} ignored: DG's WebGPU backend has no deferred contexts "
+                      "(MultithreadedResourceCreation is DISABLED)",
+                      requested_worker_threads);
+        }
         EngineWebGPUCreateInfo engine_ci;
         engine_ci.NumDeferredContexts = 0;
         IDeviceContext* ctxs[1] = {nullptr};
