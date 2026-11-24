@@ -113,6 +113,9 @@ Texture2D    g_occlusion_tex;
 SamplerState g_occlusion_sampler;
 Texture2D    g_normal_tex;
 SamplerState g_normal_sampler;
+// v8 ②c：清漆层强度贴图（glTF `clearcoatTexture`，**R 通道**，线性数据；无贴图 ⇒ 白纹理）。
+Texture2D    g_clearcoat_tex;
+SamplerState g_clearcoat_sampler;
 
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。现代三端 `ddy` 与 HLSL 语义一致。
 #ifdef ASG_IS_GL
@@ -177,7 +180,8 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float alpha2 = alpha * alpha;
     const float k = alpha * 0.5;
     // v8 ②b：清漆层参数（per-draw **运行时值**；规范默认 0 ⇒ 该项数值为 0）。
-    const float cc_factor = ps_input.clearcoat.x;
+    // v8 ②c：清漆层强度 = factor × 贴图 R（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
+    const float cc_factor = ps_input.clearcoat.x * g_clearcoat_tex.Sample(g_clearcoat_sampler, ps_input.uv).r;
     const float cc_roughness = ps_input.clearcoat.y;
 
     const float occlusion_sample = g_occlusion_tex.Sample(g_occlusion_sampler, ps_input.uv).r;

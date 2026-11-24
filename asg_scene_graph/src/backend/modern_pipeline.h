@@ -179,6 +179,7 @@ public:
                                                    Diligent::ITextureView* mr_srv,
                                                    Diligent::ITextureView* occlusion_srv,
                                                    Diligent::ITextureView* normal_srv,
+                                                   Diligent::ITextureView* clearcoat_srv,
                                                    Diligent::ITextureView* ibl_irradiance_srv,
                                                    Diligent::ITextureView* ibl_prefiltered_srv,
                                                    Diligent::ITextureView* ibl_brdf_srv,
@@ -304,8 +305,10 @@ private:
     // ⚠️ **三张 IBL SRV 必须进键**（`backlog.md` 2026-10-22）：它们是**每帧传入**的指针，
     // 而 SRB 只在新建时 `Set` 一次 ⇒ 换环境图（`bake_if_changed` 重新烘焙出**新** SRV）之后，
     // 所有已建 SRB 仍绑**旧纹理** ⇒ 画面还是旧环境、且"替换 LUT 再对拍"这类实验默认失真。
+    // v8 ②c：末位新增 clearcoat SRV（per-material 纹理，必须进键，否则换贴图的材质会复用旧 SRB）。
     using MaterialKey = std::tuple<const void*, const void*, const void*, const void*, const void*,
-                                   const void*, const void*, const void*, const void*, const void*>;
+                                   const void*, const void*, const void*, const void*, const void*,
+                                   const void*>;
     std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
 
     // 上一次用的三张 IBL SRV（换环境 ⇒ `IblCache` 重新烘焙出**新**指针）。

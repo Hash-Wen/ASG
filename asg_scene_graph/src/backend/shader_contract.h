@@ -60,6 +60,12 @@ inline constexpr const char* k_occlusion_sampler = "g_occlusion_sampler";
 // ⚠️ 同 `k_occlusion_tex`：**不进 `validate_contract` 的 `required` 名单**（T2 用户 PS 可以不用它）。
 inline constexpr const char* k_normal_tex = "g_normal_tex";
 inline constexpr const char* k_normal_sampler = "g_normal_sampler";
+// v8 ②c（2026-11-24）：清漆层强度贴图（glTF `KHR_materials_clearcoat.clearcoatTexture`）。
+// 规范语义：取 **R 通道**；最终强度 = `clearcoatFactor × texture.r`（缺贴图 ⇒ 白纹理 ⇒ = factor）。
+// **线性数据**（非颜色）⇒ 与 MR / 遮蔽 / 法线同款：`ensure_srv_linear` / `find_srv_linear`。
+// ⚠️ 同 `k_occlusion_tex`：**不进 `validate_contract` 的 required 名单**（T2 源可以不用它）。
+inline constexpr const char* k_clearcoat_tex = "g_clearcoat_tex";
+inline constexpr const char* k_clearcoat_sampler = "g_clearcoat_sampler";
 
 // GL 端：Texture2DArray + immutable sampler（主色 array 名为 g_tex；自发光 array 复用
 // k_emissive_tex 同名，但类型为 Texture2DArray；MR / 遮蔽 / 法线 array 复用 k_mr_tex /
@@ -160,6 +166,7 @@ inline constexpr const char* k_t1_symbols[] = {
     "asg_sample_base",     // ABI 函数：主色贴图采样
     "asg_sample_emissive", // ABI 函数：自发光贴图采样
     "asg_sample_mr",       // ABI 函数：MR 贴图采样（v5 G2 收尾；G=roughness / B=metallic）
+    "asg_sample_clearcoat", // ABI 函数：清漆层强度贴图采样（v8 ②c；取 R 通道）
     "asg_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
     "asg_pbr_full",        // ABI 函数：**完整材质** PBR（v8：含 specular / ior / clearcoat；
                            //   与内置 PS 逐式一致。参数须传 `f.specular` / `f.ior` / `f.clearcoat`

@@ -109,6 +109,14 @@ inline const Image* normal_image(const Geometry& geometry)
     return geometry.material ? geometry.material->normal_image.get() : nullptr;
 }
 
+// 返回某几何的**清漆层强度**贴图（v8 ②c；glTF `clearcoatTexture`，**R 通道**）：
+// 无 material / 无贴图 → nullptr（消费方兜底白纹理 ⇒ 采样 .r = 1 ⇒ 强度 = factor）。
+// ⚠️ 线性数据（非颜色）⇒ 现代端 `ensure_srv_linear` / `find_srv_linear`。
+inline const Image* clearcoat_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->clearcoat_image.get() : nullptr;
+}
+
 // 返回某几何的**有效法线强度**（v6 批次 3 步 2，对齐 glTF `normalTexture.scale`，规范默认 1.0）：
 //   = (material 存在 且 **有**法线贴图) ? `normal_scale` : **0.0f**
 //

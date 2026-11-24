@@ -460,6 +460,11 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_sampler,
          Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        // v8 ②c：清漆层强度贴图（**线性** + per-material 采样器，与 MR / 遮蔽 / 法线同款）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_clearcoat_tex,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_clearcoat_sampler,
+         Diligent::SHADER_RESOURCE_VARIABLE_TYPE_MUTABLE},
         // v5 G3：IBL 三张全局图（+ 各自采样器）。语义上是帧粒度、整帧不变，但**仍走 MUTABLE**：
         // 绑定路径与其它纹理完全一致（同一个 per-material SRB、同一套 Set），差异只是
         // "每个材质 SRB 绑的是同样的指针"——代价是每材质 6 次 Set，可忽略。
@@ -524,6 +529,8 @@ Diligent::RefCntAutoPtr<Diligent::IPipelineState> ModernPipeline::create_pso(Dil
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_mr_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_occlusion_tex, immutable_desc},
         {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex, immutable_desc},
+        // v8 ②c：清漆层强度贴图（GL 忽略运行期采样器 ⇒ 必须挂在这里）。
+        {Diligent::SHADER_TYPE_PIXEL, shader_contract::k_clearcoat_tex, immutable_desc},
         // IBL 三张也必须挂：GL 忽略运行期采样器 ⇒ 否则环境采样不受控（天空/反射异常）。
         // ⚠️ **寻址必须是 CLAMP**（不能用材质那份 WRAP）：三端的 IBL 采样器是
         // `pipeline_->sampler(nullptr)` = `default_sampler_desc()` = **clamp**
@@ -949,6 +956,7 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
                                                               Diligent::ITextureView* mr_srv,
                                                               Diligent::ITextureView* occlusion_srv,
                                                               Diligent::ITextureView* normal_srv,
+                                                              Diligent::ITextureView* clearcoat_srv,
                                                               Diligent::ITextureView* ibl_irradiance_srv,
                                                               Diligent::ITextureView* ibl_prefiltered_srv,
                                                               Diligent::ITextureView* ibl_brdf_srv,
@@ -956,7 +964,8 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
                                                               Diligent::ISampler* ibl_sampler, Pass pass)
 {
     if (pso == nullptr || path_index >= num_srbs_ || base_srv == nullptr || emissive_srv == nullptr ||
-        mr_srv == nullptr || occlusion_srv == nullptr || normal_srv == nullptr || sampler == nullptr)
+        mr_srv == nullptr || occlusion_srv == nullptr || normal_srv == nullptr ||
+        clearcoat_srv == nullptr || sampler == nullptr)
     {
         return nullptr;
     }
@@ -976,9 +985,9 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
     }
 
     // key 含三张 IBL SRV（纵深防御：即使缓存未及时清空，也不会复用旧环境的 SRB）。
-    const MaterialKey key{pso,          base_srv,     emissive_srv, mr_srv,
-                          occlusion_srv, normal_srv,   sampler,      ibl_irradiance_srv,
-                          ibl_prefiltered_srv, ibl_brdf_srv};
+    const MaterialKey key{pso,           base_srv,         emissive_srv,       mr_srv,
+                          occlusion_srv, normal_srv,       clearcoat_srv,      sampler,
+                          ibl_irradiance_srv, ibl_prefiltered_srv, ibl_brdf_srv};
     // 录制期（worker 线程）只查缓存，不插入 —— 缓存写入集中在主线程预热阶段（见 ModernPath）。
     auto cached = material_srbs_.find(key);
     if (cached == material_srbs_.end())
@@ -1080,6 +1089,11 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_tex);
         auto* normal_sampler_var =
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_normal_sampler);
+        // v8 ②c：清漆层强度贴图（同 per-material 纹理，**容忍缺失**）。
+        auto* clearcoat_tex_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_clearcoat_tex);
+        auto* clearcoat_sampler_var =
+            srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_clearcoat_sampler);
         // v5 G3：IBL 三张全局图 + 各自采样器（同样**容忍缺失**：T2 用户 PS 不声明它们）。
         auto* ibl_irradiance_var =
             srb->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, shader_contract::k_ibl_irradiance);
@@ -1160,6 +1174,15 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         if (normal_sampler_var != nullptr)
         {
             normal_sampler_var->Set(sampler);
+        }
+        // v8 ②c：清漆层强度贴图 + 采样器（同 per-material，与 base / emissive / MR / 遮蔽 / 法线同款）。
+        if (clearcoat_tex_var != nullptr)
+        {
+            clearcoat_tex_var->Set(clearcoat_srv);
+        }
+        if (clearcoat_sampler_var != nullptr)
+        {
+            clearcoat_sampler_var->Set(sampler);
         }
         // v5 G3：IBL 三张全局图 + 采样器（三个采样器变量绑**同一个** ibl_sampler 对象——同一
         // clamp/linear desc，无需 3 个实例）。整帧不变，故 SRB 建好即长期有效。

@@ -50,6 +50,9 @@ Texture2D    g_emissive_tex;
 // v5 G2 收尾：MR 贴图（线性数据）——G = roughness，B = metallic。
 Texture2D    g_mr_tex;
 SamplerState g_mr_sampler;
+// v8 ②c：清漆层强度贴图（glTF `clearcoatTexture`，**R 通道**，线性数据；无贴图 ⇒ 白纹理）。
+Texture2D    g_clearcoat_tex;
+SamplerState g_clearcoat_sampler;
 SamplerState g_emissive_sampler;
 
 cbuffer LightParams
@@ -101,6 +104,14 @@ float4 asg_sample_emissive(AsgFragmentIn f)
 float2 asg_sample_mr(AsgFragmentIn f)
 {
     return g_mr_tex.Sample(g_mr_sampler, f.uv).gb;
+}
+
+// 清漆层强度贴图采样（v8 ②c）：返回 **R 通道**（glTF `KHR_materials_clearcoat.clearcoatTexture`）。
+// ⚠️ 与 `asg_sample_mr` 同款：返回的是**贴图值**，须与 per-draw factor 相乘才是最终强度 ——
+//    内置 PS（record.hlsl）同式；`user/t1_replica.hlsl` 按此复刻，故两者保持逐位一致。
+float asg_sample_clearcoat(AsgFragmentIn f)
+{
+    return g_clearcoat_tex.Sample(g_clearcoat_sampler, f.uv).r;
 }
 
 // 光照（**旧 Blinn-Phong 模型**；g_dir 为"表面→光源"）。
