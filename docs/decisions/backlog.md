@@ -1795,6 +1795,29 @@ v8 主线② 的材质着色层需要：
 | **B. 接 WebGPU** | ① 在 `DiligentEngine/BUILD` 补 `cmake --install`（拿到 181.8 MB 真库；Dawn 的 `dawn_native.lib`/`dawn_proc.lib` 需手工拷，`DAWN_ENABLE_INSTALL=OFF`）② asg 链接 `GraphicsEngineWebGPU_64<d\|r>.lib` + Dawn 两库 ③ `render_engine.cpp` 加 `Backend::WebGPU` + `GetEngineFactoryWebGPU()` ④ 命令行加 `webgpu` | `model_viewer -m webgpu` 出画面（设备/PSO/shader 转译/IBL 烘焙全链路） |
 | **C. per-draw 转 SSBO** | `DrawItem` 从 cbuffer 槽迁到 `StructuredBuffer<DrawItem>`，每 draw 用 `SetBufferOffset`（四端均支持）或 `FirstInstanceLocation` | `scene_diff` 四端全绿；`DrawItem` 加字段不再受 256 B 限制 |
 
+---
+
+## 2026-11-24：**中文路径加载失败（命令行 argv 编码）—— 已知未修**
+
+**现象**：`model_viewer --env <hdr> "D:\...\08_通用数据\瞪羚谷精模\dlg.gltf"` 加载失败，
+日志里的路径已损坏成 `08_通觾式驖湹蓙绻堯珓dlg.gltf`。
+
+**根因**：`main(int argc, char** argv)` 拿到的是**系统 ANSI 编码**（中文 Windows = GBK/CP936），
+而项目内部按 **UTF-8** 解释 `Path` ⇒ 路径在进入文件系统**之前**就已损坏。
+
+⚠️ **文件 IO 本身没问题**，不要把责任归到磁盘层：
+`gltf_read.cpp:198` 已用 `std::filesystem::path(path.native())`、
+`file_system.cpp:271` 已用 `_wfopen_s`（宽字符）—— 只要路径字符串是对的，中文完全能读。
+
+**验证（已实测）**：同一文件经纯 ASCII 路径（目录联结 `D:\tmp_dlg\dlg.gltf`）可正常加载
+（模型 AABB、HDR 加载、IBL 烘焙全部正常）。
+
+**修法（未实施，约 30 分钟）**：抽 `asg/config/argv_utf8.h` —— Windows 下用
+`GetCommandLineW` + `CommandLineToArgvW` 取宽字符 argv 并转 UTF-8，其他平台透传；
+每个 `main` 一行调用。影响面：4 个示例 + 若干 verification 程序。
+
+**临时绕过**：把资产放到纯 ASCII 路径下（**不要**在 C 盘建目录联结/符号链接）。
+
 ### 已知风险
 
 - **WebGPU 的能力缺口**（读 DG 源码 `EngineFactoryWebGPU.cpp:360-408` 确认）：
