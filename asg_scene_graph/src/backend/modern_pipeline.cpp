@@ -365,26 +365,10 @@ namespace
 // 以前靠 `Platform::gl` 的加载路径注入，现在 GL 也走现代 shader ⇒ 改用显式宏。
 void apply_gl_macros(Diligent::ShaderCreateInfo& ci, bool is_gl)
 {
-    // 组合预置（不用单份 static 数组 + 运行时拼接：`-q` 四端下同一进程会以不同的 `is_gl` 反复调用，
-    // 而 `ci.Macros` 持有的是**指针**，拼接缓冲被后续调用覆写会让先建的 shader 拿到错的宏）。
-    static const bool cc_on = std::getenv("ASG_CLEARCOAT_ALL") != nullptr;
-    static const Diligent::ShaderMacro k_gl_cc[2] = {{"ASG_IS_GL", "1"}, {"ASG_CLEARCOAT_ON", "1"}};
-    static const Diligent::ShaderMacro k_gl[1] = {{"ASG_IS_GL", "1"}};
-    static const Diligent::ShaderMacro k_cc[1] = {{"ASG_CLEARCOAT_ON", "1"}};
-
-    if (is_gl && cc_on)
+    if (is_gl)
     {
-        ci.Macros = Diligent::ShaderMacroArray{k_gl_cc, 2};
-    }
-    else if (is_gl)
-    {
-        ci.Macros = Diligent::ShaderMacroArray{k_gl, 1};
-    }
-    else if (cc_on)
-    {
-        // v8 ②b 诊断：`ASG_CLEARCOAT_ALL=1` 时启用清漆层着色（**默认不定义** ⇒ 编译出的 PS
-        // 与现在逐字相同 ⇒ `t1` / `t1mr` 的 max=0 门禁不受影响）。
-        ci.Macros = Diligent::ShaderMacroArray{k_cc, 1};
+        static const Diligent::ShaderMacro k_gl_macro{"ASG_IS_GL", "1"};
+        ci.Macros = Diligent::ShaderMacroArray{&k_gl_macro, 1};
     }
 }
 } // namespace

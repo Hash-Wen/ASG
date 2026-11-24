@@ -227,9 +227,6 @@ inline constexpr std::uint32_t k_draw_item_slot_capacity =
 // （GL：TextureBank::resolve_slice；现代端：F.2a 同样来自 TextureBank）。
 inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
 {
-    // 诊断开关（同 ASG_NO_SKIN / ASG_NO_MORPH 的套路）：强制所有材质走 unlit，供 A/B 判据用。
-    static const bool unlit_all = std::getenv("ASG_UNLIT_ALL") != nullptr;
-    static const bool sheen_all = std::getenv("ASG_SHEEN_ALL") != nullptr;
     // ⚠️ 材质相关的尾字段必须**在两条分支之前复位**：`DrawItemData` 实例会在多次 draw 之间复用，
     // 只在"有材质"分支里赋值 ⇒ 没有材质的几何会**串用上一个 draw 的值**（实测：`t1mr` 出现
     // 2.9% 的局部亮斑，max=144 —— sheen 颜色被上一帧的垃圾值带过来了）。
@@ -243,17 +240,6 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     // v8 ②b：清漆层规范默认 0 ⇒ 无清漆（与"未声明该扩展"同语义）。
     out.clearcoat_factor = 0.0f;
     out.clearcoat_roughness = 0.0f;
-    static const bool dump_sheen = std::getenv("ASG_DUMP_SHEEN") != nullptr;
-    if (dump_sheen && item.geometry != nullptr && item.geometry->material != nullptr)
-    {
-        const asg::Material& m = *item.geometry->material;
-        std::fprintf(stderr, "[sheen] color=(%.3f,%.3f,%.3f) rough=%.3f unlit=%d\n",
-                     static_cast<double>(m.sheen_color_factor.x),
-                     static_cast<double>(m.sheen_color_factor.y),
-                     static_cast<double>(m.sheen_color_factor.z),
-                     static_cast<double>(m.sheen_roughness_factor),
-                     m.unlit ? 1 : 0);
-    }
     out.world = item.world;
     // 法线矩阵与 GL 侧 geometry_cache 同式（mat3 逆转置）→ 两轨数值一致，避免对拍出现
     // 与实现无关的精度差。存进 mat4 的前 3 列（第 4 列留 0），shader 取 (float3x3) 使用。
@@ -295,17 +281,8 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
             out.clearcoat_factor = item.geometry->material->clearcoat_factor;
             out.clearcoat_roughness = item.geometry->material->clearcoat_roughness_factor;
         }
-        if (sheen_all)
-        {
-            out.sheen_color = asg::vec3{1.0f, 0.8f, 0.6f};
-            out.sheen_roughness = 0.3f;
-        }
         // v7 M3：KHR_materials_unlit 接进着色（数据层自 R4a 起读写已通）。
         out.unlit = (item.geometry->material != nullptr && item.geometry->material->unlit) ? 1.0f : 0.0f;
-        if (unlit_all)
-        {
-            out.unlit = 1.0f;
-        }
     }
     else
     {
@@ -323,19 +300,6 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.normal_scale = 0.0f;       // 无材质 ⇒ 无主色贴图也无它（与 effective_normal_scale 同一口径）
     }
 
-    // 诊断开关（同 `ASG_UNLIT_ALL` / `ASG_SHEEN_ALL` 的套路）：强制 ior，用于验证 v8 ②a 的
-    // F0 通路**真的生效**（否则"公式改了但永远走默认值"是看不见的）。
-    //   ASG_IOR_ALL=2  ⇒ 电介质 F0 从 0.04 变 ((2-1)/(2+1))² ≈ 0.111 ⇒ 镜面明显变亮。
-    if (std::getenv("ASG_IOR_ALL") != nullptr)
-    {
-        out.ior = 2.0f;
-    }
-    // v8 ②b 诊断：强制清漆层（配合 PS 侧的 `#ifdef ASG_CLEARCOAT_ON`，两者由同一个环境变量驱动）。
-    if (std::getenv("ASG_CLEARCOAT_ALL") != nullptr)
-    {
-        out.clearcoat_factor = 1.0f;
-        out.clearcoat_roughness = 0.02f;
-    }
 }
 
 } // namespace backend

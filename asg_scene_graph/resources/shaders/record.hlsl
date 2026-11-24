@@ -355,13 +355,6 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
     const float alpha = roughness * roughness;
     const float alpha2 = alpha * alpha;
     const float k = alpha * 0.5;
-#ifdef ASG_CLEARCOAT_ON
-    // v8 ②b **诊断开关**：`ASG_CLEARCOAT_ALL=1` 时才编译进来（默认关闭 ⇒ 代码与之前逐字相同
-    // ⇒ `t1`/`t1mr` 的 max=0 不受影响）。原因见 `asg_material.hlsli::asg_clearcoat_spec` 与
-    // `backlog.md`：把运行时值引入光源循环会改变 FMA 融合，光靠 ABI 占位救不回来。
-    const float cc_factor = ps_input.clearcoat.x;
-    const float cc_roughness = ps_input.clearcoat.y;
-#endif
 
     // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo` —— 常量意味着
     // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 asg_ibl.hlsli）。
@@ -405,13 +398,7 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-#ifdef ASG_CLEARCOAT_ON
-        shaded += (diffuse_color + spec + sheen_term
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
-                  * n_dot_l * g_dir_color[i].rgb * shadow_factor;
-#else
         shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_dir_color[i].rgb * shadow_factor;
-#endif
     }
     // 点光：衰减 1/max(d², radius²)（约定见 light_array.h）。
     for (int i = 0; i < 8; ++i)
@@ -430,13 +417,7 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-#ifdef ASG_CLEARCOAT_ON
-        shaded += (diffuse_color + spec + sheen_term
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
-                  * n_dot_l * g_point_color[i].rgb / dist2 * shadow_factor;
-#else
         shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_point_color[i].rgb / dist2 * shadow_factor;
-#endif
     }
     // 聚光：点光衰减 × 锥形衰减（cosθ 在 cos(outer)→cos(inner) 间线性过渡后平方）。
     for (int i = 0; i < 4; ++i)
@@ -459,14 +440,8 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
-#ifdef ASG_CLEARCOAT_ON
-        shaded += (diffuse_color + spec + sheen_term
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
-                  * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2 * shadow_factor;
-#else
         shaded += (diffuse_color + spec + sheen_term) * n_dot_l * g_spot_color[i].rgb * (cone * cone)
               / dist2 * shadow_factor;
-#endif
     }
     // 自发光是加项（不参与光照，与 glTF emissive 语义一致）。
     // v6 批次 1 步骤 2（BLEND 档）：**仅** `alphaMode = BLEND`（z = 1）时输出真 alpha
