@@ -7,7 +7,7 @@
 //              |backface|backfacebase] ← v6 V6.6 剔除判别（开放面片 A/B，配 --expect-replica differ）
 //              |instanced|instancedbase] ← v6 V6.5 步 2 实例化（实例化档 vs 展开档，逐位对拍）
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
-//              [--backends vk,d3d12,d3d11,gl] [--threads N] [--msaa N] [--require-cross-over PCT]
+//              [--backends vk,d3d12,gl[,webgpu]] [--threads N] [--msaa N] [--require-cross-over PCT]
 //              [--modern-tol N] [--gl-tol N]
 //              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
 //              [--expect-draws N] ← §7-1 结构判据：主视图**本帧提交的 draw 调用数**必须 = N
@@ -55,7 +55,7 @@
 //
 // `--repeat N`：重复渲染同一帧（只保留最后一帧对拍），配合 ASG_BENCH=1 量测每帧 CPU 提交耗时。
 // ⚠️ Vulkan **离屏**下重复帧不触发帧完成回收，DG 动态堆（默认 8MB）会累积耗尽 → 该模式下
-//    请用 D3D12/D3D11 量吞吐（或减小 N）。
+//    请用 D3D12 量吞吐（或减小 N）。
 //
 // 退出码：0 = 全部通过；1 = 渲染失败或对拍超限。
 //
@@ -134,7 +134,10 @@ struct Options
     int width = 1280;
     int height = 720;
     std::string out_dir = ".ai_scratch/scene_diff";
-    std::vector<Backend> backends{Backend::Vulkan, Backend::D3D12, Backend::D3D11, Backend::OpenGL};
+    // 默认三端（2026-11-24）：D3D11 已移除（`backlog.md` 2026-11-23）。
+    // WebGPU **不进默认**（它与 D3D12 同源：Dawn→D3D12，对拍信息增量小且慢），
+    // 需要时显式 `--backends vk,d3d12,gl,webgpu`。
+    std::vector<Backend> backends{Backend::Vulkan, Backend::D3D12, Backend::OpenGL};
     int worker_threads = 0;
     // v6 V6.4（MSAA）：离屏靶采样数（1 = 关闭，默认）。只支持 1 / 4 两档；后端不支持时引擎
     // 自行回落并告警，落盘/比较照常 —— 但脚本侧要断言"确实 4×"时请读 `engine.sample_count()`。
@@ -243,10 +246,10 @@ const char* backend_tag(Backend backend)
 {
     switch (backend)
     {
-        case Backend::D3D11: return "d3d11";
         case Backend::D3D12: return "d3d12";
         case Backend::OpenGL: return "gl";
         case Backend::Vulkan: return "vk";
+        case Backend::WebGPU: return "webgpu";
     }
     return "?";
 }
@@ -290,7 +293,7 @@ bool parse_backends(const char* value, std::vector<Backend>& out)
             Backend backend{};
             if (!parse_backend_name(item, backend))
             {
-                asg::error("[scene_diff] unknown backend '{}' (expect vk/d3d12/d3d11/gl)", item);
+                asg::error("[scene_diff] unknown backend '{}' (expect vk/d3d12/gl/webgpu)", item);
                 return false;
             }
             out.push_back(backend);
@@ -1505,7 +1508,7 @@ SceneSetup build_bins(float aspect, bool swap_mid)
 // 场景 ④/⑥：自定义着色程序（v4 F.4b-2 的 T2a / F.4b 的 T2b）——材质挂指定用户 shader 文件。
 // 分轨由**文件自身**决定：含 `#pragma vertex` = T2b（用户 VS + 用户 PS），否则 T2a（内置 VS + 用户 PS）。
 // ⚠️ GL 端**不支持**自定义 shader（会告警并回退内置）→ 该场景请在
-//    `--backends vk,d3d12,d3d11` 下判定（验证现代三端一致）；含 GL 跑时差异属预期。
+//    `--backends vk,d3d12` 下判定（验证现代两端一致）；含 GL 跑时差异属预期。
 SceneSetup build_custom(const char* shader, float aspect,
                         const asg::vec4& shader_params = asg::vec4{1.0f, 1.0f, 1.0f, 1.0f})
 {
@@ -1926,7 +1929,7 @@ bool build_scene_setup(const Options& opts, SceneSetup& out)
     }
     if (opts.scene == "custom")
     {
-        // 自定义 PS（T2a）；GL 端不支持 → 建议 --backends vk,d3d12,d3d11。
+        // 自定义 PS（T2a）；GL 端不支持 → 建议 --backends vk,d3d12。
         // `--shader` 可覆盖材质 shader（试任意用户 shader；也用于校验器的负例验证）。
         const std::string shader =
             opts.shader_override.empty() ? std::string("user/example_ps.hlsl") : opts.shader_override;
@@ -3049,10 +3052,12 @@ int main(int argc, char* argv[])
     }
     else
     {
-        // 阶段 ①：现代三端同源档（D3D12 / D3D11 vs VK，共享同一提交路径）。
+        // 阶段 ①：现代同源档（D3D12 vs VK，共享同一提交路径）。
+        // D3D11 已移除（2026-11-23）；WebGPU 暂不进本档 —— 它经 Dawn 转译到 D3D12，
+        // WGSL/Tint 的精度与 binding 布局差异未知，贸然按 max ≤ 3 的严格档判会引入假红。
         for (const auto& item : rendered)
         {
-            if (item.backend == Backend::D3D11 || item.backend == Backend::D3D12)
+            if (item.backend == Backend::D3D12)
             {
                 const DiffStats stats = diff_images(*reference, *item.image, opts.modern_tol);
                 // 同源档：超限占比必须为 0（逐像素严格）。
