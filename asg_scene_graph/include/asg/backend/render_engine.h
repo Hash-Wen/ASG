@@ -55,11 +55,17 @@ public:
     //   （`ShaderVariableManagerD3D11.hpp:131` → `UNSUPPORTED`），是"per-draw 数据必须挤
     //   256 B cbuffer 槽"这条约束的根源。移除后四端（D3D12 / Vulkan / OpenGL / WebGPU）
     //   均支持 per-draw SSBO，`DrawItem` 可迁出 cbuffer。
+    // v8（2026-11-23）：新增 **`WebGPU`**（DG 的 WebGPU 后端，Windows 上走 Dawn→D3D12）。
+    // 它能补上 D3D11 移除后的"多后端"叙事，并提供浏览器（Emscripten）/ macOS（Dawn→Metal）出口。
+    // ⚠️ 能力缺口（DG `EngineFactoryWebGPU.cpp:360-408`）：`BindlessResources` /
+    // `ShaderResourceRuntimeArrays` / **`MultithreadedResourceCreation`** 均 DISABLED
+    // ⇒ worker 并行录制不可用（`NumDeferredContexts` 保守传 0），资源须主线程建。
     enum class Backend
     {
         D3D12,
         OpenGL,
         Vulkan,
+        WebGPU,
     };
 
     // 创建指定后端的引擎实例，默认 Vulkan。

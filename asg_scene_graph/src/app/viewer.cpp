@@ -29,6 +29,7 @@ const char* backend_name(RenderEngine::Backend backend)
         case RenderEngine::Backend::D3D12: return "D3D12";
         case RenderEngine::Backend::OpenGL: return "OpenGL";
         case RenderEngine::Backend::Vulkan: return "Vulkan";
+        case RenderEngine::Backend::WebGPU: return "WebGPU";
     }
     return "Unknown";
 }

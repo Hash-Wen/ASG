@@ -383,7 +383,7 @@ int main(int argc, char* argv[])
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**，最后才取位置参数
     // （`positionals()` 的语义，见 `asg/config/command_line.h` 文件头）。
     asg::CommandLine command_line(&argc, argv);
-    // `-m d3d12|gl|vk`（默认 Vulkan = 本示例的既有口径）。
+    // `-m d3d12|gl|vk|webgpu`（默认 Vulkan = 本示例的既有口径）。
     const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::Vulkan);
     // `--threads N`：worker 线程数（E.1b；默认 0 = 单线程现状，负值按 0）。

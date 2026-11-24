@@ -1803,7 +1803,25 @@ v8 主线② 的材质着色层需要：
 - **Dawn 体积**：Release 28.5 MB / Debug 255.9 MB 静态库，链接时间与 asg.dll 体积会显著增加。
 - **DG 的 WebGPU 后端为实验性**：GL 那串坑（`GetDimensions` / NDC y / float mip）可能重演，需按 `gl_backend.md` 的同类经验逐项验证。
 
-**状态**：A 待开工；B、C 未开始。
+**状态**：A **已完成**（`600fe8e`）；B **已完成**（Release 实跑通过）；C 未开始。
+
+### B 的实施记录（2026-11-24）
+
+| 项 | 结果 |
+|---|---|
+| DG 的 WebGPU 库 | `Diligent-GraphicsEngineWebGPU-static.lib` **181.8 MB**（在 `BUILD/` 里编译；`INSTALL/` 里的 install 产物是 **2 KB 空壳** ⇒ 手工拷入） |
+| Dawn / Tint | `dawn_native` 28.5 MB + `dawn_proc` + **66 个 `tint_*` 细粒度库**（Dawn 不把 Tint 并进 monolithic）；`DAWN_ENABLE_INSTALL=OFF` ⇒ 全部手工拷 |
+| abseil | Dawn 依赖 **39 个 `absl_*.lib`** ⇒ 一并手工拷（与 2026-11-09 源码化被卡住的是同一套依赖） |
+| asg 链接 | `file(GLOB)` 批量挂 **105 个库**（66 Tint + 39 absl），路径经 `DILIGENT_LIB_DIR`（含 `$<CONFIG>`）解析；MSVC linker 对静态库顺序不敏感 |
+| 代码 | `Backend::WebGPU` + `create_webgpu()`（`NumDeferredContexts = 0`；`CreateSwapChainWebGPU` 无 `FullScreenModeDesc` 参数）+ `backend_from_name("webgpu")` |
+| 实跑 | `model_viewer -m webgpu`：设备 ✅ / 阴影 ✅ / **IBL 烘焙 9 mips 162.6 ms** ✅ / 画面与三端一致 ✅（fps 240） |
+
+**遗留**：
+- **Debug 库待补**（当前只做了 Release 的 105 个库；Debug 构建会链接失败）—— 已在后台编译 `Diligent-GraphicsEngineWebGPU-static`（Debug）
+- `asg_verification` 的 133 处 `d3d11` 引用未清（与 C 一并处理）
+- `Dawn: Old OnSubmittedWorkDone APIs are deprecated` 是 Dawn 自身警告，无害
+- `generic_osgb` 跟 `GIT_TAG master` ⇒ 上游 `570c1e3`（11-13）改了源码结构，Release 首次编报
+  `C1083 GenericInputStream.h`；已在 `asg_data_bridge/CMakeLists.txt` 给该 target 补 `core/` include 路径
 - **✅ 收口（2026-09-15 同日）**：本判据的**校准正例**（female02 那块头发 blob，`maxblob` 1417~4341）被证明是
   **真 bug 的产物**（GL 采样器丢失寻址模式 → `troubleshooting/gl_backend.md` §8.16），修后 female02
   `maxblob → 0` ⇒ 判据**失去正例**（只剩回归保护：退化成恒真也无人报警）。⇒ 补**已知答案正例**：

@@ -33,6 +33,16 @@ FetchContent_Declare(generic_osgb_v2
 )
 FetchContent_MakeAvailable(generic_osgb_v2)
 
+# ⚠️ **2026-11-24 补**：上游 master（commit `570c1e3`，2026-11-13）里
+# `core/GenericReserializer.h` 用 `#include "GenericInputStream.h"`，而该头**就在 core/ 同目录**。
+# 但本工程的增量构建会报 `C1083: 无法打开包括文件 "GenericInputStream.h"`（Debug 早先能编、
+# Release 首次编失败）—— 属于上游 CMake 的 include 路径与源码结构不同步。
+# 这里显式把 `core/` 加进该 target 的搜索路径，与源码结构对齐（不改上游文件）。
+if(TARGET osgVerseGenericReserializer AND DEFINED generic_osgb_v2_SOURCE_DIR)
+    target_include_directories(osgVerseGenericReserializer PRIVATE
+        "${generic_osgb_v2_SOURCE_DIR}/core")
+endif()
+
 add_library(asg_data_bridge SHARED
     src/model.cpp
     src/osgb.cpp

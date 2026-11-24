@@ -8,6 +8,7 @@
 //   viewer -m d3d12
 //   viewer -m gl
 //   viewer -m vk
+//   viewer -m webgpu       # v8：DG 的 WebGPU 后端（Windows 上 Dawn→D3D12）
 //
 // MSAA（v6 V6.4，默认关闭）：
 //   viewer -m d3d12 --msaa 4  # 4× 多采样（窗口路径：引擎自建多采样靶 + resolve 回后备缓冲）
@@ -141,7 +142,7 @@ int main(int argc, char* argv[])
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**，最后才取位置参数
     // （`positionals()` 的语义，见 `asg/config/command_line.h` 文件头）。
     asg::CommandLine command_line(&argc, argv);
-    // `-m d3d12|gl|vk`（默认 OpenGL = 本示例的既有口径）。
+    // `-m d3d12|gl|vk|webgpu`（默认 OpenGL = 本示例的既有口径）。
     const auto backend = asg::backend_from_name(command_line.value("gl", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::OpenGL);
     const std::int64_t msaa_value = command_line.value(1, {"--msaa"});

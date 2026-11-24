@@ -26,6 +26,7 @@
 #include "Graphics/GraphicsEngine/interface/Texture.h"
 #include "Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
 #include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
+#include "Graphics/GraphicsEngineWebGPU/interface/EngineFactoryWebGPU.h"
 #include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
 #include "Platforms/interface/NativeWindow.h"
 #include "Primitives/interface/DebugOutput.h"
@@ -350,6 +351,48 @@ struct RenderEngine::Impl
         return swap_chain != nullptr;
     }
 
+    // 创建 WebGPU 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
+    //
+    // ⚠️ 与另外三端的差异：
+    //   ① **不支持 deferred context**（DG 的 WebGPU 后端 `MultithreadedResourceCreation` 与
+    //      `ShaderResourceRuntimeArrays` 均 DISABLED）⇒ `NumDeferredContexts` 固定 0，
+    //      worker 并行录制降级为单线程（`requested_worker_threads` 在此端被忽略）；
+    //   ② `CreateSwapChainWebGPU` 没有 `FullScreenModeDesc` 参数（D3D12 / VK 有）。
+    bool create_webgpu(void* window_handle, int width, int height, bool create_swap_chain = true)
+    {
+        auto* factory = GetEngineFactoryWebGPU();
+        if (factory == nullptr)
+        {
+            return false;
+        }
+
+        EngineWebGPUCreateInfo engine_ci;
+        engine_ci.NumDeferredContexts = 0;
+        IDeviceContext* ctxs[1] = {nullptr};
+        factory->CreateDeviceAndContextsWebGPU(engine_ci, &device, ctxs);
+        if (!device || !ctxs[0])
+        {
+            return false;
+        }
+        context = ctxs[0];
+        deferred_contexts.clear();
+
+        if (!create_swap_chain)
+        {
+            return true; // 离屏模式：只需设备/上下文，渲染目标由 initialize_offscreen 创建
+        }
+
+        SwapChainDesc sc_desc;
+        sc_desc.Width = static_cast<Uint32>(width);
+        sc_desc.Height = static_cast<Uint32>(height);
+        // sRGB 交换链表面：与四端显示路径对齐（见 D3D12 同处注释）。
+        sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
+
+        NativeWindow native_window{window_handle};
+        factory->CreateSwapChainWebGPU(device, context, sc_desc, native_window, &swap_chain);
+        return swap_chain != nullptr;
+    }
+
     // 创建 Vulkan 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
     bool create_vulkan(void* window_handle, int width, int height, bool create_swap_chain = true)
     {
@@ -608,6 +651,7 @@ struct RenderEngine::Impl
             case Backend::D3D12: dg_context.backend_name = "D3D12"; break;
             case Backend::OpenGL: dg_context.backend_name = "OpenGL"; break;
             case Backend::Vulkan: dg_context.backend_name = "Vulkan"; break;
+            case Backend::WebGPU: dg_context.backend_name = "WebGPU"; break;
         }
         dg_context.target_desc = target_desc;
         // v4 F.2 分叉判定依据：DG GL 后端不按 draw 重放 per-draw 状态（gl_backend.md §8.5）。
@@ -675,6 +719,10 @@ std::optional<RenderEngine::Backend> backend_from_name(std::string_view name)
     if (name == "d3d12")
     {
         return RenderEngine::Backend::D3D12;
+    }
+    if (name == "webgpu")
+    {
+        return RenderEngine::Backend::WebGPU;
     }
     if (name == "gl" || name == "opengl")
     {
@@ -774,6 +822,9 @@ bool RenderEngine::initialize(void* native_window_handle, int width, int height,
             break;
         case Backend::D3D12:
             ok = impl_->create_d3d12(native_window_handle, width, height);
+            break;
+        case Backend::WebGPU:
+            ok = impl_->create_webgpu(native_window_handle, width, height);
             break;
     }
 
@@ -895,6 +946,9 @@ bool RenderEngine::initialize_offscreen(int width, int height, void* native_wind
     {
         case Backend::D3D12:
             ok = impl_->create_d3d12(nullptr, width, height, false);
+            break;
+        case Backend::WebGPU:
+            ok = impl_->create_webgpu(nullptr, width, height, false);
             break;
         case Backend::Vulkan:
             ok = impl_->create_vulkan(nullptr, width, height, false);

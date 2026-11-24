@@ -294,6 +294,12 @@ target_link_libraries(asg
         "${DILIGENT_LIB_DIR}/GraphicsEngineOpenGL_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
         "${DILIGENT_LIB_DIR}/GraphicsEngineVk_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
 
+        # v8（2026-11-23）：**WebGPU 后端**（DG 的 WebGPU 实现，Windows 上走 Dawn→D3D12）。
+        # ⚠️ Dawn 的两个库因 DG 构建里 `DAWN_ENABLE_INSTALL=OFF` **不会随 install 产出**，
+        #    需手工从 `BUILD/_deps/dawn-build/` 拷进 `INSTALL/lib/DiligentCore/<配置>/`
+        #    （同 nvapi64 / volk / xxhash 的处理；`dawn_native` 是 monolithic 静态库，28.5 MB）。
+        "${DILIGENT_LIB_DIR}/GraphicsEngineWebGPU_64$<$<CONFIG:Debug>:d>$<$<CONFIG:Release>:r>.lib"
+
         # glslang 系列（shader 编译）：Debug 带 d 后缀
         "${DILIGENT_LIB_DIR}/glslang$<$<CONFIG:Debug>:d>.lib"
         "${DILIGENT_LIB_DIR}/GenericCodeGen$<$<CONFIG:Debug>:d>.lib"
@@ -318,6 +324,36 @@ target_link_libraries(asg
         "${DILIGENT_LIB_DIR}/xxhash.lib"
         "${DILIGENT_LIB_DIR}/nvapi64.lib"
 )
+
+# ---------------------------------------------------------------------------
+# WebGPU 后端的 Dawn / Tint 静态库（v8，2026-11-23）
+#
+# `dawn_native.lib` 只含 Dawn 自身；它依赖 **Tint** 的 60+ 个细粒度静态库
+#（`tint_lang_*` / `tint_utils_*` 等），DG 的 `DAWN_ENABLE_INSTALL=OFF` 不会把它们装出来，
+# 只能从 `BUILD/_deps/dawn-build/` 手工拷进 `INSTALL/lib/DiligentCore/<配置>/`。
+# 66 个库手工列举不可维护 ⇒ 这里用文件名 GLOB 生成列表，路径经 `DILIGENT_LIB_DIR`
+#（含 `$<CONFIG>`）解析，使两配置各自命中自己的目录。
+#
+# ⚠️ 排除 `dawn_native_objects`（object library，与 `dawn_native` 符号重复）。
+# ⚠️ MSVC 的 link.exe 对静态库做多遍解析 ⇒ 顺序不敏感。
+# ---------------------------------------------------------------------------
+if(WIN32)
+    file(GLOB _asg_dawn_libs
+        "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/Release/dawn_*.lib"
+        "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/Release/tint_*.lib"
+        # Dawn 还依赖 abseil（39 个 `absl_*.lib`；与 DG 源码化被卡住的那个是同一套依赖）。
+        "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/Release/absl_*.lib")
+    set(ASG_DAWN_LINK_LIBS "")
+    foreach(_lib ${_asg_dawn_libs})
+        get_filename_component(_lib_name "${_lib}" NAME)
+        if(NOT _lib_name MATCHES "^dawn_native_objects")
+            list(APPEND ASG_DAWN_LINK_LIBS "${DILIGENT_LIB_DIR}/${_lib_name}")
+        endif()
+    endforeach()
+    list(LENGTH ASG_DAWN_LINK_LIBS _asg_dawn_count)
+    message(STATUS "WebGPU: ${_asg_dawn_count} Dawn/Tint libraries wired from INSTALL")
+    target_link_libraries(asg PRIVATE ${ASG_DAWN_LINK_LIBS})
+endif()
 
 # Diligent 平台宏：之前由 Diligent-PublicBuildSettings 传播，install 后需自补
 # （PlatformDefinitions.h 要求定义 PLATFORM_WIN32 / PLATFORM_LINUX 等）。

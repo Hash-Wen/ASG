@@ -10,7 +10,7 @@
 //
 // 用法：
 //   instancing                          # 默认 VK，100 万实例，分块剔除
-//   instancing -m d3d12                 # 指定后端（d3d12 / gl / vk）
+//   instancing -m d3d12                 # 指定后端（d3d12 / gl / vk / webgpu）
 //   instancing --instances 10000000     # 实例数（默认 1,000,000，可到千万）
 //   instancing --tile-size 128          # 分块边长（默认 64：块越大 draw 越少、剔除越粗）
 //   instancing --no-cull                # 关剔除（单 InstancingNode，1 次 draw）
