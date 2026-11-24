@@ -1910,6 +1910,49 @@ model_viewer -m vk "D:\01_GEO_DATA\08_通用数据\瞪羚谷精模\瞪羚谷.obj
 
 **遗留**：`②b clearcoat`（2 floats，`g_ior_block.yzw` 已预留）、`②c`（specular/clearcoat 贴图通道）。
 
+---
+
+## 2026-11-24：**②b 完成**（clearcoat 着色）+ **ABI 演进**（`asg_pbr_full`）
+
+**提交**：`7eb50cd`（②b-1 数据通路）+ `5c1420d`（②b-2 着色 + ABI）。
+
+### 卡点与解法（三次尝试）
+
+| 尝试 | 结果 |
+|---|---|
+| ① 循环内加 `+ asg_clearcoat_spec(..., ps_input.clearcoat.x, ...)`，ABI 侧仍是常量 `0.0` | **`t1mr` max=5** —— 一边被常量折叠、一边没有 ⇒ FMA 差异 |
+| ② `#ifdef ASG_CLEARCOAT_ON` 诊断开关 | 能看效果，但**不是真接入**（依赖环境变量，已随 `5282ffc` 删除）|
+| ③ **让 ABI 也拿到运行时值**（`asg_pbr_full`） | ✅ **成功** |
+
+### 关键洞察
+
+> `t1`/`t1mr` 的「逐位一致」门禁，实际要求**内置 PS 与 ABI 的表达式结构完全相同**。
+> 只要一边是编译期常量（被折叠）、另一边是运行时值（不折叠），FMA 融合就会分叉，
+> 表现为阴影 PCF 的 1ulp 差 → `max=5` 的散点。
+
+⇒ **任何新的 per-draw 着色项，ABI 必须同步拿到同一个运行时值。**
+
+### D82 的边界（本次明确，见 `decisions.md` **D98**）
+
+D82 冻结的是**既有函数的签名与语义**，**不禁止**「新增数据成员 + 新增函数」。
+落地：`AsgFragmentIn` 加 `specular` / `ior` / `clearcoat` 三个字段、新增 `asg_pbr_full()`、
+**`asg_pbr` 一个字不改**（宁可多一份 93 行实现，避免影响旧 T1 用户的对拍）。
+
+### 判据
+
+| 项 | 结果 |
+|---|---|
+| `scene_diff --scene t1mr` / `t1` | **max=0**（三端）+ `state=active`（用户 shader 真生效）|
+| `scene_diff --scene toycar --views 3` | PASSED（vk↔d3d12 `max=1`、vk↔gl `max=2`）|
+| `ASG_*_ALL` 环境变量 | **0**（资产驱动，无开关）|
+
+### 遗留
+
+- **GL 的 ABI 未同步**（`asg_abi_gl.hlsli` 无 `asg_pbr_full`）：因 GL 的 T1 包装源
+  （`asg_ps_gl.hlsl`）当前**未启用**（T1 一律以 `Platform::modern` 加载）。
+  文件内已注明"启用时须同步实现，否则编译 fail loud"。
+- **②c 贴图通道**（specular / clearcoat 贴图）未做 —— 现代端要扩 SRB，GL 端要扩 texture array。
+
 ### 已知风险
 
 - **WebGPU 的能力缺口**（读 DG 源码 `EngineFactoryWebGPU.cpp:360-408` 确认）：
