@@ -298,6 +298,14 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         out.occlusion_strength = 1.0f; // 无材质 ⇒ 不遮蔽（与 occlusion_factor 同一口径）
         out.normal_scale = 0.0f;       // 无材质 ⇒ 无主色贴图也无它（与 effective_normal_scale 同一口径）
     }
+
+    // 诊断开关（同 `ASG_UNLIT_ALL` / `ASG_SHEEN_ALL` 的套路）：强制 ior，用于验证 v8 ②a 的
+    // F0 通路**真的生效**（否则"公式改了但永远走默认值"是看不见的）。
+    //   ASG_IOR_ALL=2  ⇒ 电介质 F0 从 0.04 变 ((2-1)/(2+1))² ≈ 0.111 ⇒ 镜面明显变亮。
+    if (std::getenv("ASG_IOR_ALL") != nullptr)
+    {
+        out.ior = 2.0f;
+    }
 }
 
 } // namespace backend

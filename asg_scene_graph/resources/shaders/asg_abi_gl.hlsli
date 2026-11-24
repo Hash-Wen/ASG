@@ -68,6 +68,8 @@ cbuffer LightArray
 // GL 端这三张也是独立 TextureCube/Texture2D（cube 不能进 Texture2DArray）；采样器由 DG 按
 // `<纹理名>_sampler` 自动关联进 combined sampler，故这里**无需**额外声明 immutable 之外的东西。
 #include "asg_ibl.hlsli"
+// v8 ②a：F0 的**唯一实现**（与内置 PS 共用 ⇒ 「T1 复刻内置」逐位一致的前提）。
+#include "asg_material.hlsli"
 
 // ---------------------------------------------------------------------------
 // ABI 函数（白名单）：语义与现代化端实现一致，差异只在"怎么取到纹理与 slice"
@@ -119,7 +121,9 @@ float3 asg_pbr(float3 albedo, float3 normal_ws, float3 world_pos, float2 mr)
     const float metallic = saturate(mr.x);
     const float roughness = clamp(mr.y, 1e-3, 1.0);
     const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    // v8 ②a：**规范默认**（`asg_pbr` 签名冻结在 D82，不含 specular/ior）
+    //   ⇒ 与内置 `asg_f0(..., 1.5, (1,1,1), 1.0)` 逐位一致（默认值下 F0 = 0.04）。
+    const float3 f0 = asg_f0_default(albedo, metallic);
     const float3 diffuse_color = albedo * (1.0 - metallic);
     const float alpha = roughness * roughness;
     const float alpha2 = alpha * alpha;

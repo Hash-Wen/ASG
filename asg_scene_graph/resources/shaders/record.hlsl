@@ -20,6 +20,8 @@
 // MVP 乘法约定：CPU 侧 mat4 为列主序，shader 用「矩阵 × 列向量」mul(g_mvp, pos)。
 
 #include "asg_psinput.hlsli"
+// v8 ②a：F0（ior + specular）计算的**唯一实现**，与 T1 ABI 共用（逐位一致的前提）。
+#include "asg_material.hlsli"
 
 // =============================== VS 区 ===============================
 #pragma vertex vs_main
@@ -332,7 +334,8 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
 
     // 多光源（v5 G2 收尾）：**所有灯共用同一个 BRDF**，逐盏累加；环境项仍来自 LightParams。
     const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
-    const float3 f0 = lerp(float3(0.04, 0.04, 0.04), albedo, metallic);
+    // v8 ②a：F0 由 ior + specular 推出（规范默认 ⇒ 0.04，与旧写法逐位一致）。
+    const float3 f0 = asg_f0(albedo, metallic, ps_input.ior, ps_input.specular.yzw, ps_input.specular.x);
     const float3 diffuse_color = albedo * (1.0 - metallic);
 
     // v7 M4：`KHR_materials_sheen`（**因子档**；两张 sheen 贴图通道尚未接入）。
