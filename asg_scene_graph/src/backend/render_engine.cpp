@@ -44,9 +44,11 @@ namespace
 {
 using namespace Diligent;
 
-// 动态堆大小（Vulkan / D3D12）：覆盖「槽位通道」最坏单帧用量 + 余量。
-// v4 F.3 起单帧槽数据上限 = k_draw_item_max_blocks × 64KB = 4MB（见 draw_item.h）；DG 默认 8MB
-// 在「2 帧在途 + 纹理/MVP 上传」下余量偏紧 → 显式放大（下限仍保持 DG 默认 8MB）。
+// 动态堆大小（Vulkan / D3D12）：覆盖「MVP / 光照等动态 cbuffer」的 2 帧在途用量 + 余量。
+//
+// v8（2026-11-24）：DrawItem 槽缓冲改用 `USAGE_DEFAULT` + `UpdateBuffer`（不再占 dynamic heap）
+// ⇒ 本函数**与槽位通道无关**，只服务帧级 cbuffer。下面的 `k_slot_worst` 保留仅作历史上限参考
+//（DG 默认 8 MB 在「2 帧在途 + 上传」下余量偏紧，故仍放大到 12 MB）。
 Uint32 dynamic_heap_size_for_slots()
 {
     constexpr Uint32 k_slot_worst = backend::k_draw_item_max_blocks * backend::k_draw_item_slots_per_block *
@@ -181,7 +183,7 @@ struct RenderEngine::Impl
     // 显式析构函数体第一条另有 `shutdown()`（双保险 + 断言，见上方 dtor）。
     backend::PrepPool prep_pool;
 
-    // E.1b：worker 并行录制用的 deferred contexts（仅 VK/D3D12/D3D11；OpenGL 不支持，
+    // E.1b：worker 并行录制用的 deferred contexts（仅 VK / D3D12；OpenGL 与 WebGPU 不支持，
     // 数量恒为 0）。生命周期归本类；E.1c 由 RenderEngine 编排 worker 录制/回放。
     std::vector<RefCntAutoPtr<IDeviceContext>> deferred_contexts;
     // 引擎创建时请求的 deferred context 数量（engine_ci.NumDeferredContexts 需在设备
@@ -317,7 +319,8 @@ struct RenderEngine::Impl
             return false;
         }
 
-        // 见 D3D11 注释：deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回。
+        // deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回（后补 CreateDeferredContext
+        // 的 Begin 会阻塞）。
         EngineD3D12CreateInfo engine_ci;
         engine_ci.NumDeferredContexts = requested_worker_threads;
         std::vector<IDeviceContext*> ctxs(1u + requested_worker_threads, nullptr);
@@ -343,7 +346,7 @@ struct RenderEngine::Impl
         sc_desc.Height = static_cast<Uint32>(height);
         // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
         // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
-        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        // UNORM_SRGB 后四端的 clear/输出颜色在屏幕上一致。
         sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         NativeWindow native_window{window_handle};
@@ -410,7 +413,8 @@ struct RenderEngine::Impl
             return false;
         }
 
-        // 见 D3D11 注释：deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回。
+        // deferred contexts 须随引擎创建预分配，经 ppContexts[] 返回（后补 CreateDeferredContext
+        // 的 Begin 会阻塞）。
         EngineVkCreateInfo engine_ci;
         engine_ci.NumDeferredContexts = requested_worker_threads;
         engine_ci.DynamicHeapSize = dynamic_heap_size_for_slots();
@@ -437,7 +441,7 @@ struct RenderEngine::Impl
         sc_desc.Height = static_cast<Uint32>(height);
         // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
         // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
-        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        // UNORM_SRGB 后四端的 clear/输出颜色在屏幕上一致。
         sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         NativeWindow native_window{window_handle};
@@ -472,7 +476,7 @@ struct RenderEngine::Impl
         sc_desc.Height = static_cast<Uint32>(height);
         // sRGB 交换链表面：对齐各后端显示路径（2026-09，gl_minimal 实验 J 验证）。
         // GL 默认 UNORM 表面与其他后端 UNORM 显示亮度不一致（sRGB decode 差异）；统一用
-        // UNORM_SRGB 后 D3D11/D3D12/Vulkan/OpenGL 的 clear/输出颜色在屏幕上一致。
+        // UNORM_SRGB 后四端的 clear/输出颜色在屏幕上一致。
         sc_desc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM_SRGB;
 
         factory->CreateDeviceAndSwapChainGL(engine_ci, &device, &context, sc_desc, &swap_chain);
@@ -569,7 +573,7 @@ struct RenderEngine::Impl
         }
 
         // 读回同步用 fence：只有 VK/D3D12 的 staging Map 不会自动等 GPU（DG 官方警告），
-        // 且只有这两个后端支持 FENCE_TYPE_GENERAL；D3D11/GL 的 Map 语义本身同步、无需 fence
+        // 且只有这两个后端支持 FENCE_TYPE_GENERAL；GL 的 Map 语义本身同步、无需 fence
         //（避免无谓的创建失败日志）。见 render_to_image 的 EnqueueSignal + Wait。
         if (backend == Backend::Vulkan || backend == Backend::D3D12)
         {
@@ -672,7 +676,7 @@ struct RenderEngine::Impl
         // 改写即可让 RecordTraversal 看到新靶，无需任何更新入口。
         dg_context.fixed_target = fixed_target;
 
-        // E.1b/c：deferred contexts 已随各 create_*（D3D11/D3D12/Vulkan）在引擎创建时经
+        // E.1b/c：deferred contexts 已随各 create_*（D3D12/Vulkan）在引擎创建时经
         // NumDeferredContexts 预创建（见各 create 注释）。把观察指针数组经 dg_context 交给
         // RecordTraversal（traversal 内 addref 拷贝保存，生命周期归本 Impl）。
         if (deferred_contexts.size() > 0)
@@ -753,7 +757,7 @@ RenderEngine::Backend backend_from_name(std::string_view name, RenderEngine::Bac
     {
         // 旧实现（各示例自己那份 `parse_backend`）会**静默**把未知 token 当成某个后端 ⇒ `-m vk2`
         // 这种拼错永远查不出来。这里改为 fail-loud：告警 + 用调用方给的 fallback。
-        warn("[render_engine] unknown backend token '{}' (expect d3d11 / d3d12 / gl / vk); using fallback", name);
+        warn("[render_engine] unknown backend token '{}' (expect d3d12 / vk / gl / webgpu); using fallback", name);
     }
     return fallback;
 }

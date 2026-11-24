@@ -4,7 +4,7 @@
 //
 // 双轨唯一填充点：`fill_draw_item` 从「几何 + 世界矩阵 + 材质」解析出一份 DrawItemData；
 // 两条路径只在这份数据之上分道，不各写一份：
-//   - 现代端：写入 per-draw uniform 槽（cbuffer DrawItem，见 modern_path / modern_pipeline）；
+//   - 现代端：写入 per-draw 槽（`StructuredBuffer`，见 modern_path / modern_pipeline）；
 //   - GL 端：折进顶点属性（见 geometry_cache 的烘焙打包）。
 // ⚠️ 禁止在别处再写一份等价解析（否则双轨会漂移，违背「共享层单一实现」验收项）。
 //
@@ -27,8 +27,9 @@ namespace asg
 namespace backend
 {
 
-// per-draw 数据（与 shader 侧 cbuffer DrawItem 对齐，见 resources/shaders/record.hlsl 的 VS 区）：
-// 现代端整份写进 uniform 槽；GL 端把同样的值分别折进顶点（world→位置/法线、
+// per-draw 数据（与 shader 侧的 `StructuredBuffer<AsgDrawItem>` 对齐，见
+// resources/shaders/asg_draw_item.hlsli）：
+// 现代端整份写进槽；GL 端把同样的值分别折进顶点（world→位置/法线、
 // base_color.rgb→color、emissive→属性、slices→属性）。
 struct DrawItemData
 {
@@ -118,7 +119,7 @@ struct DrawItemData
 inline constexpr std::uint32_t k_draw_item_payload_size = 272;
 inline constexpr std::uint32_t k_draw_item_slot_size = 288;
 
-// 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
+// 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem）。
 inline constexpr std::uint32_t k_draw_item_world_offset = 0;       // float4x4 g_world（16）
 inline constexpr std::uint32_t k_draw_item_normal_offset = 16;     // float4 ×3 g_normal0/1/2（12）
 inline constexpr std::uint32_t k_draw_item_base_color_offset = 28; // float4   g_base_color
@@ -193,12 +194,13 @@ inline void pack_draw_item(const DrawItemData& data,
 }
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
-// 单块 64KB（= 256 槽 × 256B）是 **D3D11 constant buffer 的硬上限**，所以不能靠"换成一块更大的
-// UBO"扩容。槽位通道按**块**组织：块内每 draw 一个槽，块数按需增长（环形/分块语义）。
+// v8（2026-11-24）：DrawItem 已迁到 `StructuredBuffer`（SSBO），**块大小不再受 64 KB 限制**
+//（当前 = `k_draw_item_slots_per_block × k_draw_item_slot_size` = 256 × 288 B = 72 KB）。
+// 槽位通道仍按**块**组织：块内每 draw 一个槽，块数按需增长（环形/分块语义）。
 //   - 每录制路径持有自己的块序列（与 SRB 数一一对应）；
 //   - 帧内第 i 个 draw（**路径局部**序号）落在 块 i/每块槽数、槽 i%每块槽数；
-//   - 每块在一帧内**只 Map(DISCARD) 一次**，且**写块必须先于引用该块的任何 Commit**
-//     （D3D11 deferred 约束：不能在 Commit 之后再 Map 同一块缓冲）。
+//   - 每块在一帧内**只写一次**（CPU 侧组装 + 一次 `UpdateBuffer`），
+//     且**写块必须先于引用该块的任何 Commit**。
 // 容量 = 每块槽数 × 最大块数；超出时现代端报错并只提交前 N 个 draw。
 inline constexpr std::uint32_t k_draw_item_slots_per_block = 256;
 inline constexpr std::uint32_t k_draw_item_max_blocks = 64;

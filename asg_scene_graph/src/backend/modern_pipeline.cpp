@@ -51,13 +51,11 @@ namespace
 {
 using namespace Diligent;
 
-// 打包槽内容（240B = 60 floats）：world(16) + normal(16) + base_color(4) + emissive(4)
-// + slices(4) + params(4，F.4 收尾验证实例) + pbr(4，v5 G2：metallic/roughness)
-// + alpha(4，v6 批次 1：x = 有效 cutoff, y = 主色系数 alpha)
-// + surface(4，v6 批次 3：x = 遮蔽强度，y = 有效法线强度，zw 备用)。
-// 与 record.hlsl（VS 区）的 cbuffer DrawItem 逐字段对齐，不得漂移。
-// ⚠️ 偏移一律取 draw_item.h 的 `k_draw_item_*_offset` 常量（**单一真源**）——不再写偏移字面量。
-// v7 `M6-b`：`pack_draw_item` 已移入 `draw_item.h`（inline，现代端与 GL 共用同一实现）。
+// 槽内容打包：布局与偏移的**唯一真源**是 `draw_item.h`
+//（v8 起 `k_draw_item_payload_size` = 272 B、`k_draw_item_slot_size` = 288 B；
+//  shader 侧对应 `resources/shaders/asg_draw_item.hlsli` 的 `AsgDrawItem` —— 两者必须始终等大）。
+// `pack_draw_item` 在 `draw_item.h`（inline，现代端与 GL 共用同一实现）；
+// ⚠️ 偏移一律取 `k_draw_item_*_offset` 常量，不写偏移字面量。
 
 
 } // namespace
@@ -1195,10 +1193,10 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
 
 Diligent::RefCntAutoPtr<Diligent::IBuffer> ModernPipeline::create_slot_block(const char* name)
 {
-    // 单块 64KB = 每块槽数 × 槽大小 —— **D3D11 constant buffer 的硬上限**（不能更大，
-    // 所以槽位通道靠"多块"而非"更大的一块"扩容）。
-    // USAGE_DYNAMIC + CPU_ACCESS_WRITE：D3D11 下 UpdateSubresource 对已绑定为 CBV 的 buffer 不生效，
-    // 必须走 Map（见本文件顶部约束 ①）。
+    // 块大小 = 每块槽数 × 槽大小（当前 256 × 288 B = 72 KB）—— **SSBO 无 64 KB 上限**
+    //（v8 起 DrawItem 是 `StructuredBuffer`），块大小可随槽大小自由变化。
+    // ⚠️ `USAGE_DEFAULT` + `UpdateBuffer`：`USAGE_DYNAMIC` + `Map(DISCARD)` 会换新分配，而 SRV
+    //    视图仍指旧地址 ⇒ shader 读到全 0（实测全黑，见 `backlog.md` 2026-11-23 条）。
     Diligent::BufferDesc block_desc;
     block_desc.Name = name;
     block_desc.Size = static_cast<Diligent::Uint64>(k_draw_item_slots_per_block) * k_draw_item_slot_size;
@@ -1301,10 +1299,9 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
     {
         return;
     }
-    // 绑定刷新：动态缓冲每帧 Map(DISCARD) 会换新分配，变量绑定必须指向**本帧分配**，否则 DG 断言
-    // "Dynamic allocation ... is out-of-date / must be mapped before first use"。
-    // 但**无需逐 draw 重绑**：重复 Set/SetBufferRange 会让 DG 无法复用已提交的绑定（实测 CPU 约翻倍），
-    // 故按「本帧该 SRB 是否已绑过这个块」备忘，只在首次（或换块）时刷新。
+    // 绑定备忘：避免逐 draw 重复 `Set(view)`（重复 Set 会让 DG 无法复用已提交的绑定，实测 CPU 约翻倍）
+    // ⇒ 按「本帧该 SRB 是否已绑过这个块」只在首次（或换块）时刷新。
+    // v8 起槽缓冲用 `UpdateBuffer` 原地写（不再 Map 换分配），因此**不需要**"每帧必须重绑"。
     auto& memo_map = slot_binding_memo_[path_index];
     auto memo = memo_map.find(srb);
     const bool already_bound = (memo != memo_map.end()) && (memo->second == block_index);

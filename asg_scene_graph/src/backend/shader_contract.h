@@ -38,7 +38,7 @@ inline constexpr const char* k_light_array = "LightArray";
 // per-draw 数据源（走甲后**仅 VS 声明**：PS 所需的 per-draw 值经 AsgPSInput 传入）
 inline constexpr const char* k_draw_item = "DrawItem";
 
-// 现代端（VK / D3D11 / D3D12）：独立纹理 + per-material 采样器
+// 现代端（D3D12 / Vulkan / OpenGL / WebGPU）：独立纹理 + per-material 采样器
 inline constexpr const char* k_base_tex = "g_base_tex";
 inline constexpr const char* k_emissive_tex = "g_emissive_tex";
 // v5 G2 收尾：金属度-粗糙度贴图（glTF `metallicRoughnessTexture`；**G = roughness，B = metallic**）。

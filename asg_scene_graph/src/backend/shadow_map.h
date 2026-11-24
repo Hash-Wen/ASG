@@ -31,8 +31,9 @@ namespace backend
 {
 
 // 每个物体一个 `mat4`（列主序），但**按 256 字节步长排布**：
-// D3D11 要求常量缓冲的逐 draw 偏移 **256 字节对齐**（`SetBufferOffset(64)` 直接断言），
-// 四端取交集只能这样。代价 = 每个 draw 多 192B 常量内存（可忽略）。
+// 常量缓冲的逐 draw 偏移要求 **256 字节对齐**（`ConstantBufferOffsetAlignment`，
+// D3D12 / WebGPU 的硬要求；`SetBufferOffset(64)` 会直接断言）。
+// 代价 = 每个 draw 多 192B 常量内存（可忽略）。
 inline constexpr std::uint32_t k_shadow_mvp_bytes = 256u;
 
 class ShadowMap
@@ -73,8 +74,9 @@ public:
 
     // 主 pass 采样用的帧级资源（v7 S3）：光视图投影 + 阴影参数 + 比较采样器。
     // ⚠️ **两块独立缓冲**（矩阵 64B / 参数 16B），不用"一块缓冲 + 区间"：
-    // D3D11 要求常量缓冲的绑定偏移 **256 字节对齐**，`SetBufferRange(buf, 64, 16)` 在 D3D11 上
-    // 触发 `VerifyConstantBufferBinding` 断言（实测）。两块各自的偏移恒为 0 ⇒ 四端一致。
+    // 常量缓冲的绑定偏移要求 **256 字节对齐**（`ConstantBufferOffsetAlignment`），
+    // `SetBufferRange(buf, 64, 16)` 会触发 `VerifyConstantBufferBinding` 断言（实测）。
+    // 两块各自的偏移恒为 0 ⇒ 四端一致。
     [[nodiscard]] Diligent::IBuffer* matrix_params() const noexcept
     {
         return matrix_buffer_.RawPtr();

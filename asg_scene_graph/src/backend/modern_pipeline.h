@@ -9,21 +9,27 @@
 //     以及 g_base_tex / g_emissive_tex / g_mr_tex / g_occlusion_tex / g_normal_tex（独立纹理，
 //     PS, MUTABLE）与 g_base_sampler / g_emissive_sampler / g_mr_sampler / g_occlusion_sampler /
 //     g_normal_sampler（per-material 采样器，PS, MUTABLE，**非 combined**）；
-//   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组 **64KB 块**（每块 256 槽 × 256B，64KB 是
-//     D3D11 constant buffer 硬上限），块数按需增长（上限 k_draw_item_max_blocks）；写块在该块被任何
-//     Commit 引用**之前**一次性 Map(DISCARD) 完成，随后每 draw 只 SetBufferOffset（跨块时重绑缓冲）；
+//   - DrawItem：**槽位通道**（v4 F.3）——每录制路径一组**槽块**（每块
+//     `k_draw_item_slots_per_block × k_draw_item_slot_size`，当前 256 × 288 B），块数按需增长
+//     （上限 `k_draw_item_max_blocks`）；写块在该块被任何 Commit 引用**之前**一次性
+//     `UpdateBuffer` 完成，随后每 draw 只 `SetBufferOffset`（跨块时重绑视图）；
 //   - 每材质一个 SRB（含该材质的纹理/采样器 + MVP/灯参/本路径槽缓冲），按
 //     (**PSO**, base_tex, emissive_tex, mr_tex, occlusion_tex, normal_tex, sampler) 缓存、每路径各一份；
 //   - v4 F.4b（T2a/T2b）：材质可指定**自定义着色程序**（`Material::shader`）→ 按 shader 名缓存独立 PSO；
 //     **同一入口按文件形态自动分轨**：给了 `#pragma vertex` = T2b（用户 VS + 用户 PS），
 //     否则 = T2a（复用内置 vs_shader_，只换 PS）；两侧均经契约校验，失败回退内置 PSO。
 //
-// 三条 D3D11 硬约束（实测）决定了上述形态，勿改回：
-//   ① 不能用 USAGE_DEFAULT + UpdateBuffer：UpdateSubresource 更新「已绑定为 CBV 的 buffer」
-//      不生效 → 槽保持 0 → world 全零 → 几何退化不可见；
-//   ② deferred context 的 Map 只接受 MAP_FLAG_DISCARD（NO_OVERWRITE 断言失败）→ 每路径独立
-//      槽缓冲 + DISCARD 整块（未写尾部槽不被引用）；
-//   ③ 不能在「已 Commit」之后再 Map 同一块槽缓冲 → 槽写入必须先于任何 Commit（两阶段）。
+// v8（2026-11-24）：DrawItem 已从 **cbuffer 槽** 迁到 **`StructuredBuffer`（SSBO）**
+//（`dda5d49`），原先那三条 D3D11 硬约束随之**反转/失效**（D3D11 后端已移除）：
+//   ① **现在必须** `USAGE_DEFAULT` + `UpdateBuffer`（原地写）：改用 `USAGE_DYNAMIC` +
+//      `Map(DISCARD)` 会在每次 Map 换新分配，而 **SRV 视图仍指向旧地址** ⇒ shader 读到全 0
+//     （实测：模型位置对、但 base_color / normal 全 0 ⇒ **全黑**，见 `backlog.md` 2026-11-23 条）。
+//      旧约束"不能用 UpdateBuffer"是 D3D11 的 CBV 语义，已随后端删除；
+//   ② 「每路径独立槽缓冲」**不再是硬要求**（那是 D3D11 deferred context 的 Map 限制），
+//      保留是因为并行录制各 worker 写自己的块仍更简单；
+//   ③ **仍然成立**：槽写入必须先于引用该块的 `CommitShaderResources`（逻辑顺序，与后端无关）。
+//
+// ⚠️ 槽大小**不再受 64 KB 限制**（SSBO 无此上限），见 `draw_item.h` 的说明。
 
 #include <asg/backend/render_engine.h> // UserShaderState（供下方查询方法声明使用）
 #include <asg/maths/mat4.h>            // v5 G3：draw_sky 的 view_proj 形参
@@ -122,8 +128,8 @@ public:
     bool ensure_slot_blocks(size_t blocks);
 
     // 每帧开始清空「SRB → 已绑定槽块」备忘（主线程，早于任何录制）。
-    // 作用：动态缓冲每帧 Map(DISCARD) 会换新分配，绑定必须在本帧内至少刷新一次；但**不必逐 draw**
-    // 重绑（重复 Set/SetBufferRange 会让 DG 无法复用已提交的绑定，实测 CPU 成本约翻倍）。
+    // 作用：避免逐 draw 重复 `Set(view)` —— 重复 Set 会让 DG 无法复用已提交的绑定（实测 CPU 约翻倍）；
+    // 每帧清空是因为 SRB 可能被别处重建（v8 起槽缓冲用 `UpdateBuffer` 原地写，不再每帧换分配）。
     void begin_frame_slot_binding();
 
     // 采样器缓存（按 asg::Sampler 指针；空 → 默认 linear+clamp+三线性 mip）。
@@ -180,8 +186,8 @@ public:
                                                    Diligent::ISampler* ibl_sampler,
                                                    Pass pass);
 
-    // 写入**一块**槽（≤ k_draw_item_slots_per_block 项）：Map(DISCARD) 该块 → 写 [0, count) → Unmap。
-    // 每块每帧只写一次；**写块必须先于引用该块的任何 CommitShaderResources**（D3D11 约束 ③）。
+    // 写入**一块**槽（≤ k_draw_item_slots_per_block 项）：CPU 侧组装 → 一次 `UpdateBuffer`。
+    // 每块每帧只写一次；**写块必须先于引用该块的任何 CommitShaderResources**。
     // 返回写入的槽数（0 = 失败或空输入）。
     size_t write_slot_block(Diligent::IDeviceContext* ctx, size_t path_index, size_t block_index,
                             const std::vector<DrawItemData>& items);
@@ -230,8 +236,9 @@ private:
                                                                  bool ssbo_instanced = false,
                                                                  bool skinned = false);
 
-    // 创建一块槽缓冲（64KB；USAGE_DYNAMIC + CPU_ACCESS_WRITE —— D3D11 下必须 Map 写，
-    // 见本文件顶部三条约束）。失败返回空。
+    // 创建一块槽缓冲：`BIND_SHADER_RESOURCE` + `BUFFER_MODE_STRUCTURED` +
+    // `ElementByteStride = k_draw_item_slot_size`，`USAGE_DEFAULT`（见本文件顶部的约束说明）。
+    // 失败返回空。
     Diligent::RefCntAutoPtr<Diligent::IBuffer> create_slot_block(const char* name);
 
     // 每路径一块 per-draw 槽缓冲。
@@ -280,7 +287,7 @@ private:
     const void* sky_srv_key_ = nullptr;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> sky_params_buffer_;
     bool sky_unavailable_ = false; // 建失败 → 只报一次，之后静默跳过（不每帧刷屏）
-    // 槽位通道：per 录制路径 → per 块（每块 64KB；块 0 在 create 时建，其余按需补）。
+    // 槽位通道：per 录制路径 → per 块（块 0 在 create 时建，其余按需补）。
     std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>>> draw_item_blocks_;
 
     // 采样器缓存（key = asg::Sampler 指针；空采样器用 default_sampler_）。

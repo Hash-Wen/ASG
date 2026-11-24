@@ -78,12 +78,12 @@ struct DgContext
     // Present 的 SyncInterval：1 = 等垂直同步（锁帧），0 = 立即呈现。由 vsync 决定。
     Diligent::Uint32 sync_interval = 1;
 
-    // 后端显示名（"D3D11"/"D3D12"/"OpenGL"/"Vulkan"）：供 bench/日志等输出区分来源
+    // 后端显示名（"D3D12"/"Vulkan"/"OpenGL"/"WebGPU"）：供 bench/日志等输出区分来源
     //（多窗口同进程共享 stdout 时，[record-bench] 需按后端标识归属）。
     const char* backend_name = "unknown";
 
-    // E.1c：worker 并行录制用的 deferred contexts（仅 VK/D3D12/D3D11，由 RenderEngine
-    // 持有并传入观察指针数组；生命周期归 RenderEngine）。OpenGL 为 null/0。
+    // E.1c：worker 并行录制用的 deferred contexts（仅 VK / D3D12，由 RenderEngine
+    // 持有并传入观察指针数组；生命周期归 RenderEngine）。OpenGL / WebGPU 为 null/0。
     Diligent::IDeviceContext* const* worker_contexts = nullptr;
     Diligent::Uint32 num_worker_contexts = 0;
 

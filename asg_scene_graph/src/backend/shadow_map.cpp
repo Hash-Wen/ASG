@@ -275,7 +275,7 @@ void ShadowMap::update_frame_params(IDeviceContext* context, const float* light_
     // 据此做"按纹素缩放的法线偏移" —— 掠射角下的自阴影只能靠这个压住（常量 bias 不够）。
     values[22] = world_extent > 0.0f ? world_extent : 1.0f;
     // **V 轴翻转方向**（按后端）：CPU 对账实测 —— 同一世界点在阴影图里的正确行，
-    //   · VK / D3D11 / D3D12：`size-1-row`（即采样要 `uv.y = 0.5 - ndc.y*0.5`）；
+    //   · VK / D3D12：`size-1-row`（即采样要 `uv.y = 0.5 - ndc.y*0.5`）；
     //   · GL：`row`（**不翻**，因为 GL 的纹理原点在左下）。
     // 用同一个公式硬套会在 GL 上采到镜像行 ⇒ 影子几乎消失（实测：只剩一层浅灰）。
     values[23] = is_gl ? 0.0f : 1.0f;

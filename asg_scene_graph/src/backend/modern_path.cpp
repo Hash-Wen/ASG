@@ -924,7 +924,7 @@ bool ModernPath::render_frame(View& view, const FrameInput& input)
 
         input.context->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
         Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
-        // 逐块：**先写该块**（必须早于引用它的任何 Commit，D3D11 deferred 约束 ③），再录该块的 draw。
+        // 逐块：**先写该块**（必须早于引用它的任何 Commit），再录该块的 draw。
         for (size_t block = 0; block * k_draw_item_slots_per_block < draw_count; ++block)
         {
             const size_t first = block * k_draw_item_slots_per_block;
@@ -997,8 +997,8 @@ struct ModernPath::GpuCullResources
     Diligent::RefCntAutoPtr<Diligent::IBuffer> visible_buffer;    // [0..N-1] 索引 + [N] 计数
     Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_uav;   // cull 的 `g_out`
     Diligent::RefCntAutoPtr<Diligent::IBufferView> visible_srv;   // args 的 `g_count`
-    // ⚠️ args 必须**两块缓冲**：args CS 要写 UAV，而绘制要 `BIND_INDIRECT_DRAW_ARGS`——两者在
-    // D3D11/D3D12 上**不能同时挂在同一块**（D3D11 实测 "Failed to create Buffer"）⇒ 写完 `CopyBuffer`。
+    // ⚠️ args 必须**两块缓冲**：args CS 要写 UAV，而绘制要 `BIND_INDIRECT_DRAW_ARGS`——两者
+    // **不能同时挂在同一块**（D3D12 实测 "Failed to create Buffer"）⇒ 写完 `CopyBuffer`。
     Diligent::RefCntAutoPtr<Diligent::IBuffer> args_uav_buffer;  // 5×uint（UAV，CS 写）
     Diligent::RefCntAutoPtr<Diligent::IBufferView> args_uav;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> args_buffer;      // 5×uint（INDIRECT_DRAW_ARGS，GPU 读）
@@ -1108,7 +1108,7 @@ void ModernPath::prepare_gpu_cull(const std::vector<DrawGeometry>& items, const 
             }
 
             // ③ indirect args —— **两块**：UAV 一份（CS 写）+ INDIRECT_DRAW_ARGS 一份（绘制读），
-            // 每帧 `CopyBuffer` 搬 20 字节。单块同时挂两个标志在 D3D11/D3D12 上建不出来（实测）。
+            // 每帧 `CopyBuffer` 搬 20 字节。单块同时挂两个标志在 D3D12 上建不出来（实测）。
             Diligent::BufferDesc ab;
             ab.Name = "asg.gpu_cull.args_uav";
             ab.Size = 5u * sizeof(std::uint32_t);
@@ -1614,7 +1614,7 @@ void ModernPath::record_parallel(View& view, const FrameInput& input,
         worker_ctx->SetPipelineState(pipeline_->pso(/*double_sided=*/true));
         Diligent::IPipelineState* current_pso = pipeline_->pso(/*double_sided=*/true);
 
-        // 逐块：**先写该块**再录该块的 draw（D3D11 deferred 约束 ③）。本 worker 的块序列独立，
+        // 逐块：**先写该块**再录该块的 draw。本 worker 的块序列独立，
         // 槽号取「本 worker 区间内的局部序号」（每录制路径持有自己的块）。
         const size_t local_count = end - begin;
         for (size_t block = 0; block * k_draw_item_slots_per_block < local_count; ++block)

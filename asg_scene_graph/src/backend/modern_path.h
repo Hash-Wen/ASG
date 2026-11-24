@@ -3,8 +3,8 @@
 // 现代端渲染路径（v4 F.2b）：per-draw uniform 槽 + 独立纹理 + per-material SRB。
 //
 // 顶点只含 pos/uv/color/normal（stride 44）：世界矩阵 / 法线矩阵 / 材质主色 / 自发光系数 / slice
-// 走 cbuffer DrawItem 槽——每帧先把本路径的槽一次性写好（Map），再用 SetBufferOffset 让每 draw
-// 指向自己的槽。贴图走 `TextureCache` 的**独立纹理**（含 CPU mip 链），由 per-material SRB
+// 走 `StructuredBuffer` 槽——每帧先把本路径的槽一次性写好（`UpdateBuffer`），再用
+// `SetBufferOffset` 让每 draw 指向自己的槽。贴图走 `TextureCache` 的**独立纹理**（含 CPU mip 链），由 per-material SRB
 // 直接绑定（含 `Material.sampler`），GL 后端不走本路径（见 GlCompatPath）。
 //
 // 分叉判定只在 create_render_path 一处。
