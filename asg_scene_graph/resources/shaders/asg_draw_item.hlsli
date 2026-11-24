@@ -29,9 +29,11 @@ struct AsgDrawItem
     float4   params;         // user shader parameters
     float4   pbr;            // x = metallic, y = roughness
     float4   alpha;          // x = effective cutoff, y = base alpha, z = blend flag
-    float4   surface;        // x = occlusion strength, y = normal strength, zw spare
+    float4   surface;        // x = occlusion strength, y = normal strength, z = sheen roughness
     float4   material_flags; // x = unlit, yzw = sheen color
-    float4   pad;            // -> 240 + 16 = 256 B
+    float4   specular;       // v8 ②a: x = specular factor, yzw = specular color (KHR_materials_specular)
+    float4   ior_block;      // v8 ②a: x = ior (KHR_materials_ior); yzw = ②b clearcoat 预留
+    float4   pad;            // -> 272 + 16 = 288 B (= k_draw_item_slot_size)
 };
 
 StructuredBuffer<AsgDrawItem> DrawItem;
@@ -48,3 +50,5 @@ StructuredBuffer<AsgDrawItem> DrawItem;
 #define g_alpha          (DrawItem[0].alpha)
 #define g_surface        (DrawItem[0].surface)
 #define g_material_flags (DrawItem[0].material_flags)
+#define g_specular       (DrawItem[0].specular)
+#define g_ior_block      (DrawItem[0].ior_block)

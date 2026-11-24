@@ -82,6 +82,13 @@ struct DrawItemData
     // v7 M4（材质着色）：KHR_materials_sheen 的因子档（贴图通道未接入）。
     asg::vec3 sheen_color{0.0f, 0.0f, 0.0f};
     float sheen_roughness = 0.0f;
+    // v8（2026-11-24，材质着色线 ②a）：KHR_materials_specular / KHR_materials_ior。
+    //   规范默认 (1,1,1,1) 与 ior=1.5 ⇒ 电介质 F0 = ((1.5-1)/(1.5+1))² ≈ **0.04**，
+    //   与既有写死的 `lerp(float3(0.04,...), albedo, metallic)` **数值相同**
+    //   ⇒ 现有资产（未声明这两个扩展）的着色**逐位不变**（构造性，②a-2 的判据支点）。
+    float specular_factor = 1.0f;
+    asg::vec3 specular_color{1.0f, 1.0f, 1.0f};
+    float ior = 1.5f;
 };
 
 // 现代端 uniform 槽布局：内容 **240 B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -91,19 +98,25 @@ struct DrawItemData
 //   **256**（v7 `M6-b`：吃掉最后 16B 放 3 个 GL slice + 1 保留；槽/块容量不变）→
 //   **240**（2026-11-11：`g_normal` 只传 3 列，见下）。
 //
-// ⚠️ 槽容量是硬约束（D3D11 单 cbuffer 64KB = 256×256B）⇒ **payload 一旦超过 256 B，就必须换通道**
-//    （拆两段 / storage buffer，见 `backlog.md` 2026-10-20 与 2026-11-11）。
+// ⚠️ **槽大小的约束已于 2026-11-24 解除**：`DrawItem` 已从 cbuffer 迁到 `StructuredBuffer`
+//    （SSBO），不再受「D3D11 单 cbuffer 64 KB」/「ConstantBufferOffsetAlignment」限制，
+//    **槽大小可以自由增大**（只需同步 shader 侧的 `AsgDrawItem` 结构体大小）。
+//    历史：176 → 192（F.4）→ 208（v5 G2）→ 224（v6 半透明）→ 240（v6 遮蔽）→
+//    256（v7 `M6-b`）→ 240（2026-11-11：法线只传 3 列）→
+//    **272 / 槽 288**（2026-11-24：v8 材质着色线 `specular` + `ior`，见下）。
+//
 // ⚠️ **2026-11-11 变更（腾出 4 floats / 16 B）**：`g_normal` 从 `float4x4`（16 floats）压成
 //    **3 个 `float4`（12 floats，只传前 3 列）** —— 法线变换只用 3×3，第 4 列本来就是 0。
-//    payload 256 → **240 B**（槽仍 256 B ⇒ **块容量与 16384 draw/路径都不变**），腾出 4 floats；
-//    加上原有的 6 个散落 spare ⇒ **共 10 floats 可用**，够 v8 材质着色线
-//    （`clearcoat` 2 + `specular` 4 + `ior` 1 = **7 floats**）。
-//    为什么不干脆整个删掉（省 64 B）：那要在 shader 里对 world 现算 3×3 逆转置，而 GL 后端对
-//    `(float3x3)` 转换 / `inverse()` 的 HLSL→GLSL 转译**不可靠**（v7 `M7` 踩过，见 `record.hlsl`），
-//    且 `g_normal` 被 **5 个 VS** 使用（record / instanced / skinned / ssbo_instanced / user 示例）
-//    ⇒ 风险与收益不成比例。少传一列是"零 shader 语义变化"的解。
-inline constexpr std::uint32_t k_draw_item_payload_size = 240;
-inline constexpr std::uint32_t k_draw_item_slot_size = 256;
+//    为什么不整个删掉：那要在 shader 里对 world 现算 3×3 逆转置，而 GL 后端对 `(float3x3)`
+//    转换 / `inverse()` 的 HLSL→GLSL 转译**不可靠**（v7 `M7` 踩过，见 `record.hlsl`），
+//    且 `g_normal` 被 **5 个 VS** 使用 ⇒ 风险与收益不成比例。
+//
+// ⚠️ **2026-11-24 变更（v8 材质着色线 ②a）**：末尾追加 `g_specular`（factor + color.rgb）与
+//    `g_ior`，**payload 240 → 272，槽 256 → 288**。为什么不挤之前那 16 B 尾部 + 6 个散落 spare：
+//    那些 spare 分散在 `slices.zw` / `pbr.zw` / `alpha.w` / `surface.w`，塞进去是**语义污染**
+//    （`ior` 是材质常量，放"表面参数"里）。SSBO 之后扩容零成本，故按语义追加。
+inline constexpr std::uint32_t k_draw_item_payload_size = 272;
+inline constexpr std::uint32_t k_draw_item_slot_size = 288;
 
 // 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/record.hlsl 的 cbuffer DrawItem）。
 inline constexpr std::uint32_t k_draw_item_world_offset = 0;       // float4x4 g_world（16）
@@ -120,10 +133,25 @@ inline constexpr std::uint32_t k_draw_item_surface_offset = 52;    // float4   g
 inline constexpr std::uint32_t k_draw_item_material_offset = 56;    // float4   g_material_flags（x = unlit，yzw = sheenColor）
 // v7 M4：sheen 粗糙度借 `g_surface.z`（那也是 spare）—— 槽位零增长。
 inline constexpr std::uint32_t k_draw_item_sheen_roughness_offset = 54; // float g_surface.z（sheen 粗糙度）
+// v8（2026-11-24）：`KHR_materials_specular` —— 电介质镜面强度与色相。
+//   `g_specular` = (specular_factor, specular_color.rgb)。
+// 规范默认 (1,1,1,1) = 不改变基线 BRDF（见 material.h 的注释）。
+inline constexpr std::uint32_t k_draw_item_specular_offset = 60;    // float4   g_specular
+// `KHR_materials_ior` —— 折射率（规范默认 1.5）。与 `specular` 配合决定电介质 F0：
+//   F0_dielectric = ((ior - 1) / (ior + 1))² × specular_color × specular_factor
+// 单独占一格（而不是与 specular 拼半个 float4）：留出的 w 预给 ②b 的 clearcoat。
+inline constexpr std::uint32_t k_draw_item_ior_offset = 64;         // float    g_ior
 
-static_assert(k_draw_item_material_offset + 4 == k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_material_offset + 4 == k_draw_item_specular_offset,
+              "DrawItem 布局漂移：g_specular 必须紧接 g_material_flags（改布局须同步 "
+              "resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem）");
+static_assert(k_draw_item_specular_offset + 4 == k_draw_item_ior_offset,
+              "DrawItem 布局漂移：g_ior 必须紧接 g_specular");
+static_assert(k_draw_item_ior_offset + 1 <= k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
-              "resources/shaders/record.hlsl 的 cbuffer DrawItem 与 pack_draw_item 的偏移常量");
+              "resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem 与 pack_draw_item 的偏移常量");
+static_assert(k_draw_item_payload_size <= k_draw_item_slot_size,
+              "payload 不得大于槽大小（槽是 SSBO 的元素步长，必须能容纳整条记录）");
 
 // 把 `DrawItemData` 落位成 cbuffer 布局（**唯一实现**：现代端与 GL 都调它）。
 // ⚠️ 不能用 `memcpy(sizeof(DrawItemData))` —— 结构体布局（含对齐/分开的 float 成员）与 cbuffer 的
@@ -156,6 +184,12 @@ inline void pack_draw_item(const DrawItemData& data,
     payload[k_draw_item_material_offset + 2] = data.sheen_color.y;
     payload[k_draw_item_material_offset + 3] = data.sheen_color.z;
     payload[k_draw_item_sheen_roughness_offset] = data.sheen_roughness;
+    // v8 材质着色线 ②a：specular (factor + color.rgb) 与 ior。
+    payload[k_draw_item_specular_offset] = data.specular_factor;
+    payload[k_draw_item_specular_offset + 1] = data.specular_color.x;
+    payload[k_draw_item_specular_offset + 2] = data.specular_color.y;
+    payload[k_draw_item_specular_offset + 3] = data.specular_color.z;
+    payload[k_draw_item_ior_offset] = data.ior;
 }
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
@@ -184,6 +218,10 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     out.unlit = 0.0f;
     out.sheen_color = asg::vec3{0.0f, 0.0f, 0.0f};
     out.sheen_roughness = 0.0f;
+    // v8 材质着色线 ②a：规范默认 ⇒ 电介质 F0 = 0.04（与既有写死值一致 ⇒ 构造性零扰动）。
+    out.specular_factor = 1.0f;
+    out.specular_color = asg::vec3{1.0f, 1.0f, 1.0f};
+    out.ior = 1.5f;
     static const bool dump_sheen = std::getenv("ASG_DUMP_SHEEN") != nullptr;
     if (dump_sheen && item.geometry != nullptr && item.geometry->material != nullptr)
     {
@@ -228,6 +266,10 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
         {
             out.sheen_color = item.geometry->material->sheen_color_factor;
             out.sheen_roughness = item.geometry->material->sheen_roughness_factor;
+            // v8 材质着色线 ②a：specular / ior（数据层早已读入，见 material.h:184-200）。
+            out.specular_factor = item.geometry->material->specular_factor;
+            out.specular_color = item.geometry->material->specular_color_factor;
+            out.ior = item.geometry->material->ior;
         }
         if (sheen_all)
         {

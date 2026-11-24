@@ -66,6 +66,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.unlit = 0.0;                        // 自定义着色器不参与 unlit 语义
     ps_output.sheen_color = float3(0.0, 0.0, 0.0); // 同理：不参与 sheen
     ps_output.sheen_roughness = 0.0;
+    // v8 ②a：specular / ior —— 填**规范默认**（F0 基线 = 0.04），与内置 VS 同值。
+    ps_output.specular = float4(1.0, 1.0, 1.0, 1.0);
+    ps_output.ior = 1.5;
     return ps_output;
 }
 

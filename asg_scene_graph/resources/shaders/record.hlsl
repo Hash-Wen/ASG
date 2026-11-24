@@ -72,6 +72,9 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.unlit = g_material_flags.x; // v7 M3: unlit 开关（PS 经 AsgPSInput 读）
     ps_output.sheen_color = g_material_flags.yzw;  // v7 M4: sheen 颜色
     ps_output.sheen_roughness = g_surface.z;      // v7 M4: sheen 粗糙度（借 spare）
+    // v8 ②a：specular (factor + color) 与 ior（per-draw 常量，经接口传给 PS）。
+    ps_output.specular = g_specular;
+    ps_output.ior = g_ior_block.x;
     return ps_output;
 }
 

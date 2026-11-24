@@ -52,7 +52,15 @@ struct AsgPSInput
     // ⚠️ PS **不读** `cbuffer DrawItem`（per-draw 常量一律由 VS 折进本结构再插值过来）
     //    ⇒ 新增 per-draw 常量必须①在本结构加字段 ②在**每个** VS 尾部赋值（4 个变体）。
     nointerpolation float unlit : TEXCOORD9;
-    // v7 M4：KHR_materials_sheen 的因子档（g_material_flags.yzw + g_surface.z，都来自 spare 槽位）。
+    // v7 M4：KHR_materials_sheen 的因子档（g_material_flags.yzw + g_surface.z）。
     nointerpolation float3 sheen_color : TEXCOORD10;
     nointerpolation float sheen_roughness : TEXCOORD11;
+    // v8 ②a（材质着色线）：KHR_materials_specular + KHR_materials_ior。
+    //   specular.x = specular factor，specular.yzw = specular color；
+    //   ior = 折射率（规范默认 1.5）。
+    // 规范默认 (1, (1,1,1), 1.5) ⇒ 电介质 F0 = ((1.5-1)/(1.5+1))² ≈ 0.04，
+    //   与既有的 `lerp(0.04, albedo, metallic)` **数值相同** ⇒ 现有资产**逐位不变**（构造性）。
+    // ⚠️ 由 asg 的 VS 填充（4 个变体都要）；T1 用户只写 PS，不产本结构体。
+    nointerpolation float4 specular : TEXCOORD12;
+    nointerpolation float ior : TEXCOORD13;
 };
