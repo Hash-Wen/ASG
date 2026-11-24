@@ -1803,7 +1803,31 @@ v8 主线② 的材质着色层需要：
 - **Dawn 体积**：Release 28.5 MB / Debug 255.9 MB 静态库，链接时间与 asg.dll 体积会显著增加。
 - **DG 的 WebGPU 后端为实验性**：GL 那串坑（`GetDimensions` / NDC y / float mip）可能重演，需按 `gl_backend.md` 的同类经验逐项验证。
 
-**状态**：A **已完成**（`600fe8e`）；B **已完成**（Release 实跑通过）；C 未开始。
+**状态**：A **已完成**（`600fe8e`）；B **已完成**（Release 实跑通过）；C **已完成**（`dda5d49`，2026-11-24）。
+
+### C 的实施记录（2026-11-24）：per-draw 数据迁到 `StructuredBuffer`
+
+**做法**：新增 `resources/shaders/asg_draw_item.hlsli`（`AsgDrawItem` 256 B + `StructuredBuffer DrawItem`
++ `g_xxx` 字段宏），5 个 VS 改为 `#include`；`modern_pipeline.cpp` 的槽块改
+`BIND_SHADER_RESOURCE` + `BUFFER_MODE_STRUCTURED` + `ElementByteStride = 256` +
+`USAGE_DEFAULT` / `UpdateBuffer`；绑定改用 `Set(IBufferView*)`。
+
+**三个坑（全部表现为「全黑且无错误」，是本次排查耗时最长的部分）**：
+
+| # | 坑 | 症状 | 正确做法 |
+|---|---|---|---|
+| ① | `Set(IBuffer*)` 对 SRV 变量**无效** | Release 静默塞错描述符 ⇒ shader 读全 0 ⇒ 全黑（模型位置对、但颜色/法线全 0） | `block->GetDefaultView(BUFFER_VIEW_SHADER_RESOURCE)` 后 `Set(view)`；只有 Dev 构建才报错 |
+| ② | 宏名与被展开的字段同名 ⇒ **递归展开** | DXC `undeclared identifier`、GL `syntax error, unexpected '('` | struct 字段用裸名（`world` 而非 `g_world`） |
+| ③ | `USAGE_DYNAMIC` + `Map(DISCARD)` 与 SRV 不兼容 | Map 换新分配、SRV 仍指旧位置 ⇒ 读 0；且占满 VK dynamic heap ⇒ **MVP/光照 cbuffer 的 Map 也失败**（`[modern] MVP Map failed`） | `USAGE_DEFAULT` + `UpdateBuffer`（改后 12 MB heap 即够） |
+
+**方法论教训**：本次几次误判都源于**只看 stderr 尾部**（shader 编译错误被上千行 heap 警告淹没）、
+以及**用截图当判据**。正确手段是 `scene_diff --expect-draws N`（能区分「零 draw / 有 draw 但空」）
++ 完整日志。
+
+**验证**：`scene_diff` toycar（3 视角）+ instanced 均 **PASSED**；`model_viewer -q` 三窗
+fps 239.5 / 239.8 / 239.9 画面一致；WebGPU 正常；单测 216 用例 / 15636 断言全过。
+
+**遗留**：`draw_item_slots.{h,cpp}` 是未被实例化的死代码（`ModernPipeline` 用自己的实现），可删。
 
 ### B 的实施记录（2026-11-24）
 
