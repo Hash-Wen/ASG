@@ -5,7 +5,7 @@
 // 用法：
 //   model_viewer                          # 默认读 model_viewer_demo/box.gltf（同仓自带）
 //   model_viewer -m d3d12 <model.gltf>    # 指定后端 + 模型路径
-//   model_viewer -q [<model.gltf>]        # 三后端对比：D3D12/OpenGL/Vulkan（D3D11 已于 2026-11-23 移除）
+//   model_viewer -q [<model.gltf>]        # 四后端对比：D3D12/OpenGL/Vulkan/WebGPU（2×2 拼排）
 //                                         # 各开一个窗口 2×2 拼排，共享场景与相机，
 //                                         # 任一窗口操作视角联动，关闭任一窗口全部退出
 //   model_viewer --threads N              # worker 线程数（E.1b，>0 创建 deferred
@@ -216,12 +216,13 @@ int run_quad(const asg::ref_ptr<asg::Camera>& camera, const asg::ref_ptr<asg::No
         asg::RenderEngine::Backend backend;
         const char* title;
     };
-    // D3D11 已于 2026-11-23 移除（`backlog.md` 同日条）⇒ 现在是**三端** 2×2 拼排
-    //（左上 D3D12 / 右上 OpenGL / 左下 Vulkan；右下空）。
+    // v8：D3D11 已移除（`backlog.md` 2026-11-23），WebGPU 已接入 ⇒ **四端** 2×2 拼排
+    //（左上 D3D12 / 右上 OpenGL / 左下 Vulkan / 右下 WebGPU）。
     const WindowSlot slots[] = {
         {asg::RenderEngine::Backend::D3D12, "D3D12"},
         {asg::RenderEngine::Backend::OpenGL, "OpenGL"},
         {asg::RenderEngine::Backend::Vulkan, "Vulkan"},
+        {asg::RenderEngine::Backend::WebGPU, "WebGPU"},
     };
 
     // 每窗口运行态：标题栏每 0.5s 刷新各自 fps（对齐 Viewer::run 的单窗行为）。
