@@ -1838,6 +1838,36 @@ v8 主线② 的材质着色层需要：
 **下一步**：先跑 `-q` 四端，判断是"全端都错"（数据通路/映射）还是"只有 GL 错"（后端缺陷）——
 这一步能砍掉一半方向。然后再看错误图案是"整张贴错"还是"平铺重复"。
 
+---
+
+## 2026-11-24：v8 材质着色线 **②a 完成**（specular + ior）
+
+**提交**：`3665d9d`（数据通路）+ `8874bef`（F0 着色）。
+
+**布局变更**：`DrawItem` payload 240 → **272 B**、槽 256 → **288 B**，
+新增 `g_specular`（`factor` + `color.rgb`）与 `g_ior`。
+**为什么直接扩槽而不是挤 spare**：SSBO 改造（`dda5d49`）后扩容零成本；而 spare 分散在
+`slices.zw` / `pbr.zw` / `alpha.w` / `surface.w`，把 `ior` 塞进 `g_surface.w` 属语义污染。
+
+**F0 收敛为共享函数**：新增 `resources/shaders/asg_material.hlsli`
+（`asg_dielectric_f0` / `asg_f0` / `asg_f0_default`），6 处硬编码（4 个内置 PS + 2 个 ABI）统一改用。
+原因：`t1` / `t1mr` 要求「T1 复刻内置」**逐位一致（max = 0）**，公式分散在 6 处时
+任何运算符顺序差异都会引入 1 ulp 并让门禁变红 ⇒ 把"必须逐位一致"变成**结构性保证**。
+
+**ABI 边界（已知且有意）**：`asg_pbr` 的签名冻结在 `decisions.md` D82，不含 specular/ior
+⇒ 它等价于**规范默认材质**。声明了 `KHR_materials_specular` / `KHR_materials_ior` 的资产，
+内置 PS 与 T1 复刻会不同 —— 那类资产要走 T2 轨（自定义 VS/PS）。
+
+**判据**：
+
+| 项 | 结果 |
+|---|---|
+| `scene_diff --scene t1` / `t1mr` | **max=0**（三端）|
+| `scene_diff --scene toycar --views 3` | PASSED（`vk↔d3d12 max=1`、`vk↔gl max=2~3`，与改动前同值）|
+| 元断言 `ASG_IOR_ALL=1`（强制 ior=2.0） | `t1mr` **max=19 / over(1)=7.0% → FAIL** ⇒ 证明 F0 通路**真的生效**（非死代码）|
+
+**遗留**：`②b clearcoat`（2 floats，`g_ior_block.yzw` 已预留）、`②c`（specular/clearcoat 贴图通道）。
+
 ### 已知风险
 
 - **WebGPU 的能力缺口**（读 DG 源码 `EngineFactoryWebGPU.cpp:360-408` 确认）：
