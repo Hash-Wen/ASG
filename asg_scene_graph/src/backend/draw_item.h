@@ -90,6 +90,10 @@ struct DrawItemData
     float specular_factor = 1.0f;
     asg::vec3 specular_color{1.0f, 1.0f, 1.0f};
     float ior = 1.5f;
+    // v8 ②b（2026-11-24，KHR_materials_clearcoat）：清漆层强度与粗糙度。
+    //   规范默认 0 / 0 = **无清漆层** ⇒ 着色与加本字段前逐位一致（②b-1 的判据支点）。
+    float clearcoat_factor = 0.0f;
+    float clearcoat_roughness = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240 B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -142,13 +146,22 @@ inline constexpr std::uint32_t k_draw_item_specular_offset = 60;    // float4   
 //   F0_dielectric = ((ior - 1) / (ior + 1))² × specular_color × specular_factor
 // 单独占一格（而不是与 specular 拼半个 float4）：留出的 w 预给 ②b 的 clearcoat。
 inline constexpr std::uint32_t k_draw_item_ior_offset = 64;         // float    g_ior
+// v8 ②b（2026-11-24）：`KHR_materials_clearcoat` —— 清漆层的强度与粗糙度。
+//   **零布局成本**：紧接 `g_ior` 之后的两个 float（shader 侧是 `g_ior_block.y` / `.z`），
+//   payload 仍是 272 B、槽仍是 288 B。规范默认 0 / 0（= 无清漆层 ⇒ 现有资产逐位不变）。
+inline constexpr std::uint32_t k_draw_item_clearcoat_factor_offset = 65;    // float g_ior_block.y
+inline constexpr std::uint32_t k_draw_item_clearcoat_roughness_offset = 66; // float g_ior_block.z
 
 static_assert(k_draw_item_material_offset + 4 == k_draw_item_specular_offset,
               "DrawItem 布局漂移：g_specular 必须紧接 g_material_flags（改布局须同步 "
               "resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem）");
 static_assert(k_draw_item_specular_offset + 4 == k_draw_item_ior_offset,
               "DrawItem 布局漂移：g_ior 必须紧接 g_specular");
-static_assert(k_draw_item_ior_offset + 1 <= k_draw_item_payload_size / sizeof(float),
+static_assert(k_draw_item_clearcoat_factor_offset == k_draw_item_ior_offset + 1,
+              "DrawItem 布局漂移：clearcoat_factor 必须紧跟 g_ior（= shader 的 g_ior_block.y）");
+static_assert(k_draw_item_clearcoat_roughness_offset == k_draw_item_clearcoat_factor_offset + 1,
+              "DrawItem 布局漂移：clearcoat_roughness 必须紧跟 clearcoat_factor");
+static_assert(k_draw_item_clearcoat_roughness_offset + 1 <= k_draw_item_payload_size / sizeof(float),
               "DrawItem payload 尺寸与字段偏移不一致：改槽布局必须同步 "
               "resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem 与 pack_draw_item 的偏移常量");
 static_assert(k_draw_item_payload_size <= k_draw_item_slot_size,
@@ -191,6 +204,9 @@ inline void pack_draw_item(const DrawItemData& data,
     payload[k_draw_item_specular_offset + 2] = data.specular_color.y;
     payload[k_draw_item_specular_offset + 3] = data.specular_color.z;
     payload[k_draw_item_ior_offset] = data.ior;
+    // v8 ②b：清漆层（紧接 ior 的两个 float，见偏移常量处的说明）。
+    payload[k_draw_item_clearcoat_factor_offset] = data.clearcoat_factor;
+    payload[k_draw_item_clearcoat_roughness_offset] = data.clearcoat_roughness;
 }
 
 // ── 槽位通道（v4 F.3）────────────────────────────────────────────────────────
@@ -224,6 +240,9 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     out.specular_factor = 1.0f;
     out.specular_color = asg::vec3{1.0f, 1.0f, 1.0f};
     out.ior = 1.5f;
+    // v8 ②b：清漆层规范默认 0 ⇒ 无清漆（与"未声明该扩展"同语义）。
+    out.clearcoat_factor = 0.0f;
+    out.clearcoat_roughness = 0.0f;
     static const bool dump_sheen = std::getenv("ASG_DUMP_SHEEN") != nullptr;
     if (dump_sheen && item.geometry != nullptr && item.geometry->material != nullptr)
     {
@@ -272,6 +291,9 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
             out.specular_factor = item.geometry->material->specular_factor;
             out.specular_color = item.geometry->material->specular_color_factor;
             out.ior = item.geometry->material->ior;
+            // v8 ②b：清漆层（数据层自 v8 C8 起已读入，见 material.h:184-190）。
+            out.clearcoat_factor = item.geometry->material->clearcoat_factor;
+            out.clearcoat_roughness = item.geometry->material->clearcoat_roughness_factor;
         }
         if (sheen_all)
         {

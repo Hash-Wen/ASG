@@ -69,6 +69,7 @@ AsgPSInput vs_main(in VSInput vs_input)
     // v8 ②a：specular / ior —— 填**规范默认**（F0 基线 = 0.04），与内置 VS 同值。
     ps_output.specular = float4(1.0, 1.0, 1.0, 1.0);
     ps_output.ior = 1.5;
+    ps_output.clearcoat = float2(0.0, 0.0); // v8 ②b：规范默认（无清漆层）
     return ps_output;
 }
 

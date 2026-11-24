@@ -63,4 +63,8 @@ struct AsgPSInput
     // ⚠️ 由 asg 的 VS 填充（4 个变体都要）；T1 用户只写 PS，不产本结构体。
     nointerpolation float4 specular : TEXCOORD12;
     nointerpolation float ior : TEXCOORD13;
+    // v8 ②b（KHR_materials_clearcoat）：清漆层（x = 强度，y = 粗糙度）。
+    //   规范默认 0 / 0 ⇒ **无清漆层** ⇒ 现有资产逐位不变（构造性）。
+    // ⚠️ 由 asg 的 VS 填充（5 个变体都要）；T1 用户只写 PS，不产本结构体。
+    nointerpolation float2 clearcoat : TEXCOORD14;
 };

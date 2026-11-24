@@ -52,3 +52,5 @@ StructuredBuffer<AsgDrawItem> DrawItem;
 #define g_material_flags (DrawItem[0].material_flags)
 #define g_specular       (DrawItem[0].specular)
 #define g_ior_block      (DrawItem[0].ior_block)
+#define g_clearcoat      (DrawItem[0].ior_block.y)          // v8 ②b：清漆层强度
+#define g_clearcoat_roughness (DrawItem[0].ior_block.z)     // v8 ②b：清漆层粗糙度

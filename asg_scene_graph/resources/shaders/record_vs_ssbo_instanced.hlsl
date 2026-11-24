@@ -96,6 +96,7 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
     // v8 ②a：specular (factor + color) 与 ior（per-draw 常量，经接口传给 PS）。
     ps_output.specular = g_specular;
     ps_output.ior = g_ior_block.x;
+    ps_output.clearcoat = float2(g_clearcoat, g_clearcoat_roughness); // v8 ②b
     return ps_output;
 }
 
