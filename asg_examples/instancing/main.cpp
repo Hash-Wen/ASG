@@ -30,6 +30,7 @@
 #include <asg/app/view_matrix.h> // LookAt（剔除取 eye/center/up）
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <asg/config/command_line.h>
 #include <asg/config/settings.h>
 #include <asg/core/inherit.h>
@@ -316,6 +317,11 @@ private:
 
 int main(int argc, char* argv[])
 {
+    // Windows 上 `argv` 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；
+    // 转 UTF-8 后再交给 `CommandLine` / `Path`（见 argv_utf8.h 的说明）。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     asg::CommandLine command_line(&argc, argv);
     const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::Vulkan);

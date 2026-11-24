@@ -85,6 +85,7 @@ add_library(asg SHARED
     config/settings.cpp
     config/configuration.cpp
     config/command_line.cpp
+    config/argv_utf8.cpp
     app/trackball_settings.cpp
     maths/common.cpp
     maths/transform.cpp

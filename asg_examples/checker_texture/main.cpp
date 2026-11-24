@@ -9,6 +9,7 @@
 
 #include <asg/app/quickstart.h> // v7 `V7.11`：相机/灯光/Esc/轨道相机 的默认组合
 #include <asg/backend/render_engine.h>
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <asg/config/command_line.h>
 #include <asg/core/array2d.h>
 #include <asg/nodes/geometry.h>
@@ -80,6 +81,11 @@ asg::ref_ptr<asg::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
+    // Windows 上 `argv` 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；
+    // 转 UTF-8 后再交给 `CommandLine` / `Path`（见 argv_utf8.h 的说明）。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     // ⚠️ **本示例刻意用最短路径**（v7 `V7.11` 的 `quickstart`）：相机 / 默认灯光 / Esc / 轨道相机
     // 都由 `asg::show` 兜底 —— 之前这里要手写 20+ 行样板，且必须**知道**要装那两个事件处理器。
     // 想接更细的控制（自定义处理器、多视图、逐帧回调）→ 照 `quickstart.h` 头注释里的"等价手写"退回底层。
