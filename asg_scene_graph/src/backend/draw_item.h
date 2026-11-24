@@ -330,6 +330,12 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     {
         out.ior = 2.0f;
     }
+    // v8 ②b 诊断：强制清漆层（配合 PS 侧的 `#ifdef ASG_CLEARCOAT_ON`，两者由同一个环境变量驱动）。
+    if (std::getenv("ASG_CLEARCOAT_ALL") != nullptr)
+    {
+        out.clearcoat_factor = 1.0f;
+        out.clearcoat_roughness = 0.02f;
+    }
 }
 
 } // namespace backend
