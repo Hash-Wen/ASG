@@ -1111,7 +1111,12 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
             light_array_var->Set(light_array_buffer_);
         }
         // DrawItem：绑定本路径的**单个槽范围**（之后每 draw 只 SetBufferOffset 叠槽偏移）。
-        draw_var->SetBufferRange(draw_item_blocks_[path_index][0], 0, k_draw_item_payload_size);
+        // SRV 变量绑视图（不是 IBuffer），理由见 `set_draw_item_offset` 的同款注释。
+        if (auto* srv0 = draw_item_blocks_[path_index][0]->GetDefaultView(
+                Diligent::BUFFER_VIEW_SHADER_RESOURCE))
+        {
+            draw_var->Set(srv0);
+        }
         // 纹理 / 采样器：**容忍缺失**。契约要求用户 PS 声明这 6 个名字（校验器按名检查），
         // 但 shader 里未实际使用的资源会被编译器剔除 → 反射中不存在 → GetVariableByName 返回 null。
         // 此时跳过绑定即可（shader 也没用它，不影响输出）；一律判失败会让"声明但不用"的用户 shader
@@ -1197,9 +1202,12 @@ Diligent::RefCntAutoPtr<Diligent::IBuffer> ModernPipeline::create_slot_block(con
     Diligent::BufferDesc block_desc;
     block_desc.Name = name;
     block_desc.Size = static_cast<Diligent::Uint64>(k_draw_item_slots_per_block) * k_draw_item_slot_size;
-    block_desc.Usage = Diligent::USAGE_DYNAMIC;
-    block_desc.BindFlags = Diligent::BIND_UNIFORM_BUFFER;
-    block_desc.CPUAccessFlags = Diligent::CPU_ACCESS_WRITE;
+    // ⚠️ 必须 `USAGE_DEFAULT`：`USAGE_DYNAMIC` 的 `Map(DISCARD)` 会换新分配，而 SRV 视图仍
+    // 指向旧位置 ⇒ shader 读到全 0（实测：模型画出来但 base_color / normal 全 0 ⇒ 全黑）。
+    block_desc.Usage = Diligent::USAGE_DEFAULT;
+    block_desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+    block_desc.Mode = Diligent::BUFFER_MODE_STRUCTURED;
+    block_desc.ElementByteStride = k_draw_item_slot_size;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> block;
     device_->CreateBuffer(block_desc, nullptr, &block);
     return block;
@@ -1262,23 +1270,17 @@ size_t ModernPipeline::write_slot_block(Diligent::IDeviceContext* ctx, size_t pa
     }
     const size_t count = std::min<size_t>(items.size(), k_draw_item_slots_per_block);
 
-    // 本块在这一帧里唯一的一次 Map：写完 [0, count) 后 Unmap，必须早于任何引用该块的 Commit。
-    // ⚠️ 用 DISCARD 而非 NO_OVERWRITE：D3D11 deferred context 下 NO_OVERWRITE 的 Map 会失败；
-    // 每块每帧只写一次（块内容不会被后续 draw 复用），DISCARD 整块安全。
-    MapHelper<std::uint8_t> mapped(ctx, draw_item_blocks_[path_index][block_index], MAP_WRITE,
-                                   MAP_FLAG_DISCARD);
-    if (!mapped)
-    {
-        asg::error("[modern] DrawItem slot block Map failed (path {} block {})", path_index, block_index);
-        return 0;
-    }
-    auto* base = static_cast<std::uint8_t*>(mapped);
+    // `USAGE_DEFAULT` ⇒ CPU 侧组装 + `UpdateBuffer`（原地写，SRV 视图始终有效）。
+    std::vector<std::uint8_t> staging(count * k_draw_item_slot_size, 0);
     for (size_t slot = 0; slot < count; ++slot)
     {
         float payload[k_draw_item_payload_size / sizeof(float)] = {};
         pack_draw_item(items[slot], payload);
-        std::memcpy(base + slot * k_draw_item_slot_size, payload, sizeof(payload));
+        std::memcpy(staging.data() + slot * k_draw_item_slot_size, payload, sizeof(payload));
     }
+    ctx->UpdateBuffer(draw_item_blocks_[path_index][block_index], 0,
+                      static_cast<Diligent::Uint64>(staging.size()), staging.data(),
+                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     return count;
 }
 
@@ -1318,12 +1320,14 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
         }
         // DrawItem 是 DYNAMIC 变量 → 允许逐 draw 改绑定，不需重建 SRB（下一次 Commit 生效）。
         Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];
-        draw_var->Set(block);
-        // ⚠️ range **必须**是单个 payload（256B）：DG 的 `VerifyDynamicBufferOffset()` 要求
-        // `offset + range ≤ buffer size`。若这里绑整块（64KB），任何 `offset > 0` 都会越界
-        //（实测：offset 256 + range 65536 = 65792 > 65536 ⇒ 断言）。
-        // 逐 draw 只改 offset，range 恒定 256B ⇒ 与"块内偏移"的设计一致。
-        draw_var->SetBufferRange(block, 0, k_draw_item_payload_size);
+        // ⚠️ **SRV 变量必须绑 `IBufferView*`，不能绑 `IBuffer*`**（2026-11-24 实测踩坑）：
+        //    Release 下 DG 不做类型校验，会把错误描述符静默塞入 ⇒ shader 读到全 0
+        //   （现象：模型位置对、但 base_color / normal 全 0 ⇒ 全黑）。Dev 构建才会报
+        //    "structured or raw buffer view is expected"。
+        if (auto* srv = block->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE))
+        {
+            draw_var->Set(srv);
+        }
     }
     // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
     draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));

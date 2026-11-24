@@ -24,23 +24,8 @@ cbuffer SceneAttribs
     float4x4 g_mvp;
 };
 
-// per-draw uniform 槽（布局与 `backend/draw_item.h` 的 DrawItemData 严格对齐：内容 240B / 槽 256B）。
-cbuffer DrawItem
-{
-    float4x4 g_world;      // 世界矩阵（列主序）
-    // world 的逆转置 —— **只传前 3 列**（2026-11-11：payload 240B）。
-    float4   g_normal0;
-    float4   g_normal1;
-    float4   g_normal2;
-    float4   g_base_color; // 材质主色系数（× 顶点色）
-    float4   g_emissive;   // 自发光系数
-    float4   g_tex_slices; // 现代端不使用（保持槽布局）
-    float4   g_params;     // 用户自定义参数
-    float4   g_pbr;        // PBR：x = metallic，y = roughness
-    float4   g_alpha;      // 半透明：x = cutoff，y = 主色系数 alpha，z = BLEND 开关
-    float4   g_surface;    // 表面参数：x = 遮蔽强度，y = 法线强度，zw 备用
-    float4   g_material_flags; // v7 M3：x = unlit（PS 经 AsgPSInput.unlit 读；本块只由 VS 使用）
-};
+// per-draw 数据槽（v8：cbuffer → StructuredBuffer）。布局与字段宏见 asg_draw_item.hlsli。
+#include "asg_draw_item.hlsli"
 
 // 实例 SSBO（`backend/instance_data.h::build_instance_gpu_data` 的产物，每实例 3 个 vec4）。
 StructuredBuffer<float4> g_instances;

@@ -40,27 +40,8 @@ cbuffer SceneAttribs
     float4x4 g_mvp;
 };
 
-// per-draw uniform 槽（每 draw 一段；SRB 变量经 SetBufferRange + SetBufferOffset 指向本段）。
-// 布局与 backend/draw_item.h 的 DrawItemData 严格对齐：内容 **240B**，槽对齐 256B。
-cbuffer DrawItem
-{
-    float4x4 g_world;      // 世界矩阵（列主序）
-    // world 的逆转置（法线变换）—— **只传前 3 列**（2026-11-11：payload 240B）。
-    float4   g_normal0;
-    float4   g_normal1;
-    float4   g_normal2;
-    float4   g_base_color; // 材质主色系数（× 顶点色）
-    float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
-    float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局与 CPU 侧一致
-    float4   g_params;     // 用户自定义参数（v4 F.4 收尾**验证实例**，见 shader_contract.md §13）
-    float4   g_pbr;        // PBR：x = metallic，y = roughness（v5 G2）
-    float4   g_alpha;      // 半透明（v6 批次 1）：x = **有效** alpha cutoff（非 MASK ⇒ 0），
-                           //   y = 主色系数 alpha，z = BLEND 开关（1 ⇒ 输出真 alpha，w 保留）
-    float4   g_surface;    // 表面参数尾块（复用 spare：payload / 槽尺寸零增长，见 draw_item.h）：
-    float4   g_material_flags; // v7 M3：x = unlit（PS 经 AsgPSInput.unlit 读；本块只由 VS 使用）
-                           //   x = 遮蔽强度（v6 批次 3 步 1，glTF `occlusionTexture.strength`）
-                           //   y = **有效**法线强度（v6 批次 3 步 2，无贴图 ⇒ 0）；zw 备用
-};
+// per-draw 数据槽（v8：cbuffer → StructuredBuffer）。布局与字段宏见 asg_draw_item.hlsli。
+#include "asg_draw_item.hlsli"
 
 struct VSInput
 {

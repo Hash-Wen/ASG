@@ -29,18 +29,9 @@ cbuffer SceneAttribs
     float4x4 g_mvp;
 };
 
-// per-draw uniform 槽：布局与 backend/draw_item.h 的 DrawItemData 严格对齐（176B）。
-cbuffer DrawItem
-{
-    float4x4 g_world;      // 世界矩阵（列主序）
-    // world 的逆转置 —— **只传前 3 列**（2026-11-11：payload 240B）
-    float4   g_normal0;
-    float4   g_normal1;
-    float4   g_normal2;
-    float4   g_base_color; // 材质主色系数（× 顶点色）
-    float4   g_emissive;   // 自发光系数（经 AsgPSInput.emissive 传给 PS）
-    float4   g_tex_slices; // 现代端不使用；必须保留以保持槽布局（176B）与 CPU 侧一致
-};
+// per-draw 数据槽（v8：cbuffer → StructuredBuffer）。布局与字段宏见 asg_draw_item.hlsli。
+// 用户 VS 可以只用到其中一部分字段（本例只用 world / normal / base_color / emissive）。
+#include "../asg_draw_item.hlsli"
 
 struct VSInput
 {
