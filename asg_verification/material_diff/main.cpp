@@ -10,6 +10,7 @@
 // 背景：DG GL 后端无法按 draw 改 uniform/绑定（§8.3 家族），材质参数采用与 DG
 // Tutorial05 一致的「每对象差异冗余到顶点属性」表达，而非 per-draw uniform。
 
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
 #include <asg/app/trackball.h>
@@ -91,6 +92,10 @@ asg::ref_ptr<asg::Node> build_scene()
 
 int main(int argc, char* argv[])
 {
+    // Windows 上 argv 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；转 UTF-8 才能读。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：本工具只用 `-m`（**先读完选项**再做事）。
     asg::CommandLine command_line(&argc, argv);
     // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本工具既有口径，与 model_viewer 一致）。

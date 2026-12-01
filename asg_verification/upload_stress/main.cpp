@@ -52,6 +52,7 @@
 #define NOMINMAX
 #endif
 
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -147,10 +148,10 @@ const char* backend_tag(asg::RenderEngine::Backend backend)
     using Backend = asg::RenderEngine::Backend;
     switch (backend)
     {
-    case Backend::D3D11: return "d3d11";
     case Backend::D3D12: return "d3d12";
     case Backend::OpenGL: return "gl";
     case Backend::Vulkan: return "vk";
+    case Backend::WebGPU: return "webgpu";
     }
     return "?";
 }
@@ -450,6 +451,10 @@ std::pair<PrepBenchSample, PrepBenchSample> run_bench_child_pair(const std::vect
 
 int main(int argc, char** argv)
 {
+    // Windows 上 argv 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；转 UTF-8 才能读。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     // ⚠️ **必须在建 `CommandLine` 之前快照原始参数**：`--prep-bench` / `--budget-bench` 要**原样
     // 转发**本进程的命令行给子进程，而 `CommandLine` 是消费式（读过的选项已从 `argv` 移除）⇒
     // 消费后转发等于什么都不转发，子进程会因缺 `-m` 直接打用法退出。

@@ -69,6 +69,7 @@
 #define NOMINMAX
 #endif
 
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <asg/animation/animation_player.h> // v7 `V7.5`：动画求值（--time）
 #include <asg/app/camera.h>
 #include <asg/app/view.h>
@@ -2513,6 +2514,10 @@ bool report_pair(const char* stage, const char* ref_tag, const char* cand_tag, c
 
 int main(int argc, char* argv[])
 {
+    // Windows 上 argv 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；转 UTF-8 才能读。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：`parse_options` 把**认识的选项全部消费**掉，
     // 剩下的就是"没认出来的" —— 消费式的直接收益（旧 `find_option` 只能扫，无从知道漏了什么）。
     asg::CommandLine command_line(&argc, argv);

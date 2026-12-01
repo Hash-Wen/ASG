@@ -13,6 +13,7 @@
 // 例（同上 4 worker）：
 //   mt_stress --count 1500 -m vk --threads 4
 
+#include <asg/config/argv_utf8.h> // v8：中文路径（argv 编码转换）
 #include <asg/app/camera.h>
 #include <asg/app/close_handler.h>
 #include <asg/app/trackball.h>
@@ -76,6 +77,10 @@ asg::ref_ptr<asg::Group> build_scene(int count)
 
 int main(int argc, char* argv[])
 {
+    // Windows 上 argv 是系统 ANSI（中文即 GBK）⇒ 中文路径会在此处损坏；转 UTF-8 才能读。
+    asg::config::ArgvUtf8 utf8_args(argc, argv);
+    argc = utf8_args.argc();
+    argv = utf8_args.argv();
     // 命令行（消费式；v6 `V6.16` `C3` 余项）：**先读完所有选项**（本工具无位置参数）。
     asg::CommandLine command_line(&argc, argv);
     // `--count N`：几何数量（每几何一个 draw call），默认 1000；`--threads N`：worker 线程数，
@@ -83,17 +88,17 @@ int main(int argc, char* argv[])
     // 的 `max(..., 1/0)` 同理）。
     const int count = static_cast<int>(std::max(command_line.value(1000, {"--count"}), std::int64_t{1}));
     const int worker_threads = static_cast<int>(std::max(command_line.value(0, {"--threads"}), std::int64_t{0}));
-    // `-m d3d11|d3d12|gl|vk`（默认 Vulkan = 本工具既有口径）。
+    // `-m d3d12|gl|vk|webgpu`（默认 Vulkan = 本工具既有口径）。
     const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::Vulkan);
 
     const char* backend_tag = "?";
     switch (backend)
     {
-        case asg::RenderEngine::Backend::D3D11: backend_tag = "d3d11"; break;
         case asg::RenderEngine::Backend::D3D12: backend_tag = "d3d12"; break;
         case asg::RenderEngine::Backend::OpenGL: backend_tag = "gl"; break;
         case asg::RenderEngine::Backend::Vulkan: backend_tag = "vk"; break;
+        case asg::RenderEngine::Backend::WebGPU: backend_tag = "webgpu"; break;
     }
     std::printf("[mt_stress] count=%d threads=%d backend=%s\n", count, worker_threads,
                 backend_tag);
