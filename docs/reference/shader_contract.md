@@ -37,8 +37,8 @@
 |---|---|---|---|---|
 | **T0 内置材质** | 不写 shader，只填材质参数（base_color / emissive / 贴图） | 四端 | 无 | 可用 |
 | **T1 契约 shader** | 写材质函数 `asg_material()`，调用 asg 契约符号（`pls_*()`） | 四端（含 GL） | 中（需学契约符号） | ✅ **已落地（F.4b-4）**：`Material::shader` 按 include 自动分轨 |
-| **T2a 仅 PS** | 写一个像素着色函数 + 资源声明（VS 由 asg 固定） | **VK / D3D11 / D3D12** | 低 | ✅ **已落地（F.4b-2）**：`Material::shader` |
-| **T2b 完整 VS+PS** | 写顶点 + 像素两个函数（同文件 `#pragma vertex` / `#pragma fragment`） | **VK / D3D11 / D3D12** | 中 | ✅ **已落地（F.4b-3）**：**同一** `Material::shader` 字段，由文件形态自动分轨 |
+| **T2a 仅 PS** | 写一个像素着色函数 + 资源声明（VS 由 asg 固定） | **D3D12 / Vulkan / OpenGL / WebGPU** | 低 | ✅ **已落地（F.4b-2）**：`Material::shader` |
+| **T2b 完整 VS+PS** | 写顶点 + 像素两个函数（同文件 `#pragma vertex` / `#pragma fragment`） | **D3D12 / Vulkan / OpenGL / WebGPU** | 中 | ✅ **已落地（F.4b-3）**：**同一** `Material::shader` 字段，由文件形态自动分轨 |
 
 **关键边界**：
 
@@ -115,7 +115,7 @@ const Char* HLSLSemantic DEFAULT_INITIALIZER("ATTRIB");
 **这不是 asg 的风格偏好，而是 DG 的跨后端硬要求**：
 
 - 写 `ATTRIB0` / `ATTRIB1` … → 四端可用；
-- 写 `POSITION` / `TEXCOORD0` / `NORMAL` 等 → **只有 D3D11 / D3D12 可用，GL 与 VK 端直接不可用**。
+- 写 `POSITION` / `TEXCOORD0` / `NORMAL` 等 → **只有 D3D12 / Vulkan 可用，GL / WebGPU 端不可用**。
 
 `ATTRIB<N>` 的 `N` 在三端统一：D3D 是 semantic index（`InputLayout.h:79-82`）、
 VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 attribute index（`VAOCache.cpp:318-320`）。
@@ -154,7 +154,7 @@ VK 映射为 `location`（`VulkanTypeConversions.cpp:1043`）、GL 映射为 att
 
 ## 3. 顶点输入契约
 
-### 3.1 现代端（VK / D3D11 / D3D12）—— T2a / T2b 使用
+### 3.1 现代端（D3D12 / Vulkan / OpenGL / WebGPU）—— T2a / T2b 使用
 
 来源：`modern_pipeline.cpp:122-127`、`src/backend/vertex_layout.h:34`。
 
@@ -245,7 +245,7 @@ struct AsgPSInput
 
 | 文件 | 用途 |
 |---|---|
-| `resources/shaders/asg_psinput.hlsli` | 现代端（VK / D3D11 / D3D12） |
+| `resources/shaders/asg_psinput.hlsli` | 现代端（D3D12 / Vulkan / OpenGL / WebGPU） |
 | `resources/shaders/asg_psinput_gl.hlsli` | GL 端 |
 
 **收益**：GL 端 shader 零改动；用户侧只依赖成员名（语义索引是 D3D 特有概念，易写错），
@@ -296,7 +296,7 @@ struct AsgPSInput
 > （cbuffer 成员顺序=CPU 布局，见本节开头）。
 
 槽对齐：**256 B**（`k_draw_item_slot_size`）；槽位通道容量 **16384 个 draw/录制路径**
-（每块 64KB = 256 槽，块数按需增长、上限 `k_draw_item_max_blocks = 64`——受 D3D11 常量缓冲 64 KB 硬顶
+（每块 128 KB = 256 槽 × 512 B，块数按需增长、上限 `k_draw_item_max_blocks`；v8 起迁 `StructuredBuffer`，不再受 64 KB 限制
 约束，故只能靠**多块**而非更大的一块扩容，见 `troubleshooting/gl_backend.md` §8.9）。
 
 > **超限行为**：超出容量即**截断**（只提交前 N 个 draw）并**报错一次**。该检查位于**两条录制路径
@@ -428,7 +428,7 @@ SamplerState g_emissive_sampler;
 |---|---|---|---|
 | VK | glslang（SM6 支持有限） | `SHADER_COMPILER_DXC` | SM6（用 DXC） |
 | D3D12 | FXC | `SHADER_COMPILER_DXC` | SM6（用 DXC） |
-| D3D11 | FXC | **无 DXC** | **SM 5.1（硬顶）** |
+| ~~D3D11~~ | ~~FXC~~ | — | **已移除（2026-11-23）** |
 
 → **三端全通的有效上限 = SM 5.1**。覆盖 T2 时按此约定，不承诺 SM6 特性。
 
@@ -469,7 +469,7 @@ SamplerState g_emissive_sampler;
 空串 = 使用 asg 内置材质。
 
 **验证样例**：`resources/shaders/user/example_ps.hlsl`（+ 同级 `common.hlsli`）；
-`scene_diff --scene custom --backends vk,d3d12,d3d11`（含 GL 跑时 GL 会显式拒绝并回退内置，见 §8）。
+`scene_diff --scene custom --backends vk,d3d12,gl,webgpu`（含 GL 跑时 GL 会显式拒绝并回退内置，见 §8）。
 
 ```hlsl
 #include "asg_psinput.hlsli"   // asg 提供（结构体随后端切换，成员名不变）
@@ -508,7 +508,7 @@ float4 ps_main(AsgPSInput i) : SV_Target
 轨道由文件形态自动判定（§7）。**权威样例**：`resources/shaders/user/example_vsps.hlsl`
 （VS 沿模型空间法线做**确定性**正弦形变 → 若用户 VS 未生效，几何形状即与内置不同，对拍/肉眼可辨；
 PS 用半兰伯特 + 自发光偏置，与内置和 T2a 样例都不同）。
-**验证**：`scene_diff --scene customvs --backends vk,d3d12,d3d11`（现代三端 max=0；GL 端显式拒绝并回退内置）。
+**验证**：`scene_diff --scene customvs --backends vk,d3d12,gl,webgpu`（现代三端 max=0；GL 端显式拒绝并回退内置）。
 
 **关键约束**（校验器强制）：VS 段必须声明 `SceneAttribs` + `DrawItem`；PS 段必须声明 `LightParams` +
 4 个纹理/采样器名，且**不得**声明 `DrawItem`（走甲 §4.2：per-draw 值经 PSInput 传入）。
@@ -646,7 +646,7 @@ float4 ps_main(PSInput i) : SV_Target
 
 | 扩展 | 现代三端 | GL 端 | 判定 |
 |---|---|---|---|
-| 自定义 uniform（1 个 `vec4`） | 槽 payload 176→**192B** / 槽 256B → **余 64B**，近乎免费 | 每值 **+16B/顶点**（stride 64→**80**，属性 7→8） | ✅ **已落地**（见 13.3）——实测：19 文件 / GL +25% 顶点带宽 |
+| 自定义 uniform（1 个 `vec4`） | 槽 payload 176→**192B**（当时）；v8 起为 **272 / 槽 512 B**，近乎免费 | 每值 **+16B/顶点**（stride 64→**80**，属性 7→8） | ✅ **已落地**（见 13.3）——实测：19 文件 / GL +25% 顶点带宽 |
 | **额外纹理** | 需把 `TextureCache` array 化 —— **输出契约变更**（`ensure_srv` 现返回**单个** `ITextureView*`） | 需再开一条 `Texture2DArray` 通道 | ❌ **不做** |
 
 「额外纹理」被否的两条硬理由：
@@ -673,7 +673,7 @@ GL stride 增量），**不是**因为有需求。若将来要把它作为正式
 任何「额外纹理」方案都只是猜测。
 
 > ✅ **已实测（2026-09-11）**：`docs/verification/dg_resource_arrays.md`（工具 `asg_verification/dg_array_probe/`）。
-> 结论：**bindless / 资源数组路线四端均不成立**——「运行时尺寸数组」四端全灭（D3D11/GL 无能力，
+> 结论：**bindless / 资源数组路线四端均不成立**——「运行时尺寸数组」四端全灭（D3D11 / GL 无能力；⚠️ D3D11 已于 2026-11-23 移除，此结论针对**当时的四端**，
 > D3D12/VK 有能力但 SRB 建不出来）；**D3D12 是唯一支持 `NonUniformResourceIndex` 的后端**；
 > **VK 需显式 opt-in** 且其 `NonUniformResourceIndex` 被 glslang 挡住；**GL 仅支持静态定长数组
 > + 均匀索引**。故"很多纹理"的可行方向是 **`Texture2DArray` + slice** 或多 SRB，见该文件 §4。
@@ -730,7 +730,7 @@ asg 侧同名文件（`asg_abi_gl.hlsli` / `asg_psinput_gl.hlsli` / `asg_ibl.hls
 | GL 端 8 属性布局 | `modern_pipeline.cpp`（`layout_elements`） |
 | GL 端 immutable sampler | `modern_pipeline.cpp` |
 | stride 44（现代）/ 80（GL）与偏移 | `src/backend/vertex_layout.h` |
-| DrawItem 192 B / 槽 256 B / 容量 16384 每路径（64 块 × 256 槽） | `src/backend/draw_item.h` |
+| DrawItem **272 B** / 槽 **512 B** / 容量 16384 每路径（64 块 × 256 槽） | `src/backend/draw_item.h` |
 | LightParams 20 floats 布局 | `src/backend/light_params.h` |
 | GL 折入映射（world/主色/slice） | `src/backend/draw_item.h` 顶部注释、`geometry_cache_modern.cpp` |
 | 现代端 shader 资源声明 | `resources/shaders/record.hlsl`（**单文件双入口**：`#pragma vertex` / `#pragma fragment`） |

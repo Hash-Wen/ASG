@@ -25,7 +25,7 @@
 | 3 | ~~**分层 / 多 bin（渲染队列）+ 透明排序合并**~~ | `roadmap_v7.md` V7.3 | ✅ **已收官（2026-10-22）**：`Group::set_render_bin` + 排序键 + `gpu_draw_order`/`gpu_bins_*` 门禁（本条此前误抄 `backlog.md` 2026-10-19 旧条目为"待做"，2026-10-27 核对更正） |
 | 4 | **场景数据库（OSGB 组织形式）** | `backlog.md` 2026-10-19 B | 🟡 V8 候选，评估页待出 |
 | 5 | ~~**DG GL per-draw 缓存失效 bug**~~ | `roadmap_v7.md` §F | ❌ **已作废**（GL 统一走 `ModernPath` 后不需要，`GlCompatPath` 已物理删除；本条此前误抄 `backlog.md` 旧条目，2026-10-27 核对更正） |
-| 6 | `DrawItem` 容量**即将填满**（256 B / 槽 256 B，权威源 `draw_item.h:98`；`backlog.md` 记的 240 已过期） | `backlog.md` 2026-10-20 | 🟡 有数据支撑，未动 |
+| 6 | ~~`DrawItem` 容量即将填满（256 B / 槽 256 B）~~ | `backlog.md` 2026-10-20 | ✅ **已解除（`dda5d49`，2026-11-24）**：迁 `StructuredBuffer`，现 payload **272** / 槽 **512**；容量不再是瓶颈（加字段零布局成本）|
 | 7 | 逐 draw 管线状态（剔除类）的**四端能力边界** | `backlog.md` 2026-09-12 | 🟡 未排期 |
 | 8 | 动态场景分级策略 | `backlog.md` 2026-09-09 | 🟡 备忘 |
 | 9 | glTF 往返 **R5 顶点量化保真**（当前"解量化成 float"语义无损，仅文件更大） | `gltf_roundtrip.md` §3 | 🟡 可选 |

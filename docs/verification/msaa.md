@@ -13,7 +13,7 @@
 > - 环境：NVIDIA GeForce RTX 4070 Laptop GPU；Windows
 >   · D3D12：shader model **6_7** ｜ GL：**OpenGL 4.4**（NVIDIA **560.94**）｜ VK：API **1.3.280**、驱动 **48.376.0**
 > - Diligent：`F:\03_WORKSPACE\Clion\.github_codes\DiligentEngine`（master 基线，`DILIGENT_INSTALL_DIR`）
-> - 复现：`msaa_probe -m d3d11|d3d12|gl|vk --msaa 4`
+> - 复现：`msaa_probe -m d3d12|gl|vk|webgpu --msaa 4`（D3D11 已于 2026-11-23 移除）
 > - **本表已固化为回归断言**：`ctest -C Debug -L gpu -R gpu_msaa`（**8** 条 = `P1`/`P2` 离屏 4 条 + `P3` 窗口路径 4 条，见 `asg_verification/CMakeLists.txt`）。
 >   任一端若把 resolve 挪到编码空间（或 GL 的 `FRAMEBUFFER_SRGB` 失效）、或不再支持多采样深度靶，
 >   这些用例会**主动报警** → 回来复核本文件与 `planning/msaa.md` §4。
