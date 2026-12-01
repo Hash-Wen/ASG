@@ -101,6 +101,12 @@ SamplerState g_normal_sampler;
 // v8 ②c：清漆层强度贴图（glTF `clearcoatTexture`，**R 通道**，线性数据；无贴图 ⇒ 白纹理）。
 Texture2D    g_clearcoat_tex;
 SamplerState g_clearcoat_sampler;
+// v8 ②c-2：清漆层**粗糙度**贴图（glTF `clearcoatRoughnessTexture`，**G 通道**，线性数据）。
+Texture2D    g_clearcoat_roughness_tex;
+SamplerState g_clearcoat_roughness_sampler;
+// v8 ②c-3：specular 强度贴图（**A 通道**，线性数据）。
+Texture2D    g_specular_tex;
+SamplerState g_specular_sampler;
 
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。⚠️ 本 include 之前必须定义 `ASG_DDY`：现代三端
 // （D3D11/D3D12/VK）的 `ddy` 与 HLSL 语义一致 ⇒ 直接 `ddy`；GL 端窗口 y 向上、DG 未补偿
@@ -339,7 +345,10 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
     // 多光源（v5 G2 收尾）：**所有灯共用同一个 BRDF**，逐盏累加；环境项仍来自 LightParams。
     const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
     // v8 ②a：F0 由 ior + specular 推出（规范默认 ⇒ 0.04，与旧写法逐位一致）。
-    const float3 f0 = asg_f0(albedo, metallic, ps_input.ior, ps_input.specular.yzw, ps_input.specular.x);
+    // v8 ②c-3：specular 强度 = factor × 贴图 A（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
+    const float spec_factor =
+        ps_input.specular.x * g_specular_tex.Sample(g_specular_sampler, ps_input.uv).a;
+    const float3 f0 = asg_f0(albedo, metallic, ps_input.ior, ps_input.specular.yzw, spec_factor);
     const float3 diffuse_color = albedo * (1.0 - metallic);
 
     // v7 M4：`KHR_materials_sheen`（**因子档**；两张 sheen 贴图通道尚未接入）。
@@ -362,7 +371,9 @@ float4 ps_main(in AsgPSInput ps_input, in bool is_front_face : SV_IsFrontFace) :
     // ⚠️ 必须是运行时值：ABI 侧的 `asg_pbr_full` 拿同样的值，两边才同构（否则 FMA 差异）。
     // v8 ②c：清漆层强度 = factor × 贴图 R（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
     const float cc_factor = ps_input.clearcoat.x * g_clearcoat_tex.Sample(g_clearcoat_sampler, ps_input.uv).r;
-    const float cc_roughness = ps_input.clearcoat.y;
+    // v8 ②c-2：清漆层粗糙度 = factor × 贴图 G（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
+    const float cc_roughness =
+        ps_input.clearcoat.y * g_clearcoat_roughness_tex.Sample(g_clearcoat_roughness_sampler, ps_input.uv).g;
 
     // IBL 环境项（v5 G3）：**替换** v5 G2 的常量近似 `g_ambient × albedo` —— 常量意味着
     // "四面八方一样亮"，而环境光本质是**有方向性的半球积分**（推导见 asg_ibl.hlsli）。

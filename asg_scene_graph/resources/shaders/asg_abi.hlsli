@@ -53,6 +53,12 @@ SamplerState g_mr_sampler;
 // v8 ②c：清漆层强度贴图（glTF `clearcoatTexture`，**R 通道**，线性数据；无贴图 ⇒ 白纹理）。
 Texture2D    g_clearcoat_tex;
 SamplerState g_clearcoat_sampler;
+// v8 ②c-2：清漆层**粗糙度**贴图（glTF `clearcoatRoughnessTexture`，**G 通道**，线性数据）。
+Texture2D    g_clearcoat_roughness_tex;
+SamplerState g_clearcoat_roughness_sampler;
+// v8 ②c-3：specular 强度贴图（`specularTexture`，**A 通道**，线性数据）。
+Texture2D    g_specular_tex;
+SamplerState g_specular_sampler;
 SamplerState g_emissive_sampler;
 
 cbuffer LightParams
@@ -112,6 +118,20 @@ float2 asg_sample_mr(AsgFragmentIn f)
 float asg_sample_clearcoat(AsgFragmentIn f)
 {
     return g_clearcoat_tex.Sample(g_clearcoat_sampler, f.uv).r;
+}
+
+// 清漆层粗糙度贴图采样（v8 ②c-2）：返回 **G 通道**（glTF `clearcoatRoughnessTexture`）。
+// ⚠️ 同 `asg_sample_clearcoat`：返回贴图值，须与 per-draw factor 相乘。
+float asg_sample_clearcoat_roughness(AsgFragmentIn f)
+{
+    return g_clearcoat_roughness_tex.Sample(g_clearcoat_roughness_sampler, f.uv).g;
+}
+
+// specular 强度贴图采样（v8 ②c-3）：返回 **A 通道**（glTF `specularTexture`）。
+// ⚠️ 返回贴图值，须与 per-draw `specularFactor` 相乘。
+float asg_sample_specular(AsgFragmentIn f)
+{
+    return g_specular_tex.Sample(g_specular_sampler, f.uv).a;
 }
 
 // 光照（**旧 Blinn-Phong 模型**；g_dir 为"表面→光源"）。

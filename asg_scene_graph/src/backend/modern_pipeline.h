@@ -180,6 +180,8 @@ public:
                                                    Diligent::ITextureView* occlusion_srv,
                                                    Diligent::ITextureView* normal_srv,
                                                    Diligent::ITextureView* clearcoat_srv,
+                                                   Diligent::ITextureView* clearcoat_roughness_srv,
+                                                   Diligent::ITextureView* specular_srv,
                                                    Diligent::ITextureView* ibl_irradiance_srv,
                                                    Diligent::ITextureView* ibl_prefiltered_srv,
                                                    Diligent::ITextureView* ibl_brdf_srv,
@@ -308,7 +310,7 @@ private:
     // v8 ②c：末位新增 clearcoat SRV（per-material 纹理，必须进键，否则换贴图的材质会复用旧 SRB）。
     using MaterialKey = std::tuple<const void*, const void*, const void*, const void*, const void*,
                                    const void*, const void*, const void*, const void*, const void*,
-                                   const void*>;
+                                   const void*, const void*, const void*>;
     std::map<MaterialKey, std::vector<Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding>>> material_srbs_;
 
     // 上一次用的三张 IBL SRV（换环境 ⇒ `IblCache` 重新烘焙出**新**指针）。

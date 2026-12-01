@@ -31,8 +31,11 @@ float4 asg_material(AsgFragmentIn f)
     const float2 mr_tex = asg_sample_mr(f);
     const float2 mr = float2(f.mr.x * mr_tex.y, f.mr.y * mr_tex.x);
     // v8 ②c：清漆层强度 = factor × 贴图 R（与内置 PS 同式 ⇒ 「T1 复刻内置」仍逐位一致）。
-    const float2 clearcoat = float2(f.clearcoat.x * asg_sample_clearcoat(f), f.clearcoat.y);
+    const float2 clearcoat = float2(f.clearcoat.x * asg_sample_clearcoat(f),
+                                    f.clearcoat.y * asg_sample_clearcoat_roughness(f));
     // v8：改用 `asg_pbr_full`（完整材质：specular / ior / clearcoat），与内置 PS 逐式一致。
+    // v8 ②c-3：specular 强度 = factor × 贴图 A（与内置 PS 同式）。
+    const float4 specular = float4(f.specular.x * asg_sample_specular(f), f.specular.yzw);
     return float4(asg_pbr_full(albedo, f.normal_ws, f.world_pos, mr,
-                               f.specular, f.ior, clearcoat) + emissive, 1.0);
+                               specular, f.ior, clearcoat) + emissive, 1.0);
 }

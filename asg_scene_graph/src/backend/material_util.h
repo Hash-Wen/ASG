@@ -117,6 +117,21 @@ inline const Image* clearcoat_image(const Geometry& geometry)
     return geometry.material ? geometry.material->clearcoat_image.get() : nullptr;
 }
 
+// 返回某几何的**清漆层粗糙度**贴图（v8 ②c-2；glTF `clearcoatRoughnessTexture`，**G 通道**）：
+// 无 material / 无贴图 → nullptr（消费方兜底白纹理 ⇒ 采样 .g = 1 ⇒ 粗糙度 = factor）。
+// ⚠️ 线性数据（非颜色）⇒ 现代端 `ensure_srv_linear` / `find_srv_linear`。
+inline const Image* clearcoat_roughness_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->clearcoat_roughness_image.get() : nullptr;
+}
+
+// 返回某几何的 specular **强度**贴图（v8 ②c-3；glTF `specularTexture`，**A 通道**）：
+// 无 material / 无贴图 → nullptr（兜底白纹理 ⇒ .a = 1 ⇒ 强度 = factor）。线性数据。
+inline const Image* specular_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->specular_image.get() : nullptr;
+}
+
 // 返回某几何的**有效法线强度**（v6 批次 3 步 2，对齐 glTF `normalTexture.scale`，规范默认 1.0）：
 //   = (material 存在 且 **有**法线贴图) ? `normal_scale` : **0.0f**
 //
