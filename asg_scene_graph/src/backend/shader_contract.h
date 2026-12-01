@@ -74,6 +74,11 @@ inline constexpr const char* k_clearcoat_roughness_sampler = "g_clearcoat_roughn
 // 线性数据）。最终 specularFactor = factor × texture.a（缺贴图 ⇒ 白纹理 ⇒ = factor）。
 inline constexpr const char* k_specular_tex = "g_specular_tex";
 inline constexpr const char* k_specular_sampler = "g_specular_sampler";
+// v8 ②c-4：specular **颜色**贴图（`specularColorTexture`，取 **RGB**；**sRGB 颜色**数据）。
+// 最终 specularColor = factor × texture.rgb（缺贴图 ⇒ 白纹理 ⇒ = factor）。
+// ⚠️ 与上面几张**线性**贴图不同：这张走 `ensure_srv` / `find_srv`（sRGB 解码）。
+inline constexpr const char* k_specular_color_tex = "g_specular_color_tex";
+inline constexpr const char* k_specular_color_sampler = "g_specular_color_sampler";
 
 // GL 端：Texture2DArray + immutable sampler（主色 array 名为 g_tex；自发光 array 复用
 // k_emissive_tex 同名，但类型为 Texture2DArray；MR / 遮蔽 / 法线 array 复用 k_mr_tex /
@@ -177,6 +182,7 @@ inline constexpr const char* k_t1_symbols[] = {
     "asg_sample_clearcoat", // ABI 函数：清漆层强度贴图采样（v8 ②c；取 R 通道）
     "asg_sample_clearcoat_roughness", // ABI 函数：清漆层粗糙度贴图采样（v8 ②c-2；取 G 通道）
     "asg_sample_specular",  // ABI 函数：specular 强度贴图采样（v8 ②c-3；取 A 通道）
+    "asg_sample_specular_color", // ABI 函数：specular 颜色贴图采样（v8 ②c-4；取 RGB，sRGB）
     "asg_pbr",             // ABI 函数：PBR 着色（v5 G2；与内置 PS 逐式一致）
     "asg_pbr_full",        // ABI 函数：**完整材质** PBR（v8：含 specular / ior / clearcoat；
                            //   与内置 PS 逐式一致。参数须传 `f.specular` / `f.ior` / `f.clearcoat`

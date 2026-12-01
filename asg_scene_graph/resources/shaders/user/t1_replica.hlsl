@@ -35,7 +35,8 @@ float4 asg_material(AsgFragmentIn f)
                                     f.clearcoat.y * asg_sample_clearcoat_roughness(f));
     // v8：改用 `asg_pbr_full`（完整材质：specular / ior / clearcoat），与内置 PS 逐式一致。
     // v8 ②c-3：specular 强度 = factor × 贴图 A（与内置 PS 同式）。
-    const float4 specular = float4(f.specular.x * asg_sample_specular(f), f.specular.yzw);
+    const float4 specular = float4(f.specular.x * asg_sample_specular(f),
+                                    f.specular.yzw * asg_sample_specular_color(f));
     return float4(asg_pbr_full(albedo, f.normal_ws, f.world_pos, mr,
                                specular, f.ior, clearcoat) + emissive, 1.0);
 }

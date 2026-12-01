@@ -59,6 +59,9 @@ SamplerState g_clearcoat_roughness_sampler;
 // v8 ②c-3：specular 强度贴图（`specularTexture`，**A 通道**，线性数据）。
 Texture2D    g_specular_tex;
 SamplerState g_specular_sampler;
+// v8 ②c-4：specular **颜色**贴图（`specularColorTexture`，**RGB**，sRGB）。
+Texture2D    g_specular_color_tex;
+SamplerState g_specular_color_sampler;
 SamplerState g_emissive_sampler;
 
 cbuffer LightParams
@@ -132,6 +135,12 @@ float asg_sample_clearcoat_roughness(AsgFragmentIn f)
 float asg_sample_specular(AsgFragmentIn f)
 {
     return g_specular_tex.Sample(g_specular_sampler, f.uv).a;
+}
+
+// specular **颜色**贴图采样（v8 ②c-4）：返回 **RGB**（glTF `specularColorTexture`，sRGB）。
+float3 asg_sample_specular_color(AsgFragmentIn f)
+{
+    return g_specular_color_tex.Sample(g_specular_color_sampler, f.uv).rgb;
 }
 
 // 光照（**旧 Blinn-Phong 模型**；g_dir 为"表面→光源"）。

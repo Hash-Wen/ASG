@@ -127,6 +127,9 @@ SamplerState g_clearcoat_roughness_sampler;
 // v8 ②c-3：specular 强度贴图（**A 通道**，线性数据）。
 Texture2D    g_specular_tex;
 SamplerState g_specular_sampler;
+// v8 ②c-4：specular **颜色**贴图（**RGB**，sRGB）。
+Texture2D    g_specular_color_tex;
+SamplerState g_specular_color_sampler;
 
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。⚠️ 本 include 之前必须定义 `ASG_DDY`：现代三端
 // （D3D11/D3D12/VK）的 `ddy` 与 HLSL 语义一致 ⇒ 直接 `ddy`；GL 端窗口 y 向上、DG 未补偿
@@ -214,7 +217,10 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     // v8 ②c-3：specular 强度 = factor × 贴图 A（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
     const float spec_factor =
         ps_input.specular.x * g_specular_tex.Sample(g_specular_sampler, ps_input.uv).a;
-    const float3 f0 = asg_f0(albedo, metallic, ps_input.ior, ps_input.specular.yzw, spec_factor);
+    // v8 ②c-4：specular 颜色 = factor × 贴图 RGB（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
+    const float3 spec_color =
+        ps_input.specular.yzw * g_specular_color_tex.Sample(g_specular_color_sampler, ps_input.uv).rgb;
+    const float3 f0 = asg_f0(albedo, metallic, ps_input.ior, spec_color, spec_factor);
     const float3 diffuse_color = albedo * (1.0 - metallic);
     const float alpha = roughness * roughness;
     const float alpha2 = alpha * alpha;

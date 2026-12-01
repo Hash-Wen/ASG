@@ -132,6 +132,14 @@ inline const Image* specular_image(const Geometry& geometry)
     return geometry.material ? geometry.material->specular_image.get() : nullptr;
 }
 
+// 返回某几何的 specular **颜色**贴图（v8 ②c-4；glTF `specularColorTexture`，**RGB**）：
+// 无 material / 无贴图 → nullptr（兜底白纹理 ⇒ .rgb = 1 ⇒ 颜色 = factor）。
+// ⚠️ 这张是**颜色**数据 ⇒ 走 `ensure_srv` / `find_srv`（sRGB 解码），与上面几张线性贴图不同。
+inline const Image* specular_color_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->specular_color_image.get() : nullptr;
+}
+
 // 返回某几何的**有效法线强度**（v6 批次 3 步 2，对齐 glTF `normalTexture.scale`，规范默认 1.0）：
 //   = (material 存在 且 **有**法线贴图) ? `normal_scale` : **0.0f**
 //
