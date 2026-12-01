@@ -1953,6 +1953,38 @@ D82 冻结的是**既有函数的签名与语义**，**不禁止**「新增数�
   文件内已注明"启用时须同步实现，否则编译 fail loud"。
 - **②c 贴图通道**（specular / clearcoat 贴图）未做 —— 现代端要扩 SRB，GL 端要扩 texture array。
 
+### ②c 的实施记录（2026-12-01）：**4/5 张完成**
+
+**提交**：`58691dc`（强度）+ `3d5a8b8`（粗糙度 & specular 强度）+ `960abcb`（specular 颜色）。
+
+| 贴图 | 通道 | 采样 | 用法 |
+|---|---|---|---|
+| `clearcoatTexture` | R | 线性 | `cc_factor = factor × .r` |
+| `clearcoatRoughnessTexture` | G | 线性 | `cc_roughness = factor × .g` |
+| `specularTexture` | A | 线性 | `spec_factor = factor × .a`（喂 `asg_f0`）|
+| `specularColorTexture` | RGB | **sRGB** | `spec_color = factor × .rgb`（喂 `asg_f0`）|
+
+**每张的固定模式（10 处）**：`shader_contract.h`（变量名 + 白名单）→ `asg_abi.hlsli`
+（声明 + `asg_sample_*`）→ 4 个内置 PS → `t1_replica.hlsl`（**同式乘**，保「T1 复刻内置」逐位一致）→
+`material_util.h`（`*_image` 辅助）→ `modern_pipeline.{h,cpp}`（`MaterialKey` 扩维 +
+`material_srb` 加参数 + 资源布局 + immutable sampler + SRB 内 `Set`）→
+`modern_path.cpp`（预热 / 录制两处调用）。
+
+**三个关键点**：
+
+1. **白纹理兜底 ⇒ 构造性零扰动**：无贴图时采样值恒为 1 ⇒ 数值等于 factor ⇒
+   现有资产逐位不变。这正是每张都能安全落地、且判据（`t1mr`/`t1` max=0）始终能守卫的原因。
+2. **线性 vs sRGB**：只有 `specularColorTexture` 是**颜色**数据 ⇒ `find_srv`；
+   其余三张走 `find_srv_linear`（按 sRGB 采会把强度/粗糙度解码错）。
+3. **`MaterialKey` 已扩到 14 维**（每张贴图 +1）。**若还要加，建议改成 struct + 自定义 hash** ——
+   14 个裸 `const void*` 的元组在可读性和错位风险上都到了上限（这次的 `key` 构造已经需要跨 4 行排版）。
+
+**为什么第 5 张（`clearcoatNormalTexture`）没做**：
+它是**清漆层自己的独立法线** —— 规范要求它**不叠加**到基材法线，而是给清漆层单独做 TBN 扰动。
+因此需要新的 `scale` 通路（per-draw 槽 / `AsgPSInput` / `asg_pbr_full` 参数）+
+清漆层专用的法线计算，改动量约前 4 张的 **2~3 倍**，而视觉收益只在车漆「橘皮」这类场景明显。
+**建议单独排期**，不要塞进本批次。
+
 ### 已知风险
 
 - **WebGPU 的能力缺口**（读 DG 源码 `EngineFactoryWebGPU.cpp:360-408` 确认）：
