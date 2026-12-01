@@ -1992,6 +1992,28 @@ D82 冻结的是**既有函数的签名与语义**，**不禁止**「新增数�
 
 ---
 
+## 2026-12-01：**WebGPU 的两处 per-draw 约束**（`dlg.gltf` 首次暴露）
+
+在 `dlg`（335 材质 / 大量 draw）上跑 `-q` 四端时**只有 WebGPU 全黑**，另三端正常。
+两个约束叠在一起，都表现为 `[Invalid CommandBuffer]`：
+
+| # | 报错 | 根因 | 修法 |
+|---|---|---|---|
+| ① | `Dynamic Offset[3] (288) is not 256 byte aligned` | WebGPU 的 `minStorageBufferOffsetAlignment` **恒为 256**（D3D12 / VK / GL 只要 ≤ 32）| 槽 288 → **512** + `static_assert(slot % 256 == 0)` |
+| ② | `Dynamic Offset[3] (512) is out of bounds ... bound range (0, 131072)` | DG 给 structured buffer 的 SRV 绑**整块** bindingSize，Dawn 硬校验 `offset + size <= bufferSize` | WebGPU 改用**每槽 512 B 子视图**（懒建 + 缓存），offset 恒 0 |
+
+**踩坑（值得记）**：`is_webgpu` 若写成 `static const bool`，`-q` 四端**同进程多 device** 时
+只初始化一次 ⇒ 会拿到第一个 device 的判定 ⇒ WebGPU 那端又走偏移路径而**再崩**。**必须用成员**。
+
+**代价**：槽利用率 53%（272 payload / 512 槽），每块 72 → 128 KB；SSBO 无 64 KB 上限，可接受。
+
+**验证**：`t1mr` max=0、`toycar` PASSED、`dlg` 四端错误数 **0**（用户确认画面可见）。
+
+**备注**：`dlg.gltf` 的**灰模**是**资产问题**（`images` / `textures` 数组为空），与本次修复无关；
+用 `.obj`（已修过 mtl 路径前缀）加载能看到完整贴图。
+
+---
+
 **（历史）当时为什么先跳过第 5 张**：
 它是**清漆层自己的独立法线** —— 规范要求它**不叠加**到基材法线，而是给清漆层单独做 TBN 扰动。
 因此需要新的 `scale` 通路（per-draw 槽 / `AsgPSInput` / `asg_pbr_full` 参数）+
