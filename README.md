@@ -45,8 +45,9 @@
   （`normalTexture`，屏幕导数 `B` 路线 TBN）· **AO**（`occlusionTexture`）· emissive（+ `KHR_materials_emissive_strength`）·
   MR 真贴图 · **PBR 六项（base color / MR / normal / occlusion / emissive / alphaMode）已齐**。
 - **未做**（主要）：**动画 / 蒙皮 / morph** · **实例化** · **MSAA** · **阴影** · **多线程资源上行** ·
-  External Assets / `Packaged`（TF13）· GLB v3（64 位容器；规范 GLB 章未核）· 材质扩展族
-  （clearcoat / ior / specular / transmission…）· `KHR_texture_transform`（评估页已出，待拍板）·
+  External Assets / `Packaged`（TF13）· GLB v3（64 位容器；规范 GLB 章未核）· 材质扩展族的**剩余项**
+  （transmission / volume / iridescence…；**clearcoat / ior / specular 已于 2026-12-01 完成着色**，
+  含 5 张材质贴图）· `KHR_texture_transform`（评估页已出，待拍板）·
   `EXT_texture_webp`（**读写**，评估页已出，待拍板）· `KHR_mesh_quantization`（读侧 ✅ / 写侧未做）
   —— 逐条登记 + 排期见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md) §B。
 - **门禁**：`ctest --preset default -LE gpu` ⇒ **20/20**（单测 **5** 组 + **11** 条官校 external + **2 项只读审计**
