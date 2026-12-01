@@ -5,8 +5,13 @@
 // data is no longer capped by the 64 KB cbuffer limit.
 //
 // Layout MUST match backend/draw_item.h::DrawItemData:
-//   payload 240 B + 16 B pad = 256 B (= k_draw_item_slot_size = buffer ElementByteStride)
-// The struct MUST be exactly 256 B, otherwise the stride and shader indexing diverge.
+//   payload 272 B + 240 B pad = **512 B** (= k_draw_item_slot_size = buffer ElementByteStride)
+// The struct MUST be exactly k_draw_item_slot_size, otherwise stride and indexing diverge.
+//
+// ⚠️ (2026-12-01) The slot size MUST be a multiple of 256: WebGPU's
+//    `minStorageBufferOffsetAlignment` is ALWAYS 256 (D3D12 / VK / GL accept <= 32), so a
+//    288-byte slot made Dawn reject the whole command buffer ("Dynamic Offset[3] (288) is
+//    not 256 byte aligned" -> all-black WebGPU). Hence 272 payload padded up to 512.
 //
 // The variable name MUST be `DrawItem` (shader_contract::k_draw_item looks it up by name).
 //
@@ -32,8 +37,9 @@ struct AsgDrawItem
     float4   surface;        // x = occlusion strength, y = normal strength, z = sheen roughness
     float4   material_flags; // x = unlit, yzw = sheen color
     float4   specular;       // v8 ②a: x = specular factor, yzw = specular color (KHR_materials_specular)
-    float4   ior_block;      // v8 ②a: x = ior (KHR_materials_ior); yzw = ②b clearcoat 预留
-    float4   pad;            // -> 272 + 16 = 288 B (= k_draw_item_slot_size)
+    float4   ior_block;      // v8 ②a: x = ior; v8 ②b: y = clearcoat factor, z = clearcoat roughness
+    // (2026-12-01) Pad up to 512 B -- MUST be a multiple of 256 (WebGPU alignment), see top comment.
+    float4   pad[14];        // -> 288 + 224 = 512 B (= k_draw_item_slot_size)
 };
 
 StructuredBuffer<AsgDrawItem> DrawItem;

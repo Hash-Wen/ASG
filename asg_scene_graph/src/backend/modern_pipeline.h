@@ -294,6 +294,16 @@ private:
     bool sky_unavailable_ = false; // 建失败 → 只报一次，之后静默跳过（不每帧刷屏）
     // 槽位通道：per 录制路径 → per 块（块 0 在 create 时建，其余按需补）。
     std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBuffer>>> draw_item_blocks_;
+    // v8（2026-12-01，**WebGPU 专用**）：DG 给 structured buffer 的 SRV 绑的是**整块**
+    // bindingSize，而 Dawn 校验 `dynamicOffset + bindingSize <= bufferSize`
+    // ⇒ 任何 offset > 0 都被判越界（`Dynamic Offset[3] (512) is out of bounds ...`）⇒ 全黑。
+    // 该端改为**每槽一个 `k_draw_item_slot_size` 的子视图**（懒创建），逐 draw `Set(view)` + offset 0；
+    // 其余三端仍走 `SetBufferOffset`（零额外开销）。见 `backlog.md` 2026-12-01 条。
+    std::vector<std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBufferView>>>>
+        draw_item_slot_views_;
+    // ⚠️ **必须是成员，不能用 `static`**：`-q` 四端在**同一进程**里跑四个 engine，
+    //    `static` 只初始化一次 ⇒ 会拿到第一个 device 的判定，WebGPU 那一端就又会走偏移路径而崩。
+    bool is_webgpu_ = false;
 
     // 采样器缓存（key = asg::Sampler 指针；空采样器用 default_sampler_）。
     std::map<const asg::Sampler*, Diligent::RefCntAutoPtr<Diligent::ISampler>> samplers_;

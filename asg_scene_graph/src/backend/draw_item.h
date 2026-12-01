@@ -125,7 +125,18 @@ struct DrawItemData
 //    那些 spare 分散在 `slices.zw` / `pbr.zw` / `alpha.w` / `surface.w`，塞进去是**语义污染**
 //    （`ior` 是材质常量，放"表面参数"里）。SSBO 之后扩容零成本，故按语义追加。
 inline constexpr std::uint32_t k_draw_item_payload_size = 272;
-inline constexpr std::uint32_t k_draw_item_slot_size = 288;
+// ⚠️ **槽大小必须是 256 的整数倍**（2026-12-01 实测，WebGPU 强制）：
+//    WebGPU 的 `minStorageBufferOffsetAlignment` **恒为 256**（D3D12 / VK / GL 只要 32 甚至更小，
+//    所以前三端一切正常、**只有 WebGPU 崩**）。逐 draw 的 `SetBufferOffset(slot × 槽大小)`
+//    一旦不是 256 的倍数，Dawn 直接拒绝整个命令缓冲：
+//      `Dynamic Offset[3] (288) is not 256 byte aligned` + `[Invalid CommandBuffer]` ⇒ **画面全黑**。
+//    288 不是 256 的倍数 ⇒ 取下一个 256 的倍数 = **512**（payload 272 不变，尾部 240 B 是 pad）。
+//    代价：每槽多 240 B（每块 256 槽 ⇒ 72 KB → 128 KB），换来四端统一。见 `backlog.md` 同日条。
+inline constexpr std::uint32_t k_draw_item_slot_size = 512;
+
+static_assert(k_draw_item_slot_size % 256 == 0,
+              "槽大小必须是 256 的整数倍：WebGPU 的 minStorageBufferOffsetAlignment 恒为 256，"
+              "非整倍数会让 Dawn 拒绝整个命令缓冲（Dynamic Offset not aligned → 全黑）");
 
 // 各字段在 payload 中的 **float 偏移**（顺序 = resources/shaders/asg_draw_item.hlsli 的 AsgDrawItem）。
 inline constexpr std::uint32_t k_draw_item_world_offset = 0;       // float4x4 g_world（16）

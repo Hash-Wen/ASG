@@ -346,6 +346,11 @@ bool ModernPipeline::create()
     draw_item_blocks_.resize(num_srbs_);
     slot_binding_memo_.clear();
     slot_binding_memo_.resize(num_srbs_);
+    // 与 `draw_item_blocks_` 一一对应（内容按需填充：仅 WebGPU 用）。
+    draw_item_slot_views_.clear();
+    draw_item_slot_views_.resize(num_srbs_);
+    // 每实例判定（不能 static：`-q` 四端同进程多 device，见 modern_pipeline.h 的注释）。
+    is_webgpu_ = device_->GetDeviceInfo().IsWebGPUDevice();
     for (size_t i = 0; i < num_srbs_; ++i)
     {
         auto block = create_slot_block("ModernDrawItemSlots");
@@ -355,6 +360,7 @@ bool ModernPipeline::create()
             return false;
         }
         draw_item_blocks_[i].push_back(std::move(block));
+        draw_item_slot_views_[i].emplace_back(); // 与块 0 对应
     }
     return true;
 }
@@ -1350,6 +1356,8 @@ bool ModernPipeline::ensure_slot_blocks(size_t blocks)
                 return false;
             }
             path_blocks.push_back(std::move(block));
+            // 视图缓存与块一一对应（WebGPU 路径按需填充）。
+            draw_item_slot_views_[path].emplace_back();
         }
     }
     return true;
@@ -1436,8 +1444,43 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
             draw_var->Set(srv);
         }
     }
-    // 块内动态偏移：改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
-    draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));
+    // 块内定位到本 draw 的槽。
+    //
+    // ⚠️ **WebGPU 不能走 `SetBufferOffset`**（2026-12-01 实测）：DG 给 structured buffer 的 SRV
+    //    绑的是**整块** bindingSize（= 整块字节数），而 Dawn 硬校验
+    //    `dynamicOffset + bindingSize <= bufferSize` ⇒ 任何 offset > 0 都判越界：
+    //      `Dynamic Offset[3] (512) is out of bounds of [Buffer "...Slots"] with a size of 131072`
+    //    ⇒ `[Invalid CommandBuffer]` ⇒ **画面全黑**（D3D12 / VK / GL 无此校验，故只有该端崩）。
+    //    该端改为**每槽一个 `k_draw_item_slot_size` 的子视图**（懒创建，缓存复用），
+    //    逐 draw `Set(view)` + `SetBufferOffset(0)`；其余三端保持低开销的偏移写法。
+    if (is_webgpu_)
+    {
+        Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];
+        auto& per_block = draw_item_slot_views_[path_index][block_index];
+        if (per_block.size() < k_draw_item_slots_per_block)
+        {
+            per_block.resize(k_draw_item_slots_per_block);
+        }
+        auto& view = per_block[slot];
+        if (!view)
+        {
+            Diligent::BufferViewDesc view_desc;
+            view_desc.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+            view_desc.ByteOffset = static_cast<Diligent::Uint64>(slot) * k_draw_item_slot_size;
+            view_desc.ByteWidth = k_draw_item_slot_size;
+            block->CreateView(view_desc, &view);
+        }
+        if (view)
+        {
+            draw_var->Set(view);
+        }
+        draw_var->SetBufferOffset(0);
+    }
+    else
+    {
+        // 改变 offset 不需要重新 Commit SRB（见 DG ShaderResourceVariable 文档）。
+        draw_var->SetBufferOffset(static_cast<Diligent::Uint32>(slot * k_draw_item_slot_size));
+    }
 }
 
 void ModernPipeline::update_tonemap(Diligent::IDeviceContext* context, std::uint32_t op,
