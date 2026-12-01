@@ -62,6 +62,16 @@
 | `g_base_tex` | `Texture2D` | PS | MUTABLE | 主色贴图 |
 | `g_emissive_tex` | `Texture2D` | PS | MUTABLE | 自发光贴图 |
 | `g_mr_tex` | `Texture2D` | PS | MUTABLE | MR 贴图（**线性 UNORM**；G=roughness / B=metallic；v5 G2 收尾，D86） |
+| `g_clearcoat_tex` | `Texture2D` | PS | MUTABLE | 清漆层**强度**（**线性**；R 通道；v8 ②c-1） |
+| `g_clearcoat_roughness_tex` | `Texture2D` | PS | MUTABLE | 清漆层**粗糙度**（**线性**；G 通道；v8 ②c-2） |
+| `g_clearcoat_normal_tex` | `Texture2D` | PS | MUTABLE | 清漆层**独立法线**（线性；**不叠加**基材法线；v8 ②c-5） |
+| `g_specular_tex` | `Texture2D` | PS | MUTABLE | specular **强度**（**线性**；A 通道；v8 ②c-3） |
+| `g_specular_color_tex` | `Texture2D` | PS | MUTABLE | specular **颜色**（**sRGB**；RGB；v8 ②c-4） |
+
+> v8 ②c 的五张材质贴图**各自带同名 `_sampler`**（`g_clearcoat_sampler` / `g_clearcoat_roughness_sampler` /
+> `g_clearcoat_normal_sampler` / `g_specular_sampler` / `g_specular_color_sampler`），绑定规则与
+> `g_base_sampler` 完全一致（per-material MUTABLE）。**sRGB 口径**：只有 `g_specular_color_tex`
+> 是颜色数据；其余四张都是线性数据（按 sRGB 采会把强度/粗糙度解码错）。
 | `g_base_sampler` | `SamplerState` | PS | MUTABLE | 主色采样器（per-material） |
 | `g_emissive_sampler` | `SamplerState` | PS | MUTABLE | 自发光采样器（per-material） |
 | `g_mr_sampler` | `SamplerState` | PS | MUTABLE | MR 采样器（per-material） |
@@ -685,6 +695,10 @@ GL stride 增量），**不是**因为有需求。若将来要把它作为正式
 | `PlsFragmentIn` | `AsgFragmentIn` |
 | `pls_material` | `asg_material` |
 | `pls_sample_base` / `pls_sample_emissive` / `pls_sample_mr` | `asg_sample_base` / `asg_sample_emissive` / `asg_sample_mr` |
+| `pls_sample_clearcoat` / `pls_sample_clearcoat_roughness` | `asg_sample_clearcoat`（R）/ `asg_sample_clearcoat_roughness`（G）|
+| `pls_sample_clearcoat_normal` | 无（**T1 不暴露法线贴图**，同基材 `normalTexture` 的既定决策）|
+| `pls_sample_specular` / `pls_sample_specular_color` | `asg_sample_specular`（A）/ `asg_sample_specular_color`（RGB，sRGB）|
+| `pls_pbr` | `asg_pbr`（**规范默认材质**）/ **`asg_pbr_full`**（v8：完整材质，收 `specular` / `ior` / `clearcoat`）|
 | `pls_pbr` | `asg_pbr` |
 | `pls_light` | `asg_light` |
 | `pls_slices`（**禁用项**，用户源出现即拒绝） | `asg_slices`（性质不变） |

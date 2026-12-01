@@ -3,7 +3,7 @@
 **ASG** 是一个个人渲染**场景图**（scene graph）项目，C++20 编写。设计上借鉴
 [VulkanSceneGraph](https://github.com/vsg-dev/VulkanSceneGraph)（VSG）的架构思想——侵入式引用计数、
 `Object`/`ref_ptr`、节点树与状态集——但底层渲染交给
-[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨平台（D3D11/D3D12/OpenGL/Vulkan）。
+[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)，以便跨平台（D3D12 / Vulkan / OpenGL / WebGPU）。
 
 > **命名口径**：品牌写 **`ASG`**（展开 = **Agnostic Scene Graph**）；**代码标识符一律小写 `asg`** ——
 > 命名空间 `asg::`（桥 `asg::db::`）、头路径 `<asg/...>`、导出宏 `ASG_API`、包 / 目标

@@ -21,7 +21,7 @@
 | 面 | 内容 | 对应落点 |
 |---|---|---|
 | **一 · VSG node 对齐** | `PagedLOD`、`Switch`/`CullGroup`/`CullNode`/`RegionOfInterest`、`LOD`、变换族（`Transform`/`AbsoluteTransform`/`CoordinateFrame`） | `target_format_mapping.md` §11.1/§11.9、LOD 无标准对应 |
-| **二 · glTF 2.1 展开（结构 + 材质）** | 结构：内置 `shapes`（box/sphere/capsule/cylinder/plane）✅、External Assets、`files` 打包；材质：`clearcoat`/`ior`/`specular` —— **数据层 ✅（2026-11-05，v8 C8）**，着色层未接 | §11.5 Shapes、§11.1~§11.3、§11.10 |
+| **二 · glTF 2.1 展开（结构 + 材质）** | 结构：内置 `shapes`（box/sphere/capsule/cylinder/plane）✅、External Assets、`files` 打包；材质：`clearcoat`/`ior`/`specular` —— **数据层 ✅（2026-11-05，v8 C8）+ 着色层 ✅（2026-12-01）**（含 5 张材质贴图） | §11.5 Shapes、§11.1~§11.3、§11.10 |
 | **三 · 顶层可用性（产品形态）** | Viewer 使用方式、demo 示例、默认 Viewer 浏览工具 | §B.5 |
 | **四 · 已知 bug 清零** | `open_issues.md` §1 的**真 bug**（GL 整体颜色、`gpu_rg_*` 偶发、msaa 1px；**不含** GL stub 日志噪音——那是"已知非缺陷"） | §B.7 |
 | **五 · 性能 / 容量** | `DrawItem` 容量（即将填满）、场景级材质合并 | §B.8 |
@@ -128,7 +128,9 @@
 |---|---|
 | 场景数据库（OSGB 组织形式）——与 L3 的 `PagedLOD`/分页 VFS **强相关**，评估页待出 | `roadmap_v7.md` §B.4、`backlog.md` 2026-10-19 |
 | V7 收尾 4 项（README quickstart / UBSAN·TSAN / glTF R5 / 托管 CI） | `roadmap_v7.md` §F |
-| ~~glTF 2.1 材质 clearcoat/ior/specular~~ | ✅ **数据层已落地（2026-11-05，v8 C8）**：字段 + `.asg` 往返 + glTF 读写 + 白名单 + `extensionsUsed`；**着色层未接**（与 `sheen` 同档）⇒ 后续若要真渲染清漆/镜面，按「材质取值口 → per-draw 槽 / 顶点折入 → PS」链路补 |
+| ~~glTF 2.1 材质 clearcoat/ior/specular~~ | ✅ **数据层已落地（2026-11-05，v8 C8）**：字段 + `.asg` 往返 + glTF 读写 + 白名单 + `extensionsUsed`；**着色层 ✅（2026-12-01）**：`ior`/`specular` 接入 F0（`asg_f0`）、`clearcoat` 接入清漆层 BRDF
+（`asg_clearcoat_spec`）、5 张材质贴图（clearcoat 强度/粗糙度/法线 + specular 强度/颜色）全部接入；
+ABI 侧新增 `asg_pbr_full`（`decisions.md` D98） |
 | **VSG 模块迁移剩余面（node 域之外，待审查是否需要迁移）**：`lighting`（软阴影，已登记 `open_issues.md` §2-10）· `text`（依赖半透明，`backlog.md` 第 9 项）· `animation`（⚠️ **2026-11-04 复核**：`road_mappings.md` 标「未迁移」是旧快照；实际数据层 + 求值器 + 蒙皮 VS + `model_viewer` 的每帧驱动**都在**，缺口只是 `Viewer::run`（`asg::show`）不解 tick —— **已补**，见 **§B.0 D-1**）；已定「不迁移」的 `commands`/`threading`/`utils`/`vk`/`raytracing` 需**复审是否有新消费者** | `road_mappings.md`（2026-09-10 归档快照，仅作模块索引） |
 
 ### B.5 顶层可用性审核（产品形态，主线三）
@@ -181,7 +183,7 @@
 
 | # | 项 | 现状 | 处置 |
 |---|---|---|---|
-| P-1 | **`DrawItem` 容量即将填满**（`k_draw_item_payload_size` 已 = 256 / 槽 256，权威源 `draw_item.h:98`） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B：但需 shader 侧从 world 现算法线变换，非"零改动纯赚"，须配四端对拍回归判据）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）**。**2026-11-11 拍板**：v8 收尾顺序 = ① → 接着色材质线（`clearcoat`/`ior`/`specular` 需 +7 float，超出 6 个 spare）；③ **绑定 WebGPU 后端一起做**（`FirstInstanceLocation` 已可用、不做"小索引 cbuffer"中间形态）。实测数字（payload 58/64 floats、draw 容量 16384 非瓶颈）与 WebGPU 的 uniform/storage limits 见 `backlog.md` 同日条 —— **此处只引用不复制** |
+| P-1 | **`DrawItem` 容量即将填满**（~~已 = 256 / 槽 256~~ **✅ 已解除**：`dda5d49` 迁 `StructuredBuffer`，现 payload **272** / 槽 **512**，权威源 `draw_item.h`） | 蒙皮/阴影/morph 走 SSBO/缓存**旁路**没进 DrawItem，但每新增 per-draw 字段（LOD bias/阴影索引/用户 shader 参数）就顶满 | 按序 **①删 `normal_matrix`（省 64B：但需 shader 侧从 world 现算法线变换，非"零改动纯赚"，须配四端对拍回归判据）→ ②拆每 draw/每材质两段 → ③改 SSBO（根治）**。**2026-11-11 拍板**：v8 收尾顺序 = ① → 接着色材质线（`clearcoat`/`ior`/`specular` 需 +7 float，超出 6 个 spare）；③ **绑定 WebGPU 后端一起做**（`FirstInstanceLocation` 已可用、不做"小索引 cbuffer"中间形态）。实测数字（payload 58/64 floats、draw 容量 16384 非瓶颈）与 WebGPU 的 uniform/storage limits 见 `backlog.md` 同日条 —— **此处只引用不复制** |
 | P-2 | 场景级材质合并（`material_switches` 有数据支撑） | `backlog.md` 2026-10-22 | 待排期 |
 
 ### B.9 托管 CI + 开源/上手基建（**最后一档**：D 拍板 CI 提上来放最后；开源/上手基建与 CI 同档）

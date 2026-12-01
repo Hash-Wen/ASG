@@ -14,6 +14,20 @@
 
 ---
 
+## [v8 C9] 材质着色线：specular / ior / clearcoat + 5 张材质贴图
+
+**要点**：`KHR_materials_specular` / `ior` / `clearcoat` 的**着色层**落地（此前只有数据层）。
+
+- **F0 收敛**：新增 `asg_material.hlsli`（`asg_f0` / `asg_f0_default`），6 处硬编码统一 → `t1`/`t1mr` 仍 `max=0`
+- **清漆层**：`asg_clearcoat_spec`（独立镜面层）；`clearcoat` 走 `g_ior_block.yz`（**零布局成本**）
+- **ABI 演进**：新增 `asg_pbr_full(albedo, n, pos, mr, specular, ior, clearcoat)`；`AsgFragmentIn` 加 3 个数据成员（`asg_pbr` 与既有签名**一字未改**，见 `decisions.md` **D98**）
+- **5 张材质贴图**：`clearcoatTexture`(R) / `clearcoatRoughnessTexture`(G) / `clearcoatNormalTexture`(独立法线) / `specularTexture`(A) / `specularColorTexture`(RGB, sRGB)
+
+**验收**：`scene_diff --scene t1` / `t1mr` 三端 **max=0**；`toycar × 3` PASSED；单测 216/15636。
+
+**细节** → `backlog.md` 2026-12-01 条、`docs/reference/shader_contract.md` §2.1 与函数别名表。
+
+
 ## [v8 C8] glTF 2.1 材质侧：`KHR_materials_clearcoat` / `ior` / `specular`（**数据层**）
 
 **日期**：2026-11-05 ｜ **性质**：**数据 / io**（`state/Material` + glTF 读写）｜ **验证**：✅ 全量 **669 / 165 / 2313 / 95 / 180**；新增往返用例（默认不写 / 非默认写出 + `extensionsUsed` / 读回数值一致）。
