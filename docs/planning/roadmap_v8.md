@@ -8,7 +8,7 @@
 > - **后端**：D3D12 / Vulkan / OpenGL / **WebGPU** 四端（D3D11 于 2026-11-23 移除）
 > - **per-draw 数据**：cbuffer 槽 → `StructuredBuffer`（解除 256 B 上限；现 payload **272** / 槽 **512**）
 > - **材质着色线**：`KHR_materials_specular` / `ior` / `clearcoat` + **5 张材质贴图**全部接入；
->   ABI 新增 `asg_pbr_full`（`decisions.md` **D98**）
+>   ABI 新增 `asg_pbr_full`（`decisions.md` **D141**）
 > - **工程**：中文路径（`argv` → UTF-8）、WebGPU 两处 per-draw 约束修复、死代码与过时注释清理
 >
 > **验收基线**：`scene_diff --scene t1` / `t1mr` 三端 **max=0**；`toycar × 3` PASSED；
@@ -149,7 +149,7 @@
 | V7 收尾 4 项（README quickstart / UBSAN·TSAN / glTF R5 / 托管 CI） | `roadmap_v7.md` §F |
 | ~~glTF 2.1 材质 clearcoat/ior/specular~~ | ✅ **数据层已落地（2026-11-05，v8 C8）**：字段 + `.asg` 往返 + glTF 读写 + 白名单 + `extensionsUsed`；**着色层 ✅（2026-12-01）**：`ior`/`specular` 接入 F0（`asg_f0`）、`clearcoat` 接入清漆层 BRDF
 （`asg_clearcoat_spec`）、5 张材质贴图（clearcoat 强度/粗糙度/法线 + specular 强度/颜色）全部接入；
-ABI 侧新增 `asg_pbr_full`（`decisions.md` D98） |
+ABI 侧新增 `asg_pbr_full`（`decisions.md` D141） |
 | **VSG 模块迁移剩余面（node 域之外，待审查是否需要迁移）**：`lighting`（软阴影，已登记 `open_issues.md` §2-10）· `text`（依赖半透明，`backlog.md` 第 9 项）· `animation`（⚠️ **2026-11-04 复核**：`road_mappings.md` 标「未迁移」是旧快照；实际数据层 + 求值器 + 蒙皮 VS + `model_viewer` 的每帧驱动**都在**，缺口只是 `Viewer::run`（`asg::show`）不解 tick —— **已补**，见 **§B.0 D-1**）；已定「不迁移」的 `commands`/`threading`/`utils`/`vk`/`raytracing` 需**复审是否有新消费者** | `road_mappings.md`（2026-09-10 归档快照，仅作模块索引） |
 
 ### B.5 顶层可用性审核（产品形态，主线三）

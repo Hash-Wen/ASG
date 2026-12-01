@@ -20,7 +20,7 @@
 
 - **F0 收敛**：新增 `asg_material.hlsli`（`asg_f0` / `asg_f0_default`），6 处硬编码统一 → `t1`/`t1mr` 仍 `max=0`
 - **清漆层**：`asg_clearcoat_spec`（独立镜面层）；`clearcoat` 走 `g_ior_block.yz`（**零布局成本**）
-- **ABI 演进**：新增 `asg_pbr_full(albedo, n, pos, mr, specular, ior, clearcoat)`；`AsgFragmentIn` 加 3 个数据成员（`asg_pbr` 与既有签名**一字未改**，见 `decisions.md` **D98**）
+- **ABI 演进**：新增 `asg_pbr_full(albedo, n, pos, mr, specular, ior, clearcoat)`；`AsgFragmentIn` 加 3 个数据成员（`asg_pbr` 与既有签名**一字未改**，见 `decisions.md` **D141**）
 - **5 张材质贴图**：`clearcoatTexture`(R) / `clearcoatRoughnessTexture`(G) / `clearcoatNormalTexture`(独立法线) / `specularTexture`(A) / `specularColorTexture`(RGB, sRGB)
 
 **验收**：`scene_diff --scene t1` / `t1mr` 三端 **max=0**；`toycar × 3` PASSED；单测 216/15636。

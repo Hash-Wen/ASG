@@ -1932,7 +1932,7 @@ model_viewer -m vk "D:\01_GEO_DATA\08_通用数据\瞪羚谷精模\瞪羚谷.obj
 
 ⇒ **任何新的 per-draw 着色项，ABI 必须同步拿到同一个运行时值。**
 
-### D82 的边界（本次明确，见 `decisions.md` **D98**）
+### D82 的边界（本次明确，见 `decisions.md` **D141**）
 
 D82 冻结的是**既有函数的签名与语义**，**不禁止**「新增数据成员 + 新增函数」。
 落地：`AsgFragmentIn` 加 `specular` / `ior` / `clearcoat` 三个字段、新增 `asg_pbr_full()`、
