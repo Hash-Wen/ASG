@@ -1,5 +1,24 @@
 # ASG 路线图 v8（候选清单，草案）
 
+> ## ✅ **V8 已收官（2026-12-01）**
+>
+> **tag**：`v8.1`（`267bd8b`）；先前的功能里程碑为 `v8.0`（`a194c03`，2026-11-24）。
+>
+> **收官时的实际交付**：
+> - **后端**：D3D12 / Vulkan / OpenGL / **WebGPU** 四端（D3D11 于 2026-11-23 移除）
+> - **per-draw 数据**：cbuffer 槽 → `StructuredBuffer`（解除 256 B 上限；现 payload **272** / 槽 **512**）
+> - **材质着色线**：`KHR_materials_specular` / `ior` / `clearcoat` + **5 张材质贴图**全部接入；
+>   ABI 新增 `asg_pbr_full`（`decisions.md` **D98**）
+> - **工程**：中文路径（`argv` → UTF-8）、WebGPU 两处 per-draw 约束修复、死代码与过时注释清理
+>
+> **验收基线**：`scene_diff --scene t1` / `t1mr` 三端 **max=0**；`toycar × 3` PASSED；
+> 单测 **216 用例 / 15636 断言**；四端 `-q` 画面一致。
+>
+> **未做（转入 V9）**：CI 实跑（已定推迟）、GPU-driven draw、`transmission` / `volume` / `iridescence`
+> 等剩余材质扩展、`clearcoatNormalTexture.scale` 读入、槽利用率优化。
+>
+> 下文保留为**立项时的候选清单与决策记录**，不再更新。
+
 > **立项**：2026-10-27（V7 收官后）。**性质**：候选清单，**未排期**。
 > **方向（用户拍板，七条主线 + 交付面 + CI/开源基建）**：
 > ① node 域对齐 × glTF 2.1 结构 —— VSG 特有 node（如 `PagedLOD`）与 2.1 新增结构（如内置 `shapes`）
