@@ -94,6 +94,10 @@ struct DrawItemData
     //   规范默认 0 / 0 = **无清漆层** ⇒ 着色与加本字段前逐位一致（②b-1 的判据支点）。
     float clearcoat_factor = 0.0f;
     float clearcoat_roughness = 0.0f;
+    // v8 ②c-5：清漆层**法线**贴图的有效强度（glTF `clearcoatNormalTexture.scale`）。
+    //   借 `g_surface.w`（最后一个 spare）⇒ **槽尺寸零增长**。
+    //   无贴图 ⇒ 0 ⇒ `asg_normal_map` 首行直接返回几何法线（构造性零扰动）。
+    float clearcoat_normal_scale = 0.0f;
 };
 
 // 现代端 uniform 槽布局：内容 **240 B**（15 个 16B 对齐块）→ 槽按 256B 对齐
@@ -138,6 +142,8 @@ inline constexpr std::uint32_t k_draw_item_surface_offset = 52;    // float4   g
 inline constexpr std::uint32_t k_draw_item_material_offset = 56;    // float4   g_material_flags（x = unlit，yzw = sheenColor）
 // v7 M4：sheen 粗糙度借 `g_surface.z`（那也是 spare）—— 槽位零增长。
 inline constexpr std::uint32_t k_draw_item_sheen_roughness_offset = 54; // float g_surface.z（sheen 粗糙度）
+// v8 ②c-5：清漆层法线贴图的有效强度（`clearcoatNormalTexture.scale`）—— 借 `g_surface.w`（最后一个 spare）。
+inline constexpr std::uint32_t k_draw_item_clearcoat_normal_offset = 55; // float g_surface.w
 // v8（2026-11-24）：`KHR_materials_specular` —— 电介质镜面强度与色相。
 //   `g_specular` = (specular_factor, specular_color.rgb)。
 // 规范默认 (1,1,1,1) = 不改变基线 BRDF（见 material.h 的注释）。
@@ -198,6 +204,7 @@ inline void pack_draw_item(const DrawItemData& data,
     payload[k_draw_item_material_offset + 2] = data.sheen_color.y;
     payload[k_draw_item_material_offset + 3] = data.sheen_color.z;
     payload[k_draw_item_sheen_roughness_offset] = data.sheen_roughness;
+    payload[k_draw_item_clearcoat_normal_offset] = data.clearcoat_normal_scale;
     // v8 材质着色线 ②a：specular (factor + color.rgb) 与 ior。
     payload[k_draw_item_specular_offset] = data.specular_factor;
     payload[k_draw_item_specular_offset + 1] = data.specular_color.x;
@@ -240,6 +247,7 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
     // v8 ②b：清漆层规范默认 0 ⇒ 无清漆（与"未声明该扩展"同语义）。
     out.clearcoat_factor = 0.0f;
     out.clearcoat_roughness = 0.0f;
+    out.clearcoat_normal_scale = 0.0f; // 无清漆法线贴图 ⇒ 0 ⇒ asg_normal_map 短路
     out.world = item.world;
     // 法线矩阵与 GL 侧 geometry_cache 同式（mat3 逆转置）→ 两轨数值一致，避免对拍出现
     // 与实现无关的精度差。存进 mat4 的前 3 列（第 4 列留 0），shader 取 (float3x3) 使用。
@@ -280,6 +288,8 @@ inline void fill_draw_item(const DrawGeometry& item, DrawItemData& out)
             // v8 ②b：清漆层（数据层自 v8 C8 起已读入，见 material.h:184-190）。
             out.clearcoat_factor = item.geometry->material->clearcoat_factor;
             out.clearcoat_roughness = item.geometry->material->clearcoat_roughness_factor;
+            // v8 ②c-5：清漆法线强度（无贴图 ⇒ 0，同 effective_normal_scale 的手法）。
+            out.clearcoat_normal_scale = effective_clearcoat_normal_scale(*item.geometry);
         }
         // v7 M3：KHR_materials_unlit 接进着色（数据层自 R4a 起读写已通）。
         out.unlit = (item.geometry->material != nullptr && item.geometry->material->unlit) ? 1.0f : 0.0f;

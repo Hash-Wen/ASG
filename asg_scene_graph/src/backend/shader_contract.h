@@ -79,6 +79,11 @@ inline constexpr const char* k_specular_sampler = "g_specular_sampler";
 // ⚠️ 与上面几张**线性**贴图不同：这张走 `ensure_srv` / `find_srv`（sRGB 解码）。
 inline constexpr const char* k_specular_color_tex = "g_specular_color_tex";
 inline constexpr const char* k_specular_color_sampler = "g_specular_color_sampler";
+// v8 ②c-5：清漆层**独立法线**贴图（glTF `clearcoatNormalTexture`，RGB，线性）。
+// ⚠️ **不进 T1 ABI**（同基材 `normalTexture` 的处理：T1 不暴露法线贴图，见 record.hlsl 的注释）
+//    ⇒ 不加白名单、不改 `asg_pbr_full`；`t1mr` 的判据天然不受影响。
+inline constexpr const char* k_clearcoat_normal_tex = "g_clearcoat_normal_tex";
+inline constexpr const char* k_clearcoat_normal_sampler = "g_clearcoat_normal_sampler";
 
 // GL 端：Texture2DArray + immutable sampler（主色 array 名为 g_tex；自发光 array 复用
 // k_emissive_tex 同名，但类型为 Texture2DArray；MR / 遮蔽 / 法线 array 复用 k_mr_tex /

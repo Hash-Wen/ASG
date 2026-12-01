@@ -67,4 +67,7 @@ struct AsgPSInput
     //   规范默认 0 / 0 ⇒ **无清漆层** ⇒ 现有资产逐位不变（构造性）。
     // ⚠️ 由 asg 的 VS 填充（5 个变体都要）；T1 用户只写 PS，不产本结构体。
     nointerpolation float2 clearcoat : TEXCOORD14;
+    // v8 ②c-5：清漆层法线贴图的**有效强度**（`clearcoatNormalTexture.scale`；无贴图 ⇒ 0）。
+    // ⚠️ 与基材 `normal_params` 同一手法：0 ⇒ `asg_normal_map` 首行短路 ⇒ 逐位不变。
+    nointerpolation float clearcoat_normal_params : TEXCOORD15;
 };

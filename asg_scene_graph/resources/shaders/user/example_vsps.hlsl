@@ -70,6 +70,7 @@ AsgPSInput vs_main(in VSInput vs_input)
     ps_output.specular = float4(1.0, 1.0, 1.0, 1.0);
     ps_output.ior = 1.5;
     ps_output.clearcoat = float2(0.0, 0.0); // v8 ②b：规范默认（无清漆层）
+    ps_output.clearcoat_normal_params = 0.0; // v8 ②c-5：无清漆法线贴图
     return ps_output;
 }
 

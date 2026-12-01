@@ -140,6 +140,28 @@ inline const Image* specular_color_image(const Geometry& geometry)
     return geometry.material ? geometry.material->specular_color_image.get() : nullptr;
 }
 
+// 返回某几何的**清漆层法线**贴图（v8 ②c-5；glTF `clearcoatNormalTexture`）：
+// 无 material / 无贴图 → nullptr。线性数据（切线空间法线）。
+inline const Image* clearcoat_normal_image(const Geometry& geometry)
+{
+    return geometry.material ? geometry.material->clearcoat_normal_image.get() : nullptr;
+}
+
+// 返回清漆层法线的**有效强度**（`clearcoatNormalTexture.scale`，规范默认 1.0）：
+//   = (material 存在 且 **有**清漆法线贴图) ? `clearcoat_normal_scale` : **0.0f**
+// 与 `effective_normal_scale` 同一手法：无贴图 ⇒ 0 ⇒ `asg_normal_map` 首行短路 ⇒ 逐位不变。
+inline float effective_clearcoat_normal_scale(const Geometry& geometry)
+{
+    if (geometry.material && geometry.material->clearcoat_normal_image)
+    {
+        // ⚠️ glTF `clearcoatNormalTexture.scale` **暂未读入**（`Material` 没有该字段）⇒ 用**规范默认 1.0**。
+        //    要支持非 1 值需给 `Material` 加字段并同步 5 处（copy / serialize / deserialize / compare /
+        //    `gltf_read`），属独立小任务；先按默认值走通链路（`0`/`1` 已覆盖"无贴图/有贴图"两种语义）。
+        return 1.0f;
+    }
+    return 0.0f;
+}
+
 // 返回某几何的**有效法线强度**（v6 批次 3 步 2，对齐 glTF `normalTexture.scale`，规范默认 1.0）：
 //   = (material 存在 且 **有**法线贴图) ? `normal_scale` : **0.0f**
 //

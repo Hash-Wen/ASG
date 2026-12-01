@@ -97,6 +97,7 @@ AsgPSInput vs_main(in VSInput vs_input, in uint instance_id : SV_InstanceID)
     ps_output.specular = g_specular;
     ps_output.ior = g_ior_block.x;
     ps_output.clearcoat = float2(g_clearcoat, g_clearcoat_roughness); // v8 ②b
+    ps_output.clearcoat_normal_params = g_surface.w;                  // v8 ②c-5：清漆法线强度
     return ps_output;
 }
 
@@ -125,6 +126,9 @@ SamplerState g_specular_sampler;
 // v8 ②c-4：specular **颜色**贴图（**RGB**，sRGB）。
 Texture2D    g_specular_color_tex;
 SamplerState g_specular_color_sampler;
+// v8 ②c-5：清漆层独立法线贴图（RGB，线性）。
+Texture2D    g_clearcoat_normal_tex;
+SamplerState g_clearcoat_normal_sampler;
 
 // 「屏幕导数推 TBN」的单点实现（`B` 路线）。现代三端 `ddy` 与 HLSL 语义一致。
 #ifdef ASG_IS_GL
@@ -175,6 +179,11 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float3 tangent_normal = g_normal_tex.Sample(g_normal_sampler, ps_input.uv).xyz * 2.0 - 1.0;
     const float3 nrm = asg_normal_map(geo_normal, ps_input.world, ps_input.uv, tangent_normal,
                                       ps_input.normal_params);
+    // v8 ②c-5：清漆层自己的微表面法线（不叠加基材法线；无贴图 ⇒ scale=0 ⇒ 返回几何法线）。
+    const float3 cc_tangent_normal =
+        g_clearcoat_normal_tex.Sample(g_clearcoat_normal_sampler, ps_input.uv).xyz * 2.0 - 1.0;
+    const float3 cc_nrm = asg_normal_map(geo_normal, ps_input.world, ps_input.uv, cc_tangent_normal,
+                                         ps_input.clearcoat_normal_params);
     const float3 view_dir = normalize(g_view_pos.xyz - ps_input.world);
 
     const float2 mr_tex = g_mr_tex.Sample(g_mr_sampler, ps_input.uv).gb;
@@ -182,6 +191,8 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
     const float roughness = clamp(ps_input.mr.y * mr_tex.x, 1e-3, 1.0);
 
     const float n_dot_v = max(dot(nrm, view_dir), 1e-4);
+    // v8 ②c-5：清漆层用它自己的法线算 N·V。
+    const float cc_ndv = max(dot(cc_nrm, view_dir), 1e-4);
     // v8 ②a：F0 由 ior + specular 推出（规范默认 ⇒ 0.04，与旧写法逐位一致）。
     // v8 ②c-3：specular 强度 = factor × 贴图 A（无贴图 ⇒ 白纹理 ⇒ 等于 factor）。
     const float spec_factor =
@@ -218,8 +229,13 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        // v8 ②c-5：清漆层用它自己的法线算半程向量与 N·L。
+        const float cc_ndl = max(dot(cc_nrm, light_dir), 0.0);
+        const float3 cc_half = normalize(light_dir + view_dir);
+        const float cc_ndh = max(dot(cc_nrm, cc_half), 0.0);
+        const float cc_vdh = max(dot(view_dir, cc_half), 0.0);
         shaded += (diffuse_color + spec
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                   + asg_clearcoat_spec(cc_ndv, cc_ndl, cc_ndh, cc_vdh, cc_factor, cc_roughness))
                   * n_dot_l * g_dir_color[i].rgb;
     }
     for (int i = 0; i < 8; ++i)
@@ -238,8 +254,13 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        // v8 ②c-5：清漆层用它自己的法线算半程向量与 N·L。
+        const float cc_ndl = max(dot(cc_nrm, light_dir), 0.0);
+        const float3 cc_half = normalize(light_dir + view_dir);
+        const float cc_ndh = max(dot(cc_nrm, cc_half), 0.0);
+        const float cc_vdh = max(dot(view_dir, cc_half), 0.0);
         shaded += (diffuse_color + spec
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                   + asg_clearcoat_spec(cc_ndv, cc_ndl, cc_ndh, cc_vdh, cc_factor, cc_roughness))
                   * n_dot_l * g_point_color[i].rgb / dist2;
     }
     for (int i = 0; i < 4; ++i)
@@ -262,8 +283,13 @@ float4 ps_main(in AsgPSInput ps_input) : SV_Target
         const float g = (n_dot_v / (n_dot_v * (1.0 - k) + k)) * (n_dot_l / (n_dot_l * (1.0 - k) + k));
         const float3 f = f0 + (1.0 - f0) * pow(1.0 - v_dot_h, 5.0);
         const float3 spec = (d * g) * f / max(4.0 * n_dot_v * n_dot_l, 1e-4);
+        // v8 ②c-5：清漆层用它自己的法线算半程向量与 N·L。
+        const float cc_ndl = max(dot(cc_nrm, light_dir), 0.0);
+        const float3 cc_half = normalize(light_dir + view_dir);
+        const float cc_ndh = max(dot(cc_nrm, cc_half), 0.0);
+        const float cc_vdh = max(dot(view_dir, cc_half), 0.0);
         shaded += (diffuse_color + spec
-                   + asg_clearcoat_spec(n_dot_v, n_dot_l, n_dot_h, v_dot_h, cc_factor, cc_roughness))
+                   + asg_clearcoat_spec(cc_ndv, cc_ndl, cc_ndh, cc_vdh, cc_factor, cc_roughness))
                   * n_dot_l * g_spot_color[i].rgb * (cone * cone) / dist2;
     }
 
