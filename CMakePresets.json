@@ -6,7 +6,7 @@
     {
       "name": "base",
       "hidden": true,
-      "description": "公共项。机器相关路径走环境变量（不入库）：VCPKG_ROOT 必设；DILIGENT_INSTALL_DIR 可选（未设时顶层 CMakeLists 回退到仓根相邻布局）。",
+      "description": "公共项。VCPKG_ROOT 走环境变量（vcpkg 惯例）。Diligent 来源默认 auto：不传 DILIGENT_INSTALL_DIR ⇒ FetchContent 源码构建（clone 即构建）；本机已有 install 产物时写进 CMakeUserPresets.json（gitignore）或 -D 传入。**不再从环境变量读 Diligent 路径**。",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",

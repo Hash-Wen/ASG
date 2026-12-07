@@ -9,11 +9,10 @@
 # 前置（脚本会逐项检查，缺什么报什么）：
 #   1. Visual Studio 2022，且装了「使用 C++ 的桌面开发」工作负载
 #   2. 环境变量 VCPKG_ROOT 指向 vcpkg 根（含 scripts/buildsystems/vcpkg.cmake）
-#   3. Diligent 的 install 产物：环境变量 DILIGENT_INSTALL_DIR（可选 —— 未设时由顶层
-#      CMakeLists 回退到「仓根相邻布局」，仍找不到会给出明确报错）
 #
-# 为什么需要 Diligent 的预编译 install：它不在 vcpkg 里（见 docs/decisions/decisions.md D99）。
-# 这是新机器上手最不友好的一步，所以脚本把它单独检查、单独报错。
+# Diligent 不需要预先准备：来源默认 auto —— 本机没给 `DILIGENT_INSTALL_DIR` 时
+# CMake 会 FetchContent 拉 fork 源码构建（首次 10+ GB / 40~90 分钟，之后有缓存）。
+# 已有 install 产物时写进 `CMakeUserPresets.json`（已 gitignore）或用 `-D` 传入。
 # ---------------------------------------------------------------------------
 [CmdletBinding()]
 param(
@@ -62,24 +61,19 @@ if (-not (Test-Path $toolchain)) {
 }
 Write-Host "  vcpkg         : $env:VCPKG_ROOT"
 
-# --- Diligent install -----------------------------------------------------
-if ($env:DILIGENT_INSTALL_DIR) {
-    if (-not (Test-Path $env:DILIGENT_INSTALL_DIR)) {
-        Stop-WithError "DILIGENT_INSTALL_DIR 指向的目录不存在：$env:DILIGENT_INSTALL_DIR"
-    }
-    Write-Host "  Diligent      : $env:DILIGENT_INSTALL_DIR"
-}
-else {
-    Write-Host '  Diligent      : 未设置 DILIGENT_INSTALL_DIR（将由顶层 CMakeLists 回退到仓根相邻布局）' -ForegroundColor Yellow
-}
+# --- Diligent 来源 --------------------------------------------------------
+# 不再读环境变量：路径只在 CMake 侧由 -D / CMakeUserPresets.json 提供。
+Write-Host '  Diligent      : 来源由 CMake 决定（auto：有 DILIGENT_INSTALL_DIR 用 install，否则源码构建）'
 
 Push-Location $root
 try {
-    Write-Step '2/5 配置（cmake --preset default → .build/）'
+    Write-Step '2/5 配置（cmake --preset msvc → .build/）'
     # 若这里报 FetchContent / git 相关错误：说明第三方拉取失败（离线或被墙），
     # 不是工程配置问题。可先试：
     #   cmake -S . -B .build -DFETCHCONTENT_UPDATES_DISCONNECTED=ON
-    cmake --preset default
+    # 只想编三端、省掉 10+ GB 的 Dawn 下载：
+    #   cmake --preset msvc -DASG_DILIGENT_WEBGPU=OFF
+    cmake --preset msvc
     if ($LASTEXITCODE -ne 0) {
         Stop-WithError '配置失败（见上方 CMake 输出）'
     }

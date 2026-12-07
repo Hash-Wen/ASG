@@ -13,7 +13,11 @@ cmake_minimum_required(VERSION 3.24)
 project(asg_scene_graph
         VERSION 0.1.0
         DESCRIPTION "ASG — Agnostic Scene Graph：多后端场景图库（Diligent 后端）"
-        LANGUAGES CXX)
+        # ⚠️ 必须带 `C`：`ASG_DILIGENT_MODE=source` 时，DG 的 `Diligent-BuildSettings` 等 target 会
+        #    传播 **C 语言**的编译特性（`c_std_*`），而本工程没有 C 源文件。若不声明 C，generate 阶段
+        #    会报 `No known features for C compiler "" version .`（2026-12-03 实测）。
+        #    `install` 模式不受影响（不引入 DG 的 target）。
+        LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -32,21 +36,103 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin/$<CONFIG>")
 
 # ---------------------------------------------------------------------------
-# Diligent Engine install 目录：**显式必填**
+# Diligent Engine 来源（`ASG_DILIGENT_MODE`）
 #
-# 不再提供"相对本仓"的默认值 —— 库仓搬走后没有"相邻目录"可言（roadmap_v5 §4.2 ② 的断裂点）。
-# 伞仓以同名 CACHE 变量传入；CI / 使用方须显式 `-DDILIGENT_INSTALL_DIR=<...>`。
+#   auto    （默认）—— 给了 `-DDILIGENT_INSTALL_DIR=<path>` 就用预编译 install 产物，
+#                      否则 FetchContent 我们的 fork（`Hash-Wen/DiligentCore`）。
+#                      本地有 install 树 ⇒ 快；陌生人 / CI 没给 ⇒ clone 即构建。
+#   source          —— 强制源码构建（CI 用）。
+#   install         —— 强制消费 install 产物（未给路径 ⇒ FATAL）。
 #
-# ⚠️ 2026-11-09：曾改为 FetchContent 源码化，因 DG 内置 abseil 与 vcpkg 的 `add_library`
-# wrapper 冲突（`absl_strings links to itself`）而**回退**，详见根 `CMakeLists.txt` 同处注释。
+# **不读环境变量**：机器相关路径只经 `-D` 或 `CMakeUserPresets.json`（已 gitignore）传入。
+#
+# ⚠️ **为什么必须用 fork**（v9 阶段 1，2026-12-03 定）：
+#    DG 的 `ThirdParty/CMakeLists.txt` **无条件**执行 `add_subdirectory(abseil-cpp EXCLUDE_FROM_ALL)`，
+#    而 abseil 的 `absl_cc_library` 走 vcpkg toolchain 重定义的 `add_library`（`vcpkg.cmake:684`）
+#    ⇒ generate 阶段硬失败：`Target "absl_strings" links to itself`。
+#    而且 abseil **只被 googletest 使用**（`Graphics/` 下 0 处 `absl::`）⇒ fork 把它包进
+#    `if(DILIGENT_BUILD_TESTS)` 即可彻底解决。上游截至 2026-12-01（`46f44a3`）**仍未修**
+#    （对照：同文件的 `dawn` 有 `if(WEBGPU_SUPPORTED)`，abseil 是漏了）。
+#    详见 fork 仓库的 `ASG_FORK_NOTES.md`。
 # ---------------------------------------------------------------------------
-if(NOT DILIGENT_INSTALL_DIR)
-    message(FATAL_ERROR
-        "DILIGENT_INSTALL_DIR 未指定：本库需要 Diligent Engine 的 install 产物（include/ 与 lib/）。\n"
-        "  例：cmake -S asg_scene_graph -B build -DDILIGENT_INSTALL_DIR=<...>/DiligentEngine/INSTALL")
+set(ASG_DILIGENT_MODE "auto" CACHE STRING
+    "Diligent 来源：auto（有路径用 install，否则源码）| source | install")
+set_property(CACHE ASG_DILIGENT_MODE PROPERTY STRINGS auto source install)
+set(DILIGENT_INSTALL_DIR "" CACHE PATH
+    "Diligent install 产物目录（含 include/DiligentCore / lib/DiligentCore / bin/DiligentCore）；留空 ⇒ 源码构建")
+set(ASG_DILIGENT_GIT_TAG "asg-v1.0" CACHE STRING
+    "FetchContent 用的 fork tag / commit（改动 fork 后须同步升这里）")
+
+# `auto` 的解析结果放普通变量 `_asg_dg_mode`（子目录作用域可见），
+# `ASG_DILIGENT_MODE` 本体保持用户选的值，避免下次 configure 被"固化"。
+# 伞仓已经解析过一次并可能传入 `_asg_dg_mode` ⇒ 这里只在未定义时自己解析。
+if(NOT DEFINED _asg_dg_mode)
+    if(ASG_DILIGENT_MODE STREQUAL "auto")
+        if(DILIGENT_INSTALL_DIR)
+            set(_asg_dg_mode install)
+        else()
+            set(_asg_dg_mode source)
+        endif()
+    elseif(ASG_DILIGENT_MODE STREQUAL "source" OR ASG_DILIGENT_MODE STREQUAL "install")
+        set(_asg_dg_mode "${ASG_DILIGENT_MODE}")
+    else()
+        message(FATAL_ERROR "ASG_DILIGENT_MODE 只能是 auto / source / install（当前：'${ASG_DILIGENT_MODE}'）")
+    endif()
 endif()
-if(NOT EXISTS "${DILIGENT_INSTALL_DIR}")
-    message(FATAL_ERROR "DILIGENT_INSTALL_DIR 不存在：${DILIGENT_INSTALL_DIR}")
+
+# ⚠️ 迁移期最常见的困惑（2026-12-07 实测踩到）：老 `.build/CMakeCache.txt` 里留着
+#    `ASG_DILIGENT_MODE=source`（改默认值之前的旧值），而 cache 变量**不会**被新默认值覆盖
+#    ⇒ 即便你给了 `DILIGENT_INSTALL_DIR`，也会被无视、继续拉 10+ GB 源码。这里明说。
+if(ASG_DILIGENT_MODE STREQUAL "source" AND DILIGENT_INSTALL_DIR)
+    message(WARNING
+        "ASG_DILIGENT_MODE=source 是**显式强制**源码构建 ⇒ 忽略 DILIGENT_INSTALL_DIR（${DILIGENT_INSTALL_DIR}）。\n"
+        "  想用这份 install 产物：把 cache 里的 ASG_DILIGENT_MODE 改回 auto（或删掉该缓存项后重新 configure）：\n"
+        "    cmake --preset <你的 preset> --fresh")
+endif()
+# WebGPU 会拉 Dawn，而 Dawn 的 third_party submodule 有 10+ GB（angle / catapult / android_sdk /
+# libdrm / libunwind / litert-lm …，全是 Android / Chrome 用）。
+#
+# **默认 ON**：四端（D3D12 / VK / GL / WebGPU）是本项目的核心承诺，默认就该是完整的。
+# 代价是首次 configure 要拉 10+ GB / 约 15~25 分钟（之后有缓存）。
+# 只关心三端、想省时间/流量时显式关掉：`-DASG_DILIGENT_WEBGPU=OFF`（此时 `-m webgpu` 会明确报错）。
+option(ASG_DILIGENT_WEBGPU "FetchContent 模式下启用 WebGPU 后端（会拉 10+ GB 的 Dawn submodules）" ON)
+
+if(_asg_dg_mode STREQUAL "source")
+    # 实测要点（2026-12-03 最小验证，见 `.ai_scratch/cmake_probe/`）：
+    #   · DILIGENT_NO_SUPER_RESOLUTION 必须 ON —— 否则 MSVC 19.43 上 `ATL::CComPtr` 模板推导报错；
+    #   · WebGPU 的真开关是 `DILIGENT_NO_WEBGPU`（默认 **ON**）；`WEBGPU_SUPPORTED` 是
+    #     `CACHE INTERNAL`，外部设了会被 DG 覆盖（踩过）。
+    set(DILIGENT_BUILD_TESTS   OFF CACHE BOOL "" FORCE)
+    set(DILIGENT_BUILD_SAMPLES OFF CACHE BOOL "" FORCE)
+    set(DILIGENT_NO_SUPER_RESOLUTION ON CACHE BOOL "" FORCE)
+    set(DILIGENT_NO_ARCHIVER   ON  CACHE BOOL "" FORCE)
+    set(DILIGENT_NO_METAL      ON  CACHE BOOL "" FORCE)
+    if(ASG_DILIGENT_WEBGPU)
+        set(DILIGENT_NO_WEBGPU OFF CACHE BOOL "" FORCE)
+    else()
+        set(DILIGENT_NO_WEBGPU ON  CACHE BOOL "" FORCE)
+    endif()
+
+    include(FetchContent)
+    FetchContent_Declare(DiligentCore
+        GIT_REPOSITORY https://github.com/Hash-Wen/DiligentCore.git
+        GIT_TAG        ${ASG_DILIGENT_GIT_TAG}
+        GIT_SHALLOW    TRUE
+        GIT_SUBMODULES_RECURSE TRUE)   # DG 的 ThirdParty 全是 submodule
+    FetchContent_MakeAvailable(DiligentCore)
+    message(STATUS "Diligent: source 模式（fork ${ASG_DILIGENT_GIT_TAG}，WebGPU=${ASG_DILIGENT_WEBGPU}）")
+    # 上抛给伞仓：验证仓里那些**直链 DG**的探针需要 DG 头文件的根目录（DG 的 target 只传播子路径）。
+    # 用 PARENT_SCOPE 而不是 cache，避免把源码树绝对路径写进 CMakeCache。
+    set(ASG_DILIGENT_SOURCE_DIR "${diligentcore_SOURCE_DIR}" PARENT_SCOPE)
+elseif(_asg_dg_mode STREQUAL "install")
+    if(NOT EXISTS "${DILIGENT_INSTALL_DIR}")
+        message(FATAL_ERROR
+            "来源解析为 install，但 DILIGENT_INSTALL_DIR 无效：'${DILIGENT_INSTALL_DIR}'\n"
+            "  · 给出真实路径：-DDILIGENT_INSTALL_DIR=<...>/DiligentEngine/INSTALL\n"
+            "  · 或者用 auto（不传该变量）：CMake 会自己拉 fork 源码构建")
+    endif()
+    message(STATUS "Diligent: install 模式（${DILIGENT_INSTALL_DIR}）")
+    set(ASG_DILIGENT_SOURCE_DIR "" PARENT_SCOPE)
 endif()
 
 # ---------------------------------------------------------------------------

@@ -190,10 +190,22 @@ target_include_directories(asg
 # **SYSTEM**：第三方头必须标记为系统头（MSVC ⇒ `/external:I`）——
 #   否则 Diligent 内部的 C4100（未引用形参）等警告会全部算进本工程的构建输出，
 #   把真正属于 asg 的警告淹没掉。与根 CMakeLists 的 `/external:W0` 配合 ⇒ 第三方零噪音。
-target_include_directories(asg
-    SYSTEM PRIVATE
-        ${DILIGENT_INSTALL_DIR}/include/DiligentCore
-)
+# ⚠️ 两种模式的 include 根**都要显式给**（2026-12-03 实测）：
+#    DG 的 target 只传播了 `Graphics/GraphicsEngine/interface` 这类**子路径**，
+#    而本库用的是 `<Common/interface/RefCntAutoPtr.hpp>` / `<Graphics/GraphicsEngine/interface/Buffer.h>`
+#    这种**以 `DiligentCore/` 为根**的写法 ⇒ 不补根就会 `error C1083: 无法打开包括文件`。
+if(_asg_dg_mode STREQUAL "install")
+    target_include_directories(asg
+        SYSTEM PRIVATE
+            ${DILIGENT_INSTALL_DIR}/include/DiligentCore
+    )
+else()
+    # FetchContent 的源码树：根就是 `<...>/_deps/diligentcore-src`（其下 `Common/` `Graphics/` `Platforms/` …）。
+    target_include_directories(asg
+        SYSTEM PRIVATE
+            ${diligentcore_SOURCE_DIR}
+    )
+endif()
 
 # ---------------------------------------------------------------------------
 # GLFW（app 域窗口，PRIVATE）
@@ -270,6 +282,18 @@ target_link_libraries(asg PRIVATE WebP::webp)
 find_package(Ktx CONFIG REQUIRED)
 target_link_libraries(asg PRIVATE KTX::ktx)
 
+# ---------------------------------------------------------------------------
+# Diligent 链接：**两种模式**
+#
+#   install —— 逐库手工链接（install 布局：库名带 `_64d/_64r` 后缀、Dawn 产物需手工拷进来）。
+#   source  —— 只写 target 名，依赖由 DG 的 CMake 自己传递（2026-12-03 实测：
+#              `Diligent-GraphicsEngine*-shared` 是 transitive 的 ⇒ 上面那一长串
+#              glslang / SPIRV-Cross / SPIRV-Tools / glew / volk / xxhash / nvapi / Dawn 66 个
+#              **统统不需要手写**）。
+# ---------------------------------------------------------------------------
+if(_asg_dg_mode STREQUAL "install")
+# install 产物历史上含 WebGPU（Dawn 的库需手工拷入，见下方 GLOB 段）⇒ 恒为 1，行为不变。
+target_compile_definitions(asg PRIVATE ASG_HAS_DILIGENT_WEBGPU=1)
 # Diligent 静态库链接（PRIVATE）。
 # 说明：
 #   - DiligentCore.lib 仅为核心层；各图形后端独立产出，须逐个显式链接；
@@ -324,6 +348,44 @@ target_link_libraries(asg
         "${DILIGENT_LIB_DIR}/xxhash.lib"
         "${DILIGENT_LIB_DIR}/nvapi64.lib"
 )
+else()
+    # ---- source 模式：只写 target 名 ----
+    # 依赖（glslang / SPIRV-Cross / SPIRV-Tools / glew / volk / xxhash / nvapi / Dawn / Tint）
+    # 全部由 DG 的 target 传递 —— 这正是把 63 个手写库名砍掉的地方。
+    #
+    # ⚠️ **优先 `-static`**（2026-12-03 实测）：本库代码用 `Diligent::GetEngineFactoryD3D12()`
+    #    这种**命名空间内**写法，而 `-shared`（DLL）target 会定义 `DILIGENT_*_DLL` 宏
+    #    ⇒ 工厂函数被展成 `extern "C"` ⇒ `error C3861: "GetEngineFactoryD3D12": 找不到标识符`。
+    #    静态链接也与既有 install 模式（直接链 .lib）的语义一致。
+    set(_asg_diligent_targets Diligent-BuildSettings)
+    foreach(_be D3D12 OpenGL Vk)
+        if(TARGET Diligent-GraphicsEngine${_be}-static)
+            list(APPEND _asg_diligent_targets Diligent-GraphicsEngine${_be}-static)
+        elseif(TARGET Diligent-GraphicsEngine${_be}-shared)
+            list(APPEND _asg_diligent_targets Diligent-GraphicsEngine${_be}-shared)
+        else()
+            message(FATAL_ERROR "找不到 Diligent-GraphicsEngine${_be} 的 -static / -shared target")
+        endif()
+    endforeach()
+    if(ASG_DILIGENT_WEBGPU)
+        if(TARGET Diligent-GraphicsEngineWebGPU-static)
+            list(APPEND _asg_diligent_targets Diligent-GraphicsEngineWebGPU-static)
+        elseif(TARGET Diligent-GraphicsEngineWebGPU-shared)
+            list(APPEND _asg_diligent_targets Diligent-GraphicsEngineWebGPU-shared)
+        else()
+            message(FATAL_ERROR
+                "ASG_DILIGENT_WEBGPU=ON 但找不到 GraphicsEngineWebGPU 的 target。\n"
+                "  检查 `DILIGENT_NO_WEBGPU` 是否被覆盖（它是真开关，默认 ON）。")
+        endif()
+    endif()
+    # ⚠️ 这里**不能**被 install(EXPORT) 检查到 —— 所以下面的包导出段在 source 模式下整段跳过
+    #    （`$<BUILD_INTERFACE:...>` 对此无效，CMake 仍会检查 SHARED 的 DLL 依赖）。
+    target_link_libraries(asg PRIVATE ${_asg_diligent_targets})
+    message(STATUS "Diligent 链接（source 模式）：${_asg_diligent_targets}")
+    if(ASG_DILIGENT_WEBGPU)
+        target_compile_definitions(asg PRIVATE ASG_HAS_DILIGENT_WEBGPU=1)
+    endif()
+endif()
 
 # ---------------------------------------------------------------------------
 # WebGPU 后端的 Dawn / Tint 静态库（v8，2026-11-23）
@@ -336,8 +398,11 @@ target_link_libraries(asg
 #
 # ⚠️ 排除 `dawn_native_objects`（object library，与 `dawn_native` 符号重复）。
 # ⚠️ MSVC 的 link.exe 对静态库做多遍解析 ⇒ 顺序不敏感。
+#
+# ⚠️ **仅 install 模式需要**：source 模式下 Dawn/Tint 由 `Diligent-GraphicsEngineWebGPU-shared`
+#    的传递依赖带出来（2026-12-03 实测），不用手工 GLOB。
 # ---------------------------------------------------------------------------
-if(WIN32)
+if(WIN32 AND _asg_dg_mode STREQUAL "install")
     file(GLOB _asg_dawn_libs
         "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/Release/dawn_*.lib"
         "${DILIGENT_INSTALL_DIR}/lib/DiligentCore/Release/tint_*.lib"
@@ -450,29 +515,42 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/
 # 目的：让外部工程（将来的独立 examples 工程等）以 **install 产物为唯一依赖** 消费
 # asg，不再依赖源码树布局（find_package(asg CONFIG REQUIRED) + asg::scenegraph）。
 # ---------------------------------------------------------------------------
-install(EXPORT asgTargets
-    NAMESPACE asg::
-    DESTINATION lib/cmake/asg
-)
+# ⚠️ **source 模式跳过包导出**（2026-12-03）：`asg` 是 SHARED，它对
+#    `Diligent-GraphicsEngine*-shared` 的 PRIVATE 依赖会被写进 export 的
+#    `IMPORTED_LINK_DEPENDENT_LIBRARIES`，而这些 target 是 FetchContent 来的、不在导出集里 ⇒
+#      `install(EXPORT ...) includes target "asg" which requires target
+#       "Diligent-GraphicsEngineVk-shared" that is not in any export set`
+#    （试过 `$<BUILD_INTERFACE:...>` 包装，对这个检查无效）。
+#    把它们一并导出也没意义 —— 使用方拿不到我们的 DG 源码树。
+#    语义上 source 模式 = "源码内构建整套"（本地开发 / CI），消费方走 `add_subdirectory`；
+#    `install` 模式才产出可分发的 `find_package(asg CONFIG)` 包。
+if(_asg_dg_mode STREQUAL "install")
+    install(EXPORT asgTargets
+        NAMESPACE asg::
+        DESTINATION lib/cmake/asg
+    )
 
-include(CMakePackageConfigHelpers)
+    include(CMakePackageConfigHelpers)
 
-configure_package_config_file(
-    ${PROJECT_SOURCE_DIR}/cmake/asg-config.cmake.in
-    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
-    INSTALL_DESTINATION lib/cmake/asg
-)
+    configure_package_config_file(
+        ${PROJECT_SOURCE_DIR}/cmake/asg-config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+        INSTALL_DESTINATION lib/cmake/asg
+    )
 
-write_basic_package_version_file(
-    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
-    VERSION ${PROJECT_VERSION}
-    COMPATIBILITY SameMajorVersion
-)
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
 
-install(FILES
-    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
-    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
-    DESTINATION lib/cmake/asg
-)
+    install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
+        DESTINATION lib/cmake/asg
+    )
+else()
+    message(STATUS "source 模式：跳过 find_package 包导出（消费方走 add_subdirectory）")
+endif()
 
 # C++20 已在顶层设置。

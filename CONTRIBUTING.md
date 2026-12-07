@@ -35,7 +35,7 @@ $env:DILIGENT_INSTALL_DIR = 'D:\path\to\DiligentEngine\install'   # 可选，未
 
 ```powershell
 # 配置（生成 .build/）
-cmake --preset default
+cmake --preset msvc
 
 # 构建
 cmake --build .build --config Debug -j
@@ -49,7 +49,7 @@ foreach ($t in @('[core]','[nodes]','[io]','[app]','[config]')) {
 ctest --test-dir .build -C Debug -L gpu --output-on-failure
 ```
 
-**只建库本体**（最快，跳过示例与验证）：`cmake --preset default -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF`
+**只建库本体**（最快，跳过示例与验证）：`cmake --preset msvc -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF`
 
 > ⚠️ **仓内 `.ps1` 必须存成「UTF-8 with BOM」**：PowerShell 5.1 对**无 BOM** 的 UTF-8 会按 ANSI（GBK）读，
 > 中文注释里的字节会撞掉引号配对，报「字符串缺少终止符」「`<` 运算符保留」之类**看不出因果**的错。

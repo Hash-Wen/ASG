@@ -50,7 +50,7 @@
   含 5 张材质贴图）· `KHR_texture_transform`（评估页已出，待拍板）·
   `EXT_texture_webp`（**读写**，评估页已出，待拍板）· `KHR_mesh_quantization`（读侧 ✅ / 写侧未做）
   —— 逐条登记 + 排期见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md) §B。
-- **门禁**：`ctest --preset default -LE gpu` ⇒ **20/20**（单测 **5** 组 + **11** 条官校 external + **2 项只读审计**
+- **门禁**：`ctest --preset debug -LE gpu` ⇒ **20/20**（单测 **5** 组 + **11** 条官校 external + **2 项只读审计**
   （跨仓耦合 / 资产入库）+ 文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒
   找不到时 **9/9**）；GPU 组（`-L gpu`，**46 条**）需本机 GPU 环境（**全量 66**）。
 - 规划见 [docs/planning/roadmap_v8.md](docs/planning/roadmap_v8.md)（**现行**：候选清单，已在落地）·
@@ -118,7 +118,7 @@ asg_project/                    # 总集（工作副本目录名；五仓以目�
 
 > ⚠️ **仓库目录移动 / 改名后必须重配置**：CMake 缓存里存的是**绝对路径**，路径一变就会直接报
 > `CMakeCache.txt ... is different than the directory ...`（甚至指向已不存在的旧目录，构建无法继续）。
-> 处置：关掉 IDE，删 `.build/` 与 `vcpkg_installed/`，或执行 `cmake --preset default --fresh`。
+> 处置：关掉 IDE，删 `.build/` 与 `vcpkg_installed/`，或执行 `cmake --preset msvc --fresh`。
 
 ### 库结构
 
@@ -141,45 +141,62 @@ asg::  （单库 asg，动态库；导出名 asg::scenegraph）
 使用 vcpkg manifest 模式 + CMakePresets：
 
 ```bash
-cmake --preset default                          # 配置（VS 2022 x64 + vcpkg manifest）
-cmake --build --preset default --config Debug    # 构建 → .build/bin/Debug/
+cmake --preset msvc       # 配置（VS 2022 x64 + vcpkg manifest）→ .build/
+cmake --build --preset debug   # 构建 → .build/bin/Debug/
 ```
 
-### 只聚焦库本体（可选：命令行覆盖开关，不必加 preset）
+preset 一览（`CMakePresets.json`）：
 
-`CMakePresets.json` 只保留**一套 `default`**（configure / build / test 同名）。要"只建库本体"就在
-命令行覆盖开关：
+| 名字 | 用途 |
+|---|---|
+| `msvc` | **日常**：库 + 单测 + 示例（**不编 `asg_verification`**，因此没有 `gpu` 门禁） |
+| `msvc-full` | 额外编验证仓（四端对拍 / 探针）→ 独立目录 `.build-full/`，用完可整个删 |
+| `debug` / `release` / `full-debug` | 对应的 build / test preset（已带 `--config`） |
+
+### 只聚焦库本体（命令行覆盖开关，不必加 preset）
 
 ```bash
-cmake --preset default -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
-cmake --build --preset default --config Debug   # 只建 asg_scene_graph（库 + 自带单测/门禁）
-ctest  --preset default -C Debug -LE gpu        # 只跑非 GPU 那几组（doc / audit / 单测 / 外部校验）
+cmake --preset msvc -DASG_BUILD_EXAMPLES=OFF
+cmake --build --preset debug                    # 只建 asg_scene_graph（库 + 自带单测/门禁）
+ctest  --preset debug -LE gpu                   # 只跑非 GPU 那几组（doc / audit / 单测 / 外部校验）
 ```
 
 - 开关：`ASG_BUILD_EXAMPLES` / `ASG_BUILD_VERIFICATION`（OFF ⇒ 对应仓不 `add_subdirectory`）；
 - ⚠️ **代价**：`gpu` 门禁**全部**不注册（它们随 verification 仓一起关掉）—— 这是"快速迭代库本体"的取舍；
 - `-D` 优先于 preset，但**会留在 `.build/CMakeCache.txt` 里** ⇒ 想回到全量要显式传 `=ON`
-  （或 `cmake --preset default --fresh` 重新配置）。
+  （或 `cmake --preset msvc --fresh` 重新配置）。
 
 > v6 `C64`（2026-10-12）曾整体摘除数据桥，**2026-10-20 已回归**（负责 `.obj` via assimp，无条件
 > `add_subdirectory`、无开关）；模型加载：`.gltf/.glb` 走库内原生 glTF 读器，`.obj` 走桥。
 
-`CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain。**机器相关
-路径走环境变量（不入库）**：配置前先设 `VCPKG_ROOT=<你的 vcpkg 根>`（`CMAKE_TOOLCHAIN_FILE` →
-`$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`）；`DILIGENT_INSTALL_DIR` **可选**（未设时按
-「环境变量 → 仓根相邻布局默认值 → 明确报错」取值，见下「Diligent Engine 集成」）。**仓库目录移动 /
-改名过**时先跑一次 `cmake --preset default --fresh`（原因见上「目录结构」末注）。
+`CMakePresets.json` 已配好构建目录 `.build/`、安装前缀 `.install/`，以及 vcpkg toolchain。
+**只有 `VCPKG_ROOT` 走环境变量**（vcpkg 惯例，`CMAKE_TOOLCHAIN_FILE` →
+`$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`），配置前先设好。
+**仓库目录移动 / 改名过**时先跑一次 `cmake --preset msvc --fresh`（原因见上「目录结构」末注）。
 
 ### Diligent Engine 集成
 
-DiligentEngine 已迁出**独立构建**，不再由 asg 在配置阶段拉取。基线 = **官方 master 分支**
-（2026-09 切源；原 v2.5.6 已弃置；master 无 release tag，官方最新 tag 仍为 v2.5.6）。
-**构建方自行准备**一份 install 产物：源码为 submodule 结构（DiligentCore / DiligentTools / DiligentFX /
-DiligentSamples），独立构建于源码同层 `BUILD/`，install 产物在顶层 `INSTALL/`。
-asg 通过**库仓顶层**（`asg_scene_graph/CMakeLists.txt`）的 `DILIGENT_INSTALL_DIR` 缓存变量引用该产物
-（头文件 + 静态库），不再下载/编译源码。该变量**显式必填**：总集按「环境变量 → 仓根相邻布局默认值
-（`<仓根>/../.github_codes/DiligentEngine/INSTALL`）→ 报错」取值，独立构建由 presets / `-D` 提供，
-未设会以明确信息 FATAL。当前集成 DiligentCore 与 **DiligentFX**（IBL 预计算）。
+DiligentEngine **不用预先准备**：`ASG_DILIGENT_MODE` 默认 `auto` ——
+
+| 你给了 `-DDILIGENT_INSTALL_DIR=<path>`？ | CMake 行为 |
+|---|---|
+| 给了 | **install 模式**：直接消费那份预编译产物（configure 秒级） |
+| 没给 | **source 模式**：`FetchContent` 拉 `Hash-Wen/DiligentCore`（我们的 fork，tag `asg-v1.0`）源码构建 |
+
+⇒ **陌生人 clone 后零外部依赖**：首次 configure 会拉 10+ GB（Dawn 的 submodule）并编 40~90 分钟，
+之后有缓存。只想要三端、省掉这 10 GB：`-DASG_DILIGENT_WEBGPU=OFF`。
+
+**路径不走环境变量**：本机已有 install 产物时，写进 `CMakeUserPresets.json`（已在 `.gitignore`）或命令行
+`-D`。示例：
+
+```json
+{ "configurePresets": [{ "name": "msvc-local", "inherits": "msvc",
+  "cacheVariables": { "DILIGENT_INSTALL_DIR": "F:/.../DiligentEngine/INSTALL" } }] }
+```
+
+为什么用 fork：上游 `ThirdParty/CMakeLists.txt` **无条件** `add_subdirectory(abseil-cpp)`，与 vcpkg
+重定义的 `add_library` 冲突（`Target "absl_strings" links to itself`）；fork 把它包进
+`if(DILIGENT_BUILD_TESTS)`（abseil 只被 googletest 使用）。详见 fork 的 `ASG_FORK_NOTES.md`。
 
 > install 布局注意：头文件按组件分层在 `include/DiligentCore/` 子目录；各图形后端独立产出
 > `GraphicsEngine*_64<d|r>.lib`（不合并进 `DiligentCore.lib`）；工厂函数为 `GetEngineFactory*`；
@@ -211,8 +228,8 @@ CHANGELOG 的 C3 节。
 ## 运行测试
 
 ```bash
-ctest --preset default              # 全部（单元组 + gpu 集成组 + 文档断言）
-ctest --preset default -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可用）
+ctest --preset debug              # 全部（单元组 + gpu 集成组 + 文档断言；gpu 组需 msvc-full）
+ctest --preset debug -LE gpu      # 跳过 GPU 集成组（无 GPU 环境可用）
 ```
 
 ## 设计要点

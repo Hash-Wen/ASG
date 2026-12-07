@@ -4,14 +4,13 @@
     {
       "name": "default",
       "displayName": "asg_scene_graph 独立仓（Default）",
-      "description": "库仓独立构建：Windows + vcpkg manifest。两处**机器相关**路径走环境变量（不入库）：DILIGENT_INSTALL_DIR（Diligent install 产物）与 VCPKG_ROOT（vcpkg 根）。未设置 DILIGENT_INSTALL_DIR 时 configure 会以明确信息 FATAL —— 这是有意的：库仓不猜相对布局。",
+      "description": "库仓独立构建：Windows + vcpkg manifest。Diligent 来源默认 auto：不传 DILIGENT_INSTALL_DIR 就 FetchContent 拉 fork 源码构建（CI / 新机器零配置）；手上有 install 产物时可 -DDILIGENT_INSTALL_DIR=<...> 提速。机器相关路径写 CMakeUserPresets.json（gitignore）或命令行 -D，**不走环境变量**。VCPKG_ROOT 仍走环境变量（vcpkg 惯例）。",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/.build",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
-        "DILIGENT_INSTALL_DIR": "$env{DILIGENT_INSTALL_DIR}",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install"
       }
     }

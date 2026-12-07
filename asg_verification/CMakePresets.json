@@ -4,7 +4,7 @@
     {
       "name": "default",
       "displayName": "asg_verification 独立仓（Default）",
-      "description": "独立构建：Windows + vcpkg manifest。三处**机器相关**路径走环境变量（不入库）：VCPKG_ROOT（vcpkg 根）、ASG_PREFIX_PATH（**asg** 的 install 前缀，供 find_package 用；数据桥已摘除、不再需要它）、DILIGENT_INSTALL_DIR（Diligent install 产物）。后两者未设置时 configure 会以明确信息 FATAL —— 有意为之：本仓不猜相对布局。",
+      "description": "独立构建：Windows + vcpkg manifest。VCPKG_ROOT 走环境变量（vcpkg 惯例）；ASG_PREFIX_PATH（asg 的 install 前缀，供 find_package 用）与 DILIGENT_INSTALL_DIR（直链 DG 的探针需要）用 -D 或 CMakeUserPresets.json 传入，**不走环境变量**。缺 DILIGENT_INSTALL_DIR 时 configure 会 FATAL —— 有意为之：本仓不猜相对布局。",
       "generator": "Visual Studio 17 2022",
       "architecture": "x64",
       "binaryDir": "${sourceDir}/.build",
@@ -12,7 +12,6 @@
         "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "VCPKG_TARGET_TRIPLET": "x64-windows",
         "CMAKE_PREFIX_PATH": "$env{ASG_PREFIX_PATH}",
-        "DILIGENT_INSTALL_DIR": "$env{DILIGENT_INSTALL_DIR}",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/.install"
       }
     }

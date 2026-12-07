@@ -1,11 +1,19 @@
 name: CI
 
 # ⚠️ 为什么是 `self-hosted`（不是 `windows-latest`）：
-#   1. 本项目的验证主体是**四端逐像素对拍**（VK / D3D12 / D3D11 / GL），需要真 GPU；
+#   1. 本项目的验证主体是**四端逐像素对拍**（VK / D3D12 / GL / WebGPU），需要真 GPU；
 #      托管 runner 没有可用的图形设备，`scene_diff` 起来就会失败。
-#   2. 配置期硬依赖 `VCPKG_ROOT` 与 `DILIGENT_INSTALL_DIR`（Diligent 是预编译 install 产物，
-#      不在 vcpkg 里，见 `docs/decisions/decisions.md` D99 与 `CMakePresets.json` 描述）。
-#   3. 因此本文件假定跑在**自托管 Windows + GPU + 已配置好上述环境变量**的机器上。
+#   2. 因此本文件假定跑在**自托管 Windows + GPU + 已装好 VCPKG_ROOT 的机器**上。
+#
+# Diligent 来源：仓库变量 `DILIGENT_INSTALL_DIR`（Settings → Variables）非空 ⇒ install 模式
+#   （秒级 configure）；为空 ⇒ auto 走 FetchContent 源码构建（首次 10+ GB / 40~90 分钟）。
+#   **CMake 不再读环境变量**，路径只经这里的 `-D` 传入。
+#
+# 用 `msvc` preset + `-DASG_BUILD_VERIFICATION=ON`（而不是 `msvc-full`）：
+#   两者产物等价，但 `.build/` 是本地开发同款目录，排查 CI 时能直接对着看；
+#   ⚠️ `actions/checkout` 默认 `clean: true` ⇒ 会 `git clean -ffdx` 把 `.build/` 与
+#   `vcpkg_installed/` 一起删掉，**不存在跨 job 增量**，每次都是全新构建（install 模式下几分钟）。
+#   想加速可在自托管机器上设 `VCPKG_BINARY_SOURCES=filesystem,<仓外缓存目录>,readwrite`。
 
 on:
   push:
@@ -33,13 +41,19 @@ jobs:
 
       - name: Configure
         shell: pwsh
-        # `CMakePresets.json` 的 `default` preset 已写死 generator / binaryDir / triplet；
-        # 机器相关项（VCPKG_ROOT、DILIGENT_INSTALL_DIR）由**自托管机器的系统环境变量**提供
-        # ⇒ 这里不写 `env:` 块：GitHub Actions 的 `env` 上下文不能自引用（`${{ env.X }}`
-        #   在定义 X 的同一个 env 块里取不到值），而 runner 的系统环境变量本来就继承给 step。
+        # `msvc` preset 已写死 generator / binaryDir / triplet。
+        # Diligent 路径来自**仓库变量**（不是环境变量）：非空 ⇒ install 模式，为空 ⇒ 源码构建。
+        # `-DASG_BUILD_VERIFICATION=ON` 覆盖 preset 的 OFF（gpu 组只在验证仓注册）。
         run: |
           if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置（自托管机器必须预设）' }
-          cmake --preset default
+          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
+          if ($dg) {
+            Write-Host "Diligent: install 模式（$dg）"
+            cmake --preset msvc -DASG_BUILD_VERIFICATION=ON -DDILIGENT_INSTALL_DIR="$dg"
+          } else {
+            Write-Host 'Diligent: 未配置 install 路径 ⇒ 走 FetchContent 源码构建'
+            cmake --preset msvc -DASG_BUILD_VERIFICATION=ON
+          }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build (Debug)

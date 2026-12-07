@@ -27,9 +27,12 @@ enable_language(C)
 
 # 目录名用 `generic_osgb_v2`：之前失败的 `generic_osgb-src` 删不掉（Windows 占用），
 # 换名避免与残留目录冲突（target 名仍是 generic-osgb 自己的 `osgVerseGenericReserializer`）。
+# ⚠️ **必须钉 commit，不用 `master`**（2026-12-07）：跟随分支意味着"别人 clone 时拿到的代码"
+#    与"你本机缓存的代码"可以不同 ⇒ 构建不可复现、CI 与本地会静默分叉。
+#    `570c1e3`（2026-11-13，上游）是当前兼容的版本；升版本时同时看下面的 `core/` include 补丁。
 FetchContent_Declare(generic_osgb_v2
     GIT_REPOSITORY https://gitee.com/xarray/generic-osgb.git
-    GIT_TAG        master
+    GIT_TAG        570c1e3
 )
 FetchContent_MakeAvailable(generic_osgb_v2)
 

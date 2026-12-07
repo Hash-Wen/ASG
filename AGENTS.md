@@ -278,15 +278,13 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 
 ```bash
 # 配置（vcpkg manifest 模式，VS 2022 x64）
-cmake --preset default
-
-# 构建
-cmake --build --preset default
+cmake --preset msvc                       # 日常（不含验证仓）；要跑 gpu 门禁用 msvc-full
+cmake --build --preset debug
 
 # 测试（组织/tag/命名规范见 asg_scene_graph/tests/README.md）
-ctest --preset default                    # 全部（非 GPU 组 22 条 + GPU 集成组 gpu 86 条 = 108；GPU 组 ≈449s）
-ctest --preset default -R asg_core        # 只跑 core 域组
-ctest --preset default -LE gpu            # 跳过 GPU 集成组（只跑单元测试，快）
+ctest --preset debug                      # 全部（非 GPU 组 22 条 + GPU 集成组 gpu 86 条 = 108；GPU 组 ≈449s）
+ctest --preset debug -R asg_core          # 只跑 core 域组
+ctest --preset debug -LE gpu              # 跳过 GPU 集成组（只跑单元测试，快）
 asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
 
 # 安装（产出可分发的库包：include/ + lib/ + bin/ + share/asg/shaders）

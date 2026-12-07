@@ -49,15 +49,15 @@ option(ASG_BUILD_EXAMPLES "Build example applications" ON)
 option(ASG_BUILD_VERIFICATION "Build asg_verification（第 5 仓：对拍 / 基准 / 排障 / 探针）" ON)
 option(ASG_BUILD_TESTS "Build unit tests" ON)
 # 只要库本体（省编译时间）＝ 命令行覆盖这两个开关，**不需要额外 preset**：
-#     cmake --preset default -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
-# 现存**一套** `default` preset（见 CMakePresets.json；configure / build / test 同名）。
+#     cmake --preset msvc -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
+# 现存 preset 见 `CMakePresets.json`：`msvc`（日常）/ `msvc-full`（含验证仓）。
 # 注：数据桥已回归（2026-10-20，负责 .obj via assimp），无条件 `add_subdirectory`（无开关）。
 
 # ---------------------------------------------------------------------------
 # Sanitizers（V7.6）：ASAN / UBSAN / TSAN
 # ---------------------------------------------------------------------------
 # 用法（**必须独立构建目录**：sanitizer 会改编译/链接选项，不能与普通构建混用）：
-#   cmake --preset default -B .build-asan -DASG_SANITIZE=address \
+#   cmake --preset msvc -B .build-asan -DASG_SANITIZE=address \
 #         -DASG_BUILD_EXAMPLES=OFF -DASG_BUILD_VERIFICATION=OFF
 #   cmake --build .build-asan --config Debug --target asg_tests
 #   # ⚠️ 运行前把 ASAN 运行时拷到输出目录（否则 0xC0000135）：
@@ -177,27 +177,51 @@ if(BUILD_TESTING)
 endif()
 
 # ---------------------------------------------------------------------------
-# Diligent Engine install 目录（库仓要求**显式必填** ⇒ 伞仓负责给出默认值：仓根相邻布局）
-# ---------------------------------------------------------------------------
-# 取值顺序：-D / cache > 环境变量 DILIGENT_INSTALL_DIR > 仓根相邻布局默认值（本机零配置；CI / 换机建议显式给）
+# Diligent Engine 来源（与库仓同名选项；伞仓需先声明才能给默认值）
 #
-# ⚠️ **2026-11-09 复核：FetchContent 源码化已尝试并回退**（保留本方案）。原因：DG 的
-# `DiligentCore/ThirdParty/CMakeLists.txt:160` **无条件** `add_subdirectory(abseil-cpp)`，
-# 而 abseil 的 `absl_cc_library` 在 vcpkg toolchain 重定义的 `add_library`（`vcpkg.cmake:684`）
-# 下报 `Target "absl_strings" links to itself`（generate 阶段硬失败）。绕过尝试
-#（`VCPKG_APPLOCAL_DEPS=OFF` / 覆盖 `add_library` / 不用 toolchain）均无效。
-# 结论：等 DG 修这个冲突、或等 vcpkg 修 wrapper，再重新评估。详见
-# `docs/decisions/backlog.md` 2026-11-09 条。
-if(NOT DEFINED DILIGENT_INSTALL_DIR AND DEFINED ENV{DILIGENT_INSTALL_DIR})
-    set(DILIGENT_INSTALL_DIR "$ENV{DILIGENT_INSTALL_DIR}"
-        CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
-    message(STATUS "DILIGENT_INSTALL_DIR 取自环境变量：${DILIGENT_INSTALL_DIR}")
+#   auto    （默认）—— 给了 `-DDILIGENT_INSTALL_DIR=<path>` 就用预编译 install 产物；
+#                      没给就 FetchContent 拉 `Hash-Wen/DiligentCore`（我们的 fork）源码构建。
+#   source          —— 强制源码构建（CI 用：不受宿主机器上残留 `-D` 的影响）。
+#   install         —— 强制消费 install 产物（未给路径 ⇒ 明确 FATAL）。
+#
+# **不读环境变量**（2026-12-07 决定）：机器相关路径写进 `CMakeUserPresets.json`
+# （已 gitignore）或用 `-D` 传。也不内置"仓根相邻布局"默认值 —— 那是个人机器专属路径，
+# 会让别人的机器也去猜一个不存在的目录。
+#
+# ⚠️ 2026-11-09 曾尝试源码化并**回退**：DG 的 `ThirdParty/CMakeLists.txt` **无条件**
+#    `add_subdirectory(abseil-cpp)`，与 vcpkg 重定义的 `add_library` 冲突
+#    （`Target "absl_strings" links to itself`）。
+#    **2026-12-03 已解决**：fork 了 DiligentCore，把那行包进 `if(DILIGENT_BUILD_TESTS)`
+#    （abseil 只被 googletest 使用，`Graphics/` 下 0 处引用）。详见 fork 的 `ASG_FORK_NOTES.md`
+#    与 `docs/decisions/backlog.md` 2026-12-03 条。
+# ---------------------------------------------------------------------------
+set(ASG_DILIGENT_MODE "auto" CACHE STRING
+    "Diligent 来源：auto（有路径用 install，否则源码）| source | install")
+set_property(CACHE ASG_DILIGENT_MODE PROPERTY STRINGS auto source install)
+set(DILIGENT_INSTALL_DIR "" CACHE PATH
+    "Diligent install 产物目录（含 include/DiligentCore 与 lib/DiligentCore 与 bin/DiligentCore）；留空 ⇒ 源码构建")
+
+# `auto` 的解析结果放普通变量 `_asg_dg_mode`：库仓与验证仓都读它（目录作用域会传下去），
+# 而 `ASG_DILIGENT_MODE` 本体保持用户选的值（避免下次 configure 被"固化"成某一种）。
+if(ASG_DILIGENT_MODE STREQUAL "auto")
+    if(DILIGENT_INSTALL_DIR)
+        set(_asg_dg_mode install)
+    else()
+        set(_asg_dg_mode source)
+    endif()
+elseif(ASG_DILIGENT_MODE STREQUAL "source" OR ASG_DILIGENT_MODE STREQUAL "install")
+    set(_asg_dg_mode "${ASG_DILIGENT_MODE}")
+else()
+    message(FATAL_ERROR "ASG_DILIGENT_MODE 只能是 auto / source / install（当前：'${ASG_DILIGENT_MODE}'）")
 endif()
-if(NOT DEFINED DILIGENT_INSTALL_DIR)
-    set(DILIGENT_INSTALL_DIR "${CMAKE_SOURCE_DIR}/../.github_codes/DiligentEngine/INSTALL"
-        CACHE PATH "Diligent Engine install 产物目录（含 include/<组件> 与 lib/<组件>/<config>）")
-    message(STATUS "DILIGENT_INSTALL_DIR 未指定 ⇒ 采用伞仓默认（仓根相邻布局）：${DILIGENT_INSTALL_DIR}")
+
+if(_asg_dg_mode STREQUAL "install" AND NOT EXISTS "${DILIGENT_INSTALL_DIR}")
+    message(FATAL_ERROR
+        "DILIGENT_INSTALL_DIR 无效：'${DILIGENT_INSTALL_DIR}'\n"
+        "  · 给出真实路径：-DDILIGENT_INSTALL_DIR=<...>/DiligentEngine/INSTALL\n"
+        "  · 或者不传它（auto 模式会自动走 FetchContent 源码构建）")
 endif()
+message(STATUS "================ Diligent 来源：${_asg_dg_mode} ================")
 
 # ---------------------------------------------------------------------------
 # 场景图库（库仓自带顶层 CMakeLists：独立可 configure/build/install，见 asg_scene_graph/）

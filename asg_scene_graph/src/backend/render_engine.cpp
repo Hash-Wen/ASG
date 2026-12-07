@@ -26,8 +26,15 @@
 #include "Graphics/GraphicsEngine/interface/Texture.h"
 #include "Graphics/GraphicsEngineD3D12/interface/EngineFactoryD3D12.h"
 #include "Graphics/GraphicsEngineOpenGL/interface/EngineFactoryOpenGL.h"
-#include "Graphics/GraphicsEngineWebGPU/interface/EngineFactoryWebGPU.h"
 #include "Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h"
+// ⚠️ `ASG_HAS_DILIGENT_WEBGPU` 由 CMake 按 DG 的实际构建决定：
+//    `ASG_DILIGENT_MODE=source` + `ASG_DILIGENT_WEBGPU=OFF` 时 DG 根本没编 WebGPU，
+//    此时连头文件都不存在（`error C1083`）⇒ 必须整体跳过，否则链接期
+//    `LNK2001: 无法解析的外部符号 GetEngineFactoryWebGPU`（2026-12-03 实测）。
+//    `install` 模式恒为 1（历史行为不变）。
+#if ASG_HAS_DILIGENT_WEBGPU
+#include "Graphics/GraphicsEngineWebGPU/interface/EngineFactoryWebGPU.h"
+#endif
 #include "Platforms/interface/NativeWindow.h"
 #include "Primitives/interface/DebugOutput.h"
 
@@ -363,6 +370,15 @@ struct RenderEngine::Impl
     //   ② `CreateSwapChainWebGPU` 没有 `FullScreenModeDesc` 参数（D3D12 / VK 有）。
     bool create_webgpu(void* window_handle, int width, int height, bool create_swap_chain = true)
     {
+#if !ASG_HAS_DILIGENT_WEBGPU
+        // DG 本次构建没编 WebGPU（`ASG_DILIGENT_MODE=source` + `ASG_DILIGENT_WEBGPU=OFF`）。
+        // 明确报错而不是静默失败 —— 用户选了 `-m webgpu` 需要知道原因。
+        (void)window_handle; (void)width; (void)height; (void)create_swap_chain;
+        asg::error("[webgpu] 本次构建未包含 WebGPU 后端："
+                   "configure 时加了 `-DASG_DILIGENT_WEBGPU=OFF`（默认 OFF，因 Dawn 的 submodule 有 10+ GB）。"
+                   "重新配置并加 `-DASG_DILIGENT_WEBGPU=ON` 可启用四端。");
+        return false;
+#else
         auto* factory = GetEngineFactoryWebGPU();
         if (factory == nullptr)
         {
@@ -402,6 +418,7 @@ struct RenderEngine::Impl
         NativeWindow native_window{window_handle};
         factory->CreateSwapChainWebGPU(device, context, sc_desc, native_window, &swap_chain);
         return swap_chain != nullptr;
+#endif // ASG_HAS_DILIGENT_WEBGPU
     }
 
     // 创建 Vulkan 后端设备与交换链（create_swap_chain = false 时只建设备/上下文，供离屏模式）。
