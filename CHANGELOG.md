@@ -14,6 +14,26 @@
 
 ---
 
+## [v9 C1] 构建入口统一（Diligent 来源 `auto`）+ Debug 门禁修复
+
+**日期**：2026-12-07 ｜ **性质**：构建 / 验证 ｜ **验证**：非 GPU **24/24**；gpu **141 条全绿**（Debug）。
+
+- **`ASG_DILIGENT_MODE` 默认 `auto`**：给了 `-DDILIGENT_INSTALL_DIR=<path>` 就消费预编译产物，没给就
+  `FetchContent` 拉 fork 源码 ⇒ **clone 即构建**，本地/CI 同一条路径。**不再读环境变量**（路径写
+  `CMakeUserPresets.json` 或 `-D`），也不再内置"仓根相邻布局"默认值。
+- **`asg_verification` 探针不再硬绑 install 布局**：有 DG target 就用 target，独立构建才要求路径。
+- **`ci.yml` / `bootstrap.ps1` / 文档**：`--preset default`（不存在）→ `msvc` / `debug`；CI 的 Diligent
+  路径改由**仓库变量** `DILIGENT_INSTALL_DIR` 注入。
+- **数据桥** `generic_osgb` 由 `master` 改钉 commit（构建可复现）。
+- **Debug 下首次跑通 gpu 组**，修三个 Debug-only 缺陷：per-draw 槽改绑 **512 B 窗口视图**
+  （DG `VerifyDynamicBufferOffset` 断言）、BRDF LUT 重建先 `Release()` SRB、资产文件名大小写。
+- **删除 6 条失效门禁**（`gpu_unlit_*` / `gpu_sheen_*`）：其诊断环境变量已于 `5282ffc` 移除 ⇒ 恒红。
+  覆盖缺口与补法见 `docs/decisions/backlog.md` 2026-12-07 条。
+
+**细节** → `backlog.md` 2026-12-07 条。
+
+---
+
 ## [v8 C9] 材质着色线：specular / ior / clearcoat + 5 张材质贴图
 
 **要点**：`KHR_materials_specular` / `ior` / `clearcoat` 的**着色层**落地（此前只有数据层）。

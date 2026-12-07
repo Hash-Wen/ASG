@@ -349,6 +349,9 @@ bool ModernPipeline::create()
     // 与 `draw_item_blocks_` 一一对应（内容按需填充：仅 WebGPU 用）。
     draw_item_slot_views_.clear();
     draw_item_slot_views_.resize(num_srbs_);
+    // 与 `draw_item_blocks_` 一一对应（内容按需填充：四端共用）。
+    draw_item_window_views_.clear();
+    draw_item_window_views_.resize(num_srbs_);
     // 每实例判定（不能 static：`-q` 四端同进程多 device，见 modern_pipeline.h 的注释）。
     is_webgpu_ = device_->GetDeviceInfo().IsWebGPUDevice();
     for (size_t i = 0; i < num_srbs_; ++i)
@@ -360,7 +363,8 @@ bool ModernPipeline::create()
             return false;
         }
         draw_item_blocks_[i].push_back(std::move(block));
-        draw_item_slot_views_[i].emplace_back(); // 与块 0 对应
+        draw_item_slot_views_[i].emplace_back();   // 与块 0 对应
+        draw_item_window_views_[i].emplace_back(); // 与块 0 对应
     }
     return true;
 }
@@ -1179,10 +1183,16 @@ Diligent::IShaderResourceBinding* ModernPipeline::material_srb(size_t path_index
         {
             light_array_var->Set(light_array_buffer_);
         }
-        // DrawItem：绑定本路径的**单个槽范围**（之后每 draw 只 SetBufferOffset 叠槽偏移）。
+        // DrawItem：绑定本路径的**单槽窗口视图**（之后每 draw 只 SetBufferOffset 叠槽偏移）。
         // SRV 变量绑视图（不是 IBuffer），理由见 `set_draw_item_offset` 的同款注释。
-        if (auto* srv0 = draw_item_blocks_[path_index][0]->GetDefaultView(
-                Diligent::BUFFER_VIEW_SHADER_RESOURCE))
+        // ⚠️ 不能绑整块默认视图：DG Debug 的 `VerifyDynamicBufferOffset` 会因
+        //    `offset + 131072 > 131072` 断言（见 `slot_window_view` 的注释）。
+        auto* srv0 = slot_window_view(path_index, 0);
+        if (srv0 == nullptr)
+        {
+            srv0 = draw_item_blocks_[path_index][0]->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE);
+        }
+        if (srv0 != nullptr)
         {
             draw_var->Set(srv0);
         }
@@ -1327,6 +1337,37 @@ Diligent::RefCntAutoPtr<Diligent::IBuffer> ModernPipeline::create_slot_block(con
     return block;
 }
 
+// 单槽窗口视图：只暴露**一个槽**（512 B）的范围。
+//
+// 存在的唯一理由：DG 的 `VerifyDynamicBufferOffset`（Debug 构建启用）要求
+// `dynamic_offset + viewRange <= bufferSize`。绑整块默认视图（131072 B）后每 draw 叠
+// `SetBufferOffset(slot * 512)` ⇒ 第一次非零偏移就断言（2026-12-07 实测，四端 Debug 全崩）。
+// 窗口视图把 `viewRange` 压到 512 ⇒ 最大偏移 130560 仍合法，且**保留**了"逐 draw 只改 offset"
+// 的低开销写法（无需像 WebGPU 那样每槽一个视图）。
+Diligent::IBufferView* ModernPipeline::slot_window_view(size_t path_index, size_t block_index)
+{
+    if (path_index >= draw_item_window_views_.size() ||
+        block_index >= draw_item_window_views_[path_index].size())
+    {
+        return nullptr;
+    }
+    auto& cached = draw_item_window_views_[path_index][block_index];
+    if (!cached)
+    {
+        Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];
+        if (block == nullptr)
+        {
+            return nullptr;
+        }
+        Diligent::BufferViewDesc view_desc;
+        view_desc.ViewType = Diligent::BUFFER_VIEW_SHADER_RESOURCE;
+        view_desc.ByteOffset = 0;
+        view_desc.ByteWidth = static_cast<Diligent::Uint64>(k_draw_item_slot_size);
+        block->CreateView(view_desc, &cached);
+    }
+    return cached;
+}
+
 bool ModernPipeline::ensure_slot_blocks(size_t blocks)
 {
     if (blocks < 1)
@@ -1356,8 +1397,9 @@ bool ModernPipeline::ensure_slot_blocks(size_t blocks)
                 return false;
             }
             path_blocks.push_back(std::move(block));
-            // 视图缓存与块一一对应（WebGPU 路径按需填充）。
+            // 两个视图缓存都与块一一对应（内容按需填充）。
             draw_item_slot_views_[path].emplace_back();
+            draw_item_window_views_[path].emplace_back();
         }
     }
     return true;
@@ -1439,20 +1481,30 @@ void ModernPipeline::set_draw_item_offset(Diligent::IShaderResourceBinding* srb,
         //    Release 下 DG 不做类型校验，会把错误描述符静默塞入 ⇒ shader 读到全 0
         //   （现象：模型位置对、但 base_color / normal 全 0 ⇒ 全黑）。Dev 构建才会报
         //    "structured or raw buffer view is expected"。
-        if (auto* srv = block->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE))
+        // ⚠️ 绑**单槽窗口视图**（512 B）而不是整块默认视图：否则 Debug 下
+        //    `VerifyDynamicBufferOffset` 会因 `offset + 131072 > 131072` 断言（2026-12-07 实测）。
+        Diligent::IBufferView* srv = slot_window_view(path_index, block_index);
+        if (srv == nullptr && block != nullptr)
+        {
+            srv = block->GetDefaultView(Diligent::BUFFER_VIEW_SHADER_RESOURCE);
+        }
+        if (srv != nullptr)
         {
             draw_var->Set(srv);
         }
     }
     // 块内定位到本 draw 的槽。
     //
-    // ⚠️ **WebGPU 不能走 `SetBufferOffset`**（2026-12-01 实测）：DG 给 structured buffer 的 SRV
-    //    绑的是**整块** bindingSize（= 整块字节数），而 Dawn 硬校验
-    //    `dynamicOffset + bindingSize <= bufferSize` ⇒ 任何 offset > 0 都判越界：
+    // ⚠️ **WebGPU 不能走 `SetBufferOffset`**（2026-12-01 实测）：Dawn 硬校验
+    //    `dynamicOffset + bindingSize <= bufferSize`，而当时绑的是**整块** bindingSize
+    //    ⇒ 任何 offset > 0 都判越界：
     //      `Dynamic Offset[3] (512) is out of bounds of [Buffer "...Slots"] with a size of 131072`
-    //    ⇒ `[Invalid CommandBuffer]` ⇒ **画面全黑**（D3D12 / VK / GL 无此校验，故只有该端崩）。
-    //    该端改为**每槽一个 `k_draw_item_slot_size` 的子视图**（懒创建，缓存复用），
-    //    逐 draw `Set(view)` + `SetBufferOffset(0)`；其余三端保持低开销的偏移写法。
+    //    ⇒ `[Invalid CommandBuffer]` ⇒ **画面全黑**。
+    //    该端因此改为**每槽一个 `k_draw_item_slot_size` 的子视图**（懒创建，缓存复用），
+    //    逐 draw `Set(view)` + `SetBufferOffset(0)`。
+    //    ⚠️ 2026-12-07 更正：原先这里写的「D3D12 / VK / GL 无此校验」是 **Release 下的观察**
+    //    —— DG 的 `VerifyDynamicBufferOffset` 在 Debug 库中四端**都**生效；现其余三端改绑
+    //    `slot_window_view`（512 B 窗口，仍走低开销偏移写法）后 Debug 亦合法。
     if (is_webgpu_)
     {
         Diligent::IBuffer* block = draw_item_blocks_[path_index][block_index];

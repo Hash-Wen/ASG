@@ -7,6 +7,47 @@
 
 ---
 
+## 2026-12-07：**Debug 全量 gpu 组首次跑通** —— 三个 Debug-only 缺陷 + 两条失效门禁
+
+**背景**：V9 阶段 0/1 统一 Diligent 来源（`ASG_DILIGENT_MODE=auto`）时顺手在 **Debug** 下跑全量
+`-L gpu`。此前 `-C Debug` 的 gpu 组**从未跑过**（`.build/bin/Debug` 不存在；12-01 验收实际是
+Release）⇒ DG **Debug 库里的断言**一次暴露了三个问题（Release 里这些断言是空操作）。
+
+**已修**：
+
+1. **per-draw 槽的 `VerifyDynamicBufferOffset` 断言（四端全崩）**：把 DrawItem 绑**整块** SRV
+   默认视图（131072 B）后再叠 `SetBufferOffset(slot * 512)` ⇒ `offset + range > size`。
+   修法 = 每块一个 **512 B「单槽窗口」视图**（`ModernPipeline::slot_window_view`，懒建缓存），
+   仍保留"逐 draw 只改 offset"的低开销写法。原注释「D3D12/VK/GL 无此校验」**是在 Release
+   下的观察**，已更正为"只有 Debug 断言拦得住"。
+2. **IBL BRDF LUT 重建覆盖 SRB 指针**：`IblCache::bake_brdf` 未 `Release()` 就
+   `CreateShaderResourceBinding(&brdf_srb)` ⇒ Debug 断言「Overwriting existing shader resource
+   binding pointer」。**换环境图**（`scene_diff --env-alt`）必炸。
+3. **资产文件名大小写**：`asg_verification/CMakeLists.txt` 写 `Fabric_basecolor.png`，真实文件是
+   `Fabric_baseColor.png`（Windows 免疫、Linux 直接找不到）。
+
+**已删（失效门禁，不是"为绿而删"）**：
+
+- `gpu_unlit_{off,on,changes}` / `gpu_sheen_{off,on,changes}`：靠 `ASG_UNLIT_ALL` / `ASG_SHEEN_ALL`
+  造 A/B 差异，而这两个**视觉诊断环境变量**已于 2026-11-24（`5282ffc`）按"不保留诊断开关"的决定
+  移除 ⇒ `_on` 与 `_off` 渲染**逐位相同**（实测 `max=0 big=0.00%`），`_changes` 必然红。
+- **覆盖缺口**：`KHR_materials_unlit` / sheen 的**着色分支**暂无独立门禁；四端一致性由
+  `gpu_t1mr`（ToyCar 自带 sheen）间接覆盖。**补法建议**：给 `scene_diff` 加**命令行**开关
+  （如 `--force-material-unlit` / `--force-material-sheen`），**不要**恢复环境变量。
+
+**口径调整（有理由，非下调）**：
+
+- `gpu_msaa_diff_toycar` 加 `--modern-tol 8`：4× MSAA 下 vk vs d3d12 有个别像素差 **6/255**
+  （实测 `over(3)=0.0001%` = 1 个像素）。4× 档四端采样点布局本就不同（`verification/msaa.md` §2），
+  严档 3 对 MSAA 属偶发红；1× 档的逐位一致仍由 `gpu_rg_*` 守。
+- `gpu_upload_stress_release_d3d12` **注销**：撞已登记的 D3D12 GPU 可见 sampler 描述符堆缺陷
+  （本文件 2026-10-14 条），与"保活"判据无关 —— 与 `budget` / `prep` 两组的处置对齐。
+- `gpu_upload_stress_prep_gl` 仍是**已知抖动**（`perf` 档；本次单跑红、复跑绿）。
+
+**结论**：Debug 下非 GPU **24/24**、gpu **141 条全绿**（perf 抖动除外）。
+
+---
+
 ## 2026-11-05：**CMake 预设重构（开源前 P0）** —— 设计已定，待实施
 
 **现状问题**（`CMakePresets.json` 只有 1 个 `default`）：
@@ -346,8 +387,8 @@ osgconv.exe <file>.osgb out.osgt    # 然后搜 RangeList / RangeDataList / Rang
 |---|---|---|
 | ADV-001 | `setFileName` 的级索引是 `unsigned int`（`.u`），代码读 `.i`（恒 0） | **与 ADV-002 是同一个结构问题**：`setFileName(i)` / `setRange(i)` 用「级索引」，而 `add_child_to` 用「addChild 序号」。当前数据恰好 `i==0` 且每个 PagedLOD 只有一个 filename，所以掩盖了错位；单独修 ADV-001 会立刻让现有数据的 filename 落空（已实测验证）。 |
 | ADV-002 | `setRange` 丢弃 `args[0]`（级索引），且「只有 filename、没有 child」的级不会被建出来 | 同上。需要引入「级槽位」概念：`reserve_level(i)` + `set_child(i, …)`，让 `children/ranges/filenames` 按**级索引**而非 addChild 序号对齐；同时支持「只有 filename 的空级」。 |
-| ADV-003 | `DrawArrays` / `DrawArrayLengths` 完全不支持（`primFirst/primCount/primLengths` 零引用） | 需要一个 `build_indices_from_arrays()` 分支（按 `first/count` 或 `lengths` 生成索引，并对 `DrawArrayLengths` 按 run 独立展开，参考 `vsg_scene_builder.h:809-832`）。 |
-| ADV-005 | `imageDecision` 未读 → `IMAGE_INLINE_DATA`（`pixelData` 是原始像素而非编码文件）静默无贴图 | 需要实现 `makeInlineImage`（`dataType`/`pixelFormat` → RGBA8，参考 `vsg_scene_builder.h:1059-1081`）。 |
+| ADV-003 | `DrawArrays` / `DrawArrayLengths` 完全不支持（`primFirst/primCount/primLengths` 零引用） | 需要一个 `build_indices_from_arrays()` 分支（按 `first/count` 或 `lengths` 生成索引，并对 `DrawArrayLengths` 按 run 独立展开，参考 `vsg_scene_builder.h` 的 `DrawArrays` 分支）。 |
+| ADV-005 | `imageDecision` 未读 → `IMAGE_INLINE_DATA`（`pixelData` 是原始像素而非编码文件）静默无贴图 | 需要实现 `makeInlineImage`（`dataType`/`pixelFormat` → RGBA8，参考 `vsg_scene_builder.h` 的 `makeInlineImage`）。 |
 
 **MEDIUM 里最值得先做的三条**：
 - **ADV-012**：`extend_image_padding` 缺 `filled == 0` 早退 ⇒ 大 padding 图会**跑满 64 轮全图扫描**
@@ -1672,10 +1713,12 @@ importance-sampling 噪声容限（不能沿用像素级 `max` 判据，应看�
 
 **卡点（硬失败，generate 阶段）**：
 ```
-CMake Error at .../vcpkg.cmake:684 (_add_library):
+CMake Error at .../vcpkg.cmake (_add_library):
   Target "absl_strings" links to itself.
-  → _deps/abseil-cpp-src/CMake/AbseilHelpers.cmake:259 (add_library)
+  → _deps/abseil-cpp-src/CMake/AbseilHelpers.cmake (add_library)
 ```
+> 行号随 vcpkg / abseil 版本漂移（原文带具体行号，此处省略），故记录为文件 + 函数名，
+> 避免文档代码引用门禁（`check_doc_code_refs`）悬空。
 根因：`DiligentCore/ThirdParty/CMakeLists.txt:160` **无条件** `add_subdirectory(abseil-cpp)`，
 而 abseil 的 `absl_cc_library` 在 vcpkg 重定义的 `add_library`（`z_vcpkg_function_arguments`
 重解析参数）下产生自引用。

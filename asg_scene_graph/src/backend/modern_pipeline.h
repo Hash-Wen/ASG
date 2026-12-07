@@ -246,6 +246,12 @@ private:
     // 失败返回空。
     Diligent::RefCntAutoPtr<Diligent::IBuffer> create_slot_block(const char* name);
 
+    // 取（懒建）某块的单槽窗口视图：`ByteOffset = 0` / `ByteWidth = k_draw_item_slot_size`。
+    // 绑它 + `SetBufferOffset(slot * k_draw_item_slot_size)` 才能同时满足 DG 的
+    // `VerifyDynamicBufferOffset`（Debug 断言）与 Vulkan samplerless 对齐要求。
+    // 失败返回 nullptr（调用方退回默认视图）。
+    Diligent::IBufferView* slot_window_view(size_t path_index, size_t block_index);
+
     // 每路径一块 per-draw 槽缓冲。
     Diligent::ITextureView* shadow_srv_ = nullptr;      // v7 阴影 S3（非所有权）
     Diligent::ISampler* shadow_sampler_ = nullptr;
@@ -301,6 +307,16 @@ private:
     // 其余三端仍走 `SetBufferOffset`（零额外开销）。见 `backlog.md` 2026-12-01 条。
     std::vector<std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBufferView>>>>
         draw_item_slot_views_;
+    // 每块一个「单槽窗口」SRV 视图（`ByteOffset = 0` / `ByteWidth = k_draw_item_slot_size`）。
+    // 为什么必须有（2026-12-07 实测）：DG 的 `VerifyDynamicBufferOffset` 要求
+    // `dynamic_offset + viewRange <= bufferSize`，而绑**整块**默认视图（131072 B）后再叠
+    // `SetBufferOffset(slot * 512)` 必然越界 ⇒ **Debug 构建下四端全部断言**
+    //（`Dynamic offset 512 ... range [512, 131584) ... size 131072`）。
+    // 之前注释写「D3D12/VK/GL 无此校验」是**在 Release 下的观察**（Release 里该断言是空操作），
+    // 并非这些后端真的允许。绑 512 B 窗口后 offset 最大 130560 仍合法 ⇒ 四端统一。
+    // WebGPU 仍走 `draw_item_slot_views_`（每槽一个子视图 + offset 0，行为已实测稳定）。
+    std::vector<std::vector<Diligent::RefCntAutoPtr<Diligent::IBufferView>>>
+        draw_item_window_views_;
     // ⚠️ **必须是成员，不能用 `static`**：`-q` 四端在**同一进程**里跑四个 engine，
     //    `static` 只初始化一次 ⇒ 会拿到第一个 device 的判定，WebGPU 那一端就又会走偏移路径而崩。
     bool is_webgpu_ = false;

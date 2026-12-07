@@ -382,6 +382,12 @@ bool IblCache::bake_brdf(Cached& out)
         return false;
     }
 
+    // ⚠️ **必须先 `Release()`**（2026-12-07 实测）：换环境图会再烘焙一次，若把已在的 SRB 指针
+    //    直接传给 `CreateShaderResourceBinding`，DG 在 Debug 库中断言
+    //    「Overwriting existing shader resource binding pointer may cause a memory leak.
+    //     」（`PipelineStateBase.hpp`）⇒ `gpu_env_switch` 在 Debug 下必红。Release 里该断言是
+    //    空操作，所以此前只有 Release 跑过的时候没暴露。与下面 prefilter/irradiance 的处置一致。
+    impl_->brdf_srb.Release();
     impl_->brdf_pso->CreateShaderResourceBinding(&impl_->brdf_srb, true);
     if (!impl_->brdf_srb)
     {
