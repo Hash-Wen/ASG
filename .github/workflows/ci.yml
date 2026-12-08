@@ -39,21 +39,44 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
+      # 首次跑 CI 时最需要的就是这几行：出错能一眼看出是环境问题还是代码问题。
+      - name: Environment
+        shell: pwsh
+        run: |
+          Write-Host "runner      : $env:RUNNER_NAME"
+          Write-Host "workspace   : $env:GITHUB_WORKSPACE"
+          Write-Host "VCPKG_ROOT  : $env:VCPKG_ROOT"
+          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
+          Write-Host "dg variable : $dg"
+          cmake --version
+          if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-gpu=name,driver_version --format=csv }
+
       - name: Configure
         shell: pwsh
         # `msvc` preset 已写死 generator / binaryDir / triplet。
-        # Diligent 路径来自**仓库变量**（不是环境变量）：非空 ⇒ install 模式，为空 ⇒ 源码构建。
+        # Diligent 路径来自**仓库变量**（不是环境变量）。
         # `-DASG_BUILD_VERIFICATION=ON` 覆盖 preset 的 OFF（gpu 组只在验证仓注册）。
         run: |
-          if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置（自托管机器必须预设）' }
+          if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置（自托管机器必须预设，且在**系统**环境变量里）' }
+
           $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
-          if ($dg) {
-            Write-Host "Diligent: install 模式（$dg）"
-            cmake --preset msvc -DASG_BUILD_VERIFICATION=ON -DDILIGENT_INSTALL_DIR="$dg"
-          } else {
-            Write-Host 'Diligent: 未配置 install 路径 ⇒ 走 FetchContent 源码构建'
-            cmake --preset msvc -DASG_BUILD_VERIFICATION=ON
+          # ⚠️ **变量缺失时直接失败**，而不是静默走源码模式：
+          #    源码模式要拉 10+ GB（Dawn）并编 40~90 分钟，在 CI 上等于"卡住半小时然后可能磁盘满"，
+          #    而真正的修法只是去 Settings 填一个路径 —— 5 秒报错远好过 40 分钟沉默。
+          if (-not $dg) {
+            throw @'
+          仓库变量 DILIGENT_INSTALL_DIR 未配置。
+            去 Settings → Secrets and variables → Actions → **Variables** 新建：
+              名称：DILIGENT_INSTALL_DIR
+              值  ：<本机 Diligent install 产物目录，用正斜杠>
+            若确实想走源码构建（首次 10+ GB / 40~90 分钟），请显式加
+              -DASG_DILIGENT_WEBGPU=OFF  省掉 Dawn，并确认 runner 磁盘够用。
+          '@
           }
+          if (-not (Test-Path $dg)) { throw "DILIGENT_INSTALL_DIR 指向的目录不存在：$dg（用正斜杠 F:/... 写法）" }
+
+          Write-Host "Diligent: install 模式（$dg）"
+          cmake --preset msvc -DASG_BUILD_VERIFICATION=ON -DDILIGENT_INSTALL_DIR="$dg"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build (Debug)
@@ -62,31 +85,30 @@ jobs:
           cmake --build .build --config Debug -j
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ---- 第一层：不碰 GPU 的单元测试（跑得快，先失败先报）----------------------
-      # 这五组是 `asg_tests` 的 Catch2 tag 分组，全部是纯 CPU 逻辑（序列化 / 节点 / 数学 / app）。
-      - name: Unit tests (CPU only)
+      # ---- 第一层：不碰 GPU 的全部门禁（跑得快，先失败先报）--------------------
+      # 用 `ctest -LE gpu` 而不是手工循环 `asg_tests` 分组：它**同时**覆盖
+      #   · 单测五组（[core] / [nodes] / [io] / [app] / [config]）
+      #   · doc 组（changelog 长度 / 文档链接 / 文档代码引用）
+      #   · audit 组（跨仓耦合 / 资产入库）
+      #   · external 组（官方 glTF 校验器；**没入库时自动不注册** ⇒ 不会因此红）
+      # 合计约 26 条 / 30 秒。⚠️ 之前只跑单测五组 ⇒ **doc 与 audit 门禁在 CI 里从未执行过**。
+      - name: Non-GPU gates (unit + doc + audit + external)
         shell: pwsh
         run: |
-          $groups = @('[core]', '[nodes]', '[io]', '[app]', '[config]')
-          $failed = @()
-          foreach ($g in $groups) {
-            Write-Host "=== asg_tests $g ==="
-            & .\.build\bin\Debug\asg_tests.exe $g
-            if ($LASTEXITCODE -ne 0) { $failed += $g }
-          }
-          if ($failed.Count -gt 0) {
-            Write-Host "FAILED groups: $($failed -join ', ')"
-            exit 1
-          }
+          ctest --test-dir .build -C Debug -LE gpu --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # ---- 第二层：GPU 四端对拍 -------------------------------------------------
       # `asg_verification/CMakeLists.txt` 给整个 `gpu` 组加了 `RESOURCE_LOCK asg_gpu_device`
       # ⇒ CTest 内部会**串行**执行（避免多后端同时占卡导致的偶发红，见 open_issues §1-2）。
       # 想恢复并行：configure 时加 `-DASG_GPU_TESTS_PARALLEL=ON`（已知会偶发）。
+      # ⚠️ `-LE perf`：`perf` 标签的判据是**比值**（如 `prep-speedup ≥ 1.15`），对机器负载极敏感 ——
+      #    `gpu_upload_stress_prep_gl` 有实测记录的偶发红（单跑复现、复跑即绿）。CI 上把它排除，
+      #    性能档只在专项测量时手动跑（`ctest -L perf`）。用例本身一条没删。
       - name: GPU verification (four-backend pixel diff)
         shell: pwsh
         run: |
-          ctest --test-dir .build -C Debug -L gpu --output-on-failure
+          ctest --test-dir .build -C Debug -L gpu -LE perf --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # ---- 失败时抢救现场 -------------------------------------------------------
