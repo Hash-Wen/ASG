@@ -3,7 +3,7 @@ name: CI
 # ---------------------------------------------------------------------------
 # 分层（2026-12-08 起）：**托管 runner 常绿 + GPU 手动**。
 #
-#   · `build`  = GitHub 托管 runner（`windows-latest`）：**不需要 GPU**，
+#   · `build`  = GitHub 托管 runner（`windows-2022`）：**不需要 GPU**，
 #                覆盖 configure → build → **install** → 非 GPU 门禁（单测 / doc / audit）。
 #                这是 push / PR 的默认门禁。
 #   · `gpu`    = 自托管 `[self-hosted, windows, x64, gpu]`：四端逐像素对拍。
@@ -71,24 +71,6 @@ jobs:
           "VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "VCPKG_ROOT=$vcpkg"
 
-      # manifest 模式按 `builtin-baseline` 取 ports；镜像里的 vcpkg 若是 **shallow clone**，
-      # 那个 commit 不在本地 ⇒ 拉全历史（约 1~2 分钟），否则 vcpkg 会静默用 HEAD 的 ports。
-      - name: Ensure vcpkg has the manifest baseline
-        shell: pwsh
-        run: |
-          $v = $env:VCPKG_ROOT
-          $base = (Get-Content vcpkg.json -Raw | ConvertFrom-Json).'builtin-baseline'
-          Write-Host "baseline = $base"
-          git -C $v cat-file -e "$base^{commit}" 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host '本地 vcpkg 缺该 commit，拉取历史...'
-            git -C $v fetch --unshallow 2>&1 | Select-Object -Last 2
-            git -C $v fetch origin $base 2>&1 | Select-Object -Last 2
-          }
-          git -C $v cat-file -e "$base^{commit}" 2>$null
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg 仍缺 baseline commit: $base" }
-          Write-Host 'baseline OK'
-
       # 缓存目的只有两个：vcpkg 依赖编译 + Diligent 源码树/编译产物。
       # ⚠️ `_deps/diligentcore-build` 是大头（30 分钟级）；cache 上限 10 GB/仓，
       #    若将来撑爆，删掉 `_deps` 那段即可（clone 本身只要 2~4 分钟）。
@@ -108,10 +90,14 @@ jobs:
         run: |
           if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置' }
           # `msvc` preset 写死 generator / binaryDir / triplet；这里只覆盖"来源与范围"。
+          # ⚠️ `VCPKG_OVERLAY_PORTS`：只修 `kubazip` 一个端口的 SHA512。
+          #    baseline 里的旧 hash 与 GitHub 2026-12 之后的归档不符（CI 实测），
+          #    上游修好后删掉 `.github/vcpkg-overlay` 与本参数即可。
           cmake --preset msvc `
             -DASG_DILIGENT_MODE=source `
             -DASG_DILIGENT_WEBGPU=OFF `
-            -DASG_BUILD_EXAMPLES=OFF
+            -DASG_BUILD_EXAMPLES=OFF `
+            -DVCPKG_OVERLAY_PORTS="$env:GITHUB_WORKSPACE/.github/vcpkg-overlay"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build (Debug)
