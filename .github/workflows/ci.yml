@@ -1,119 +1,145 @@
 name: CI
 
-# ⚠️ 为什么是 `self-hosted`（不是 `windows-latest`）：
-#   1. 本项目的验证主体是**四端逐像素对拍**（VK / D3D12 / GL / WebGPU），需要真 GPU；
-#      托管 runner 没有可用的图形设备，`scene_diff` 起来就会失败。
-#   2. 因此本文件假定跑在**自托管 Windows + GPU + 已装好 VCPKG_ROOT 的机器**上。
+# ---------------------------------------------------------------------------
+# 分层（2026-12-08 起）：**托管 runner 常绿 + GPU 手动**。
 #
-# Diligent 来源：仓库变量 `DILIGENT_INSTALL_DIR`（Settings → Variables）非空 ⇒ install 模式
-#   （秒级 configure）；为空 ⇒ auto 走 FetchContent 源码构建（首次 10+ GB / 40~90 分钟）。
-#   **CMake 不再读环境变量**，路径只经这里的 `-D` 传入。
+#   · `build`  = GitHub 托管 runner（`windows-latest`）：**不需要 GPU**，
+#                覆盖 configure → build → **install** → 非 GPU 门禁（单测 / doc / audit）。
+#                这是 push / PR 的默认门禁。
+#   · `gpu`    = 自托管 `[self-hosted, windows, x64, gpu]`：四端逐像素对拍。
+#                **托管 runner 没有图形设备** ⇒ 按 `MD3` 不上托管 CI；只由 `workflow_dispatch`
+#                的 `gpu` 开关触发（默认关），避免 push 时无 runner 而永远 Queued。
 #
-# 用 `msvc` preset + `-DASG_BUILD_VERIFICATION=ON`（而不是 `msvc-full`）：
-#   两者产物等价，但 `.build/` 是本地开发同款目录，排查 CI 时能直接对着看；
-#   ⚠️ `actions/checkout` 默认 `clean: true` ⇒ 会 `git clean -ffdx` 把 `.build/` 与
-#   `vcpkg_installed/` 一起删掉，**不存在跨 job 增量**，每次都是全新构建（install 模式下几分钟）。
-#   想加速可在自托管机器上设 `VCPKG_BINARY_SOURCES=filesystem,<仓外缓存目录>,readwrite`。
+# Diligent 从哪来（托管 runner 上没有 `DILIGENT_INSTALL_DIR`）：
+#   走 `ASG_DILIGENT_MODE=source` 拉**公开** fork（`Hash-Wen/DiligentCore@asg-v1.0`）源码构建。
+#   ⚠️ `-DASG_DILIGENT_WEBGPU=OFF` 必须给：fork 的 `.gitmodules` 虽已不含 Dawn，但打开 WebGPU 会
+#   让 DG 自己 FetchContent 拉 Dawn（10+ GB 子模块）⇒ 托管 runner 会跑成磁盘/超时事故。
+#   首次 configure+build 约 30~50 分钟；命中 `_deps` / vcpkg 缓存后约 10 分钟。
+# ---------------------------------------------------------------------------
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch: # 手动触发（排查用）
+  workflow_dispatch:
+    inputs:
+      gpu:
+        description: '同时跑自托管 GPU 四端对拍（需本机 runner 在线）'
+        type: boolean
+        default: false
 
-# 同一分支的新推送取消旧任务：GPU 是独占资源，排队没意义。
+# 同一分支的新推送取消旧任务。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
-    runs-on: [self-hosted, windows, x64, gpu]
-    timeout-minutes: 120
+  # ===========================================================================
+  # 1) 托管 runner：构建 + install + 非 GPU 门禁（常绿）
+  # ===========================================================================
+  build-and-install:
+    name: build + install (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          submodules: recursive
           fetch-depth: 1
 
-      # 首次跑 CI 时最需要的就是这几行：出错能一眼看出是环境问题还是代码问题。
       - name: Environment
         shell: pwsh
         run: |
           Write-Host "runner      : $env:RUNNER_NAME"
           Write-Host "workspace   : $env:GITHUB_WORKSPACE"
-          Write-Host "VCPKG_ROOT  : $env:VCPKG_ROOT"
-          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
-          Write-Host "dg variable : $dg"
+          Write-Host "vcpkg (pre) : $env:VCPKG_INSTALLATION_ROOT"
           cmake --version
-          if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { nvidia-smi --query-gpu=name,driver_version --format=csv }
+
+      # vcpkg 走托管镜像的预装副本；本仓 presets 从 `$env{VCPKG_ROOT}` 取 toolchain。
+      - name: Resolve VCPKG_ROOT
+        shell: pwsh
+        run: |
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (-not $vcpkg -or -not (Test-Path "$vcpkg/scripts/buildsystems/vcpkg.cmake")) {
+            throw "托管 runner 上没有可用的 vcpkg（VCPKG_INSTALLATION_ROOT='$vcpkg'）"
+          }
+          "VCPKG_ROOT=$vcpkg" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "VCPKG_ROOT=$vcpkg"
+
+      # 缓存目的只有两个：vcpkg 依赖编译 + Diligent 源码树/编译产物。
+      # ⚠️ `_deps/diligentcore-build` 是大头（30 分钟级）；cache 上限 10 GB/仓，
+      #    若将来撑爆，删掉 `_deps` 那段即可（clone 本身只要 2~4 分钟）。
+      - name: Cache vcpkg + Diligent
+        uses: actions/cache@v4
+        with:
+          path: |
+            .build/vcpkg_installed
+            .build/_deps/diligentcore-src
+            .build/_deps/diligentcore-build
+          key: ${{ runner.os }}-asg-deps-${{ hashFiles('vcpkg.json', 'asg_scene_graph/CMakeLists.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-asg-deps-
 
       - name: Configure
         shell: pwsh
-        # `msvc` preset 已写死 generator / binaryDir / triplet。
-        # Diligent 路径来自**仓库变量**（不是环境变量）。
-        # `-DASG_BUILD_VERIFICATION=ON` 覆盖 preset 的 OFF（gpu 组只在验证仓注册）。
         run: |
-          if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置（自托管机器必须预设，且在**系统**环境变量里）' }
-
-          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
-          # ⚠️ **变量缺失时直接失败**，而不是静默走源码模式：
-          #    源码模式要拉 10+ GB（Dawn）并编 40~90 分钟，在 CI 上等于"卡住半小时然后可能磁盘满"，
-          #    而真正的修法只是去 Settings 填一个路径 —— 5 秒报错远好过 40 分钟沉默。
-          if (-not $dg) {
-            throw @'
-          仓库变量 DILIGENT_INSTALL_DIR 未配置。
-            去 Settings → Secrets and variables → Actions → **Variables** 新建：
-              名称：DILIGENT_INSTALL_DIR
-              值  ：<本机 Diligent install 产物目录，用正斜杠>
-            若确实想走源码构建（首次 10+ GB / 40~90 分钟），请显式加
-              -DASG_DILIGENT_WEBGPU=OFF  省掉 Dawn，并确认 runner 磁盘够用。
-          '@
-          }
-          if (-not (Test-Path $dg)) { throw "DILIGENT_INSTALL_DIR 指向的目录不存在：$dg（用正斜杠 F:/... 写法）" }
-
-          Write-Host "Diligent: install 模式（$dg）"
-          cmake --preset msvc -DASG_BUILD_VERIFICATION=ON -DDILIGENT_INSTALL_DIR="$dg"
+          if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置' }
+          # `msvc` preset 写死 generator / binaryDir / triplet；这里只覆盖"来源与范围"。
+          cmake --preset msvc `
+            -DASG_DILIGENT_MODE=source `
+            -DASG_DILIGENT_WEBGPU=OFF `
+            -DASG_BUILD_EXAMPLES=OFF
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build (Debug)
         shell: pwsh
         run: |
-          cmake --build .build --config Debug -j
+          cmake --build .build --config Debug --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ---- 第一层：不碰 GPU 的全部门禁（跑得快，先失败先报）--------------------
-      # 用 `ctest -LE gpu` 而不是手工循环 `asg_tests` 分组：它**同时**覆盖
-      #   · 单测五组（[core] / [nodes] / [io] / [app] / [config]）
-      #   · doc 组（changelog 长度 / 文档链接 / 文档代码引用）
-      #   · audit 组（跨仓耦合 / 资产入库）
-      #   · external 组（官方 glTF 校验器；**没入库时自动不注册** ⇒ 不会因此红）
-      # 合计约 26 条 / 30 秒。⚠️ 之前只跑单测五组 ⇒ **doc 与 audit 门禁在 CI 里从未执行过**。
-      - name: Non-GPU gates (unit + doc + audit + external)
+      # 「线上跑通 install」= 本步。判据不看日志，只看产物是否真的落盘。
+      - name: Install
+        shell: pwsh
+        run: |
+          cmake --install .build --config Debug --prefix "$env:GITHUB_WORKSPACE/.install"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify install artifacts
+        shell: pwsh
+        run: |
+          $must = @(
+            '.install/include/asg/export.h',
+            '.install/bin/Debug/asgd.dll',
+            '.install/lib/Debug/asgd.lib'
+          )
+          $missing = @()
+          foreach ($f in $must) {
+            if (Test-Path $f) { Write-Host "OK   $f" } else { $missing += $f }
+          }
+          if ($missing.Count -gt 0) {
+            Write-Host '--- .install 实际内容 ---'
+            Get-ChildItem .install -Recurse -Depth 3 -File | Select-Object -First 40 FullName
+            throw ("install 产物缺失: " + ($missing -join ', '))
+          }
+
+      # 不碰 GPU 的全部门禁：单测 6 组 + doc + audit（external 缺校验器时不注册）。
+      - name: Non-GPU gates (unit + doc + audit)
         shell: pwsh
         run: |
           ctest --test-dir .build -C Debug -LE gpu --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # ---- 第二层：GPU 四端对拍 -------------------------------------------------
-      # `asg_verification/CMakeLists.txt` 给整个 `gpu` 组加了 `RESOURCE_LOCK asg_gpu_device`
-      # ⇒ CTest 内部会**串行**执行（避免多后端同时占卡导致的偶发红，见 open_issues §1-2）。
-      # 想恢复并行：configure 时加 `-DASG_GPU_TESTS_PARALLEL=ON`（已知会偶发）。
-      # ⚠️ `-LE perf`：`perf` 标签的判据是**比值**（如 `prep-speedup ≥ 1.15`），对机器负载极敏感 ——
-      #    `gpu_upload_stress_prep_gl` 有实测记录的偶发红（单跑复现、复跑即绿）。CI 上把它排除，
-      #    性能档只在专项测量时手动跑（`ctest -L perf`）。用例本身一条没删。
-      - name: GPU verification (four-backend pixel diff)
-        shell: pwsh
-        run: |
-          ctest --test-dir .build -C Debug -L gpu -LE perf --output-on-failure
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload install tree
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asg-install-debug
+          path: .install
+          if-no-files-found: warn
+          retention-days: 7
 
-      # ---- 失败时抢救现场 -------------------------------------------------------
-      # `osgb_probe` 内置崩溃转储（`crash_dump.{h,cpp}`）；自托管机器不会保留工作区，
-      # 所以把可能产生的 `.dmp` 一并上传（没有就跳过，不算失败）。
       - name: Upload crash dumps
         if: failure()
         uses: actions/upload-artifact@v4
@@ -122,6 +148,64 @@ jobs:
           path: .build/bin/Debug/*.dmp
           if-no-files-found: ignore
           retention-days: 14
+
+  # ===========================================================================
+  # 2) 自托管 GPU：四端逐像素对拍（**仅手动**，避免无 runner 时永久 Queued）
+  # ===========================================================================
+  gpu-verify:
+    name: GPU four-backend diff (self-hosted)
+    if: github.event_name == 'workflow_dispatch' && inputs.gpu == true
+    runs-on: [self-hosted, windows, x64, gpu]
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Environment
+        shell: pwsh
+        run: |
+          Write-Host "runner      : $env:RUNNER_NAME"
+          Write-Host "VCPKG_ROOT  : $env:VCPKG_ROOT"
+          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
+          Write-Host "dg variable : $dg"
+          cmake --version
+          if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) {
+            nvidia-smi --query-gpu=name,driver_version --format=csv
+          }
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          if (-not $env:VCPKG_ROOT) { throw 'VCPKG_ROOT 未设置（自托管机器必须预设，且在**系统**环境变量里）' }
+          $dg = '${{ vars.DILIGENT_INSTALL_DIR }}'
+          # 自托管机器上必须用本地 install 产物：GPU 组要四端全跑，源码模式下 WebGPU 会拉 Dawn。
+          if (-not $dg) {
+            throw @'
+          仓库变量 DILIGENT_INSTALL_DIR 未配置。
+            去 Settings → Secrets and variables → Actions → **Variables** 新建：
+              名称：DILIGENT_INSTALL_DIR
+              值  ：<本机 Diligent install 产物目录，用正斜杠>
+          '@
+          }
+          if (-not (Test-Path $dg)) { throw "DILIGENT_INSTALL_DIR 指向的目录不存在：$dg" }
+
+          cmake --preset msvc -DASG_BUILD_VERIFICATION=ON -DDILIGENT_INSTALL_DIR="$dg"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build (Debug)
+        shell: pwsh
+        run: |
+          cmake --build .build --config Debug --parallel
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: GPU verification (four-backend pixel diff)
+        shell: pwsh
+        run: |
+          ctest --test-dir .build -C Debug -L gpu -LE perf --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Upload test artifacts
         if: failure()
