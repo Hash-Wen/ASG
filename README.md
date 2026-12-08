@@ -27,7 +27,7 @@
 |---|---|---|
 | `asg_scene_graph/` | **库本体**（场景图 / 渲染后端 / app；自带顶层 CMake + presets + `vcpkg.json` + 包配置 + 测试） | ✅ **可独立构建 / 安装 / 消费**（干净探针 `EXIT=0`；门禁见其 `README.md`） |
 | `asg_data_bridge/` | 数据桥（模型 → `asg` 纯数据，对齐 `vsgXchange`） | ✅ **已回归（2026-10-20）**：负责 ASG 主线不支持的格式（`.obj` via assimp，递归 `aiNode` 聚合 `Mesh`）；图像解码走主线 `asg::read_image_file` |
-| `asg_examples/` | 面向使用方的演示（三例：`viewer` / `checker_texture` / `model_viewer`；均为窗口程序） | ✅ **已可独立构建**（V5.3.1，2026-10-08：双形态 + `CMakePresets.json` + `vcpkg.json`；四后端起窗冒烟 ✓） |
+| `asg_examples/` | 面向使用方的演示（**6 例**：`checker_texture` / `instancing` / `lod_viewer` / `model_viewer` / `osgb_probe` / `viewer`） | ✅ **已可独立构建**（V5.3.1，2026-10-08：双形态 + `CMakePresets.json` + `vcpkg.json`；四后端起窗冒烟 ✓） |
 | `asg_verification/` | **质量保障资产**（对拍 / 基准 / 排障 / 探针；注册全部 `gpu` 门禁；自带 `assets/{ToyCar,FlightHelmet}`） | ✅ **已可独立构建**（V5.6，2026-09-29：自带 CMake / presets / `vcpkg.json`，独立 configure → build `EXIT=0`） |
 | `cmake/` · `docs/` | 构建胶片 / 文档 | 随总集 |
 
@@ -39,44 +39,41 @@
   `{Native, External}`（2.1：`shapes` / 节点 `boundingVolume` / 稳定身份）与 `{Native, Binary}`
   （2.1 JSON 装进 **GLB v2** 容器）；  **纹理**（`images` / `samplers` / `textures` + 旁路 PNG）；**节点可见性** `KHR_node_visibility`（写 + 读，C43）；
   读侧自身往返（**多 primitive → `Mesh`**、**`shapes[]`/`boundingVolume` 读回重建 `Geometry::shape`** —— `Shape` 已拆 `Asset` 纯参数、引入 `Mesh` 物体层，`D110`）；**灯** `KHR_lights_punctual`、**相机** `cameras[]`、**`extras`** JSON 桥（D94）；
-  外部判据 = **官方 Khronos 校验器**（**11 条** external 用例）。逐条对应表见
+  外部判据 = **官方 Khronos 校验器**（external 组；**缺校验器时该组不注册**）。逐条对应表见
   [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
-- **材质线已做（2026-10-09 ~ 10-12）**：半透明（`alphaMode` MASK + BLEND + 透明队列排序）· **法线贴图**
-  （`normalTexture`，屏幕导数 `B` 路线 TBN）· **AO**（`occlusionTexture`）· emissive（+ `KHR_materials_emissive_strength`）·
-  MR 真贴图 · **PBR 六项（base color / MR / normal / occlusion / emissive / alphaMode）已齐**。
-- **未做**（主要）：**动画 / 蒙皮 / morph** · **实例化** · **MSAA** · **阴影** · **多线程资源上行** ·
-  External Assets / `Packaged`（TF13）· GLB v3（64 位容器；规范 GLB 章未核）· 材质扩展族的**剩余项**
-  （transmission / volume / iridescence…；**clearcoat / ior / specular 已于 2026-12-01 完成着色**，
-  含 5 张材质贴图）· `KHR_texture_transform`（评估页已出，待拍板）·
-  `EXT_texture_webp`（**读写**，评估页已出，待拍板）· `KHR_mesh_quantization`（读侧 ✅ / 写侧未做）
-  —— 逐条登记 + 排期见 [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md) §B。
-- **门禁**：`ctest --preset debug -LE gpu` ⇒ **20/20**（单测 **5** 组 + **11** 条官校 external + **2 项只读审计**
-  （跨仓耦合 / 资产入库）+ 文档断言 2 条；external 组**仅在 configure 时找到 glTF-Validator 才注册** ⇒
-  找不到时 **9/9**）；GPU 组（`-L gpu`，**46 条**）需本机 GPU 环境（**全量 66**）。
-- 规划见 [docs/planning/roadmap_v8.md](docs/planning/roadmap_v8.md)（**现行**：候选清单，已在落地）·
-  [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（**已条件收官**；G5 详案保留为重启原案）与
+- **渲染能力（v6 / v7 / v8 累计）**：半透明（MASK + BLEND + 透明队列排序）· **法线贴图** · **AO** · emissive ·
+  MR 真贴图 · **split-sum IBL（自研烘焙，DiligentFX 已移除）** · 多光源 · **阴影** · **MSAA** ·
+  **实例化**（`EXT_mesh_gpu_instancing`）· **GPU 剔除**（`--gpu-cull`，四端）· **多线程资源上行**
+  （`PrepPool` + 分帧额度）· **动画 / 蒙皮 / morph** · 色调映射（ACES / Reinhard）·
+  **材质扩展着色**：`clearcoat` / `ior` / `specular` + **5 张材质贴图**（2026-12-01，`D141`）。
+- **未做**（主要）：External Assets / `Packaged`（TF13）· GLB v3（64 位容器）·
+  `transmission` / `volume` / `iridescence` · `KHR_texture_transform`（评估页已出，待拍板）·
+  `KHR_mesh_quantization` **写侧**（读侧 ✅）· GPU-driven **一般几何**（现仅实例化 + 索引几何）·
+  `clearcoatNormalTexture.scale` 读入。逐条登记见 [docs/planning/roadmap_v9.md](docs/planning/roadmap_v9.md) 与
+  [docs/decisions/backlog.md](docs/decisions/backlog.md)。
+- **门禁**（2026-12-08 实测，权威源 [docs/verification/README.md](docs/verification/README.md) §6）：
+  全量 **167** = 非 GPU **26**（单测 6 组 + doc / audit / external 门禁；external 13 条
+  **仅 configure 时找到 glTF-Validator 才注册**）+ **gpu 141**（四端对拍 / 探针 / 基准，需本机 GPU，≈450s 量级）。
+- **CI**（2026-12-08 起实跑）：托管 `windows-2022` 跑 **build + install + 非 GPU 门禁**
+  （push / PR 自动；首次 ≈37 min，命中缓存 ≈10 min）；**GPU 组只能本机**（托管 runner 无 GPU）⇒
+  仅 `workflow_dispatch` 手动触发。细节见 [AGENTS.md](AGENTS.md) §8.1。
+- 规划见 [docs/planning/roadmap_v9.md](docs/planning/roadmap_v9.md)（**现行**：产品化 / 开放化，已排期）·
+  [docs/planning/roadmap_v8.md](docs/planning/roadmap_v8.md)（**已收官 2026-12-01，`tag v8.1`**）·
   [docs/planning/capability_plan.md](docs/planning/capability_plan.md)；逐条进展见 [CHANGELOG.md](CHANGELOG.md)。
 
-> 已完成的里程碑：A（最小可用 Viewer + 多后端渲染）、B（相机交互 Trackball）、C（纹理系统）、
-> D（模型加载 + 日志）、E（渲染演进：多线程录制 / HLSL 外置 / 材质 / 光照）、
-> F（**GL 与现代化的分离**：后端策略分叉）。进展详见 [CHANGELOG.md](CHANGELOG.md)。
+> 已完成里程碑：A（最小 Viewer + 多后端）、B（Trackball）、C（纹理）、D（模型加载 + 日志）、
+> E（多线程录制 / HLSL 外置 / 材质 / 光照）、F（GL 与现代化的分离）、
+> v6（质量 / 能力线）· v7（渲染能力 / 运行时基建 / 质量基建）·
+> **v8（四端 + per-draw `StructuredBuffer` + 材质着色线，2026-12-01 收官，`tag v8.1`）**。
+> 逐条见 [CHANGELOG.md](CHANGELOG.md)。
 >
-> **v4「GL 与现代化的分离」已收官（2026-09-12，里程碑 F 全部完成）**：GL 不再约束现代端架构——
-> 分叉为两条渲染路径（`ModernPath` per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB；
-> `GlCompatPath` attribute 折入 + `Texture2DArray`），并开放外部 shader 接入（T1 轨：**一份 HLSL 四端通用**）。
+> **⚠️ 历史口径（勿再当作现状引用）**：v4 的**双路径分叉**（`ModernPath` / `GlCompatPath`）已于 v7 `M7`
+> **合并** —— `GlCompatPath` 删除、**GL 与其余三端共用 `ModernPath`**；`dg_gl_replay_probe` 实测已推翻
+> 「DG GL 不重放 per-draw 状态」。T1/T2 外部 shader 接入轨不变（**一份 HLSL 四端通用**）。
 >
-> **v5 已条件收官（2026-10-09；活跃剩余 = 0，见其头部横幅）**：五大目标 —— ✅ **G1** 能力清单 / **G2**
-> （glTF 文件读写 + PBR + 灯 + 相机 + 可见性）/ **G3 的 IBL** 已落地；**G3 其余（View 挂载 / ImGui / Qt5）·
-> G4 · `io`·`nodes` 真迁移 已移交 v6**；**G5 建仓拆仓 ⏸ 暂缓**（`D98`，继续单仓管理）。
-> **当前里程碑 = v6「质量 / 能力线」**（2026-10-09 立项，`D100`）⇒
-> [docs/planning/roadmap_v6.md](docs/planning/roadmap_v6.md)：半透明 → 法线·切线·AO → 多线程资源上行 / MSAA /
-> 实例化 / 单面剔除 / 阴影 ＋ glTF 2.1 余量 ＋ 技术债；**当前批次 = 批次 1（半透明）**。
-> - **G2 能力侧已落地**：PBR 材质全量语义（`pbrMetallicRoughness` + MR 贴图，D86）、多光源
->   `LightArray`（D87）、灯改为场景图节点（D88）、**split-sum IBL + 天空盒 + HDR 环境图**（D89）；
->   **glTF 文件级读写已实现**（`{Compat, *}` 三容器 + `{Native, External/Binary}`，含读侧往返与
->   官方校验器门禁，详见上「进展」）。
-> - **未做**：`Packaged`（TF13）· GLB v3 · `io` / `nodes` 域**真迁移**（MD7，逐族审计）·
->   `G3` 的 `View` 挂载 / ImGui / Qt5（前置探针 **P-a** 未做）· **G5 的全部搬迁**。
+> **v5 已条件收官（2026-10-09，活跃剩余 = 0）**；**G5 建仓拆仓 ⏸ 暂缓（`D98`）** ⇒ 继续**单仓管理**
+> （五仓以目录形态共存、`add_subdirectory` 组装，不上 `FetchContent`）。
+> v6 / v7 / v8 均**已收官**（v6 = `D100`；v8 = 2026-12-01，`tag v8.1`）。
 >
 > **目标模型格式 = glTF 2.1（D90，2026-09-16 拍板）**：放弃自造模型格式（D12），**率先以 glTF 2.1
 > （Complex Scenes）为目标**；落地形态 = **2.1 优先的内部模型 + 双档输出** ——
@@ -84,9 +81,8 @@
 > 档 B（2.0 + GLB v2 兼容降级）供 Blender / Cesium 等现有工具链读。**现状**：档 A 的 UID /
 > `boundingVolume` / Shapes / `{Native, External}` / `{Native, Binary}` 已落地；External Assets
 > （Packaging）与 GLB v3 未做。
-> 计划项逐条对应表见 [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)。
-> 规划见 [docs/planning/roadmap_v5.md](docs/planning/roadmap_v5.md)（五目标总纲 + G5 详案）与
-> [docs/planning/capability_plan.md](docs/planning/capability_plan.md)（能力项 × 1/2/3 期）。
+> 逐条对应表见 [docs/planning/target_format_mapping.md](docs/planning/target_format_mapping.md)；
+> 现行规划 = [docs/planning/roadmap_v9.md](docs/planning/roadmap_v9.md)（产品化 / 开放化，已排期）。
 
 ## 目录结构
 
@@ -94,12 +90,13 @@
 asg_project/                    # 总集（工作副本目录名；五仓以目录形态共存于此）
 ├── CMakeLists.txt              # 顶层 CMake（C++20）：选项 / Diligent 默认值 / 校验器发现 / 子目录 / 门禁
 ├── CMakePresets.json           # 总集 presets（vcpkg toolchain）
-├── vcpkg.json                  # 总集 manifest（catch2 / glfw3 / rapidjson / stb）
+├── vcpkg.json                  # 总集 manifest（catch2 / glfw3 / stb / rapidjson /
+│                               #   libwebp / ktx / draco / meshoptimizer / assimp）
 ├── LICENSE                     # MIT（D85；拆仓时复制到各仓）
 ├── asg_scene_graph/            # ★ 库本体 —— **自带**顶层 CMake / presets / vcpkg.json / cmake/ / tests/ / README
-│   ├── CMakeLists.txt          #   独立仓顶层：DILIGENT_INSTALL_DIR 显式必填 + 校验器发现 + shader 安装 + tests 自注册
-│   ├── CMakePresets.json       #   库仓 presets（VCPKG_ROOT / DILIGENT_INSTALL_DIR 走环境变量，不入库）
-│   ├── vcpkg.json              #   库仓依赖（catch2 / glfw3 / rapidjson / stb）
+│   ├── CMakeLists.txt          #   独立仓顶层：ASG_DILIGENT_MODE(auto/source/install) + 校验器发现 + shader 安装 + tests 自注册
+│   ├── CMakePresets.json       #   库仓 presets（VCPKG_ROOT 走环境变量；Diligent 路径用 -D / CMakeUserPresets）
+│   ├── vcpkg.json              #   库仓依赖（catch2 / glfw3 / stb / rapidjson / libwebp / ktx / draco / meshoptimizer / assimp）
 │   ├── include/asg/            #   公共头（core / maths / nodes / state / io / ui / app / backend）
 │   ├── src/                    #   实现（单库 asg，SHARED；target 在此定义）
 │   ├── resources/shaders/      #   shader 契约资产（随库安装到 share/asg/shaders）
@@ -107,9 +104,13 @@ asg_project/                    # 总集（工作副本目录名；五仓以目�
 │   ├── tests/                  #   Catch2 单测 + 外部校验用例（自带 README）
 │   └── LICENSE · README.md     #   仓许可（MIT）+ 仓内最短构建 / 消费路径
 ├── asg_data_bridge/            # 数据桥 —— ✅ **已回归（2026-10-20）**：负责 .obj via assimp（递归 aiNode → Mesh）
-├── asg_examples/               # 示例（三例；自带双形态 CMake / presets / vcpkg.json / README / LICENSE）✅ 可独立构建
-├── asg_verification/           # ★ **第 5 仓**：质量保障资产（6 个目标 + gpu 门禁注册 + 自带 assets/）；独立化 ✅ V5.6
-├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling / check_doc_links / consumer_template）
+├── asg_examples/               # 示例（6 例：checker_texture / instancing / lod_viewer / model_viewer /
+│                               #   osgb_probe / viewer；自带双形态 CMake / presets / vcpkg.json / README / LICENSE）
+├── asg_verification/           # ★ **第 5 仓**：质量保障资产（对拍 / 基准 / 排障 / 探针 + gpu 门禁注册 + 自带 assets/）
+├── cmake/                      # 总集级 CMake 模块（check_changelog / check_coupling /
+│                               #   check_doc_links / check_doc_code_refs / consumer_template）
+├── .github/                    # CI：workflows/ci.yml（托管 build+install / 自托管 gpu 两层）
+│                               #   + vcpkg-overlay/kubazip（端口 SHA512 覆盖）
 ├── docs/                       # 文档（standards / decisions / planning / reference /
 │                               #   troubleshooting / verification / audit；总入口 docs/README.md）
 └── .build/ · .install/ · vcpkg_installed/ · .ai_scratch/ · .codebuddy/

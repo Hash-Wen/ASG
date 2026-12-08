@@ -37,7 +37,7 @@ ASG（Agnostic Scene Graph）是一个**个人渲染场景图（scene graph）�
 - **渲染后端**：[Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine)（跨平台；**当前接入 D3D12 / Vulkan / OpenGL / WebGPU 四端** —— D3D11 已于 2026-11-23 移除，WebGPU 于 2026-11-24 接入）
 - **构建系统**：CMake + vcpkg（manifest 模式）
 - **这是用户的第一个个人项目，追求严格的一致性与工程规范。**
-- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组 + 非 GPU 组全绿（**现行规模与运行环境见 `docs/verification/README.md` §6**）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**当前里程碑 = v8（候选清单，已在落地 C1~C5）**（`docs/planning/roadmap_v8.md`；**v7 已收官 2026-10-27**，v6「质量 / 能力线」已收官 = `D100`）—— v5「五大目标」**已条件收官**（2026-10-09，活跃剩余 0）——**目标形态已由 D80 的「四库」修订为「五仓 + 总集」**：`asg`（总集）+ `asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**（见 **D96**）。**v5 已交付**：V5.0 / V5.1 / V5.2 / V5.3 / V5.4.2 / V5.6 全部完成（`CHANGELOG` C3~C45）；质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移**已移交 v6**（`D100`）；**G5 拆仓已暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：`add_subdirectory` 组装、不上 `FetchContent`；远端 = **GitHub 私库**。⇒ 现行交接见 `docs/planning/roadmap_v6.md`（其 §D = v5 结转账）；v4 收官时遗留的承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 端多纹理切换 / per-draw 不重放缺陷（DG GL 后端限制）已用 **texture array + attribute 折入绕开**（`docs/troubleshooting/gl_backend.md` §8.4/§8.5）；全后端已收敛单一 HLSL。技术债：Trackball 已按 VSG 原版重写（**C37**），仅剩 ③ 缩放无下限（待拍板）/ ④ 指针捕获（跨平台未验证）⇒ `roadmap_v6.md` §B.3 **V6.12**；`Camera::Viewport` 死代码**已接上**（**C38**）。**v6 `C64`（2026-10-12）「桥出局」后，数据桥已回归（2026-10-20 口径）** —— `asg_data_bridge` 负责 ASG 主线不支持的格式（`.obj` via assimp，递归 `aiNode` 聚合多材质部分为 `Mesh`，`D110`）；图像解码走主线 `asg::read_image_file`。详见 `CHANGELOG` **C64** 与 `docs/decisions/backlog.md`「2026-10-12：数据桥已摘除」「2026-10-20：数据桥回归」。
+- **当前阶段**：里程碑 B/C/D/E（渲染演进：多线程录制 / HLSL 资源外置 / 材质 / 光照）与 ST 场景变换均已完成（历史归档见 `docs/planning/archive/roadmap_v2.md`、`docs/planning/archive/roadmap_v3.md`）；**v4「GL 与现代化的分离」：F.0 验收口径 / F.1 自动对拍基建 / F.2 后端分叉 / F.3 槽位通道 / F.4a 契约基础设施 / F.4b-1~4（单文件双入口 + T2a/T2b 外源接入 + T1 契约轨四端通用）均已完成**——分叉落地为 `RenderPath`（`GlCompatPath`：attribute 折入 + 双 Texture2DArray；`ModernPath`：per-draw uniform 槽 + 独立 mip 纹理 + per-material SRB + `Material.sampler`），emissive 已两端渲染；`asg_verification/scene_diff` 三场景四端对拍 PASS（同源档逐像素严格 max=0；GL↔VK 跨实现档「超限占比 ≤2%」，实测 ≤1.5%）。`gpu` CTest 组 + 非 GPU 组全绿（**现行规模与运行环境见 `docs/verification/README.md` §6**）。**T1-P4 契约扩展已收敛**（额外纹理**不做** / **ABI core 冻结** / 扩展走 T2 自声明，见 `docs/decisions/decisions.md` **D82**）。**里程碑 F 已全部完成**（F.4 收尾项 ③「shader 热重载」经评估**正式关闭**——当前无用、留触发条件，见 `docs/decisions/decisions.md` **D83**）。**v8 已收官（2026-12-01，`tag v8.1`）**（`docs/planning/roadmap_v8.md`）；**当前里程碑 = v9「产品化 / 开放化」（已排期）**（`docs/planning/roadmap_v9.md`；v7 已收官 2026-10-27，v6「质量 / 能力线」已收官 = `D100`）—— v5「五大目标」**已条件收官**（2026-10-09，活跃剩余 0）——**目标形态已由 D80 的「四库」修订为「五仓 + 总集」**：`asg`（总集）+ `asg_scene_graph` / `asg_data_bridge` / `asg_examples` / **`asg_verification`**（见 **D96**）。**v5 已交付**：V5.0 / V5.1 / V5.2 / V5.3 / V5.4.2 / V5.6 全部完成（`CHANGELOG` C3~C45）；质量 / 能力线 + G3 / G4 / `io`·`nodes` 真迁移**已移交 v6**（`D100`）；**G5 拆仓已暂缓**（`decisions.md` **D98**，2026-10-08）—— **继续单仓管理**：`add_subdirectory` 组装、不上 `FetchContent`；远端 = **GitHub 私库**。⇒ 现行交接见 `docs/planning/roadmap_v6.md`（其 §D = v5 结转账）；v4 收官时遗留的承接清单见 `docs/planning/roadmap_v4.md` §4。里程碑 A（最小可用 Viewer）已完成并存档于 `docs/planning/archive/roadmap.md`。GL 路径分叉已于 v7 `M7` **收敛**（四端共用 `ModernPath`；旧的 texture array + 属性折入路线已作废，见 §5）；全后端收敛单一 HLSL。技术债：Trackball 已按 VSG 原版重写（**C37**），仅剩 ③ 缩放无下限（待拍板）/ ④ 指针捕获（跨平台未验证）⇒ `roadmap_v6.md` §B.3 **V6.12**；`Camera::Viewport` 死代码**已接上**（**C38**）。**v6 `C64`（2026-10-12）「桥出局」后，数据桥已回归（2026-10-20 口径）** —— `asg_data_bridge` 负责 ASG 主线不支持的格式（`.obj` via assimp，递归 `aiNode` 聚合多材质部分为 `Mesh`，`D110`）；图像解码走主线 `asg::read_image_file`。详见 `CHANGELOG` **C64** 与 `docs/decisions/backlog.md`「2026-10-12：数据桥已摘除」「2026-10-20：数据桥回归」。
 
 ---
 
@@ -57,7 +57,9 @@ asg_project/                    # 总集工作副本（五仓以**目录**形态
 ├── asg_examples/               # 示例仓（面向使用方演示 API；自带 CMake/presets/vcpkg.json/README/LICENSE —— V5.3.1，2026-10-08）
 ├── asg_verification/           # ★ **第 5 仓**：质量保障资产（对拍/基准/排障/探针；注册全部 gpu 门禁；**自带 `assets/{ToyCar,FlightHelmet}`**）—— MD1 已定（**D96**）
 ├── cmake/                      # 总集 CMake 模块（check_changelog / check_coupling /
-│                               #   check_doc_links / consumer_template）
+│                               #   check_doc_links / check_doc_code_refs / consumer_template）
+├── .github/                    # CI：workflows/ci.yml（托管 build+install / 自托管 gpu 两层）
+│                               #     + vcpkg-overlay/kubazip（端口 SHA512 覆盖，见 §8.1）
 └── docs/                       # 文档（按性质物理分类；总入口 = docs/README.md 文档地图）
     ├── README.md               #   文档地图（分类入口，文档增删须回来更新）
     ├── standards/              #   ① 约束：cpp_project_standard.md（通用 C++ 规范）
@@ -128,10 +130,17 @@ asg 是**单库 `asg`（SHARED）+ 功能域划分**，命名空间统一为 `as
 ## 5. 依赖管理约定
 
 - **vcpkg**：manifest 模式（`vcpkg.json`），**vcpkg 根走环境变量 `VCPKG_ROOT`**（机器相关，不入库），由 `CMakePresets.json` 注入 toolchain（`$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake`）。当前依赖：`catch2`（测试）、`glfw3`（窗口，已上移到 asg 库）、`stb`（**库本体**的 glTF 图片编解码，`src/io/image_codec.cpp` —— 全项目唯一实例化点）、**`rapidjson`（io 域 glTF `extras` 的 JSON 桥，D94；header-only / MIT，PUBLIC 但只经 `asg/io/extras.h` 可见）**。另三个 **PRIVATE**、**非 header-only** 的：`draco` + `meshoptimizer`（io 域**几何压缩**扩展 `KHR_draco_mesh_compression` / `EXT_meshopt_compression` 的解码器）、**`libwebp`（io 域图片容器扩展 `EXT_texture_webp` 的编解码器，2026-10-13，`D102`）** —— 三者都要**链接**，运行时 DLL 由 `$<TARGET_RUNTIME_DLLS:asg>` 自动部署；因 `asg` 是 **SHARED**，PRIVATE 依赖**不进** `INTERFACE_LINK_LIBRARIES` ⇒ 导出包**无需** `find_dependency`（与 RapidJSON 这条 PUBLIC 的区别正在此处）。
-- **DiligentEngine**：已**迁出独立构建**，基线 = **master 分支**（2026-09 切源，原 v2.5.6 弃置）。master 为 **submodule 结构**（核心在独立仓库 DiligentGraphics/DiligentCore）；**源码与 install 由构建方自行准备**（源码为 submodule 结构，含 DiligentCore/DiligentTools/DiligentFX/DiligentSamples），独立构建于源码同层 `BUILD/`，install 产物在顶层 `INSTALL/`（含 `include/DiligentCore|DiligentFX|DiligentTools` 与 `lib/DiligentCore|DiligentFX|DiligentTools/<配置>/`）。**基线 commit：DiligentCore `bf9b8ae`（2026-09-05）；master 无 release tag（官方最新 tag 仍为 v2.5.6，2024-09）**。asg 通过 `asg_scene_graph/src/CMakeLists.txt` 里的 `DILIGENT_INSTALL_DIR` 缓存变量引用该 install 产物（PRIVATE），不再下载/编译源码。**集成现状（2026-10-03 校正）**：**DiligentCore + DiligentFX 已集成** —— FX 用于 IBL 预计算（`backend/ibl_cache` 调 `PBR_Renderer::PrecomputeCubemaps`，见 **D89**），链接见 `src/CMakeLists.txt` 的 `DILIGENT_FX_LIB_DIR`；**DiligentTools 仍未集成**（D89「已核前置 ②」已核明确不需要）。
+- **DiligentEngine**：来源由 `ASG_DILIGENT_MODE` 决定（`asg_scene_graph/CMakeLists.txt:39-91`，**不读环境变量**）——
+  **`auto`（默认）**：给了 `-DDILIGENT_INSTALL_DIR=<path>` 就用预编译 install 产物，否则源码模式；
+  **`source`**：`FetchContent` 拉**公开 fork** `Hash-Wen/DiligentCore`（tag `asg-v1.0`，`GIT_SUBMODULES_RECURSE TRUE`）⇒ clone 即构建、零外部依赖（CI 与陌生人走这条）；
+  **`install`**：强制消费 install 产物（未给路径 ⇒ FATAL）。
+  **为什么用 fork**（2026-12-03 定）：上游 `ThirdParty/CMakeLists.txt` **无条件** `add_subdirectory(abseil-cpp)`，与 vcpkg 重定义的 `add_library` 冲突（`Target "absl_strings" links to itself`）；fork 把它包进 `if(DILIGENT_BUILD_TESTS)`（abseil 只被 googletest 使用）。详见 fork 的 `ASG_FORK_NOTES.md`。
+  ⚠️ 源码模式默认 `ASG_DILIGENT_WEBGPU=ON` 会拉 Dawn 的 **10+ GB** 子模块（首次 configure 15~25 分钟）；只要三端就加 **`-DASG_DILIGENT_WEBGPU=OFF`**（此时 `-m webgpu` 明确报错）。
+  **install 布局**（install 模式）：`include/DiligentCore/` 分层头 + `lib/DiligentCore/<配置>/` 静态库；各图形后端独立产出、须逐个显式链接；工厂函数 `GetEngineFactory*`；master 另需显式链接 `volk` / `xxhash` / `nvapi64`。
+  **集成现状（2026-11-08 校正）**：**DiligentCore 已集成；DiligentFX 已移除** —— IBL 烘焙改为**自研** `src/backend/ibl_cache.cpp`，不再链接 `DILIGENT_FX_LIB_DIR`；**DiligentTools 未集成**（`D89`「已核前置 ②」明确不需要）。
   - **master 布局注意**（与 v2.5.6 相同）：头文件在 `include/DiligentCore/` 子目录下，include 路径须指到该层级；各图形后端独立产出 `GraphicsEngine{D3D11,D3D12,OpenGL,Vk}_64<d|r>.lib`，需逐个显式链接；工厂函数为 `GetEngineFactory*`。
   - **master 与 v2.5.6 的链接差异**：master 重新单独产出 `volk.lib`/`xxhash.lib`（Vulkan 后端引用），且 D3D11/D3D12 后端引用 `NvAPI_*`（`nvapi64.lib`，由 DG 构建 FetchContent 拉取，已手动复制进 `INSTALL/lib/DiligentCore/{Debug,Release}`）——三者均须显式链接。
-  - **GL 后端限制**：DG GL 后端不支持同 PSO 多 SRB 按 draw 切换纹理（**master 实测 2026-09-07 仍复现**），asg 侧已用 **texture array 统一纹理路线**绕开（2026-09-07，`docs/troubleshooting/gl_backend.md` §8.4）：场景贴图打包单 `Texture2DArray`，slice 走每顶点 attribute，单 SRB 零 draw 间切换。**新代码勿再引入 per-draw 换纹理（每纹理独立 SRB）路径**。
+  - **GL 后端（v7 `M7` 起已统一，旧结论作废）**：`GlCompatPath` 已删除，**GL 与其余三端共用 `ModernPath`**（独立纹理 + per-material SRB + per-draw 槽）。旧的「DG GL 不重放 per-draw 状态」已被 `dg_gl_replay_probe` 实测推翻（P1~P5：cbuffer offset / 切 PSO / 换纹理 / compute UAV / indirect，四端全 ok；见 `docs/troubleshooting/gl_backend.md` §8.3/§8.5 顶部）。⚠️ 因此旧文档里的 `texture array + 顶点折入` 路线（§8.4）与 `docs/planning/instancing.md`（2026-10-16，M7 之前）的相关结论**只作历史参考**。
 - **新增依赖原则**：优先 vcpkg manifest。
 - **数据桥工程**（对齐 vsgXchange）：**已摘除（v6 `C64`，2026-10-12）** —— 原依赖 `assimp`（多格式解析）+ `stb`（图片解码）；`assimp` 已从**根 / `asg_examples` / `asg_verification` 三份 manifest** 一并移除，`stb` 保留给库本体。当前模型加载 = 库内原生 `GltfReaderWriter`（**只吃 glTF**）；非 glTF 多格式的重启前置见 `docs/decisions/backlog.md`。
 
@@ -282,7 +291,9 @@ cmake --preset msvc                       # 日常（不含验证仓）；要跑
 cmake --build --preset debug
 
 # 测试（组织/tag/命名规范见 asg_scene_graph/tests/README.md）
-ctest --preset debug                      # 全部（非 GPU 组 22 条 + GPU 集成组 gpu 86 条 = 108；GPU 组 ≈449s）
+# ⚠️ 条数会随用例增删变化：权威源 = docs/verification/README.md §6。
+#    2026-12-08 实测（.build-full / Debug）：全量 **167** = 非 GPU **26** + gpu **141**。
+ctest --preset debug                      # 全部（非 GPU 26 + gpu 141 = 167；gpu 组 ≈450s 量级）
 ctest --preset debug -R asg_core          # 只跑 core 域组
 ctest --preset debug -LE gpu              # 跳过 GPU 集成组（只跑单元测试，快）
 asg_tests.exe "[core]"                    # 直接跑 exe + Catch2 tag 过滤（bin/<配置>/）
@@ -298,6 +309,24 @@ cmake --install .build --config Debug      # → <prefix>/（默认 .install，�
 # 代码格式化（clang-format）
 clang-format -i <file>
 ```
+
+### 8.1 CI（GitHub Actions，2026-12-08 起实跑）
+
+`.github/workflows/ci.yml` 两层，**分层依据 = 有没有 GPU**：
+
+| 层 | Runner | 内容 | 触发 |
+|---|---|---|---|
+| `build-and-install` | **托管** `windows-2022` | Configure → Build → `cmake --install` → 产物断言 → `ctest -LE gpu -E doc_code_refs` | push / PR / 手动（自动） |
+| `gpu-verify` | **自托管** `[self-hosted, windows, x64, gpu]` | `ctest -L gpu -LE perf`（四端逐像素对拍） | **仅 `workflow_dispatch` 且勾 `gpu`** |
+
+要点（都是实测结论，别再踩）：
+
+- **托管 runner 没有 GPU** ⇒ `gpu` 组不上托管 CI（`MD3`）；把 `gpu-verify` 挂在 push 上只会永久 Queued（2026-12-01~08 的 14 次 run 全是 `cancelled`，从未成功）。
+- **必须 `windows-2022` 镜像**：`windows-latest`（2026-12）已是 **VS 2026 / v18**，而 vcpkg 构建端口写死 `Visual Studio 17 2022` generator ⇒ `could not find any instance of Visual Studio`。
+- **Diligent 走源码模式**：托管 runner 上没有 `DILIGENT_INSTALL_DIR` ⇒ `-DASG_DILIGENT_MODE=source -DASG_DILIGENT_WEBGPU=OFF`（后者必需，否则拉 Dawn 10+ GB）。
+- **vcpkg 端口 hash**：baseline 里的 `kubazip` SHA512 与 GitHub 现行归档不符 ⇒ `.github/vcpkg-overlay/kubazip/` 覆盖（若上游修好，删 overlay 与 CI 里的 `-DVCPKG_OVERLAY_PORTS`）。
+- **`doc_code_refs` 在 CI 跳过**：该脚本把 Diligent / VSG 外部源码树硬编码成本机绝对路径（`cmake/check_doc_code_refs.cmake:51-59`），托管环境没有这些树 ⇒ 指向 DG 上游源码的引用一律误判悬空。**本地仍跑**，不算假装覆盖。
+- 耗时（首次）：Configure ≈20 min + Build ≈16 min，合计 **≈37 min**；`_deps` + `vcpkg_installed` 命中缓存后 **≈10 min**。
 
 ---
 
