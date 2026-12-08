@@ -149,6 +149,9 @@ jobs:
         with:
           name: asg-install-debug
           path: .install
+          # ⚠️ `.install` 以点开头 ⇒ upload-artifact v4 默认当 hidden 排除
+          #    （2026-12-08 实测：`No files were found with the provided path: .install`）。
+          include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7
 
