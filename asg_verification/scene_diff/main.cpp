@@ -9,7 +9,7 @@
 //              [--model PATH] [--env PATH] [--env-intensity N] [--grid N] [--size WxH] [--out DIR]
 //              [--backends vk,d3d12,gl[,webgpu]] [--threads N] [--msaa N] [--require-cross-over PCT]
 //              [--modern-tol N] [--gl-tol N]
-//              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N]
+//              [--gl-over PCT] [--max-blob PCT] [--min-content PCT] [--repeat N] [--bench]
 //              [--expect-draws N] ← §7-1 结构判据：主视图**本帧提交的 draw 调用数**必须 = N
 //                                   （实例化档 = 1、展开档 = N；默认 0 = 不检查）
 //              [--views N] [--view-list i,j] [--inject-blob BACKEND:WxH]
@@ -154,6 +154,9 @@ struct Options
 
     // v7 `V7.8`：`--gpu-markers` ⇒ `RenderSettings::gpu_markers`（帧内插 `InsertDebugLabel`）。
     bool gpu_markers = false;
+    // `--bench` ⇒ `RenderSettings::bench`：每帧提交耗时统计。v7 `C20` 已把原 `ASG_BENCH` 环境变量
+    // 收进配置块，本工具是 `--repeat` 吞吐口径的载体 ⇒ 需要显式开关才能量到数字。
+    bool bench = false;
     float exposure = 1.0f;
     float white_point = 3.0f;
     // v7 `C27`：`--scene two_quad` 专用 —— 强制**单面**材质，用于验证"后端是否真的按 PSO 剔除背面"。
@@ -349,6 +352,8 @@ bool parse_options(asg::CommandLine& command_line, Options& opts)
         std::max(command_line.value(static_cast<std::int64_t>(opts.sample_count), {"--msaa"}), std::int64_t{1}));
     // v7 `V7.2`：GPU 剔除开关（现代三端；GL 自动走属性档）。
     opts.gpu_cull = command_line.has({"--gpu-cull"});
+    // `--bench`：每帧提交耗时统计（需配合 `--repeat N`，满 30 帧才输出一次均值）。
+    opts.bench = command_line.has({"--bench"});
     // v7 阴影：`--shadow-map N`（0 = 关闭，默认）⇒ 写进 `RenderSettings::shadow_map_size`。
     opts.shadow_map_size = static_cast<uint32_t>(
         std::max(command_line.value(opts.shadow_map_size, {"--shadow-map"}), std::int64_t{0}));
@@ -2798,11 +2803,12 @@ int main(int argc, char* argv[])
         void* gl_handle = (backend == Backend::OpenGL) ? window_handle_of(gl_window) : nullptr;
         // v6 V6.16（X6）：设置走配置链的 `"render"` 段（`Settings::set` = 整段替换该层）。
         auto render_settings = asg::Settings::create();
-        // 指定初始化器**必须按成员声明顺序**（`sample_count` < `shadow_map_size` < `gpu_cull`），
-        // 否则 C++20 报 C7560（实测踩到）。
+        // 指定初始化器**必须按成员声明顺序**（`sample_count` < `shadow_map_size` < `gpu_cull`
+        // < `bench` < `tone_map`），否则 C++20 报 C7560（实测踩到）。
         render_settings->set(asg::RenderSettings{.sample_count = opts.sample_count,
                                                  .shadow_map_size = opts.shadow_map_size,
                                                  .gpu_cull = opts.gpu_cull,
+                                                 .bench = opts.bench,
                                                  .tone_map = opts.tone_map,
                                                  .exposure = opts.exposure,
                                                  .white_point = opts.white_point,

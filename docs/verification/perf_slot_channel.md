@@ -3,6 +3,10 @@
 > **来源**：自 `CHANGELOG.md`（里程碑 E、v4 F.3）搬出（2026-09-12），数字逐字保留。
 > 工具：`asg_verification/mt_stress`（并行录制基准）、`asg_verification/scene_diff --repeat N` + `PLS_BENCH=1`（吞吐）。
 > ⚠️ 绝对值受机器/环境浮动影响（同一配置 `~10%` 波动属正常），**看趋势与量级，不要当硬指标**。
+>
+> ⚠️ **口径提示（2026-12-08）**：本文件数字是 **2026-09** 的历史基线，**不能直接当作"还剩多少优化空间"的分母** ——
+> 同机复核显示 Debug/Release 差异达 **18~38×**，当前 Release 实测已降至 **0.74~1.9 µs/draw**
+> （且 1500 draw 时并行录制为负收益）。现值、分档倍数与 100× 判定见 **`planning/perf_headroom.md`**。
 
 ## 里程碑 E：deferred 并行录制（2026-09-08）
 
@@ -41,5 +45,7 @@
 
 - 容量：`k_draw_item_slots_per_block (256) × k_draw_item_max_blocks (64) = 16384` draw/路径
   （单块不可能大于 64KB——D3D11 constant buffer 硬上限）；超出即报错一次并截断；
+  ⚠️ **2026-12-08 该括号已失效**：v8 迁 `StructuredBuffer` 后块大小不再受 64 KB 限制
+  （`src/backend/draw_item.h:231-232`）⇒ 16384 是**配置常量**而非硬件上限（`roadmap_v8.md` §B.8 P-1「非瓶颈」）；
 - **逐 draw 重绑的动态缓冲代价**：同场景（1600 draw）CPU 提交 **17.3 ms → 33.2 ms（约翻倍）** ⇒
   必须按「每帧 / 每 SRB / 每块只刷新一次」的备忘策略（见 `gl_backend.md` §8.9）。

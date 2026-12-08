@@ -5,8 +5,8 @@
 // 对比：同一场景分别用 --threads 0/1/4 跑，读 [record-bench] cpu_submit。
 //
 // 用法：
-//   mt_stress [--count N] [-m d3d11|d3d12|gl|vk] [--threads N]
-//   （统计输出需 ASG_BENCH=1；如 PowerShell: $env:ASG_BENCH=1）
+//   mt_stress [--count N] [-m d3d11|d3d12|gl|vk] [--threads N] [--bench]
+//   （`--bench` = 开启 `[record-bench] cpu_submit` 统计；v7 `C20` 起走 `RenderSettings::bench`）
 //
 // 例（Vulkan，1500 draw，1 worker）：
 //   mt_stress --count 1500 -m vk --threads 1
@@ -21,12 +21,14 @@
 #include <asg/app/viewer.h>
 #include <asg/backend/render_engine.h>
 #include <asg/config/command_line.h>
+#include <asg/config/settings.h>
 #include <asg/core/array.h>
 #include <asg/maths/vec3.h>
 #include <asg/nodes/geometry.h>
 #include <asg/nodes/geometry_builder.h>
 #include <asg/nodes/group.h>
 #include <asg/nodes/node.h>
+#include <asg/state/render_settings.h>
 
 #include <algorithm>
 #include <cmath>
@@ -88,6 +90,10 @@ int main(int argc, char* argv[])
     // 的 `max(..., 1/0)` 同理）。
     const int count = static_cast<int>(std::max(command_line.value(1000, {"--count"}), std::int64_t{1}));
     const int worker_threads = static_cast<int>(std::max(command_line.value(0, {"--threads"}), std::int64_t{0}));
+    // `--bench`：开启每帧提交耗时统计（`RenderSettings::bench`）。v7 `C20` 已把原 `ASG_BENCH`
+    // 环境变量收进配置块，而本工具没有配置链入口 ⇒ 显式给一个开关，供 Debug/Release 口径对比。
+    // 默认 `false` = 零开销（块内默认值）。
+    const bool bench = command_line.has({"--bench"});
     // `-m d3d12|gl|vk|webgpu`（默认 Vulkan = 本工具既有口径）。
     const auto backend = asg::backend_from_name(command_line.value("vk", {"-m", "--mode"}),
                                                 asg::RenderEngine::Backend::Vulkan);
@@ -128,6 +134,16 @@ int main(int argc, char* argv[])
     viewer->window_traits().height = 720;
     viewer->window_traits().backend = backend;
     viewer->window_traits().num_worker_threads = worker_threads;
+    if (bench)
+    {
+        // ⚠️ `Settings::set` 是**整段替换**该层：用默认构造的块再改一个字段，
+        // 保证其余字段仍是块内默认值（构造性零扰动），而不是把默认值在这里硬编码一遍。
+        auto render_settings = asg::Settings::create();
+        asg::RenderSettings render_defaults;
+        render_defaults.bench = true;
+        render_settings->set(render_defaults);
+        viewer->window_traits().render_settings = render_settings;
+    }
     viewer->set_view(camera, scene);
     viewer->add_event_handler(asg::CloseHandler::create());
     viewer->add_event_handler(asg::Trackball::create(camera));
