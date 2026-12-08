@@ -515,42 +515,39 @@ install(DIRECTORY ${PROJECT_SOURCE_DIR}/include/
 # 目的：让外部工程（将来的独立 examples 工程等）以 **install 产物为唯一依赖** 消费
 # asg，不再依赖源码树布局（find_package(asg CONFIG REQUIRED) + asg::scenegraph）。
 # ---------------------------------------------------------------------------
-# ⚠️ **source 模式跳过包导出**（2026-12-03）：`asg` 是 SHARED，它对
-#    `Diligent-GraphicsEngine*-shared` 的 PRIVATE 依赖会被写进 export 的
-#    `IMPORTED_LINK_DEPENDENT_LIBRARIES`，而这些 target 是 FetchContent 来的、不在导出集里 ⇒
+# ⚠️ **2026-12-07 解禁（原 12-03 曾整段跳过，仅 install 模式导出）** ——
+#    当时的失败是：
 #      `install(EXPORT ...) includes target "asg" which requires target
 #       "Diligent-GraphicsEngineVk-shared" that is not in any export set`
-#    （试过 `$<BUILD_INTERFACE:...>` 包装，对这个检查无效）。
-#    把它们一并导出也没意义 —— 使用方拿不到我们的 DG 源码树。
-#    语义上 source 模式 = "源码内构建整套"（本地开发 / CI），消费方走 `add_subdirectory`；
-#    `install` 模式才产出可分发的 `find_package(asg CONFIG)` 包。
-if(_asg_dg_mode STREQUAL "install")
-    install(EXPORT asgTargets
-        NAMESPACE asg::
-        DESTINATION lib/cmake/asg
-    )
+#    但那条报错发生在**链 `-shared` DG 后端**的配置下；现在 source 模式**优先 `-static`**
+#    （见本文件上文的链接段），而 SHARED 目标的**私有 STATIC 依赖不进导出属性**
+#    —— 只有"私有依赖本身也是 SHARED"才会写进 `IMPORTED_LINK_DEPENDENT_LIBRARIES`。
+#    ⇒ 该检查大概率不再触发。判据：source 模式 configure（generate 阶段就会报）通过，
+#      且 `cmake --install` 后 `cmake/consumer_template` 三关探针能 configure/build/run。
+#    ⚠️ 若某天 DG 又改回 `-shared`（或 asg 改静态库），这条会重新炸 —— 那时再按报错处置。
+install(EXPORT asgTargets
+    NAMESPACE asg::
+    DESTINATION lib/cmake/asg
+)
 
-    include(CMakePackageConfigHelpers)
+include(CMakePackageConfigHelpers)
 
-    configure_package_config_file(
-        ${PROJECT_SOURCE_DIR}/cmake/asg-config.cmake.in
-        ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
-        INSTALL_DESTINATION lib/cmake/asg
-    )
+configure_package_config_file(
+    ${PROJECT_SOURCE_DIR}/cmake/asg-config.cmake.in
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+    INSTALL_DESTINATION lib/cmake/asg
+)
 
-    write_basic_package_version_file(
-        ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
-        VERSION ${PROJECT_VERSION}
-        COMPATIBILITY SameMajorVersion
-    )
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
 
-    install(FILES
-        ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
-        ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
-        DESTINATION lib/cmake/asg
-    )
-else()
-    message(STATUS "source 模式：跳过 find_package 包导出（消费方走 add_subdirectory）")
-endif()
+install(FILES
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config.cmake
+    ${CMAKE_CURRENT_BINARY_DIR}/asg-config-version.cmake
+    DESTINATION lib/cmake/asg
+)
 
 # C++20 已在顶层设置。
